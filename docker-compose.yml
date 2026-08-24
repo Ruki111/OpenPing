@@ -1,0 +1,68 @@
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: openping
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d openping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build: ./api
+    env_file:
+      - ./api/.env
+    environment:
+      # Override the .env default so the API reaches the db service over the
+      # compose network instead of localhost.
+      DATABASE_URL: postgresql+asyncpg://postgres:postgres@db:5432/openping
+    ports:
+      - "8000:8000"
+    volumes:
+      # Live-mount the source for hot reload. The venv stays container-only: a
+      # host venv is NOT portable into the image (its interpreter is a symlink
+      # to a host path and its scripts hard-code host paths), so mounting it
+      # would break the container. `uv run` re-syncs deps from the mounted
+      # pyproject.toml/uv.lock on restart, so changing deps needs no rebuild.
+      - ./api:/app
+      - /app/.venv
+    depends_on:
+      db:
+        condition: service_healthy
+
+  frontend:
+    build: ./frontend
+    # Run Next directly instead of `pnpm dev`: pnpm's pre-run deps check tries to
+    # reinstall because node_modules is host-installed (different store path) and
+    # then fails with no TTY. Invoking the binary bypasses that check entirely;
+    # the mounted node_modules resolves fine (same platform, relative symlinks).
+    command: sh -c "exec node_modules/.bin/next dev -H 0.0.0.0"
+    environment:
+      # API base URL as seen from the browser (published host port).
+      NEXT_PUBLIC_API_URL: http://localhost:8000
+      # Poll the filesystem so hot reload works reliably across the mount.
+      WATCHPACK_POLLING: "true"
+      CHOKIDAR_USEPOLLING: "true"
+    ports:
+      - "3000:3000"
+    volumes:
+      # Live-mount the source AND the host-installed node_modules, so `pnpm add`
+      # on the host is picked up on restart without rebuilding the image. This is
+      # safe here: both host and container are linux-x64, pnpm's node_modules is
+      # self-contained (.pnpm store + relative symlinks) and ships the matching
+      # linux-x64-gnu native binaries. Keep .next container-only so the dev build
+      # cache doesn't collide with a host `pnpm dev`/`pnpm build`.
+      - ./frontend:/app
+      - /app/.next
+    depends_on:
+      - api
+
+volumes:
+  postgres_data:

@@ -1,0 +1,53 @@
+from fastapi import APIRouter, Depends, Query, Request
+from sqlmodel.ext.asyncio.session import AsyncSession
+
+from modules.db.session import get_session
+from modules.middlewares import require_permissions
+from modules.templates import controller
+from modules.templates.schemas import TemplateCreate
+from modules.user_roles.enums import RolePermission
+
+router = APIRouter(prefix="/templates", tags=["templates"])
+
+
+@router.get("")
+async def list_templates(
+    request: Request,
+    limit: int = 10,
+    offset: int = 0,
+    template_status: str | None = Query(default=None, alias="status"),
+    session: AsyncSession = Depends(get_session),
+):
+    return await controller.list_templates(
+        request, session, limit=limit, offset=offset, template_status=template_status
+    )
+
+
+@router.post("")
+@require_permissions(RolePermission.CREATE_TEMPLATE)
+async def create_template(
+    request: Request,
+    body: TemplateCreate,
+    session: AsyncSession = Depends(get_session),
+):
+    return await controller.create_template(request, body, session)
+
+
+@router.post("/sync")
+@require_permissions(RolePermission.CREATE_TEMPLATE)
+async def sync_templates(
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+):
+    """Reconcile local statuses against Meta. Complements the webhook."""
+    return await controller.sync_templates(request, session)
+
+
+@router.delete("/{template_id}")
+@require_permissions(RolePermission.CREATE_TEMPLATE)
+async def delete_template(
+    request: Request,
+    template_id: int,
+    session: AsyncSession = Depends(get_session),
+):
+    return await controller.delete_template(request, template_id, session)

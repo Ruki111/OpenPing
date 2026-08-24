@@ -1,0 +1,160 @@
+{
+  "_note": "Raw GET /{waba-id}/message_templates response from the WhatsApp Cloud API, kept as a schema reference for the template builder. Union of the default field set and an explicit fields= request.",
+  "fetched_at": "2026-08-18T11:40:56Z",
+  "graph_version": "v21.0",
+  "waba_id": "1061341599565407",
+  "count": 3,
+  "templates": [
+    {
+      "name": "hello_world",
+      "parameter_format": "POSITIONAL",
+      "components": [
+        {
+          "type": "HEADER",
+          "format": "TEXT",
+          "text": "Hello World"
+        },
+        {
+          "type": "BODY",
+          "text": "Welcome and congratulations!! This message demonstrates your ability to send a WhatsApp message notification from the Cloud API, hosted by Meta. Thank you for taking the time to test with us."
+        },
+        {
+          "type": "FOOTER",
+          "text": "WhatsApp Business Platform sample message"
+        }
+      ],
+      "language": "en_US",
+      "status": "APPROVED",
+      "category": "UTILITY",
+      "disable_ios_autofill": false,
+      "is_primary_device_delivery_only": false,
+      "id": "1519324552631434",
+      "quality_score": {
+        "score": "UNKNOWN",
+        "date": 1787053239
+      },
+      "rejected_reason": "NONE",
+      "cta_url_link_tracking_opted_out": false
+    },
+    {
+      "name": "openping_appt_reminder_v2",
+      "parameter_format": "POSITIONAL",
+      "components": [
+        {
+          "type": "HEADER",
+          "format": "TEXT",
+          "text": "Appointment {{1}} reminder",
+          "example": {
+            "header_text": [
+              "A-88"
+            ]
+          }
+        },
+        {
+          "type": "BODY",
+          "text": "Hi {{1}}, your appointment is on {{2}} at {{3}}. Reply here if you need to reschedule.",
+          "example": {
+            "body_text": [
+              [
+                "Sid",
+                "20 Aug",
+                "10:30"
+              ]
+            ]
+          }
+        },
+        {
+          "type": "FOOTER",
+          "text": "Sent via OpenPing"
+        },
+        {
+          "type": "BUTTONS",
+          "buttons": [
+            {
+              "type": "QUICK_REPLY",
+              "text": "Confirm"
+            },
+            {
+              "type": "URL",
+              "text": "Reschedule",
+              "url": "https://example.com/appt/{{1}}",
+              "example": [
+                "https://example.com/appt/A-88"
+              ]
+            }
+          ]
+        }
+      ],
+      "language": "en_US",
+      "status": "APPROVED",
+      "category": "UTILITY",
+      "disable_ios_autofill": false,
+      "is_primary_device_delivery_only": false,
+      "id": "1548854166548401",
+      "quality_score": {
+        "score": "UNKNOWN",
+        "date": 1787053239
+      },
+      "rejected_reason": "NONE",
+      "cta_url_link_tracking_opted_out": false
+    },
+    {
+      "name": "openping_test_order_update",
+      "parameter_format": "POSITIONAL",
+      "components": [
+        {
+          "type": "HEADER",
+          "format": "TEXT",
+          "text": "Order {{1}} update",
+          "example": {
+            "header_text": [
+              "A1234"
+            ]
+          }
+        },
+        {
+          "type": "BODY",
+          "text": "Hi {{1}}, your order {{2}} has shipped and will arrive on {{3}}. Thanks for shopping with us.",
+          "example": {
+            "body_text": [
+              [
+                "Siddhant",
+                "A1234",
+                "20 Aug"
+              ]
+            ]
+          }
+        },
+        {
+          "type": "FOOTER",
+          "text": "Sent via OpenPing"
+        },
+        {
+          "type": "BUTTONS",
+          "buttons": [
+            {
+              "type": "URL",
+              "text": "Track order",
+              "url": "https://example.com/track/{{1}}",
+              "example": [
+                "https://example.com/track/A1234"
+              ]
+            }
+          ]
+        }
+      ],
+      "language": "en_US",
+      "status": "APPROVED",
+      "category": "UTILITY",
+      "disable_ios_autofill": false,
+      "is_primary_device_delivery_only": false,
+      "id": "1695778578153128",
+      "quality_score": {
+        "score": "UNKNOWN",
+        "date": 1787053239
+      },
+      "rejected_reason": "NONE",
+      "cta_url_link_tracking_opted_out": false
+    }
+  ]
+}
