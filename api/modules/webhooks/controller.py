@@ -1,0 +1,224 @@
+"""Receiver for WhatsApp Business Account webhooks.
+
+Meta pushes template lifecycle events here instead of making us poll:
+
+  message_template_status_update      APPROVED / REJECTED / PAUSED / DISABLED
+  message_template_quality_update     GREEN / YELLOW / RED after real sends
+  template_category_update            Meta re-classified the template
+  message_template_components_update  someone edited it in WhatsApp Manager
+
+Delivery requires three things to line up: the callback URL verified below,
+the WABA subscribed to the app (POST /{waba-id}/subscribed_apps), and the
+app subscribed to these webhook fields in the App Dashboard.
+"""
+
+import hashlib
+import hmac
+import logging
+
+from fastapi import HTTPException, Request, Response, status
+from sqlalchemy.exc import IntegrityError
+from sqlmodel import select
+from sqlmodel.ext.asyncio.session import AsyncSession
+
+from modules.environment_variable_settings import settings
+from modules.templates.controller import apply_meta_state
+from modules.templates.meta_payload import from_meta_components
+from modules.templates.model import Template
+from modules.whatsapp import client as whatsapp
+
+logger = logging.getLogger(__name__)
+
+TEMPLATE_FIELDS = {
+    "message_template_status_update",
+    "message_template_quality_update",
+    "template_category_update",
+    "message_template_components_update",
+}
+
+# A components_update means one Graph call. Bound it so a burst cannot stall
+# the handler past Meta's delivery window.
+_MAX_COMPONENT_FETCHES = 5
+_COMPONENT_FETCH_TIMEOUT = 5.0
+
+
+def verify_subscription(mode: str | None, token: str | None, challenge: str | None):
+    """Answer Meta's GET handshake when the callback URL is first saved."""
+    if not settings.meta_webhook_verify_token:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="META_WEBHOOK_VERIFY_TOKEN is not configured",
+        )
+
+    if mode != "subscribe" or not hmac.compare_digest(
+        token or "", settings.meta_webhook_verify_token
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Verification failed"
+        )
+
+    # Meta expects the raw challenge echoed back, not JSON.
+    return Response(content=challenge or "", media_type="text/plain")
+
+
+def verify_signature(raw_body: bytes, signature_header: str | None) -> None:
+    """Confirm the payload really came from Meta.
+
+    The endpoint is unauthenticated by necessity, so the HMAC is the only
+    thing standing between the internet and our template table.
+    """
+    if not settings.meta_app_secret:
+        if settings.app_env == "development":
+            logger.warning(
+                "META_APP_SECRET unset — accepting webhook without signature "
+                "verification. Do not run this in production."
+            )
+            return
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="META_APP_SECRET is not configured",
+        )
+
+    if not signature_header or not signature_header.startswith("sha256="):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Missing X-Hub-Signature-256",
+        )
+
+    expected = hmac.new(
+        settings.meta_app_secret.encode(), raw_body, hashlib.sha256
+    ).hexdigest()
+
+    if not hmac.compare_digest(expected, signature_header.split("=", 1)[1]):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid signature"
+        )
+
+
+async def _template_for(session: AsyncSession, meta_template_id: str) -> Template | None:
+    return (
+        await session.exec(
+            select(Template).where(Template.meta_template_id == meta_template_id)
+        )
+    ).first()
+
+
+async def _fetch_components(meta_template_id: str) -> dict | None:
+    """Pull the template's current components straight from Meta.
+
+    The components_update payload is a flattened partial projection
+    (message_template_element, message_template_buttons, ...) rather than the
+    `components` array — it omits examples and formats, and its keys have
+    shifted between API versions. Refetching keeps one mapper as the single
+    source of truth instead of a second, divergent one.
+    """
+    if not settings.meta_configured:
+        return None
+    try:
+        item = await whatsapp.get_message_template(
+            meta_template_id, timeout=_COMPONENT_FETCH_TIMEOUT
+        )
+    except whatsapp.MetaApiError as error:
+        logger.warning(
+            "Could not refetch components for template %s: %s",
+            meta_template_id,
+            error,
+        )
+        return None
+    try:
+        return from_meta_components(item.get("components") or [])
+    except Exception:
+        logger.exception("Could not map components for template %s", meta_template_id)
+        return None
+
+
+async def _handle_change(
+    session: AsyncSession, field: str, value: dict, budget: list[int]
+) -> dict | None:
+    meta_template_id = value.get("message_template_id")
+    if meta_template_id is None:
+        return None
+
+    template = await _template_for(session, str(meta_template_id))
+    if template is None:
+        # Templates created directly in Business Manager have no local row.
+        # Sync imports those; doing it here would mean a public, unauthenticated
+        # endpoint making outbound Graph calls for arbitrary ids.
+        logger.info("Webhook for unknown template %s — ignored", meta_template_id)
+        return None
+
+    if field == "message_template_status_update":
+        changed = apply_meta_state(
+            template,
+            new_status=value.get("event"),
+            rejected_reason=value.get("reason"),
+        )
+    elif field == "message_template_quality_update":
+        changed = apply_meta_state(
+            template, quality_score=value.get("new_quality_score")
+        )
+    elif field == "message_template_components_update":
+        if budget[0] <= 0:
+            logger.warning("Component refetch budget exhausted; leaving %s to sync", meta_template_id)
+            return None
+        budget[0] -= 1
+        components = await _fetch_components(str(meta_template_id))
+        if components is None:
+            return None
+        changed = apply_meta_state(template, components=components)
+    else:  # template_category_update
+        changed = apply_meta_state(template, category=value.get("new_category"))
+
+    if not changed:
+        return None
+
+    session.add(template)
+    return {
+        "template_id": template.id,
+        "meta_template_id": template.meta_template_id,
+        "name": template.name,
+        "status": template.status,
+        "field": field,
+    }
+
+
+async def receive_event(request: Request, session: AsyncSession) -> dict:
+    raw_body = await request.body()
+    verify_signature(raw_body, request.headers.get("x-hub-signature-256"))
+
+    try:
+        payload = await request.json()
+    except ValueError:
+        # Never make Meta retry a payload we will never parse.
+        logger.warning("Webhook body was not JSON")
+        return {"received": True, "applied": []}
+
+    if payload.get("object") != "whatsapp_business_account":
+        return {"received": True, "applied": []}
+
+    applied = []
+    budget = [_MAX_COMPONENT_FETCHES]
+    for entry in payload.get("entry", []):
+        for change in entry.get("changes", []):
+            field = change.get("field")
+            if field not in TEMPLATE_FIELDS:
+                continue
+            result = await _handle_change(
+                session, field, change.get("value", {}), budget
+            )
+            if result:
+                applied.append(result)
+
+    if applied:
+        try:
+            await session.commit()
+            logger.info("Applied %d template webhook update(s)", len(applied))
+        except IntegrityError:
+            # A Meta retry racing the original delivery. Still answer 200.
+            await session.rollback()
+            logger.warning("Webhook commit collided; dropping duplicate delivery")
+            applied = []
+
+    # Always 200 — a non-2xx makes Meta retry and eventually disable the
+    # subscription, and a payload we could not match is not a failure.
+    return {"received": True, "applied": applied}
