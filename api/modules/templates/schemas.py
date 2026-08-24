@@ -141,7 +141,8 @@ def validate_placeholders(
         if tokens != [str(index) for index in range(1, len(tokens) + 1)]:
             raise ValueError(
                 f"The {label} variables must be numbered sequentially from "
-                f"{{{{1}}}} with no gaps or repeats"
+                f"{{{{1}}}} with no gaps. A number may be reused; each "
+                "distinct one takes exactly one example."
             )
     else:
         if numbered:
@@ -170,6 +171,44 @@ def validate_placeholders(
         raise ValueError(f"The {label} cannot place two variables side by side")
 
 
+def validate_url_placeholder(
+    url: str, label: str, parameter_format: ParameterFormat
+) -> None:
+    """A URL button's variable, which plays by its own rules.
+
+    It is the one place a trailing variable is required, so the general
+    placeholder check cannot be reused — but the numbered/named choice still
+    has to match the rest of the template.
+    """
+    tokens = variable_tokens(url)
+    if not tokens:
+        return
+
+    token = tokens[0]
+    if parameter_format == "POSITIONAL":
+        if not token.isdigit():
+            raise ValueError(
+                f"The {label} uses a named variable, but the template's "
+                "parameter format is positional"
+            )
+        if token != "1":
+            raise ValueError(
+                f"The {label} variable must be {{{{1}}}} — a URL button has "
+                "only one, and it is numbered from the button, not the body"
+            )
+    else:
+        if token.isdigit():
+            raise ValueError(
+                f"The {label} uses a numbered variable, but the template's "
+                "parameter format is named"
+            )
+        if not _NAMED_TOKEN_PATTERN.fullmatch(token):
+            raise ValueError(
+                f"The {label} variable {{{{{token}}}}} must use lowercase "
+                "letters, numbers, and underscores only"
+            )
+
+
 class HeaderComponent(SQLModel):
     format: HeaderFormat
     text: Optional[str] = Field(default=None, max_length=_HEADER_TEXT_MAX)
@@ -193,7 +232,7 @@ class HeaderComponent(SQLModel):
 
 
 class BodyComponent(SQLModel):
-    text: str = Field(max_length=_BODY_MAX)
+    text: str = Field(min_length=1, max_length=_BODY_MAX)
     examples: list[str] = []
 
     @model_validator(mode="after")
@@ -367,6 +406,20 @@ class LimitedTimeOffer(SQLModel):
     has_expiration: bool = True
 
 
+# PRODUCT is never author-supplied — to_meta_components synthesises it for a
+# single-product template — so no type accepts it as input.
+_ALLOWED_HEADERS: dict[str, set[str]] = {
+    "STANDARD": {"TEXT", "IMAGE", "VIDEO", "DOCUMENT", "LOCATION"},
+    "AUTHENTICATION": set(),
+    "CAROUSEL": set(),
+    "LIMITED_TIME_OFFER": {"IMAGE", "VIDEO"},
+    "CATALOG": set(),
+    "MPM": {"TEXT"},
+    "SPM": set(),
+    "CALL_PERMISSION_REQUEST": {"TEXT", "IMAGE", "VIDEO", "DOCUMENT"},
+}
+
+
 def _reject(condition: bool, message: str) -> None:
     if condition:
         raise ValueError(message)
@@ -380,7 +433,10 @@ class TemplateCreate(SQLModel):
     parameter_format: ParameterFormat = "POSITIONAL"
     # Utility only; Meta's one real machine-enforced sub-category.
     sub_category: Optional[Literal["ORDER_DETAILS", "ORDER_STATUS"]] = None
-    message_send_ttl_seconds: Optional[int] = Field(default=None, ge=30, le=2592000)
+    # Deliberately wide. Meta's accepted range differs per category (and has
+    # changed more than once), so a tighter bound here would reject templates
+    # Meta accepts. The Graph error is surfaced verbatim instead.
+    message_send_ttl_seconds: Optional[int] = Field(default=None, gt=0)
 
     header: Optional[HeaderComponent] = None
     body: Optional[BodyComponent] = None
@@ -435,6 +491,16 @@ class TemplateCreate(SQLModel):
             f"{self.template_type} templates are marketing-only",
         )
 
+        allowed = _ALLOWED_HEADERS[self.template_type]
+        if self.header is not None and self.header.format not in allowed:
+            label = self.template_type.replace("_", " ").lower()
+            raise ValueError(
+                f"A {label} template does not take a header"
+                if not allowed
+                else f"A {label} template does not take a "
+                f"{self.header.format.lower()} header"
+            )
+
         validator = getattr(self, f"_check_{self.template_type.lower()}")
         validator()
         self._check_placeholders()
@@ -458,7 +524,7 @@ class TemplateCreate(SQLModel):
                 f"A {label} template has no authentication options")
 
     def _require_body(self, maximum: int = _BODY_MAX) -> None:
-        _reject(self.body is None, "A body is required")
+        _reject(self.body is None or not self.body.text.strip(), "A body is required")
         _reject(
             len(self.body.text) > maximum,
             f"A {self.template_type.replace('_', ' ').lower()} body is limited to "
@@ -468,10 +534,6 @@ class TemplateCreate(SQLModel):
     def _check_standard(self) -> None:
         self._require_body()
         self._forbid()
-        _reject(
-            self.header is not None and self.header.format == "PRODUCT",
-            "A product header belongs to a single-product-message template",
-        )
 
     def _check_authentication(self) -> None:
         _reject(
@@ -512,10 +574,6 @@ class TemplateCreate(SQLModel):
             "A limited-time offer template requires the offer text",
         )
         _reject(
-            self.header is not None and self.header.format not in {"IMAGE", "VIDEO"},
-            "A limited-time offer header must be an image or a video",
-        )
-        _reject(
             any(button.type not in {"COPY_CODE", "URL"} for button in self.buttons),
             "A limited-time offer takes a copy-code or URL button only",
         )
@@ -528,7 +586,7 @@ class TemplateCreate(SQLModel):
         self._require_body()
         self._forbid(buttons=True)
         _reject(
-            self.header is None or self.header.format != "TEXT",
+            self.header is None,
             "A multi-product template requires a text header",
         )
 
@@ -547,6 +605,15 @@ class TemplateCreate(SQLModel):
             validate_placeholders(self.header.text, "header", fmt, _MAX_HEADER_VARIABLES)
         if self.body:
             validate_placeholders(self.body.text, "body", fmt)
+        for index, button in enumerate(self.buttons, start=1):
+            if button.type == "URL":
+                validate_url_placeholder(button.url, f"URL button {index}", fmt)
+
         for index, card in enumerate(self.carousel, start=1):
             if card.body:
                 validate_placeholders(card.body.text, f"card {index} body", fmt)
+            for position, button in enumerate(card.buttons, start=1):
+                if button.type == "URL":
+                    validate_url_placeholder(
+                        button.url, f"card {index} URL button {position}", fmt
+                    )

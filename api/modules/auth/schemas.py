@@ -1,8 +1,9 @@
 from typing import Optional
 
+from pydantic import field_validator
 from sqlmodel import SQLModel
 
-from modules.aws_credentials.model import AwsCredentialsInput
+from modules.auth.security import PASSWORD_MAX_BYTES
 from modules.user.model import Address, PhoneNumber
 
 
@@ -15,7 +16,16 @@ class SignupRequest(SQLModel):
     org_website: Optional[str] = None
     email: str
     password: str
-    aws_credentials: Optional[AwsCredentialsInput] = None
+
+    @field_validator("password")
+    @classmethod
+    def _validate_password(cls, value: str) -> str:
+        if len(value.encode()) > PASSWORD_MAX_BYTES:
+            raise ValueError(
+                f"Password must be at most {PASSWORD_MAX_BYTES} bytes "
+                "(non-ASCII characters count for more than one)"
+            )
+        return value
 
 
 class LoginRequest(SQLModel):

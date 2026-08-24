@@ -3,13 +3,15 @@ from typing import Literal
 from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+_DEFAULT_JWT_SECRET = "change-me"
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8")
 
     app_env: Literal["development", "production"] = "development"
     database_url: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/openping"
-    jwt_secret_key: str = "change-me"
+    jwt_secret_key: str = _DEFAULT_JWT_SECRET
     jwt_algorithm: str = "HS256"
     jwt_expire_minutes: int = 60
     jwt_cookie_name: str = "access_token"
@@ -29,8 +31,21 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_cookie_settings(self) -> "Settings":
-        if self.cookie_samesite == "none" and not self.resolved_cookie_secure:
+        # The resolved value, not the raw one: production defaults SameSite to
+        # "none", so checking the raw field let APP_ENV=production with
+        # COOKIE_SECURE=false through, and browsers then silently drop every
+        # login cookie.
+        if self.resolved_cookie_samesite == "none" and not self.resolved_cookie_secure:
             raise ValueError("SameSite=None requires Secure cookies (HTTPS)")
+        return self
+
+    @model_validator(mode="after")
+    def validate_production_secrets(self) -> "Settings":
+        if self.app_env == "production" and self.jwt_secret_key == _DEFAULT_JWT_SECRET:
+            raise ValueError(
+                "JWT_SECRET_KEY is still the default. Anyone who reads this "
+                "repository can mint a session for any user."
+            )
         return self
 
     @property

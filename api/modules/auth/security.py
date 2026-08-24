@@ -6,13 +6,23 @@ from jwt import InvalidTokenError
 
 from modules.environment_variable_settings import settings
 
+# bcrypt 5.x raises instead of silently truncating past this, so it is a real
+# limit on what a password may be, not an implementation detail. 72 *bytes*,
+# not characters: 25 CJK characters already exceed it.
+PASSWORD_MAX_BYTES = 72
+
 
 def hash_password(password: str) -> str:
     return bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode()
 
 
 def verify_password(password: str, hashed_password: str) -> bool:
-    return bcrypt.checkpw(password.encode(), hashed_password.encode())
+    try:
+        return bcrypt.checkpw(password.encode(), hashed_password.encode())
+    except ValueError:
+        # Over the byte ceiling, or a stored hash bcrypt cannot parse. Either
+        # way this is a failed login, not a server error.
+        return False
 
 
 def create_access_token(user_id: int) -> str:
@@ -34,4 +44,9 @@ def decode_access_token(token: str) -> int:
     sub = payload.get("sub")
     if sub is None:
         raise InvalidTokenError("Missing subject")
-    return int(sub)
+    try:
+        return int(sub)
+    except (TypeError, ValueError) as error:
+        # A token we signed always carries a numeric subject, so this means a
+        # forged or corrupted one — an auth failure, not a crash.
+        raise InvalidTokenError("Invalid subject") from error

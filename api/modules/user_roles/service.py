@@ -22,9 +22,3 @@ async def get_or_create_admin_role(session: AsyncSession) -> Role:
     await session.flush()
     return role
 
-
-async def resolve_user_role_type(session: AsyncSession, role_id: int) -> UserRoleType:
-    role = await session.get(Role, role_id)
-    if role is None:
-        raise ValueError(f"Role {role_id} not found")
-    return role.role_type

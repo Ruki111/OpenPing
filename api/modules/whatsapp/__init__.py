@@ -1,19 +1,6 @@
-from modules.whatsapp.client import (
-    MetaApiError,
-    create_message_template,
-    delete_message_template,
-    get_message_template,
-    list_message_templates,
-    list_subscribed_apps,
-    subscribe_app_to_waba,
-)
+"""Every consumer imports `modules.whatsapp.client` directly.
 
-__all__ = [
-    "MetaApiError",
-    "create_message_template",
-    "delete_message_template",
-    "get_message_template",
-    "list_message_templates",
-    "list_subscribed_apps",
-    "subscribe_app_to_waba",
-]
+Re-exporting the same names here gave us a second public surface to keep in
+sync by hand, and it had already drifted — `update_message_template` was
+missing from it.
+"""

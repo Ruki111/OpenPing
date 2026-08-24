@@ -17,5 +17,6 @@ class Contact(SQLModel, table=True):
     facebook_user_id: Optional[str] = None
     owner_id: int = Field(
         foreign_key="users.id",
+        index=True,
         description="The user who uploaded and owns this contact.",
     )

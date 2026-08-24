@@ -6,7 +6,9 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
 
 
-def _utcnow() -> datetime:
+def utcnow() -> datetime:
+    """Aware UTC. Every timestamp column here is TIMESTAMPTZ and would reject
+    a naive value outright rather than silently truncating the offset."""
     return datetime.now(timezone.utc)
 
 
@@ -47,10 +49,10 @@ class Template(SQLModel, table=True):
         default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
     )
     created_at: datetime = Field(
-        default_factory=_utcnow,
+        default_factory=utcnow,
         sa_column=Column(DateTime(timezone=True), nullable=False),
     )
     updated_at: datetime = Field(
-        default_factory=_utcnow,
+        default_factory=utcnow,
         sa_column=Column(DateTime(timezone=True), nullable=False),
     )

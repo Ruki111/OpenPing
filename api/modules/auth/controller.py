@@ -1,36 +1,46 @@
 from fastapi import HTTPException, Request, status
+from sqlalchemy import func
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
+from starlette.concurrency import run_in_threadpool
 
 from modules.auth.schemas import LoginRequest, SignupRequest
 from modules.auth.security import create_access_token, hash_password, verify_password
-from modules.aws_credentials.model import AwsCredentials
+from modules.middlewares import current_role, current_user
 from modules.user.model import User
 from modules.user_roles.service import get_or_create_admin_role
 
 
 async def admin_signup(request: SignupRequest, session: AsyncSession) -> dict:
-    result = await session.exec(select(User).where(User.email == request.email))
-    if result.first():
+    # Bootstrap only. This endpoint has to be public — there is nobody to
+    # authenticate as before the first account exists — and it mints a role
+    # holding every permission. Templates are scoped to the WhatsApp Business
+    # Account rather than to a user, so a second admin created by a stranger
+    # could read, edit and delete the organisation's live templates through
+    # the server's own Meta token. Further accounts belong behind an invite.
+    if (await session.exec(select(func.count()).select_from(User))).one():
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This workspace already has an owner",
+        )
+
+    if (
+        await session.exec(select(User).where(User.email == request.email))
+    ).first():
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Email already registered",
         )
 
-    aws_credentials_id = None
-    if request.aws_credentials:
-        aws_credentials = AwsCredentials(**request.aws_credentials.model_dump())
-        session.add(aws_credentials)
-        await session.flush()
-        aws_credentials_id = aws_credentials.id
-
     admin_role = await get_or_create_admin_role(session)
     assert admin_role.id is not None
 
     user = User(
-        **request.model_dump(exclude={"aws_credentials", "password"}),
-        aws_credentials_id=aws_credentials_id,
-        password=hash_password(request.password),
+        **request.model_dump(exclude={"password"}),
+        # bcrypt burns ~200 ms of CPU. Left on the event loop it stalls every
+        # other request in the worker, which makes an unauthenticated endpoint
+        # a cheap way to freeze the API.
+        password=await run_in_threadpool(hash_password, request.password),
         role_id=admin_role.id,
     )
     session.add(user)
@@ -46,7 +56,9 @@ async def admin_signup(request: SignupRequest, session: AsyncSession) -> dict:
 async def login(request: LoginRequest, session: AsyncSession) -> tuple[dict, str]:
     result = await session.exec(select(User).where(User.email == request.email))
     user = result.first()
-    if not user or not verify_password(request.password, user.password):
+    if not user or not await run_in_threadpool(
+        verify_password, request.password, user.password
+    ):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password",
@@ -59,12 +71,15 @@ async def login(request: LoginRequest, session: AsyncSession) -> tuple[dict, str
 
 
 def me(request: Request) -> dict:
-    # The auth middleware has already validated the token and injected these
-    # headers, so no DB lookup is needed here.
+    # The auth middleware already resolved and validated this user, so no DB
+    # lookup is needed here. Listed field by field rather than dumped whole,
+    # so a column added to User later is not published by accident.
+    user = current_user(request)
     return {
-        "id": int(request.headers["x-user-id"]),
-        "email": request.headers.get("x-user-email"),
-        "first_name": request.headers.get("x-user-first-name"),
-        "last_name": request.headers.get("x-user-last-name"),
-        "role_type": request.headers.get("x-role-type"),
+        "id": user.id,
+        "email": user.email,
+        "first_name": user.first_name,
+        "last_name": user.last_name,
+        "org_name": user.org_name,
+        "role_type": current_role(request).role_type,
     }

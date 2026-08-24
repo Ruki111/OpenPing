@@ -1,35 +1,45 @@
-"""End-to-end check of the template routes, against a real Postgres.
+"""End-to-end check of the API routes, against a real Postgres.
 
-Covers the two things that cannot be checked from the mappers alone: that
-every template type survives a create/list round trip, and that a delete only
-clears the local row once Meta has confirmed it. The Graph API is stubbed —
-no network, no WABA needed.
+Covers what the unit checks cannot: that every template type survives a
+create/list round trip, that a delete only clears the local row once Meta has
+confirmed it, and that identity survives the middleware. The Graph API is
+stubbed — no network, no WABA needed.
 
     docker compose up -d db
     PYTHONPATH=. .venv/bin/python test_templates_api.py
 
-Skips with exit 0 if the database is unreachable.
+Skips with exit 0 only if the database is unreachable. Rows it creates are
+removed at the end; the account it creates has a per-run random password and
+is inserted directly rather than through the public signup route.
 """
 
 import asyncio
+import secrets
 import sys
 from uuid import uuid4
 
 import httpx
 from sqlalchemy import text as sql_text
+from sqlmodel.ext.asyncio.session import AsyncSession
 
+from modules.auth.security import hash_password
 from modules.environment_variable_settings import settings
+from modules.user.model import User
+from modules.user_roles.service import get_or_create_admin_role
 from modules.whatsapp import client as whatsapp
 
 RUN = uuid4().hex[:8]
+PASSWORD = secrets.token_urlsafe(24)
+# Deliberately not Latin-1: identity used to travel as ASGI headers, and a name
+# like this raised UnicodeEncodeError inside the middleware and 500'd every
+# authenticated request for the account.
 USER = {
-    "first_name": "Test",
-    "last_name": "Runner",
+    "first_name": "李明",
+    "last_name": "Nguyễn",
     "phone": {"country_code": "+91", "number": "9999999999"},
-    "org_name": "OpenPing",
+    "org_name": "OpenPing • Tëst",
     "address": {"country": "IN", "postal_code": "560001", "address_line_1": "1 Test St"},
-    "email": "template-tests@openping.local",
-    "password": "template-tests-password",
+    "email": f"template-tests-{RUN}@openping.local",
 }
 
 
@@ -149,6 +159,15 @@ class Stub:
         self.calls: list[tuple] = []
         self.delete_mode = "ok"
         self.create_fails = False
+        self.template_exists = True
+
+    async def get(self, meta_template_id, timeout=None):
+        self.calls.append(("get", meta_template_id))
+        if not self.template_exists:
+            raise whatsapp.MetaApiError(
+                404, {"error": {"code": 100, "message": "Object does not exist"}}
+            )
+        return {"id": meta_template_id, "components": []}
 
     async def create(self, **kwargs):
         self.calls.append(("create", kwargs))
@@ -216,24 +235,41 @@ async def without_meta(client, fail) -> None:
     if response.status_code != 400:
         fail(f"renaming should be refused, got {response.status_code}")
 
+    # A draft never reached Meta, so there is no name to hold and no reason to
+    # keep a tombstone: the row goes.
     response = await client.delete(f"/templates/{ids['CATALOG']}")
     if response.status_code != 200:
         fail(f"delete: {response.status_code} {response.text[:200]}")
     if name("catalog") in await names_in(client):
-        fail("a deleted template is still listed")
-    if name("catalog") not in await names_in(client, status="DELETED"):
-        fail("the tombstone is missing from ?status=DELETED")
+        fail("a deleted draft is still listed")
+    if name("catalog") in await names_in(client, status="DELETED"):
+        fail("a deleted draft left a tombstone it has no use for")
 
     response = await client.put(f"/templates/{ids['CATALOG']}", json=payloads()["CATALOG"])
-    if response.status_code != 409:
-        fail(f"editing a deleted template should be 409, got {response.status_code}")
+    if response.status_code != 404:
+        fail(f"editing a deleted draft should be 404, got {response.status_code}")
 
-    response = await client.post(
-        "/templates",
-        json={"name": name("bad"), "category": "AUTHENTICATION", "body": body()},
-    )
-    if response.status_code != 422:
-        fail(f"a text body under AUTHENTICATION should be 422, got {response.status_code}")
+    # Components we cannot rebuild must block an edit rather than be dropped
+    # from the live template on save.
+    from modules.db import engine
+
+    async with engine.begin() as conn:
+        await conn.execute(
+            sql_text(
+                "UPDATE templates SET components = components || "
+                "'{\"unsupported\": [{\"type\": \"BUTTONS\"}]}'::jsonb "
+                "WHERE id = :id"
+            ),
+            {"id": ids["STANDARD"]},
+        )
+    response = await client.put(f"/templates/{ids['STANDARD']}", json=edited)
+    if response.status_code != 409:
+        fail(f"editing around unsupported components should be 409, got {response.status_code}")
+    async with engine.begin() as conn:
+        await conn.execute(
+            sql_text("UPDATE templates SET components = components - 'unsupported' WHERE id = :id"),
+            {"id": ids["STANDARD"]},
+        )
 
 
 async def with_meta(client, stub, fail) -> None:
@@ -295,12 +331,45 @@ async def with_meta(client, stub, fail) -> None:
     elif "30 days" not in response.json()["detail"]["message"]:
         fail(f"name reuse was not explained: {response.json()['detail']}")
 
-    # Already gone upstream: nothing left to withdraw, so it clears locally.
+    # Graph code 100 is its catch-all, so "gone" is confirmed with a GET
+    # before the row is written off.
     response = await client.post("/templates", json=dict(NAMED_TEMPLATE, name=name("gone")))
+    gone_id = response.json()["template"]["id"]
     stub.delete_mode = "gone"
-    response = await client.delete(f"/templates/{response.json()['template']['id']}")
+
+    stub.template_exists = True
+    response = await client.delete(f"/templates/{gone_id}")
+    if response.status_code != 400:
+        fail(f"code 100 while the template still exists should be 400, got {response.status_code}")
+
+    stub.template_exists = False
+    response = await client.delete(f"/templates/{gone_id}")
     if response.status_code != 200:
         fail(f"deleting an already-gone template: {response.status_code}")
+    stub.template_exists = True
+
+    # Losing the credentials must not let a Meta-backed row be changed here.
+    response = await client.post("/templates", json=dict(NAMED_TEMPLATE, name=name("live")))
+    live_id = response.json()["template"]["id"]
+    async with engine.begin() as conn:
+        await conn.execute(
+            sql_text("UPDATE templates SET status='APPROVED' WHERE id=:id"),
+            {"id": live_id},
+        )
+    token, settings.meta_access_token = settings.meta_access_token, ""
+    try:
+        response = await client.delete(f"/templates/{live_id}")
+        if response.status_code != 503:
+            fail(f"delete without credentials should be 503, got {response.status_code}")
+        response = await client.put(
+            f"/templates/{live_id}", json=dict(NAMED_TEMPLATE, name=name("live"))
+        )
+        if response.status_code != 503:
+            fail(f"edit without credentials should be 503, got {response.status_code}")
+        if name("live") not in await names_in(client):
+            fail("the row vanished while the credentials were missing")
+    finally:
+        settings.meta_access_token = token
 
 
 async def names_in(client, status: str | None = None) -> set[str]:
@@ -309,43 +378,126 @@ async def names_in(client, status: str | None = None) -> set[str]:
     return {t["name"] for t in response.json().get("templates", [])}
 
 
+async def identity(client, fail) -> None:
+    """Identity has to survive the middleware, whatever the name looks like."""
+    response = await client.get("/auth/me")
+    if response.status_code != 200:
+        fail(f"/auth/me: {response.status_code} {response.text[:200]}")
+        return
+    if response.json().get("first_name") != USER["first_name"]:
+        fail(f"/auth/me lost the name: {response.json().get('first_name')!r}")
+    if "password" in response.json():
+        fail("/auth/me leaked the password hash")
+
+    # bcrypt cannot hash past 72 bytes; neither route may 500 over it.
+    long_password = "ю" * 40
+    response = await client.post(
+        "/auth/login", json={"email": USER["email"], "password": long_password}
+    )
+    if response.status_code != 401:
+        fail(f"login with an over-long password should be 401, got {response.status_code}")
+
+    response = await client.post(
+        "/auth/admin-signup",
+        json={**USER, "email": f"second-{RUN}@openping.local", "password": long_password},
+    )
+    if response.status_code not in (403, 422):
+        fail(f"signup with an over-long password should be 422/403, got {response.status_code}")
+
+    # Signup is bootstrap-only: this workspace already has an owner.
+    response = await client.post(
+        "/auth/admin-signup",
+        json={**USER, "email": f"third-{RUN}@openping.local", "password": "a-fine-password"},
+    )
+    if response.status_code != 403:
+        fail(f"a second admin signup should be 403, got {response.status_code}")
+
+
+async def create_owner() -> int:
+    """Insert the account directly.
+
+    Signing up through the public route would both depend on the workspace
+    being empty and leave a known-password admin behind on whatever database
+    DATABASE_URL points at.
+    """
+    from modules.db import engine
+
+    async with AsyncSession(engine) as session:
+        role = await get_or_create_admin_role(session)
+        assert role.id is not None
+        user = User(
+            **USER,
+            password=hash_password(PASSWORD),
+            role_id=role.id,
+        )
+        session.add(user)
+        await session.commit()
+        await session.refresh(user)
+        assert user.id is not None
+        return user.id
+
+
+async def cleanup(user_id: int) -> None:
+    from modules.db import engine
+
+    async with engine.begin() as conn:
+        await conn.execute(
+            sql_text("DELETE FROM templates WHERE owner_id = :id OR name LIKE :prefix"),
+            {"id": user_id, "prefix": f"t{RUN}\\_%"},
+        )
+        await conn.execute(sql_text("DELETE FROM users WHERE id = :id"), {"id": user_id})
+
+
 async def run() -> int:
-    from modules.db import init_db
     import main
+    from modules.db import init_db
 
     try:
         await init_db()
-    except Exception as error:  # noqa: BLE001 — any connection failure is a skip
+    except OSError as error:
+        # Only a connection failure is a skip. A broken migration is a failure,
+        # and catching Exception here made every schema error look green.
         print(f"SKIP: no database ({type(error).__name__}). docker compose up -d db")
         return 0
 
     failures: list[str] = []
     fail = failures.append
+    user_id = await create_owner()
 
-    transport = httpx.ASGITransport(app=main.app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://tests") as client:
-        await client.post("/auth/admin-signup", json=USER)
-        response = await client.post(
-            "/auth/login", json={"email": USER["email"], "password": USER["password"]}
-        )
-        if response.status_code != 200:
-            print(f"SKIP: could not sign in ({response.status_code} {response.text[:200]})")
-            return 0
+    try:
+        transport = httpx.ASGITransport(app=main.app)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://tests"
+        ) as client:
+            response = await client.post(
+                "/auth/login", json={"email": USER["email"], "password": PASSWORD}
+            )
+            if response.status_code != 200:
+                fail(f"login: {response.status_code} {response.text[:200]}")
+                raise SystemExit(_report(failures))
 
-        await without_meta(client, fail)
+            await identity(client, fail)
+            await without_meta(client, fail)
 
-        stub = Stub()
-        settings.meta_access_token = "stub-token"
-        settings.meta_waba_id = f"waba-{RUN}"
-        whatsapp.create_message_template = stub.create
-        whatsapp.update_message_template = stub.update
-        whatsapp.delete_message_template = stub.delete
+            stub = Stub()
+            settings.meta_access_token = "stub-token"
+            settings.meta_waba_id = f"waba-{RUN}"
+            whatsapp.create_message_template = stub.create
+            whatsapp.update_message_template = stub.update
+            whatsapp.delete_message_template = stub.delete
+            whatsapp.get_message_template = stub.get
 
-        await with_meta(client, stub, fail)
+            await with_meta(client, stub, fail)
+    finally:
+        await cleanup(user_id)
 
+    return _report(failures)
+
+
+def _report(failures: list[str]) -> int:
     for line in failures:
         print("FAIL", line)
-    print(f"template API: {len(failures)} failure(s)")
+    print(f"API: {len(failures)} failure(s)")
     return 1 if failures else 0
 
 

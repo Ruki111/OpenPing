@@ -1,19 +1,59 @@
 import json
+from itertools import islice
 from pathlib import Path
 
 from fastapi import HTTPException, Request, UploadFile, status
 from sqlalchemy import func, or_
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
+from starlette.concurrency import run_in_threadpool
 
 from modules.contacts.model import Contact
-from modules.contacts.parser import iter_contact_rows, parse_headers
+from modules.contacts.parser import (
+    SUPPORTED_EXTENSIONS,
+    UNSUPPORTED_MESSAGE,
+    iter_contact_rows,
+    parse_headers,
+)
 from modules.contacts.schemas import ContactCreate
+from modules.middlewares import current_user_id
 
-_ALLOWED_EXTENSIONS = {".csv", ".xlsx", ".xls"}
 _BATCH_SIZE = 5000
-_MAX_LIMIT = 200
 _SORTABLE = {"id": Contact.id, "name": Contact.name}
+
+
+def _require_supported(filename: str | None) -> None:
+    if Path(filename or "").suffix.lower() not in SUPPORTED_EXTENSIONS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=UNSUPPORTED_MESSAGE,
+        )
+
+
+def _column_mapping(mapping: str | None) -> dict[str, str] | None:
+    if not mapping:
+        return None
+
+    try:
+        parsed = json.loads(mapping)
+    except json.JSONDecodeError as error:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid mapping",
+        ) from error
+
+    # Valid JSON is not enough: a list, or an object with non-string values,
+    # parses fine and then dies deep in the parser with an AttributeError.
+    if not isinstance(parsed, dict) or not all(
+        isinstance(field, str) and (header is None or isinstance(header, str))
+        for field, header in parsed.items()
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Mapping must be an object of field names to column headers",
+        )
+
+    return parsed
 
 
 async def list_contacts(
@@ -25,16 +65,7 @@ async def list_contacts(
     sort: str = "id",
     order: str = "desc",
 ) -> dict:
-    owner_id_header = request.headers.get("x-user-id")
-    if not owner_id_header:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Not authenticated",
-        )
-
-    owner_id = int(owner_id_header)
-    limit = max(1, min(limit, _MAX_LIMIT))
-    offset = max(0, offset)
+    owner_id = current_user_id(request)
 
     query = select(Contact).where(Contact.owner_id == owner_id)
     if q:
@@ -68,14 +99,7 @@ async def list_contacts(
 async def create_contact(
     request: Request, body: ContactCreate, session: AsyncSession
 ) -> dict:
-    owner_id_header = request.headers.get("x-user-id")
-    if not owner_id_header:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Not authenticated",
-        )
-
-    contact = Contact(**body.model_dump(), owner_id=int(owner_id_header))
+    contact = Contact(**body.model_dump(), owner_id=current_user_id(request))
     session.add(contact)
     await session.commit()
     await session.refresh(contact)
@@ -92,64 +116,45 @@ async def upload_contacts(
     session: AsyncSession,
     mapping: str | None = None,
 ) -> dict:
-    extension = Path(file.filename or "").suffix.lower()
-    if extension not in _ALLOWED_EXTENSIONS:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Only CSV and Excel files are allowed",
-        )
-
-    owner_id_header = request.headers.get("x-user-id")
-    if not owner_id_header:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Not authenticated",
-        )
-
-    column_mapping: dict[str, str] | None = None
-    if mapping:
-        try:
-            column_mapping = json.loads(mapping)
-        except json.JSONDecodeError as error:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Invalid mapping",
-            ) from error
+    _require_supported(file.filename)
+    owner_id = current_user_id(request)
+    column_mapping = _column_mapping(mapping)
 
     await file.seek(0)
-
-    owner_id = int(owner_id_header)
-    batch: list[Contact] = []
+    rows = iter_contact_rows(file.file, file.filename or "", column_mapping)
     count = 0
 
-    # iter_contact_rows is a generator, so header validation (which raises
-    # ValueError) runs lazily during iteration — keep it inside the try.
-    try:
-        for contact_row in iter_contact_rows(
-            file.file, file.filename or "", column_mapping
-        ):
-            batch.append(Contact(**contact_row, owner_id=owner_id))
-            if len(batch) >= _BATCH_SIZE:
-                session.add_all(batch)
-                await session.commit()
-                count += len(batch)
-                batch.clear()
-    except ValueError as error:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(error),
-        ) from error
+    # One transaction for the whole file. Committing per batch meant a bad row
+    # two thirds of the way through returned 400 with the first two thirds
+    # already saved, and nothing to stop the obvious retry duplicating them.
+    while True:
+        try:
+            # csv/openpyxl/xlrd are synchronous and CPU-bound; parsed on the
+            # event loop, a large upload freezes every other request. Pulled a
+            # batch at a time so memory stays bounded either way.
+            batch = await run_in_threadpool(lambda: list(islice(rows, _BATCH_SIZE)))
+        except ValueError as error:
+            await session.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=str(error),
+            ) from error
 
-    if batch:
-        session.add_all(batch)
-        await session.commit()
+        if not batch:
+            break
+
+        session.add_all([Contact(**row, owner_id=owner_id) for row in batch])
+        await session.flush()
         count += len(batch)
 
     if count == 0:
+        await session.rollback()
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="No valid contacts found in file",
         )
+
+    await session.commit()
 
     return {
         "message": "Contacts created",
@@ -159,16 +164,13 @@ async def upload_contacts(
 
 
 async def parse_contact_headers(file: UploadFile) -> dict:
-    extension = Path(file.filename or "").suffix.lower()
-    if extension not in _ALLOWED_EXTENSIONS:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Only CSV and Excel files are allowed",
-        )
+    _require_supported(file.filename)
 
-    content = await file.read()
+    await file.seek(0)
     try:
-        headers = parse_headers(file.filename or "", content)
+        headers = await run_in_threadpool(
+            parse_headers, file.file, file.filename or ""
+        )
     except ValueError as error:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

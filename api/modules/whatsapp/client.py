@@ -79,6 +79,12 @@ async def _request(
     except ValueError:
         payload = {}
 
+    if not isinstance(payload, dict):
+        # Graph answers with an object; a list or bare value means something
+        # in front of it answered instead. Treat it as no payload rather than
+        # letting `"error" in payload` raise past every `except MetaApiError`.
+        payload = {}
+
     if response.status_code >= 400 or "error" in payload:
         raise MetaApiError(response.status_code, payload)
     return payload

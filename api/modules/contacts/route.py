@@ -1,6 +1,6 @@
 from typing import Optional
 
-from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from modules.contacts import controller
@@ -15,8 +15,8 @@ router = APIRouter(prefix="/contacts", tags=["contacts"])
 @router.get("")
 async def list_contacts(
     request: Request,
-    limit: int = 10,
-    offset: int = 0,
+    limit: int = Query(10, ge=1, le=200),
+    offset: int = Query(0, ge=0),
     q: Optional[str] = None,
     sort: str = "id",
     order: str = "desc",

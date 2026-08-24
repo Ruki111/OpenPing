@@ -23,7 +23,7 @@ _FIXED_BUTTONS = {
     "MPM": {"type": "MPM", "text": "View items"},
     "SPM": {"type": "SPM", "text": "View"},
 }
-_FIXED_BUTTON_TYPES = {"CATALOG", "MPM", "SPM"}
+_FIXED_BUTTON_TYPES = frozenset(_FIXED_BUTTONS)
 
 _OTP_PRIORITY = ("ZERO_TAP", "ONE_TAP", "COPY_CODE")
 
@@ -128,16 +128,16 @@ def _authentication_components(authentication) -> list[dict]:
             }
         )
 
-    if authentication.otp_type == "ZERO_TAP":
-        # ponytail: zero-tap ships its one-tap and copy-code fallbacks in the
-        # same payload, per Meta's zero-tap page. Meta's own JSON sample shows
-        # the lone ZERO_TAP button instead — if a create is rejected for the
-        # extra buttons, drop back to [_otp_button("ZERO_TAP", ...)].
-        buttons = [_otp_button(otp_type, authentication) for otp_type in _OTP_PRIORITY]
-    else:
-        buttons = [_otp_button(authentication.otp_type, authentication)]
-
-    components.append({"type": "BUTTONS", "buttons": buttons})
+    # One OTP button, whatever the type. Zero-tap's copy-code fallback is
+    # WhatsApp's own doing on non-Android devices, not a second button we
+    # send: Meta's payload examples carry exactly one, and its buttons array
+    # is what the template is reviewed against.
+    components.append(
+        {
+            "type": "BUTTONS",
+            "buttons": [_otp_button(authentication.otp_type, authentication)],
+        }
+    )
     return components
 
 
@@ -145,13 +145,16 @@ def _card_components(card, parameter_format: str) -> dict:
     components: list[dict] = [_header_component(card.header, parameter_format)]
     if card.body:
         components.append(_body_component(card.body, parameter_format))
-    if card.buttons:
-        components.append(
-            {
-                "type": "BUTTONS",
-                "buttons": [_button_component(button) for button in card.buttons],
-            }
-        )
+
+    buttons = [_button_component(button) for button in card.buttons]
+    if not buttons and card.header.format == "PRODUCT":
+        # A product card must carry exactly one button: either an author's URL
+        # button, or the in-app "View" that opens the cart. Without one the
+        # card has nothing to tap and Meta rejects the template.
+        buttons = [dict(_FIXED_BUTTONS["SPM"])]
+    if buttons:
+        components.append({"type": "BUTTONS", "buttons": buttons})
+
     return {"components": components}
 
 
@@ -393,6 +396,42 @@ def _card_from_meta(card: dict) -> dict:
     return stored
 
 
+def _is_upload_handle(value) -> bool:
+    """A Resumable Upload handle, as opposed to a link to the live asset."""
+    return isinstance(value, str) and not value.lower().startswith(("http://", "https://"))
+
+
+def merge_media_handles(mapped: dict, stored: dict | None) -> dict:
+    """Keep our upload handles when Meta hands back CDN URLs.
+
+    A GET returns a media header's `header_handle` as a link to the hosted
+    asset. That link is not a handle: resubmitting it on the next edit is
+    rejected. So a synced media template would report drift forever and become
+    un-editable — unless the handle we originally uploaded is kept.
+    """
+    if not isinstance(stored, dict):
+        return mapped
+
+    def keep(new: dict | None, old) -> None:
+        if not isinstance(new, dict) or not isinstance(old, dict):
+            return
+        if _is_upload_handle(new.get("example")) or not _is_upload_handle(
+            old.get("example")
+        ):
+            return
+        if new.get("format") == old.get("format"):
+            new["example"] = old["example"]
+
+    keep(mapped.get("header"), stored.get("header"))
+
+    stored_cards = stored.get("carousel") or []
+    for index, card in enumerate(mapped.get("carousel") or []):
+        if index < len(stored_cards) and isinstance(stored_cards[index], dict):
+            keep(card.get("header"), stored_cards[index].get("header"))
+
+    return mapped
+
+
 def _detect_type(components: list[dict]) -> str:
     """Name the shape Meta sent us. Order matters: the first match wins."""
     button_types = set()
@@ -408,7 +447,7 @@ def _detect_type(components: list[dict]) -> str:
 
     if "OTP" in button_types:
         return "AUTHENTICATION"
-    for fixed in ("CATALOG", "MPM", "SPM"):
+    for fixed in _FIXED_BUTTONS:
         if fixed in button_types:
             return fixed
     return "STANDARD"

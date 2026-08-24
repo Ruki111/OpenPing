@@ -13,8 +13,8 @@ router = APIRouter(prefix="/templates", tags=["templates"])
 @router.get("")
 async def list_templates(
     request: Request,
-    limit: int = 10,
-    offset: int = 0,
+    limit: int = Query(10, ge=1, le=200),
+    offset: int = Query(0, ge=0),
     template_status: str | None = Query(default=None, alias="status"),
     session: AsyncSession = Depends(get_session),
 ):

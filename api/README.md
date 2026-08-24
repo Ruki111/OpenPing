@@ -45,7 +45,7 @@ missing, so the template was saved locally but never submitted.
 
 ### Path 1 — webhooks (push, primary)
 
-Meta calls `POST /webhooks/whatsapp` when a template changes. Three fields
+Meta calls `POST /webhooks/whatsapp` when a template changes. Four fields
 are handled:
 
 | Field | Updates |
@@ -53,6 +53,12 @@ are handled:
 | `message_template_status_update` | `status`, `rejected_reason` |
 | `message_template_quality_update` | `quality_score` |
 | `template_category_update` | `category` |
+| `message_template_components_update` | `components`, by refetching the template |
+
+The status webhook reports an `event`, which is close to but not the same as
+the `status` field: `REINSTATED` means `APPROVED`, and `FLAGGED` is a quality
+warning that changes no status at all. Writing the event straight into the
+column left rows in states nothing else recognised.
 
 The endpoint is public — it authenticates with the `X-Hub-Signature-256`
 HMAC rather than the session cookie, so `META_APP_SECRET` must be set for
@@ -101,6 +107,11 @@ template — the same shape as creation — not a diff.
 
 - Only `APPROVED`, `REJECTED`, `PAUSED` and local `DRAFT` templates can be
   edited. Anything else is a `409`, because Meta refuses it anyway.
+- A template carrying components we cannot rebuild — anything parked under
+  `components.unsupported`, such as a Flow or voice-call button — is a `409`
+  too. The payload is rebuilt from the shapes the builder understands, and
+  Meta replaces the array wholesale, so saving would delete those buttons from
+  the live template.
 - `name` and `language` are immutable. Changing either is a `400` that says to
   save it under a new name, rather than a silent no-op.
 - An edit puts the template back into `PENDING`. The previously approved
@@ -118,12 +129,17 @@ template — the same shape as creation — not a diff.
 The local record is **never** cleared on an unconfirmed delete. If Meta
 refuses (`400`) or cannot be reached (`502`), the row stays and the error is
 surfaced for a retry — dropping it would hide a template that is still live
-and billable upstream, in the only UI that can see it, with no way back. The
-one exception is Graph error `100`, which a delete returns when the template
-is already gone: there is nothing left to withdraw, so it clears.
+and billable upstream, in the only UI that can see it, with no way back.
+Graph error `100` is its catch-all invalid-parameter code and covers both "no
+such template" and a request Meta simply disliked, so it is confirmed with a
+`GET` before the row is written off.
 
-Deletion is a **tombstone**, not a removal: `status` becomes `DELETED` and the
-row stays. Meta reserves a deleted approved template's name for 30 days, and
+A template that never reached Meta — a `DRAFT` saved before credentials
+existed — is deleted outright. There is nothing to withdraw and no name held
+upstream, so there is nothing for a tombstone to explain.
+
+Everything else is a **tombstone**, not a removal: `status` becomes `DELETED`
+and the row stays. Meta reserves a deleted approved template's name for 30 days, and
 that row is what lets a later rejection be explained ("… note that `x` was
 deleted within the last 30 days") instead of passing through a generic Graph
 error. The explanation is *added* to Meta's own reason, never substituted for
@@ -131,6 +147,32 @@ it. Sync corrects the row to `PENDING_DELETION` if Meta is still draining
 in-flight messages.
 
 `GET /templates` hides tombstones; `GET /templates?status=DELETED` finds them.
+
+Whether a row is Meta's business is decided by its `meta_template_id`, not by
+whether credentials happen to be configured. A template Meta knows about
+cannot be deleted or edited while the token is missing — that returns `503`
+rather than quietly diverging from upstream.
+
+### Identity
+
+The authentication middleware resolves the user and their role once per
+request and puts the ORM objects on `request.state`; `modules/middlewares/context.py`
+is how everything downstream reads them.
+
+Identity used to travel as `x-user-*` request headers. ASGI headers are
+latin-1, so a name like 李明 raised `UnicodeEncodeError` inside the middleware
+and returned `500` for every authenticated request that account ever made.
+
+`POST /auth/admin-signup` is **bootstrap only** — it 403s once any account
+exists. It has to be public, since there is nobody to authenticate as before
+the first account, and it mints a role holding every permission. Templates
+belong to the WhatsApp Business Account rather than to a user, so a second
+admin created by a stranger could read, edit and delete the organisation's
+live templates through the server's own Meta token.
+
+Passwords are capped at 72 **bytes** (not characters — 25 CJK characters
+already exceed it) because bcrypt refuses to hash past that rather than
+truncating.
 
 ### Scoping
 
@@ -186,9 +228,10 @@ to ~60 days, but only a System User token does not expire.
 ### Tests
 
 ```
-PYTHONPATH=. .venv/bin/python test_meta_payload.py    # no dependencies
+PYTHONPATH=. .venv/bin/python test_meta_payload.py      # no dependencies
+PYTHONPATH=. .venv/bin/python test_contacts_parser.py   # no dependencies
 docker compose up -d db
-PYTHONPATH=. .venv/bin/python test_templates_api.py   # skips without a database
+PYTHONPATH=. .venv/bin/python test_templates_api.py     # skips without a database
 ```
 
 `test_meta_payload.py` asserts that `to_stored_components` and
@@ -197,6 +240,13 @@ compares the second against the stored blob to decide whether a template
 drifted, so a one-key disagreement would make every locally created template
 report drift on every sync, forever.
 
+`test_contacts_parser.py` asserts CSV, XLSX and XLS agree. They used to run
+down separate pipelines kept identical by hand; they now share one, and a file
+whose contents do not match its extension raises a `ValueError` the route
+turns into a 400 instead of a library exception nobody catches.
+
 `test_templates_api.py` drives the routes end to end against a real Postgres
-with the Graph API stubbed, and covers the delete gating above — refused,
-unreachable, confirmed, and already-gone.
+with the Graph API stubbed: the delete gating above (refused, unreachable,
+confirmed, already-gone and unconfigured), the edit guards, and that a
+non-Latin-1 name survives the middleware. It creates its account directly with
+a per-run random password and deletes its rows afterwards.
