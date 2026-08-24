@@ -1,7 +1,8 @@
 """Thin async wrapper over the WhatsApp Cloud API (Graph API).
 
-Only the message-template surface is covered — creation, lookup and deletion —
-plus the subscribed_apps edge needed to turn webhook delivery on for a WABA.
+Only the message-template surface is covered — creation, editing, lookup and
+deletion — plus the subscribed_apps edge that turns webhook delivery on for a
+WABA.
 """
 
 import httpx
@@ -84,19 +85,60 @@ async def _request(
 
 
 async def create_message_template(
-    *, name: str, language: str, category: str, components: list[dict]
+    *,
+    name: str,
+    language: str,
+    category: str,
+    components: list[dict],
+    parameter_format: str | None = None,
+    sub_category: str | None = None,
+    message_send_ttl_seconds: int | None = None,
 ) -> dict:
     """Submit a template for review. Returns {id, status, category}."""
+    payload: dict = {
+        "name": name,
+        "language": language,
+        "category": category,
+        "components": components,
+    }
+    # Omitted rather than sent as null: Meta rejects an explicit null on
+    # sub_category, and defaults the other two on its own.
+    if parameter_format:
+        payload["parameter_format"] = parameter_format
+    if sub_category:
+        payload["sub_category"] = sub_category
+    if message_send_ttl_seconds is not None:
+        payload["message_send_ttl_seconds"] = message_send_ttl_seconds
+
     return await _request(
-        "POST",
-        f"{settings.meta_waba_id}/message_templates",
-        json={
-            "name": name,
-            "language": language,
-            "category": category,
-            "components": components,
-        },
+        "POST", f"{settings.meta_waba_id}/message_templates", json=payload
     )
+
+
+async def update_message_template(
+    meta_template_id: str,
+    *,
+    components: list[dict],
+    category: str | None = None,
+    parameter_format: str | None = None,
+    message_send_ttl_seconds: int | None = None,
+) -> dict:
+    """Edit a template in place. Returns {success: true, id, category}.
+
+    `components` is a full replacement, not a patch — Meta drops anything the
+    payload omits — and `name`/`language` are immutable, which is why neither
+    is a parameter here. The template re-enters review; the previously
+    approved version keeps sending until the edit clears.
+    """
+    payload: dict = {"components": components}
+    if category:
+        payload["category"] = category
+    if parameter_format:
+        payload["parameter_format"] = parameter_format
+    if message_send_ttl_seconds is not None:
+        payload["message_send_ttl_seconds"] = message_send_ttl_seconds
+
+    return await _request("POST", str(meta_template_id), json=payload)
 
 
 async def get_message_template(

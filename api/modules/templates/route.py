@@ -43,6 +43,19 @@ async def sync_templates(
     return await controller.sync_templates(request, session)
 
 
+@router.put("/{template_id}")
+@require_permissions(RolePermission.CREATE_TEMPLATE)
+async def update_template(
+    request: Request,
+    template_id: int,
+    body: TemplateCreate,
+    session: AsyncSession = Depends(get_session),
+):
+    """Resubmit a template. Meta replaces components wholesale, so the body is
+    the complete template, not a patch."""
+    return await controller.update_template(request, template_id, body, session)
+
+
 @router.delete("/{template_id}")
 @require_permissions(RolePermission.CREATE_TEMPLATE)
 async def delete_template(

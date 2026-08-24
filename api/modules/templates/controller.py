@@ -1,5 +1,5 @@
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from fastapi import HTTPException, Request, status
 from sqlalchemy import func, or_
@@ -14,7 +14,7 @@ from modules.templates.meta_payload import (
     to_stored_components,
 )
 from modules.templates.model import Template
-from modules.templates.schemas import TemplateCreate
+from modules.templates.schemas import EDITABLE_STATUSES, TemplateCreate
 from modules.whatsapp import client as whatsapp
 
 logger = logging.getLogger(__name__)
@@ -22,6 +22,13 @@ logger = logging.getLogger(__name__)
 _MAX_LIMIT = 200
 # Backstop against a repeating pagination cursor.
 _MAX_SYNC_PAGES = 50
+# Graph's catch-all "invalid parameter", which is also what a DELETE for a
+# template that no longer exists returns.
+_META_INVALID_PARAMETER = 100
+# Meta reserves a deleted approved template's name for this long.
+_NAME_REUSE_LOCKOUT = timedelta(days=30)
+# Tombstones: rows kept after deletion so the lockout above can be explained.
+_GONE_STATUSES = ("DELETED", "PENDING_DELETION")
 
 
 def _owner_id(request: Request) -> int:
@@ -59,6 +66,62 @@ def _waba_scope(waba_id: str | None):
 
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _meta_http_error(error: "whatsapp.MetaApiError") -> HTTPException:
+    """Meta refused (400) vs. we could not ask it (502).
+
+    `code` is absent only when the Graph API was never reached, which is the
+    one case worth retrying unchanged.
+    """
+    return HTTPException(
+        status_code=(
+            status.HTTP_400_BAD_REQUEST
+            if error.code
+            else status.HTTP_502_BAD_GATEWAY
+        ),
+        detail=error.detail,
+    )
+
+
+async def _scoped_template(
+    session: AsyncSession, template_id: int, waba_id: str | None
+) -> Template:
+    """Fetch a template visible to the active WABA, or 404.
+
+    Scoped by WABA, not by owner: a template belonging to another account is
+    indistinguishable from one that does not exist.
+    """
+    template = await session.get(Template, template_id)
+    if (
+        template is None
+        or template.channel != "whatsapp"
+        or (template.waba_id is not None and template.waba_id != waba_id)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Template not found",
+        )
+    return template
+
+
+async def _recently_deleted(
+    session: AsyncSession, name: str, waba_id: str | None
+) -> bool:
+    """Is this name still inside Meta's 30-day reuse lockout?"""
+    cutoff = _utcnow() - _NAME_REUSE_LOCKOUT
+    row = (
+        await session.exec(
+            select(Template).where(
+                Template.name == name,
+                Template.status.in_(_GONE_STATUSES),
+                Template.status_updated_at.is_not(None),
+                Template.status_updated_at >= cutoff,
+                _waba_scope(waba_id),
+            )
+        )
+    ).first()
+    return row is not None
 
 
 def _quality_score(item: dict) -> str | None:
@@ -129,6 +192,10 @@ async def list_templates(
     query = select(Template).where(_waba_scope(_active_waba_id()))
     if template_status:
         query = query.where(Template.status == template_status.upper())
+    else:
+        # Deleted rows are kept as tombstones for the 30-day name lockout, not
+        # because anyone wants to look at them. ?status=DELETED still finds them.
+        query = query.where(Template.status.not_in(_GONE_STATUSES))
 
     total = (
         await session.exec(select(func.count()).select_from(query.subquery()))
@@ -171,15 +238,29 @@ async def create_template(
                 language=body.language,
                 category=body.category,
                 components=to_meta_components(body),
+                parameter_format=body.parameter_format,
+                sub_category=body.sub_category,
+                message_send_ttl_seconds=body.message_send_ttl_seconds,
             )
         except whatsapp.MetaApiError as error:
             # Nothing is persisted: a template Meta refused should not sit in
             # our table pretending to be under review.
             logger.warning("Template %s rejected at submission: %s", body.name, error)
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=error.detail,
-            ) from error
+            if await _recently_deleted(session, body.name, waba_id):
+                # Added to Meta's reason, never in place of it: the name
+                # lockout is the likeliest cause here but not the only one,
+                # and overwriting a real rejection would send the user hunting
+                # for the wrong problem.
+                detail = dict(error.detail)
+                detail["message"] = (
+                    f"{error.message} Note that '{body.name}' was deleted "
+                    "within the last 30 days, and Meta reserves a deleted "
+                    "template's name for 30 days."
+                )
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT, detail=detail
+                ) from error
+            raise _meta_http_error(error) from error
 
         template.meta_template_id = str(response["id"])
         template.status = response.get("status", "PENDING")
@@ -402,18 +483,10 @@ async def delete_template(
     request: Request, template_id: int, session: AsyncSession
 ) -> dict:
     waba_id = _active_waba_id()
-    template = await session.get(Template, template_id)
-    # Scoped by WABA, not by owner: a template belonging to another account is
-    # indistinguishable from one that does not exist.
-    if (
-        template is None
-        or template.channel != "whatsapp"
-        or (template.waba_id is not None and template.waba_id != waba_id)
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Template not found",
-        )
+    template = await _scoped_template(session, template_id, waba_id)
+
+    if template.status in _GONE_STATUSES:
+        return {"message": "Template is already deleted"}
 
     if template.meta_template_id and settings.meta_configured:
         try:
@@ -421,11 +494,113 @@ async def delete_template(
                 template.name, template.meta_template_id
             )
         except whatsapp.MetaApiError as error:
-            # A template already gone upstream should still clear locally.
-            logger.warning(
-                "Could not delete template %s on Meta: %s", template.name, error
-            )
+            if error.code != _META_INVALID_PARAMETER:
+                # Meta is the source of truth. Clearing the row while the
+                # template is still live upstream hides a billable template
+                # from the only UI that can see it, and no later sync brings
+                # it back — the row outlives our uncertainty, not the reverse.
+                logger.warning(
+                    "Refusing to delete %s locally: Meta said %s",
+                    template.name,
+                    error,
+                )
+                raise _meta_http_error(error) from error
+            # Already gone upstream — nothing left to withdraw.
+            logger.info("Template %s was already absent on Meta", template.name)
 
-    await session.delete(template)
+    # A tombstone, not a removal. Meta reserves a deleted approved template's
+    # name for 30 days, and this row is what lets us explain that rejection
+    # instead of passing through a generic Graph error. Sync corrects it to
+    # PENDING_DELETION if Meta is still draining in-flight messages.
+    apply_meta_state(template, new_status="DELETED")
+    session.add(template)
     await session.commit()
     return {"message": "Template deleted"}
+
+
+async def update_template(
+    request: Request, template_id: int, body: TemplateCreate, session: AsyncSession
+) -> dict:
+    """Resubmit a template with new components.
+
+    Meta replaces the whole `components` array rather than patching it, so the
+    payload is built from the full TemplateCreate the builder sends back — the
+    same shape as creation, which is also why a name or language change has to
+    be refused here rather than silently ignored.
+    """
+    waba_id = _active_waba_id()
+    template = await _scoped_template(session, template_id, waba_id)
+
+    if template.status not in EDITABLE_STATUSES:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"A {template.status.replace('_', ' ').lower()} template cannot "
+                "be edited. Meta only accepts edits to approved, rejected, and "
+                "paused templates."
+            ),
+        )
+
+    if body.name != template.name or body.language != template.language:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "A template's name and language are fixed once it exists. "
+                "Save it under a new name instead."
+            ),
+        )
+
+    submitted = False
+    if settings.meta_configured:
+        try:
+            if template.meta_template_id:
+                await whatsapp.update_message_template(
+                    template.meta_template_id,
+                    components=to_meta_components(body),
+                    category=body.category,
+                    parameter_format=body.parameter_format,
+                    message_send_ttl_seconds=body.message_send_ttl_seconds,
+                )
+            else:
+                # A DRAFT saved before credentials existed. Editing it is the
+                # natural moment to finally submit it.
+                response = await whatsapp.create_message_template(
+                    name=body.name,
+                    language=body.language,
+                    category=body.category,
+                    components=to_meta_components(body),
+                    parameter_format=body.parameter_format,
+                    sub_category=body.sub_category,
+                    message_send_ttl_seconds=body.message_send_ttl_seconds,
+                )
+                template.meta_template_id = str(response["id"])
+                template.waba_id = waba_id
+        except whatsapp.MetaApiError as error:
+            logger.warning("Edit to template %s rejected: %s", template.name, error)
+            raise _meta_http_error(error) from error
+
+        submitted = True
+        # Back into review. The previously approved version keeps sending
+        # until the edit clears, which is worth saying out loud in the UI.
+        template.status = "PENDING"
+        template.status_updated_at = _utcnow()
+        template.rejected_reason = None
+
+    template.category = body.category
+    template.components = to_stored_components(body)
+    template.updated_at = _utcnow()
+
+    session.add(template)
+    await session.commit()
+    await session.refresh(template)
+
+    return {
+        "message": (
+            "Template resubmitted for review — the approved version keeps "
+            "sending until Meta finishes reviewing this one"
+            if submitted
+            else "Template saved"
+        ),
+        "submitted_to_meta": submitted,
+        "template": template.model_dump(),
+    }

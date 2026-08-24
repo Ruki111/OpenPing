@@ -6,6 +6,31 @@ A template must be approved by Meta before it can be sent. OpenPing submits
 each new template to the WhatsApp Cloud API, stores it as `PENDING`, and then
 tracks the review outcome through two independent paths.
 
+### Template types
+
+Meta has no `type` field on a template — the shape is implied by which
+components are present. OpenPing names it anyway, stores it as
+`components.type`, and derives it again when syncing, so one builder can
+render eight different forms and the list can say what a row actually is.
+
+| `template_type` | Category | What it is |
+|---|---|---|
+| `STANDARD` | Marketing / Utility | Header, body, footer, up to 10 buttons |
+| `AUTHENTICATION` | Authentication | OTP. Meta writes the copy; you pick `COPY_CODE`, `ONE_TAP` or `ZERO_TAP` |
+| `CAROUSEL` | Marketing | 2–10 image, video or product cards under one body |
+| `LIMITED_TIME_OFFER` | Marketing | Body ≤600 chars with a countdown; no footer |
+| `CATALOG` | Marketing | Fixed "View catalog" button |
+| `MPM` | Marketing | Text header + fixed "View items" button; products chosen at send |
+| `SPM` | Marketing | Product header + fixed "View" button; body ≤160 chars |
+| `CALL_PERMISSION_REQUEST` | Marketing / Utility | Asks to call; no other interactive component |
+
+A coupon-code template is a `STANDARD` one with a `COPY_CODE` button — Meta
+does not treat it as a separate shape.
+
+The category and the type are checked against each other: `AUTHENTICATION` is
+the one that used to slip through, because the category was offered while the
+payload built was an ordinary text body, which Meta rejects every time.
+
 ### Status lifecycle
 
 ```
@@ -68,6 +93,45 @@ A row whose `meta_template_id` has vanished upstream is marked `DELETED` —
 but only when the pagination walk completed cleanly and returned a non-empty
 list. A truncated walk must never be read as "everything was deleted".
 
+### Editing
+
+`PUT /templates/{id}` resubmits a template. Meta replaces the whole
+`components` array rather than patching it, so the request body is the entire
+template — the same shape as creation — not a diff.
+
+- Only `APPROVED`, `REJECTED`, `PAUSED` and local `DRAFT` templates can be
+  edited. Anything else is a `409`, because Meta refuses it anyway.
+- `name` and `language` are immutable. Changing either is a `400` that says to
+  save it under a new name, rather than a silent no-op.
+- An edit puts the template back into `PENDING`. The previously approved
+  version keeps sending until the edit clears review.
+- Meta allows 10 edits per rolling 30 days, or 1 per 24 hours, on an approved
+  template. That cap is not enforced here — it was not confirmed against a
+  live rejection — so the UI states it and lets Meta be the one to refuse.
+- Editing a `DRAFT` that never reached Meta submits it, since that is the
+  natural moment to finally send it.
+
+### Deletion
+
+`DELETE /templates/{id}` calls Meta first and only then marks the local row.
+
+The local record is **never** cleared on an unconfirmed delete. If Meta
+refuses (`400`) or cannot be reached (`502`), the row stays and the error is
+surfaced for a retry — dropping it would hide a template that is still live
+and billable upstream, in the only UI that can see it, with no way back. The
+one exception is Graph error `100`, which a delete returns when the template
+is already gone: there is nothing left to withdraw, so it clears.
+
+Deletion is a **tombstone**, not a removal: `status` becomes `DELETED` and the
+row stays. Meta reserves a deleted approved template's name for 30 days, and
+that row is what lets a later rejection be explained ("… note that `x` was
+deleted within the last 30 days") instead of passing through a generic Graph
+error. The explanation is *added* to Meta's own reason, never substituted for
+it. Sync corrects the row to `PENDING_DELETION` if Meta is still draining
+in-flight messages.
+
+`GET /templates` hides tombstones; `GET /templates?status=DELETED` finds them.
+
 ### Scoping
 
 Templates are scoped by **WABA**, not per user. A template is an asset of the
@@ -88,12 +152,21 @@ turning an opaque Graph API error into a `422` the builder can point at:
 
 - a variable at the start or end of the header or body — Meta counts
   trailing punctuation as the end, so `...on {{3}}.` still counts as trailing
-- variables not numbered sequentially from `{{1}}`
+- positional variables not numbered sequentially from `{{1}}`
+- named variables that are not lowercase letters, numbers and underscores
+- named and positional variables mixed, in either direction — `parameter_format`
+  picks one style and the whole template has to keep to it
 - two variables side by side
 - an example count that does not match the variable count
 - variables in a footer, or more than one in a header
 
-URL buttons are the exception: their single `{{1}}` must sit at the end.
+URL buttons are the exception: their single variable must sit at the end.
+
+Per-type rules are enforced in the same place — a footer on a limited-time
+offer, a carousel under `UTILITY`, cards whose components do not match each
+other, one-tap without a registered Android app, zero-tap without the terms
+accepted. `TYPE_RULES` in `frontend/src/stores/template-builder.ts` mirrors
+them so the builder never offers a field the API would refuse.
 
 ### Configuration
 
@@ -109,3 +182,21 @@ META_WEBHOOK_VERIFY_TOKEN=  # any string; echoed during the handshake
 Use a **System User** token from Business Manager. Tokens from the Graph API
 Explorer are short-lived (~1 hour); a `fb_exchange_token` grant extends that
 to ~60 days, but only a System User token does not expire.
+
+### Tests
+
+```
+PYTHONPATH=. .venv/bin/python test_meta_payload.py    # no dependencies
+docker compose up -d db
+PYTHONPATH=. .venv/bin/python test_templates_api.py   # skips without a database
+```
+
+`test_meta_payload.py` asserts that `to_stored_components` and
+`from_meta_components` agree for every template type. They have to: sync
+compares the second against the stored blob to decide whether a template
+drifted, so a one-key disagreement would make every locally created template
+report drift on every sync, forever.
+
+`test_templates_api.py` drives the routes end to end against a real Postgres
+with the Graph API stubbed, and covers the delete gating above — refused,
+unreachable, confirmed, and already-gone.
