@@ -3,22 +3,20 @@ from functools import wraps
 
 from fastapi import HTTPException, Request, status
 
+from modules.middlewares.context import current_role
 from modules.user_roles.enums import RolePermission, UserRoleType
 
 
 def _check_permissions(request: Request, *required_permissions: RolePermission) -> None:
-    role_type = request.headers.get("x-role-type")
-    if role_type == UserRoleType.ADMIN:
+    role = current_role(request)
+    if role.role_type == UserRoleType.ADMIN:
         return
 
-    permissions_header = request.headers.get("x-role-permissions", "")
-    role_permissions = {
-        RolePermission(permission)
-        for permission in permissions_header.split(",")
-        if permission
-    }
-
-    if not all(permission in role_permissions for permission in required_permissions):
+    # Compared as plain strings: permissions load from JSONB without
+    # validation, so a value left behind by a renamed enum member would raise
+    # ValueError here and turn every guarded route into a 500 for that role.
+    granted = {str(permission) for permission in role.permissions}
+    if not all(str(permission) in granted for permission in required_permissions):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Insufficient permissions",

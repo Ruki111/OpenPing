@@ -13,8 +13,8 @@ router = APIRouter(prefix="/templates", tags=["templates"])
 @router.get("")
 async def list_templates(
     request: Request,
-    limit: int = 10,
-    offset: int = 0,
+    limit: int = Query(10, ge=1, le=200),
+    offset: int = Query(0, ge=0),
     template_status: str | None = Query(default=None, alias="status"),
     session: AsyncSession = Depends(get_session),
 ):
@@ -41,6 +41,19 @@ async def sync_templates(
 ):
     """Reconcile local statuses against Meta. Complements the webhook."""
     return await controller.sync_templates(request, session)
+
+
+@router.put("/{template_id}")
+@require_permissions(RolePermission.CREATE_TEMPLATE)
+async def update_template(
+    request: Request,
+    template_id: int,
+    body: TemplateCreate,
+    session: AsyncSession = Depends(get_session),
+):
+    """Resubmit a template. Meta replaces components wholesale, so the body is
+    the complete template, not a patch."""
+    return await controller.update_template(request, template_id, body, session)
 
 
 @router.delete("/{template_id}")

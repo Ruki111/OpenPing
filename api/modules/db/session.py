@@ -22,6 +22,8 @@ _COLUMN_ADDITIONS = (
     "ALTER TABLE templates ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()",
     "ALTER TABLE templates ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()",
     "CREATE INDEX IF NOT EXISTS ix_templates_status ON templates (status)",
+    # Every contacts query filters on owner_id.
+    "CREATE INDEX IF NOT EXISTS ix_contacts_owner_id ON contacts (owner_id)",
     "CREATE INDEX IF NOT EXISTS ix_templates_meta_template_id ON templates (meta_template_id)",
     # Templates imported from Meta have no local creator, and visibility is
     # scoped by waba_id rather than by owner. Naturally idempotent.

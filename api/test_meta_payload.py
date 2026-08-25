@@ -1,0 +1,274 @@
+"""Round-trip check for the template payload mappers.
+
+Sync compares `from_meta_components(...)` against the stored blob to decide
+whether a template drifted. If the two mappers disagree by even one key, every
+locally created template reports drift on every sync, forever. This asserts
+they agree, for every template type.
+
+    python test_meta_payload.py
+"""
+
+import sys
+
+from pydantic import ValidationError
+
+from modules.templates.meta_payload import (
+    from_meta_components,
+    to_meta_components,
+    to_stored_components,
+)
+from modules.templates.schemas import TemplateCreate
+
+BASE = {"name": "t", "language": "en_US"}
+
+CASES = {
+    "standard": {
+        **BASE,
+        "category": "UTILITY",
+        "header": {"format": "TEXT", "text": "Order {{1}} update", "example": "A1"},
+        "body": {
+            "text": "Hi {{1}}, order {{2}} shipped.",
+            "examples": ["Sid", "A1"],
+        },
+        "footer": {"text": "Sent via OpenPing"},
+        "buttons": [
+            {"type": "QUICK_REPLY", "text": "Thanks"},
+            {
+                "type": "URL",
+                "text": "Track",
+                "url": "https://x.test/{{1}}",
+                "example": "https://x.test/A1",
+            },
+            {"type": "PHONE_NUMBER", "text": "Call", "phone_number": "+15550100"},
+        ],
+    },
+    "standard_named": {
+        **BASE,
+        "category": "MARKETING",
+        "parameter_format": "NAMED",
+        "body": {
+            "text": "Hi {{first_name}}, use {{code}} today.",
+            "examples": ["Sid", "SAVE20"],
+        },
+        "buttons": [{"type": "COPY_CODE", "example": "SAVE20"}],
+    },
+    "standard_media": {
+        **BASE,
+        "category": "MARKETING",
+        "header": {"format": "IMAGE", "example": "4::aW1h"},
+        "body": {"text": "New drop is live.", "examples": []},
+    },
+    "authentication_copy_code": {
+        **BASE,
+        "category": "AUTHENTICATION",
+        "template_type": "AUTHENTICATION",
+        "authentication": {
+            "otp_type": "COPY_CODE",
+            "add_security_recommendation": True,
+            "code_expiration_minutes": 5,
+        },
+    },
+    "authentication_zero_tap": {
+        **BASE,
+        "category": "AUTHENTICATION",
+        "template_type": "AUTHENTICATION",
+        "authentication": {
+            "otp_type": "ZERO_TAP",
+            "button_text": "Autofill",
+            "autofill_text": "Autofill",
+            "zero_tap_terms_accepted": True,
+            "supported_apps": [
+                {"package_name": "com.example.app", "signature_hash": "K8a1bC+dE=="}
+            ],
+        },
+    },
+    "carousel": {
+        **BASE,
+        "category": "MARKETING",
+        "template_type": "CAROUSEL",
+        "body": {"text": "Our new range, tap to browse.", "examples": []},
+        "carousel": [
+            {
+                "header": {"format": "IMAGE", "example": "4::a"},
+                "body": {"text": "Card one copy.", "examples": []},
+                "buttons": [{"type": "QUICK_REPLY", "text": "More"}],
+            },
+            {
+                "header": {"format": "IMAGE", "example": "4::b"},
+                "body": {"text": "Card two copy.", "examples": []},
+                "buttons": [{"type": "QUICK_REPLY", "text": "More"}],
+            },
+        ],
+    },
+    "limited_time_offer": {
+        **BASE,
+        "category": "MARKETING",
+        "template_type": "LIMITED_TIME_OFFER",
+        "header": {"format": "IMAGE", "example": "4::a"},
+        "body": {"text": "Ends soon.", "examples": []},
+        "limited_time_offer": {"text": "Expiring offer", "has_expiration": True},
+        "buttons": [{"type": "COPY_CODE", "example": "SAVE20"}],
+    },
+    "catalog": {
+        **BASE,
+        "category": "MARKETING",
+        "template_type": "CATALOG",
+        "body": {"text": "Browse the full range.", "examples": []},
+        "footer": {"text": "Tap to open"},
+    },
+    "mpm": {
+        **BASE,
+        "category": "MARKETING",
+        "template_type": "MPM",
+        "header": {"format": "TEXT", "text": "This week's picks"},
+        "body": {"text": "Hand-picked for you.", "examples": []},
+    },
+    "spm": {
+        **BASE,
+        "category": "MARKETING",
+        "template_type": "SPM",
+        "body": {"text": "Back in stock.", "examples": []},
+    },
+    "call_permission_request": {
+        **BASE,
+        "category": "UTILITY",
+        "template_type": "CALL_PERMISSION_REQUEST",
+        "body": {"text": "May we call you about your order?", "examples": []},
+    },
+}
+
+# Payloads Meta rejects; catching them here is the whole point of the schema.
+REJECTED = {
+    "auth category without auth type": {
+        **BASE,
+        "category": "AUTHENTICATION",
+        "body": {"text": "Your code is 123.", "examples": []},
+    },
+    "auth type without auth category": {
+        **BASE,
+        "category": "UTILITY",
+        "template_type": "AUTHENTICATION",
+        "authentication": {"otp_type": "COPY_CODE"},
+    },
+    "one-tap without a registered app": {
+        **BASE,
+        "category": "AUTHENTICATION",
+        "template_type": "AUTHENTICATION",
+        "authentication": {"otp_type": "ONE_TAP"},
+    },
+    "zero-tap without accepting the terms": {
+        **BASE,
+        "category": "AUTHENTICATION",
+        "template_type": "AUTHENTICATION",
+        "authentication": {
+            "otp_type": "ZERO_TAP",
+            "supported_apps": [
+                {"package_name": "com.example.app", "signature_hash": "abcdefghijk"}
+            ],
+        },
+    },
+    "carousel with one card": {
+        **BASE,
+        "category": "MARKETING",
+        "template_type": "CAROUSEL",
+        "body": {"text": "Browse.", "examples": []},
+        "carousel": [{"header": {"format": "IMAGE", "example": "4::a"}}],
+    },
+    "carousel cards with mismatched components": {
+        **BASE,
+        "category": "MARKETING",
+        "template_type": "CAROUSEL",
+        "body": {"text": "Browse.", "examples": []},
+        "carousel": [
+            {
+                "header": {"format": "IMAGE", "example": "4::a"},
+                "body": {"text": "One.", "examples": []},
+            },
+            {"header": {"format": "IMAGE", "example": "4::b"}},
+        ],
+    },
+    "carousel marked as utility": {
+        **BASE,
+        "category": "UTILITY",
+        "template_type": "CAROUSEL",
+        "body": {"text": "Browse.", "examples": []},
+        "carousel": [
+            {"header": {"format": "IMAGE", "example": "4::a"}},
+            {"header": {"format": "IMAGE", "example": "4::b"}},
+        ],
+    },
+    "limited-time offer with a footer": {
+        **BASE,
+        "category": "MARKETING",
+        "template_type": "LIMITED_TIME_OFFER",
+        "body": {"text": "Ends soon.", "examples": []},
+        "footer": {"text": "nope"},
+        "limited_time_offer": {"text": "Expiring", "has_expiration": True},
+    },
+    "call permission request with buttons": {
+        **BASE,
+        "category": "UTILITY",
+        "template_type": "CALL_PERMISSION_REQUEST",
+        "body": {"text": "May we call you?", "examples": []},
+        "buttons": [{"type": "QUICK_REPLY", "text": "Sure"}],
+    },
+    "named and positional variables mixed": {
+        **BASE,
+        "category": "MARKETING",
+        "body": {"text": "Hi {{1}} and {{name}}, hello.", "examples": ["a", "b"]},
+    },
+    "named variables under a positional format": {
+        **BASE,
+        "category": "MARKETING",
+        "body": {"text": "Hi {{first_name}}, hello.", "examples": ["Sid"]},
+    },
+    "body variable with no example": {
+        **BASE,
+        "category": "MARKETING",
+        "body": {"text": "Hi {{1}}, hello.", "examples": []},
+    },
+    "image header with no media handle": {
+        **BASE,
+        "category": "MARKETING",
+        "header": {"format": "IMAGE"},
+        "body": {"text": "Hello there.", "examples": []},
+    },
+    "spm body over 160 characters": {
+        **BASE,
+        "category": "MARKETING",
+        "template_type": "SPM",
+        "body": {"text": "x" * 161, "examples": []},
+    },
+}
+
+
+def main() -> int:
+    failures = []
+
+    for label, payload in CASES.items():
+        template = TemplateCreate(**payload)
+        stored = to_stored_components(template)
+        round_tripped = from_meta_components(to_meta_components(template))
+        if stored != round_tripped:
+            failures.append(f"{label}: stored={stored!r} round_tripped={round_tripped!r}")
+        elif stored["type"] != payload.get("template_type", "STANDARD"):
+            failures.append(f"{label}: type detected as {stored['type']!r}")
+
+    for label, payload in REJECTED.items():
+        try:
+            TemplateCreate(**payload)
+        except ValidationError:
+            continue
+        failures.append(f"accepted a payload Meta rejects: {label}")
+
+    for line in failures:
+        print("FAIL", line)
+    print(
+        f"{len(CASES)} round trips, {len(REJECTED)} rejections, "
+        f"{len(failures)} failure(s)"
+    )
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

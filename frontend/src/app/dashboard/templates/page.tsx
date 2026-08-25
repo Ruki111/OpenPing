@@ -23,6 +23,10 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import {
+  TEMPLATE_TYPE_LABELS,
+  TemplateType,
+} from "@/stores/template-builder";
 
 type Template = {
   id: number;
@@ -32,7 +36,19 @@ type Template = {
   language: string;
   status: string;
   rejected_reason: string | null;
+  quality_score: string | null;
   meta_template_id: string | null;
+  components: { type?: TemplateType } | null;
+};
+
+// Meta only accepts edits in these states, so offering the action anywhere
+// else just trades a local click for a Graph API rejection.
+const EDITABLE = new Set(["APPROVED", "REJECTED", "PAUSED", "DRAFT"]);
+
+const QUALITY_STYLES: Record<string, string> = {
+  GREEN: "border-transparent bg-emerald-100 text-emerald-800",
+  YELLOW: "border-transparent bg-amber-100 text-amber-800",
+  RED: "border-transparent bg-red-100 text-red-800",
 };
 
 // Meta review states, plus DRAFT for templates never submitted.
@@ -168,9 +184,10 @@ export default function TemplatesPage() {
                 <TableRow>
                   <TableHead>Name</TableHead>
                   <TableHead>Status</TableHead>
-                  <TableHead>Channel</TableHead>
+                  <TableHead>Type</TableHead>
                   <TableHead>Category</TableHead>
                   <TableHead>Language</TableHead>
+                  <TableHead>Quality</TableHead>
                   <TableHead className="w-0" />
                 </TableRow>
               </TableHeader>
@@ -185,12 +202,33 @@ export default function TemplatesPage() {
                           reason={t.rejected_reason}
                         />
                       </TableCell>
-                      <TableCell className="capitalize">{t.channel}</TableCell>
+                      <TableCell>
+                        {TEMPLATE_TYPE_LABELS[t.components?.type ?? "STANDARD"]}
+                      </TableCell>
                       <TableCell>
                         <Badge variant="outline">{t.category}</Badge>
                       </TableCell>
                       <TableCell>{t.language}</TableCell>
                       <TableCell>
+                        {t.quality_score && t.quality_score !== "UNKNOWN" ? (
+                          <Badge
+                            variant="outline"
+                            className={QUALITY_STYLES[t.quality_score] ?? ""}
+                          >
+                            {t.quality_score}
+                          </Badge>
+                        ) : (
+                          <span className="text-muted-foreground">—</span>
+                        )}
+                      </TableCell>
+                      <TableCell className="flex gap-1">
+                        {EDITABLE.has(t.status) ? (
+                          <Button variant="ghost" size="sm" asChild>
+                            <Link href={`/dashboard/templates/${t.id}/edit`}>
+                              Edit
+                            </Link>
+                          </Button>
+                        ) : null}
                         <Button
                           variant="ghost"
                           size="sm"
@@ -204,7 +242,7 @@ export default function TemplatesPage() {
                 ) : (
                   <TableRow>
                     <TableCell
-                      colSpan={6}
+                      colSpan={7}
                       className="h-24 text-center text-muted-foreground"
                     >
                       {loading ? (

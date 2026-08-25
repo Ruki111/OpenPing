@@ -23,7 +23,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from modules.environment_variable_settings import settings
 from modules.templates.controller import apply_meta_state
-from modules.templates.meta_payload import from_meta_components
+from modules.templates.meta_payload import from_meta_components, merge_media_handles
 from modules.templates.model import Template
 from modules.whatsapp import client as whatsapp
 
@@ -41,6 +41,38 @@ TEMPLATE_FIELDS = {
 _MAX_COMPONENT_FETCHES = 5
 _COMPONENT_FETCH_TIMEOUT = 5.0
 
+# The status webhook reports an `event`, which overlaps with but is not the
+# same vocabulary as the `status` field. Writing one straight into the other
+# left rows in states nothing else recognises — blocking Edit until a sync
+# and rendering an unstyled badge.
+_EVENT_STATUSES = {
+    "APPROVED",
+    "REJECTED",
+    "PAUSED",
+    "DISABLED",
+    "PENDING",
+    "PENDING_DELETION",
+    "DELETED",
+    "IN_APPEAL",
+    "LIMIT_EXCEEDED",
+}
+_EVENT_ALIASES = {"REINSTATED": "APPROVED"}
+
+
+def _status_from_event(event) -> str | None:
+    """The status an `event` implies, or None if it does not imply one.
+
+    FLAGGED is the common case for None: it is a quality warning, and the
+    template keeps whatever status it had.
+    """
+    normalized = str(event or "").upper()
+    mapped = _EVENT_ALIASES.get(normalized, normalized)
+    if mapped in _EVENT_STATUSES:
+        return mapped
+    if normalized:
+        logger.info("Webhook event %s carries no status change", normalized)
+    return None
+
 
 def verify_subscription(mode: str | None, token: str | None, challenge: str | None):
     """Answer Meta's GET handshake when the callback URL is first saved."""
@@ -50,8 +82,10 @@ def verify_subscription(mode: str | None, token: str | None, challenge: str | No
             detail="META_WEBHOOK_VERIFY_TOKEN is not configured",
         )
 
+    # Bytes, not str: compare_digest raises TypeError on non-ASCII strings,
+    # and this value comes straight off the query string.
     if mode != "subscribe" or not hmac.compare_digest(
-        token or "", settings.meta_webhook_verify_token
+        (token or "").encode(), settings.meta_webhook_verify_token.encode()
     ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail="Verification failed"
@@ -89,7 +123,9 @@ def verify_signature(raw_body: bytes, signature_header: str | None) -> None:
         settings.meta_app_secret.encode(), raw_body, hashlib.sha256
     ).hexdigest()
 
-    if not hmac.compare_digest(expected, signature_header.split("=", 1)[1]):
+    if not hmac.compare_digest(
+        expected.encode(), signature_header.split("=", 1)[1].encode()
+    ):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid signature"
         )
@@ -150,7 +186,7 @@ async def _handle_change(
     if field == "message_template_status_update":
         changed = apply_meta_state(
             template,
-            new_status=value.get("event"),
+            new_status=_status_from_event(value.get("event")),
             rejected_reason=value.get("reason"),
         )
     elif field == "message_template_quality_update":
@@ -165,7 +201,10 @@ async def _handle_change(
         components = await _fetch_components(str(meta_template_id))
         if components is None:
             return None
-        changed = apply_meta_state(template, components=components)
+        changed = apply_meta_state(
+            template,
+            components=merge_media_handles(components, template.components),
+        )
     else:  # template_category_update
         changed = apply_meta_state(template, category=value.get("new_category"))
 
@@ -193,13 +232,21 @@ async def receive_event(request: Request, session: AsyncSession) -> dict:
         logger.warning("Webhook body was not JSON")
         return {"received": True, "applied": []}
 
+    if not isinstance(payload, dict):
+        logger.warning("Webhook body was not a JSON object")
+        return {"received": True, "applied": []}
+
     if payload.get("object") != "whatsapp_business_account":
         return {"received": True, "applied": []}
 
     applied = []
     budget = [_MAX_COMPONENT_FETCHES]
-    for entry in payload.get("entry", []):
-        for change in entry.get("changes", []):
+    for entry in payload.get("entry") or []:
+        if not isinstance(entry, dict):
+            continue
+        for change in entry.get("changes") or []:
+            if not isinstance(change, dict):
+                continue
             field = change.get("field")
             if field not in TEMPLATE_FIELDS:
                 continue
