@@ -15,7 +15,7 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
 } from "@/components/ui/sidebar"
-import { LayoutDashboardIcon, ListIcon, ChartBarIcon, FolderIcon, UsersIcon, CameraIcon, FileTextIcon, Settings2Icon, CircleHelpIcon, SearchIcon, DatabaseIcon, FileChartColumnIcon, FileIcon, CommandIcon, ContactIcon } from "lucide-react"
+import { LayoutDashboardIcon, SendIcon, ListIcon, ChartBarIcon, FolderIcon, UsersIcon, CameraIcon, FileTextIcon, Settings2Icon, CircleHelpIcon, SearchIcon, DatabaseIcon, FileChartColumnIcon, FileIcon, CommandIcon, ContactIcon } from "lucide-react"
 
 const data = {
   user: {
@@ -45,6 +45,14 @@ const data = {
       url: "/dashboard/templates",
       icon: (
         <FileTextIcon
+        />
+      ),
+    },
+    {
+      title: "Broadcasts",
+      url: "/dashboard/broadcasts",
+      icon: (
+        <SendIcon
         />
       ),
     },

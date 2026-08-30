@@ -5,6 +5,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from modules.auth.route import router as auth_router
+from modules.broadcasts.route import router as broadcasts_router
 from modules.contacts.route import router as contacts_router
 from modules.db import init_db
 from modules.environment_variable_settings import settings
@@ -33,6 +34,7 @@ if cors_origins:
     )
 
 app.include_router(auth_router)
+app.include_router(broadcasts_router)
 app.include_router(contacts_router)
 app.include_router(templates_router)
 app.include_router(webhooks_router)
