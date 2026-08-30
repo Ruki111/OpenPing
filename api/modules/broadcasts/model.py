@@ -1,0 +1,88 @@
+from datetime import datetime
+from typing import Optional
+
+from sqlalchemy import Column, DateTime
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlmodel import Field, SQLModel
+
+from modules.templates.model import utcnow
+
+
+class Broadcast(SQLModel, table=True):
+    """One send of one approved template to a list of contacts.
+
+    Meta has no broadcast object — this row exists purely on our side, to give
+    a fan-out of per-recipient sends a single thing to name, watch and report
+    on. Delivery counts are derived from broadcast_recipients rather than kept
+    here: a denormalized counter and a webhook that can arrive twice do not
+    survive contact with each other.
+    """
+
+    __tablename__ = "broadcasts"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    owner_id: int = Field(foreign_key="users.id", index=True)
+    waba_id: Optional[str] = Field(default=None, index=True)
+
+    name: str
+    template_id: int = Field(foreign_key="templates.id", index=True)
+    # Snapshotted so the history still reads correctly if the template is
+    # later deleted upstream — the row it points at becomes a tombstone.
+    template_name: str
+    language: str
+    category: str
+
+    # {"header": {"1": "contact.name", "media": "https://..."},
+    #  "body":   {"1": "contact.name", "2": "50%"},
+    #  "buttons":{"0": "SUMMER50"}}
+    # A value starting with "contact." is resolved per recipient; anything
+    # else is a literal sent to everyone. See modules/broadcasts/payload.py.
+    variables: dict = Field(default_factory=dict, sa_column=Column(JSONB, nullable=False))
+
+    # QUEUED -> SENDING -> COMPLETED, or FAILED if the fan-out itself broke.
+    # A recipient Meta refused does not fail the broadcast; it fails itself.
+    status: str = Field(default="QUEUED", index=True)
+    total: int = Field(default=0)
+    error: Optional[str] = None
+
+    created_at: datetime = Field(
+        default_factory=utcnow, sa_column=Column(DateTime(timezone=True), nullable=False)
+    )
+    updated_at: datetime = Field(
+        default_factory=utcnow, sa_column=Column(DateTime(timezone=True), nullable=False)
+    )
+    completed_at: Optional[datetime] = Field(
+        default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
+    )
+
+
+class BroadcastRecipient(SQLModel, table=True):
+    """One template message to one phone number.
+
+    Written up front as PENDING so a broadcast interrupted mid-fan-out can say
+    exactly who was reached and who was not, rather than leaving the gap to be
+    inferred from a count.
+    """
+
+    __tablename__ = "broadcast_recipients"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    broadcast_id: int = Field(foreign_key="broadcasts.id", index=True)
+    # Nullable: deleting a contact must not erase the record of having
+    # messaged them.
+    contact_id: Optional[int] = Field(default=None, foreign_key="contacts.id")
+    name: Optional[str] = None
+    # Digits only, country code included — what Meta's `to` field wants.
+    phone: str = Field(index=True)
+
+    # PENDING -> SENT -> DELIVERED -> READ, or FAILED at any point.
+    status: str = Field(default="PENDING", index=True)
+    # Meta's wamid. The join key for every delivery status webhook, which is
+    # the only thing that ever moves a row past SENT.
+    message_id: Optional[str] = Field(default=None, index=True)
+    error_code: Optional[int] = None
+    error: Optional[str] = None
+
+    updated_at: datetime = Field(
+        default_factory=utcnow, sa_column=Column(DateTime(timezone=True), nullable=False)
+    )

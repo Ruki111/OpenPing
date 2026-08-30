@@ -1,5 +1,200 @@
 # OpenPing API
 
+## WhatsApp broadcasts
+
+### There is no broadcast endpoint
+
+Meta's own OpenAPI spec (`facebook/openapi`, `business-messaging-api_v23.0.yaml`)
+exposes exactly two send paths, and both take a single `to`:
+
+```
+POST /{phone-number-id}/messages             every message type
+POST /{phone-number-id}/marketing_messages   marketing templates only (MM Lite)
+```
+
+So a broadcast is our own fan-out — one Graph call per recipient — not a
+different request. The "broadcast list" in the WhatsApp Business *app* is a
+separate consumer product and maps to nothing on the Cloud API; do not read
+its UI as an API contract.
+
+### Why a broadcast is always a template
+
+A 24-hour customer service window opens when a user messages or calls the
+business. Inside it, free-form messages are allowed. Outside it — which is
+where every marketing send lives — Meta accepts nothing but a pre-approved
+template. `POST /broadcasts` therefore takes a `template_id`, refuses anything
+that is not `APPROVED`, and has no free-text mode.
+
+### Flow
+
+```
+POST /broadcasts  ──► rows written  ──► background fan-out ──► one Graph call
+                                                                per recipient
+                            │                                        │
+                            │                                        ▼
+                            │                             recipient = SENT
+                            │                             (Meta accepted it)
+                            ▼                                        │
+                   GET /broadcasts/{id}   ◄── webhook `messages` ────┘
+                                              delivered / read / failed
+```
+
+`SENT` means Meta accepted the message, not that a handset received it. Only
+the delivery webhook moves a recipient past that, which is why the two are
+separate columns and not one number.
+
+### Endpoints
+
+| Route | What it does |
+|---|---|
+| `GET /broadcasts/templates` | Approved templates plus the variables each needs at send time |
+| `POST /broadcasts` | Records the recipients, then fans out in the background |
+| `POST /broadcasts/preview` | The exact `components` one recipient would get. Sends nothing |
+| `GET /broadcasts` | List with per-status counts |
+| `GET /broadcasts/{id}` | One broadcast and its recipients |
+| `POST /broadcasts/{id}/retry` | Re-queues `PENDING` recipients; `?include_unknown=true` also releases `IN_FLIGHT` |
+
+`GET /broadcasts/templates` exists so the compose form does not re-implement
+placeholder parsing in TypeScript. The rules already live in
+`modules/templates/schemas.py`; a second copy would drift the first time Meta
+changed one.
+
+### Variables
+
+`variables` maps each placeholder to either a literal or a contact field:
+
+```json
+{
+  "header":  {"media": "https://cdn.example/banner.jpg"},
+  "body":    {"1": "contact.name", "2": "50%"},
+  "buttons": {"0": "SAVE50"}
+}
+```
+
+A value starting with `contact.` is resolved per recipient; anything else is
+sent to everyone. Whether the template uses numbered or named parameters is
+not stored — it is read off the template's own placeholders, because that is
+the only thing `parameter_name` depends on:
+
+```json
+{"type": "text", "text": "Ada"}                              // {{1}}
+{"type": "text", "parameter_name": "first_name", "text": "Ada"}  // {{first_name}}
+```
+
+Values are whitespace-collapsed before sending. Meta rejects a parameter
+containing a newline, a tab, or more than four consecutive spaces, and a name
+pasted out of a spreadsheet carries all three.
+
+A media header always needs an asset at send time — a public HTTPS link, not
+the upload handle the template was created with. That handle is only the
+review sample.
+
+### What can be broadcast
+
+Only `STANDARD` templates. Every other type needs send-time parameters the
+form does not collect: a carousel needs per-card media and body values, a
+limited-time offer an expiration timestamp, and the catalog and product types
+a catalog id and product retailer ids. They are listed with the reason
+attached rather than hidden, because a silently missing approved template is
+how "why can't I send this?" starts.
+
+### Failure is per recipient
+
+One refused number does not stop the broadcast. Each recipient records its own
+Graph error code, and the ones worth recognising are Meta's, not ours:
+
+| Code | Meaning |
+|---|---|
+| `131049` | Per-user marketing frequency cap. Meta chose not to deliver; a user receives only a couple of marketing messages a day across *all* businesses |
+| `131047` | Outside the customer service window and no template applies |
+| `131026` | Not a WhatsApp user, or cannot receive the message |
+| `130429` / `4` / `80007` | Throughput limit. **Transient** — the recipient returns to `PENDING` and the fan-out stops |
+
+Contacts are deduplicated by number, not by row: the same person imported
+twice is one message. Two is a double charge and, to the recipient, spam.
+
+### Throughput
+
+Meta's default is 80 messages/second, and a WABA's messaging limit caps unique
+recipients per rolling 24 hours by tier (1K / 10K / 100K / unlimited).
+`BROADCAST_CONCURRENCY` (default 10) bounds how many Graph calls are in flight;
+the tier limit is Meta's to enforce, and hard-coding a number here would be
+wrong for most accounts most of the time.
+
+The fan-out runs as a FastAPI background task in the API process. A restart
+mid-broadcast leaves recipients `PENDING` — nothing is lost and
+`POST /broadcasts/{id}/retry` resumes them, but nothing resumes automatically.
+Move it to a worker queue when a broadcast has to survive a deploy.
+
+### Not sending twice
+
+Only `PENDING` recipients are ever selected, so a resume cannot re-send to
+anyone already `SENT`, `DELIVERED`, `READ` or `FAILED`. `FAILED` rows are left
+alone deliberately: a frequency cap or an invalid number does not become
+deliverable by asking again, and retrying one burns money on a guaranteed
+rejection.
+
+Two fan-outs must also never share a broadcast, and the route's "already
+sending" check cannot be what stops them — a background task only starts once
+the response is flushed, so two retries pressed at once both read `QUEUED` and
+both pass it. The actual guard is a conditional `UPDATE ... WHERE status <>
+'SENDING'` at the top of `run_broadcast`; losing that race is a normal outcome
+and the second task simply returns. `test_broadcasts_api.py` runs two fan-outs
+concurrently and asserts the message count does not double.
+
+A chunk is **claimed before it is sent**, as one committed
+`UPDATE ... SET status='IN_FLIGHT' WHERE status='PENDING' ... FOR UPDATE SKIP
+LOCKED`. That is what closes the crash window: a process that dies mid-chunk
+leaves those rows `IN_FLIGHT`, not `PENDING`, so Resume cannot re-send someone
+Meta may already have accepted and billed for. `SKIP LOCKED` also means two
+workers can share one broadcast without overlapping, which is what the fan-out
+needs when it moves out of the web process.
+
+`IN_FLIGHT` is the one state that needs a human. The row was handed to
+WhatsApp and the answer was never written down; without a wamid there is no
+way to ask Meta what happened. The UI shows it as **UNKNOWN**, Resume skips
+it, and re-sending is a separate, confirmed action —
+`POST /broadcasts/{id}/retry?include_unknown=true` — because it has a real
+chance of duplicating. Never the default.
+
+So: **Resume is exactly-once.** It cannot send to anyone already `SENT`,
+`DELIVERED`, `READ`, `FAILED` or `IN_FLIGHT`. Only the explicit
+`include_unknown` path can duplicate, and only for rows that say so.
+
+### Rate limits are not failures
+
+A `429`, a `5xx`, an unreachable Graph API, or codes `4` / `80007` / `130429` /
+`131056` / `133016` are transient. Those recipients go **back to `PENDING`**,
+not to `FAILED` — burying a rate limit in a terminal state would quietly drop
+every recipient caught in the burst, because Resume only looks at `PENDING`.
+
+The fan-out then **stops** rather than continuing: every throttled row is back
+in the queue, so carrying on would re-claim the same rows and spin against the
+limit. The broadcast ends `FAILED` with an error saying so, and Resume is the
+deliberate retry once the window has moved. Anything not on that list — `131049`
+frequency capping, `131026` not-a-WhatsApp-user — is a real rejection and stays
+`FAILED`, because asking again just buys another guaranteed refusal.
+
+Phone numbers are a plain `country_code + number` concatenation. An earlier
+version dropped the country code when the national number happened to start
+with the same digits, to repair a sheet that had doubled it up — but Italian
+mobiles start `39x` under `+39` and Kazakh ones `7xx` under `+7`, so it
+silently rewrote correct numbers into different, real ones. A doubled country
+code fails loudly at Meta as one visible per-recipient error; a rewritten one
+messages a stranger and bills for it.
+
+### MM Lite
+
+`META_USE_MM_LITE=true` routes `MARKETING` templates through
+`/{phone-number-id}/marketing_messages` instead of `/messages`. The payload is
+identical bar two fields; OpenPing sends `product_policy: CLOUD_API_FALLBACK`,
+which tells Meta to fall back to the ordinary Cloud API when the WABA is not
+MM-eligible, so an un-onboarded account degrades rather than 403-ing on every
+send. It is off by default because eligibility requires a verified Business
+Manager, a Cloud-API-registered number, and at least one approved marketing
+template.
+
+
 ## WhatsApp message templates
 
 A template must be approved by Meta before it can be sent. OpenPing submits
@@ -45,8 +240,8 @@ missing, so the template was saved locally but never submitted.
 
 ### Path 1 — webhooks (push, primary)
 
-Meta calls `POST /webhooks/whatsapp` when a template changes. Four fields
-are handled:
+Meta calls `POST /webhooks/whatsapp` when a template changes, and again for
+every message delivery status. Five fields are handled:
 
 | Field | Updates |
 |---|---|
@@ -54,6 +249,7 @@ are handled:
 | `message_template_quality_update` | `quality_score` |
 | `template_category_update` | `category` |
 | `message_template_components_update` | `components`, by refetching the template |
+| `messages` | Broadcast recipient delivery status, joined on the wamid |
 
 The status webhook reports an `event`, which is close to but not the same as
 the `status` field: `REINSTATED` means `APPROVED`, and `FLAGGED` is a quality
@@ -219,7 +415,13 @@ META_WABA_ID=
 META_PHONE_NUMBER_ID=
 META_APP_SECRET=            # signs webhook payloads
 META_WEBHOOK_VERIFY_TOKEN=  # any string; echoed during the handshake
+META_USE_MM_LITE=false      # route MARKETING templates via /marketing_messages
+BROADCAST_CONCURRENCY=10    # Graph calls in flight during a fan-out
 ```
+
+`META_PHONE_NUMBER_ID` is only needed to *send*. Templates are an asset of the
+WABA; a broadcast has to be sent from a number, and `_require_sending_configured`
+returns 503 rather than POSTing to `/None/messages`.
 
 Use a **System User** token from Business Manager. Tokens from the Graph API
 Explorer are short-lived (~1 hour); a `fb_exchange_token` grant extends that
@@ -232,6 +434,8 @@ PYTHONPATH=. .venv/bin/python test_meta_payload.py      # no dependencies
 PYTHONPATH=. .venv/bin/python test_contacts_parser.py   # no dependencies
 docker compose up -d db
 PYTHONPATH=. .venv/bin/python test_templates_api.py     # skips without a database
+PYTHONPATH=. .venv/bin/python test_broadcast_payload.py # no dependencies
+PYTHONPATH=. .venv/bin/python test_broadcasts_api.py   # skips without a database
 ```
 
 `test_meta_payload.py` asserts that `to_stored_components` and
@@ -250,3 +454,25 @@ with the Graph API stubbed: the delete gating above (refused, unreachable,
 confirmed, already-gone and unconfigured), the edit guards, and that a
 non-Latin-1 name survives the middleware. It creates its account directly with
 a per-run random password and deletes its rows afterwards.
+
+`test_broadcast_payload.py` asserts the send-time `components` array against
+the shapes in Meta's OpenAPI spec — positional vs. named parameters, media and
+document headers, URL and copy-code button indices, and the per-recipient
+failures that must never reach the Graph API. It is the piece with no second
+chance: a components array Meta rejects fails once per recipient, after the
+money is committed.
+
+`test_broadcasts_api.py` drives the routes end to end with the send edge
+stubbed: that duplicates are charged for once, that a marketing template takes
+the MM Lite edge, that one refused recipient does not fail the broadcast, and
+that a delivery webhook lands on the right row and only ever moves it forward
+— a late `sent` after a `delivered` must not walk it backwards.
+
+It also covers the three cases where money is at stake, each verified by
+breaking the guard and watching the test fail:
+
+- two fan-outs racing over one broadcast send each recipient **once**
+- a crash mid-chunk leaves rows `IN_FLIGHT`, and Resume **does not** re-send
+  them; `?include_unknown=true` does
+- a rate-limited recipient goes back to `PENDING`, the fan-out stops, and
+  Resume finishes it

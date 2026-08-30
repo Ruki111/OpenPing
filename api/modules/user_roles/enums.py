@@ -14,3 +14,6 @@ class RolePermission(StrEnum):
 
     # Templates
     CREATE_TEMPLATE = "create_template"
+
+    # Broadcasts
+    CREATE_BROADCAST = "create_broadcast"

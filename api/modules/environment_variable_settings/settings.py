@@ -28,6 +28,14 @@ class Settings(BaseSettings):
     meta_app_secret: str = ""
     # Echoed back during the webhook subscription handshake.
     meta_webhook_verify_token: str = ""
+    # Route MARKETING templates through the Marketing Messages (MM Lite) edge
+    # instead of /messages. Off by default: the WABA has to be onboarded to it
+    # first, and an un-onboarded account gets a 403 on every send.
+    meta_use_mm_lite: bool = False
+    # Concurrent Graph calls during a broadcast. Meta's default throughput is
+    # 80 messages/second; ten in flight at roughly 200ms each sits well under
+    # that while still being ~50x faster than sending one at a time.
+    broadcast_concurrency: int = 10
 
     @model_validator(mode="after")
     def validate_cookie_settings(self) -> "Settings":
@@ -63,6 +71,13 @@ class Settings(BaseSettings):
     @property
     def meta_configured(self) -> bool:
         return bool(self.meta_access_token and self.meta_waba_id)
+
+    @property
+    def meta_sending_configured(self) -> bool:
+        """Templates need a WABA; sending also needs a phone number to send
+        from. Reading `meta_configured` as "we can send" meant a broadcast
+        POSTed to `/None/messages` and came back as an opaque Graph error."""
+        return self.meta_configured and bool(self.meta_phone_number_id)
 
     @property
     def resolved_cors_origins(self) -> list[str]:
