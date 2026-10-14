@@ -1,0 +1,308 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+@import "@fontsource-variable/geist";
+@import "@fontsource-variable/geist-mono";
+
+@custom-variant dark (&:is(.dark *));
+
+:root {
+  --font-geist-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-geist-mono: "Geist Mono Variable", ui-monospace, monospace;
+
+  /* Dark "black + blue" theme (matching the landing accent) for the app —
+     dashboard, login, contacts. The marketing landing scopes its own retro
+     palette via .retro-theme below. */
+  --background: #0c0c0c;
+  --foreground: #f0f0f0;
+  --card: #121212;
+  --card-foreground: #f0f0f0;
+  --popover: #121212;
+  --popover-foreground: #f0f0f0;
+  --primary: #0866ff;
+  --primary-foreground: #ffffff;
+  --secondary: #1c1c1c;
+  --secondary-foreground: #f0f0f0;
+  --muted: #1a1a1a;
+  --muted-foreground: #8a8a8a;
+  --accent: #16233c;
+  --accent-foreground: #ffffff;
+  --destructive: oklch(0.62 0.21 25);
+  --border: #262626;
+  --input: #2a2a2a;
+  --ring: #0866ff;
+  --chart-1: #0866ff;
+  --chart-2: #3b82f6;
+  --chart-3: #22d3ee;
+  --chart-4: #60a5fa;
+  --chart-5: #1e40af;
+  --radius: 0;
+  --sidebar: #0a0a0a;
+  --sidebar-foreground: #f0f0f0;
+  --sidebar-primary: #0866ff;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #16233c;
+  --sidebar-accent-foreground: #ffffff;
+  --sidebar-border: #1f1f1f;
+  --sidebar-ring: #0866ff;
+  /* retro-only tokens still referenced by @theme inline and .retro-theme */
+  --surface: #000000;
+  --border-dim: #2a2a2a;
+  --accent-dark: #004ecb;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-surface: var(--surface);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+  --font-heading: var(--font-geist-sans);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar: var(--sidebar);
+  --color-chart-5: var(--chart-5);
+  --color-chart-4: var(--chart-4);
+  --color-chart-3: var(--chart-3);
+  --color-chart-2: var(--chart-2);
+  --color-chart-1: var(--chart-1);
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  font-family: var(--font-geist-mono), "Courier New", monospace;
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+::selection {
+  background: var(--accent);
+  color: #ffffff;
+}
+
+/* Native OS scrollbars ignore the app palette by default — theme them. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) var(--background);
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--background);
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: var(--radius);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--muted-foreground);
+}
+
+/* Scoped dark palette for the marketing landing page. shadcn owns the light
+   tokens at :root (dashboard/login); this restores the original retro look
+   only for the subtree that opts in via the .retro-theme class. */
+.retro-theme {
+  --background: #0c0c0c;
+  --foreground: #f0f0f0;
+  --muted: #7a7a7a;
+  --surface: #000000;
+  --border: #f0f0f0;
+  --border-dim: #2a2a2a;
+  --accent: #0866ff;
+  --accent-dark: #004ecb;
+}
+
+.retro-grid {
+  background-color: var(--background);
+  background-image:
+    linear-gradient(var(--border-dim) 1px, transparent 1px),
+    linear-gradient(90deg, var(--border-dim) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+.retro-nav {
+  background-color: var(--surface);
+  border-bottom: 2px solid var(--border);
+}
+
+.retro-box {
+  background: var(--surface);
+  border: 2px solid var(--border);
+  box-shadow: 4px 4px 0 0 var(--accent);
+  max-width: 100%;
+  min-width: 0;
+}
+
+.retro-shadow-room {
+  padding-right: 4px;
+  padding-bottom: 4px;
+}
+
+@media (max-width: 640px) {
+  .retro-box {
+    box-shadow: 3px 3px 0 0 var(--accent);
+  }
+
+  .retro-shadow-room {
+    padding-right: 3px;
+    padding-bottom: 3px;
+  }
+}
+
+.retro-box-inset {
+  background: var(--background);
+  border: 2px solid var(--border-dim);
+}
+
+.retro-label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.retro-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid var(--border);
+  font-weight: 700;
+  font-size: 13px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  transition: transform 0.1s ease, box-shadow 0.1s ease;
+}
+
+.retro-btn:active {
+  transform: translate(2px, 2px);
+}
+
+.retro-btn-primary {
+  background: var(--accent);
+  color: #ffffff;
+  box-shadow: 4px 4px 0 0 var(--foreground);
+}
+
+.retro-btn-primary:hover {
+  background: var(--accent-dark);
+  box-shadow: 2px 2px 0 0 var(--foreground);
+  transform: translate(2px, 2px);
+}
+
+.retro-btn-secondary {
+  background: var(--surface);
+  color: var(--foreground);
+  box-shadow: 4px 4px 0 0 var(--border-dim);
+}
+
+.retro-btn-secondary:hover {
+  background: var(--background);
+  box-shadow: 2px 2px 0 0 var(--border-dim);
+  transform: translate(2px, 2px);
+}
+
+.retro-divider {
+  border-color: var(--border-dim);
+}
+
+.retro-blink {
+  animation: retro-blink 1.2s step-end infinite;
+}
+
+@keyframes retro-blink {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0;
+  }
+}
+
+.dark {
+  --background: oklch(0.145 0 0);
+  --foreground: oklch(0.985 0 0);
+  --card: oklch(0.205 0 0);
+  --card-foreground: oklch(0.985 0 0);
+  --popover: oklch(0.205 0 0);
+  --popover-foreground: oklch(0.985 0 0);
+  --primary: oklch(0.922 0 0);
+  --primary-foreground: oklch(0.205 0 0);
+  --secondary: oklch(0.269 0 0);
+  --secondary-foreground: oklch(0.985 0 0);
+  --muted: oklch(0.269 0 0);
+  --muted-foreground: oklch(0.708 0 0);
+  --accent: oklch(0.269 0 0);
+  --accent-foreground: oklch(0.985 0 0);
+  --destructive: oklch(0.704 0.191 22.216);
+  --border: oklch(1 0 0 / 10%);
+  --input: oklch(1 0 0 / 15%);
+  --ring: oklch(0.556 0 0);
+  --chart-1: oklch(0.87 0 0);
+  --chart-2: oklch(0.556 0 0);
+  --chart-3: oklch(0.439 0 0);
+  --chart-4: oklch(0.371 0 0);
+  --chart-5: oklch(0.269 0 0);
+  --sidebar: oklch(0.205 0 0);
+  --sidebar-foreground: oklch(0.985 0 0);
+  --sidebar-primary: oklch(0.488 0.243 264.376);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-accent: oklch(0.269 0 0);
+  --sidebar-accent-foreground: oklch(0.985 0 0);
+  --sidebar-border: oklch(1 0 0 / 10%);
+  --sidebar-ring: oklch(0.556 0 0);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+  html {
+    @apply font-sans;
+  }
+}

@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { SectionShell } from "@/components/home/section-shell";
 
 function CodePreview() {
@@ -83,12 +82,12 @@ export function Hero() {
             </p>
 
             <div className="retro-shadow-room mt-8 flex flex-col gap-3 sm:flex-row md:justify-start justify-center">
-              <Link
+              <a
                 href="#get-started"
                 className="retro-btn retro-btn-primary h-12 w-full px-6 sm:w-auto"
               >
                 Start building
-              </Link>
+              </a>
               <a
                 href="https://github.com"
                 target="_blank"

@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { SectionShell } from "@/components/home/section-shell";
 
 export function Cta() {
@@ -16,12 +15,12 @@ export function Cta() {
               one.
             </p>
             <div className="mx-auto mt-8 flex max-w-md flex-col gap-3 sm:max-w-none sm:flex-row sm:justify-center">
-              <Link
+              <a
                 href="#"
                 className="retro-btn retro-btn-primary h-12 w-full px-6 sm:w-auto"
               >
                 Read the docs
-              </Link>
+              </a>
               <a
                 href="https://github.com"
                 target="_blank"

@@ -1,7 +1,4 @@
-"use client"
-
-import { useRouter } from "next/navigation"
-import { useEffect, useState } from "react"
+import { useNavigate, useRouteContext } from "@tanstack/react-router"
 
 import { API } from "@/lib/api"
 import {
@@ -25,29 +22,17 @@ import {
 } from "@/components/ui/sidebar"
 import { EllipsisVerticalIcon, CircleUserRoundIcon, CreditCardIcon, BellIcon, LogOutIcon } from "lucide-react"
 
-type MeUser = {
-  first_name?: string
-  last_name?: string
-  email?: string
-}
-
 export function NavUser() {
   const { isMobile } = useSidebar()
-  const router = useRouter()
-  const [user, setUser] = useState<MeUser | null>(null)
-
-  useEffect(() => {
-    fetch(`${API}/auth/me`, { credentials: "include" })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => data && setUser(data))
-      .catch(() => {})
-  }, [])
+  const navigate = useNavigate()
+  // Resolved by the /dashboard route's auth guard.
+  const { user } = useRouteContext({ from: "/dashboard" })
 
   async function logout() {
     try {
       await fetch(`${API}/auth/logout`, { method: "POST", credentials: "include" })
     } finally {
-      router.push("/login")
+      navigate({ to: "/login" })
     }
   }
 

@@ -1,5 +1,7 @@
 node_modules
-.next
+dist
+.output
+.tanstack
 .git
 npm-debug.log*
 .pnpm-debug.log*

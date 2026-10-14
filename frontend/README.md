@@ -1,36 +1,30 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# OpenPing frontend
 
-## Getting Started
+A client-only [TanStack Start](https://tanstack.com/start) app (SPA mode): the
+build prerenders just the HTML shell and every route renders in the browser.
+There are no server components, server functions, or SSR.
 
-First, run the development server:
+## Getting started
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+pnpm install
+pnpm dev        # http://localhost:3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+`/api/*` is proxied to the FastAPI backend (`API_INTERNAL_URL`, default
+`http://localhost:8000`) so the browser stays on one origin and the auth cookie
+is first-party. Set `VITE_API_URL` to call the API on another origin instead.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Layout
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+- `src/routes/` — file-based routes (`routeTree.gen.ts` is generated). Files
+  prefixed with `-` are colocated modules, not routes.
+- `src/lib/auth.ts` — `beforeLoad` guards that ask `/auth/me` whether the
+  session cookie is valid and redirect to `/login` or `/dashboard`.
 
-## Learn More
+## Production
 
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+`pnpm build` writes static assets and `_shell.html` to `dist/client`. Serve them
+from any static host, rewriting unknown paths to `/_shell.html` and routing
+`/api/*` to the backend. `pnpm start` previews the build locally with the same
+`/api` proxy.

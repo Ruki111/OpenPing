@@ -1,6 +1,4 @@
-"use client"
-
-import { useRouter } from "next/navigation"
+import { useNavigate } from "@tanstack/react-router"
 import { useEffect, useState } from "react"
 
 import { API } from "@/lib/api"
@@ -8,7 +6,7 @@ import { API } from "@/lib/api"
 // Sends a signed-in user who has not connected WhatsApp to onboarding.
 // Renders nothing until the answer is in, so the dashboard never flashes.
 export function OnboardingGate({ children }: { children: React.ReactNode }) {
-  const router = useRouter()
+  const navigate = useNavigate()
   const [ready, setReady] = useState(false)
 
   useEffect(() => {
@@ -18,7 +16,7 @@ export function OnboardingGate({ children }: { children: React.ReactNode }) {
       .then((data) => {
         if (cancelled) return
         if (data && data.connected === false) {
-          router.replace("/onboarding")
+          navigate({ to: "/onboarding", replace: true })
           return
         }
         setReady(true)
@@ -28,7 +26,7 @@ export function OnboardingGate({ children }: { children: React.ReactNode }) {
     return () => {
       cancelled = true
     }
-  }, [router])
+  }, [navigate])
 
   return ready ? <>{children}</> : null
 }

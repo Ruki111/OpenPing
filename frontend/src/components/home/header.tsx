@@ -1,4 +1,4 @@
-import Link from "next/link";
+import { Link } from "@tanstack/react-router";
 import { SectionShell } from "@/components/home/section-shell";
 
 const navLinks = [
@@ -11,7 +11,7 @@ export function Header() {
   return (
     <header className="retro-nav fixed inset-x-0 top-0 z-50">
       <SectionShell className="flex h-14 items-center justify-between">
-        <Link href="/" className="shrink-0 text-sm font-bold uppercase tracking-widest">
+        <Link to="/" className="shrink-0 text-sm font-bold uppercase tracking-widest">
           Open<span className="text-accent">Ping</span>
           <span className="retro-blink ml-1 text-accent">_</span>
         </Link>

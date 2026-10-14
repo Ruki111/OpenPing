@@ -39,21 +39,16 @@ services:
 
   frontend:
     build: ./frontend
-    # Run Next directly instead of `pnpm dev`: pnpm's pre-run deps check tries to
+    # Run Vite directly instead of `pnpm dev`: pnpm's pre-run deps check tries to
     # reinstall because node_modules is host-installed (different store path) and
     # then fails with no TTY. Invoking the binary bypasses that check entirely;
     # the mounted node_modules resolves fine (same platform, relative symlinks).
-    command: sh -c "exec node_modules/.bin/next dev -H 0.0.0.0"
-    # proxy.ts verifies the session cookie with the API's JWT_SECRET_KEY; without
-    # it every login bounces straight back to /login.
-    env_file:
-      - ./api/.env
+    command: sh -c "exec node_modules/.bin/vite dev --host 0.0.0.0"
     environment:
-      # The browser talks to /api on the app's own origin; Next rewrites it to
-      # the api service over the compose network (see next.config.ts).
+      # The browser talks to /api on the app's own origin; Vite proxies it to
+      # the api service over the compose network (see vite.config.ts).
       API_INTERNAL_URL: http://api:8000
       # Poll the filesystem so hot reload works reliably across the mount.
-      WATCHPACK_POLLING: "true"
       CHOKIDAR_USEPOLLING: "true"
     ports:
       - "3000:3000"
@@ -62,10 +57,11 @@ services:
       # on the host is picked up on restart without rebuilding the image. This is
       # safe here: both host and container are linux-x64, pnpm's node_modules is
       # self-contained (.pnpm store + relative symlinks) and ships the matching
-      # linux-x64-gnu native binaries. Keep .next container-only so the dev build
-      # cache doesn't collide with a host `pnpm dev`/`pnpm build`.
+      # linux-x64-gnu native binaries. Keep Vite's dep cache and Start's temp dir
+      # container-only so they don't collide with a host `pnpm dev`/`pnpm build`.
       - ./frontend:/app
-      - /app/.next
+      - /app/node_modules/.vite
+      - /app/.tanstack
     depends_on:
       - api
 
