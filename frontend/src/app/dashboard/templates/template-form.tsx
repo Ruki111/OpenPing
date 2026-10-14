@@ -17,6 +17,9 @@ import {
   VideoIcon,
 } from "lucide-react";
 
+import { useState } from "react";
+
+import { API } from "@/lib/api";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -48,11 +51,78 @@ import {
   variableTokens,
 } from "@/stores/template-builder";
 
+const SAMPLE_ACCEPT: Record<string, string> = {
+  IMAGE: "image/jpeg,image/png",
+  VIDEO: "video/mp4,video/3gpp",
+  DOCUMENT: "application/pdf",
+};
+
+// Meta needs an uploaded handle for the sample asset; this does the upload so
+// nobody has to call the Resumable Upload API by hand.
+function SampleUpload({
+  format,
+  onHandle,
+}: {
+  format: string;
+  onHandle: (handle: string) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function upload(file: File) {
+    setBusy(true);
+    setError(null);
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      const res = await fetch(`${API}/templates/media`, {
+        method: "POST",
+        credentials: "include",
+        body: form,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const detail = data?.detail;
+        throw new Error(
+          typeof detail === "string"
+            ? detail
+            : (detail?.message ?? "Upload failed"),
+        );
+      }
+      onHandle(data.handle);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Upload failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-1">
+      <input
+        type="file"
+        disabled={busy}
+        accept={SAMPLE_ACCEPT[format] ?? ""}
+        className="text-xs"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) void upload(file);
+          e.target.value = "";
+        }}
+      />
+      {busy && <span className="text-xs text-muted-foreground">Uploading…</span>}
+      {error && <span className="text-xs text-destructive">{error}</span>}
+    </div>
+  );
+}
+
 const BUTTON_TYPE_LABELS: Record<ButtonType, string> = {
   QUICK_REPLY: "Quick reply",
   URL: "Website link",
   PHONE_NUMBER: "Call phone number",
   COPY_CODE: "Copy offer code",
+  FLOW: "WhatsApp Flow",
+  VOICE_CALL: "Voice call",
 };
 
 const CATEGORY_LABELS: Record<TemplateCategory, string> = {
@@ -360,6 +430,10 @@ function HeaderFields() {
             onChange={(e) => s.setHeaderExample(e.target.value)}
             placeholder="Sample media handle, e.g. 4:aW1hZ2U..."
           />
+          <SampleUpload
+            format={s.headerFormat}
+            onHandle={(handle) => s.setHeaderExample(handle)}
+          />
           <p className="text-xs text-muted-foreground">
             Meta reviews a sample asset. Upload it with the Resumable Upload API
             and paste the handle it returns — the real{" "}
@@ -490,10 +564,40 @@ function ButtonFields({ allowed }: { allowed: ButtonType[] }) {
                 }
               />
             )}
+            {button.type === "FLOW" && (
+              <>
+                <Input
+                  value={button.flow_id ?? ""}
+                  placeholder="Flow ID"
+                  onChange={(e) => s.updateButton(index, { flow_id: e.target.value })}
+                />
+                <select
+                  className="h-9 rounded-md border bg-transparent px-2 text-sm"
+                  value={button.flow_action ?? "NAVIGATE"}
+                  onChange={(e) =>
+                    s.updateButton(index, {
+                      flow_action: e.target.value as "NAVIGATE" | "DATA_EXCHANGE",
+                    })
+                  }
+                >
+                  <option value="NAVIGATE">Navigate to screen</option>
+                  <option value="DATA_EXCHANGE">Data exchange</option>
+                </select>
+                {(button.flow_action ?? "NAVIGATE") === "NAVIGATE" && (
+                  <Input
+                    value={button.navigate_screen ?? ""}
+                    placeholder="First screen ID"
+                    onChange={(e) =>
+                      s.updateButton(index, { navigate_screen: e.target.value })
+                    }
+                  />
+                )}
+              </>
+            )}
             {button.type === "COPY_CODE" && (
               <Input
                 value={button.example ?? ""}
-                maxLength={20}
+                maxLength={15}
                 placeholder="Sample code, e.g. SAVE20"
                 onChange={(e) => s.updateButton(index, { example: e.target.value })}
               />
@@ -802,6 +906,10 @@ function CarouselFields() {
                 placeholder={`Sample ${card.headerFormat.toLowerCase()} handle`}
                 onChange={(e) => s.updateCard(index, { headerExample: e.target.value })}
               />
+              <SampleUpload
+                format={card.headerFormat}
+                onHandle={(handle) => s.updateCard(index, { headerExample: handle })}
+              />
               <Textarea
                 value={card.bodyText}
                 maxLength={160}
@@ -900,6 +1008,8 @@ const BUTTON_ICONS: Record<ButtonType, typeof CopyIcon> = {
   URL: ExternalLinkIcon,
   PHONE_NUMBER: PhoneIcon,
   COPY_CODE: CopyIcon,
+  FLOW: ExternalLinkIcon,
+  VOICE_CALL: PhoneIcon,
 };
 
 const MEDIA_ICONS: Record<string, typeof ImageIcon> = {

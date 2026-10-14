@@ -97,7 +97,7 @@ def verify_subscription(mode: str | None, token: str | None, challenge: str | No
     if not settings.meta_webhook_verify_token:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="META_WEBHOOK_VERIFY_TOKEN is not configured",
+            detail="WhatsApp is not connected",
         )
 
     # Bytes, not str: compare_digest raises TypeError on non-ASCII strings,
@@ -122,13 +122,13 @@ def verify_signature(raw_body: bytes, signature_header: str | None) -> None:
     if not settings.meta_app_secret:
         if settings.app_env == "development":
             logger.warning(
-                "META_APP_SECRET unset — accepting webhook without signature "
+                "WhatsApp app secret unset — accepting webhook without signature "
                 "verification. Do not run this in production."
             )
             return
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="META_APP_SECRET is not configured",
+            detail="WhatsApp is not connected",
         )
 
     if not signature_header or not signature_header.startswith("sha256="):

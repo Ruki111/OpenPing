@@ -16,6 +16,8 @@ _PUBLIC_PATHS = {
     "/health",
     "/auth/login",
     "/auth/admin-signup",
+    "/auth/verify-email",
+    "/auth/resend-verification",
     "/auth/logout",
     # Meta calls this one; it authenticates by X-Hub-Signature-256 instead
     # of the session cookie. See modules/webhooks/controller.py.

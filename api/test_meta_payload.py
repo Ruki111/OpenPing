@@ -129,6 +129,22 @@ CASES = {
         "template_type": "SPM",
         "body": {"text": "Back in stock.", "examples": []},
     },
+    "flow_and_voice_call": {
+        **BASE,
+        "category": "MARKETING",
+        "body": {"text": "Book a slot or call us.", "examples": []},
+        "buttons": [
+            {"type": "QUICK_REPLY", "text": "Later"},
+            {
+                "type": "FLOW",
+                "text": "Book now",
+                "flow_id": "12345",
+                "flow_action": "NAVIGATE",
+                "navigate_screen": "START",
+            },
+            {"type": "VOICE_CALL", "text": "Call us"},
+        ],
+    },
     "call_permission_request": {
         **BASE,
         "category": "UTILITY",
@@ -211,6 +227,28 @@ REJECTED = {
         "template_type": "CALL_PERMISSION_REQUEST",
         "body": {"text": "May we call you?", "examples": []},
         "buttons": [{"type": "QUICK_REPLY", "text": "Sure"}],
+    },
+    "quick replies split by another button": {
+        **BASE,
+        "category": "MARKETING",
+        "body": {"text": "Hello there.", "examples": []},
+        "buttons": [
+            {"type": "QUICK_REPLY", "text": "A"},
+            {"type": "PHONE_NUMBER", "text": "Call", "phone_number": "+15550001"},
+            {"type": "QUICK_REPLY", "text": "B"},
+        ],
+    },
+    "copy code over 15 characters": {
+        **BASE,
+        "category": "MARKETING",
+        "body": {"text": "Your coupon.", "examples": []},
+        "buttons": [{"type": "COPY_CODE", "example": "X" * 16}],
+    },
+    "flow navigate without a screen": {
+        **BASE,
+        "category": "MARKETING",
+        "body": {"text": "Hello there.", "examples": []},
+        "buttons": [{"type": "FLOW", "text": "Go", "flow_id": "1"}],
     },
     "named and positional variables mixed": {
         **BASE,

@@ -44,9 +44,14 @@ services:
     # then fails with no TTY. Invoking the binary bypasses that check entirely;
     # the mounted node_modules resolves fine (same platform, relative symlinks).
     command: sh -c "exec node_modules/.bin/next dev -H 0.0.0.0"
+    # proxy.ts verifies the session cookie with the API's JWT_SECRET_KEY; without
+    # it every login bounces straight back to /login.
+    env_file:
+      - ./api/.env
     environment:
-      # API base URL as seen from the browser (published host port).
-      NEXT_PUBLIC_API_URL: http://localhost:8000
+      # The browser talks to /api on the app's own origin; Next rewrites it to
+      # the api service over the compose network (see next.config.ts).
+      API_INTERNAL_URL: http://api:8000
       # Poll the filesystem so hot reload works reliably across the mount.
       WATCHPACK_POLLING: "true"
       CHOKIDAR_USEPOLLING: "true"

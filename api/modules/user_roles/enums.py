@@ -17,3 +17,6 @@ class RolePermission(StrEnum):
 
     # Broadcasts
     CREATE_BROADCAST = "create_broadcast"
+
+    # WhatsApp connection (credentials, webhook details)
+    MANAGE_WHATSAPP = "manage_whatsapp"

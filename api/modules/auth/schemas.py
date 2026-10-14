@@ -31,3 +31,11 @@ class SignupRequest(SQLModel):
 class LoginRequest(SQLModel):
     email: str
     password: str
+
+
+class VerifyEmailRequest(SQLModel):
+    token: str
+
+
+class ResendVerificationRequest(SQLModel):
+    email: str

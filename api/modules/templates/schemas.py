@@ -53,11 +53,13 @@ _FOOTER_MAX = 60
 _BUTTON_TEXT_MAX = 25
 _URL_MAX = 2000
 _PHONE_MAX = 20
-_COPY_CODE_MAX = 20
+_COPY_CODE_MAX = 15
 _MAX_BUTTONS = 10
 _MAX_URL_BUTTONS = 2
 _MAX_PHONE_BUTTONS = 1
 _MAX_COPY_CODE_BUTTONS = 1
+_MAX_FLOW_BUTTONS = 1
+_MAX_VOICE_CALL_BUTTONS = 1
 _MAX_HEADER_VARIABLES = 1
 
 # Carousel (media / product card).
@@ -295,8 +297,42 @@ class CopyCodeButton(SQLModel):
     example: str = Field(max_length=_COPY_CODE_MAX)
 
 
+class FlowButton(SQLModel):
+    """Opens a published WhatsApp Flow from the template."""
+
+    type: Literal["FLOW"] = "FLOW"
+    text: str = Field(max_length=_BUTTON_TEXT_MAX)
+    flow_id: str = Field(min_length=1, max_length=64)
+    flow_action: Literal["NAVIGATE", "DATA_EXCHANGE"] = "NAVIGATE"
+    navigate_screen: Optional[str] = None
+
+    @model_validator(mode="after")
+    def _validate_flow(self) -> "FlowButton":
+        if self.flow_action == "NAVIGATE" and not self.navigate_screen:
+            raise ValueError(
+                "A Flow button with the navigate action requires the first screen id"
+            )
+        if self.flow_action == "DATA_EXCHANGE":
+            self.navigate_screen = None
+        return self
+
+
+class VoiceCallButton(SQLModel):
+    """Starts a WhatsApp call to the business. Needs the Calling API enabled."""
+
+    type: Literal["VOICE_CALL"] = "VOICE_CALL"
+    text: str = Field(max_length=_BUTTON_TEXT_MAX)
+
+
 TemplateButton = Annotated[
-    Union[QuickReplyButton, UrlButton, PhoneNumberButton, CopyCodeButton],
+    Union[
+        QuickReplyButton,
+        UrlButton,
+        PhoneNumberButton,
+        CopyCodeButton,
+        FlowButton,
+        VoiceCallButton,
+    ],
     Field(discriminator="type"),
 ]
 
@@ -375,6 +411,20 @@ class AuthenticationComponent(SQLModel):
         return self
 
 
+def _require_grouped_quick_replies(buttons: list, label: str) -> None:
+    """Meta rejects quick replies interleaved with other button types."""
+    kinds = [button.type == "QUICK_REPLY" for button in buttons]
+    if True not in kinds:
+        return
+    first = kinds.index(True)
+    last = len(kinds) - 1 - kinds[::-1].index(True)
+    if not all(kinds[first : last + 1]):
+        raise ValueError(
+            f"Quick-reply buttons must sit together in a {label}, not between "
+            "other buttons"
+        )
+
+
 class CarouselCard(SQLModel):
     header: HeaderComponent
     body: Optional[BodyComponent] = None
@@ -384,6 +434,14 @@ class CarouselCard(SQLModel):
     def _validate_card(self) -> "CarouselCard":
         if self.header.format not in {"IMAGE", "VIDEO", "PRODUCT"}:
             raise ValueError("A carousel card header must be an image, video, or product")
+        if any(
+            button.type not in {"QUICK_REPLY", "URL", "PHONE_NUMBER"}
+            for button in self.buttons
+        ):
+            raise ValueError(
+                "Carousel card buttons must be quick-reply, URL, or phone buttons"
+            )
+        _require_grouped_quick_replies(self.buttons, "card")
         if self.body and len(self.body.text) > _CARD_BODY_MAX:
             raise ValueError(
                 f"A carousel card body is limited to {_CARD_BODY_MAX} characters"
@@ -468,6 +526,11 @@ class TemplateCreate(SQLModel):
             raise ValueError("A template may have at most 1 phone number button")
         if counts.get("COPY_CODE", 0) > _MAX_COPY_CODE_BUTTONS:
             raise ValueError("A template may have at most 1 copy code button")
+        if counts.get("FLOW", 0) > _MAX_FLOW_BUTTONS:
+            raise ValueError("A template may have at most 1 Flow button")
+        if counts.get("VOICE_CALL", 0) > _MAX_VOICE_CALL_BUTTONS:
+            raise ValueError("A template may have at most 1 voice call button")
+        _require_grouped_quick_replies(buttons, "template")
         return buttons
 
     @model_validator(mode="after")

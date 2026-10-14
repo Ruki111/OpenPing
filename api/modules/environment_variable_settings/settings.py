@@ -19,8 +19,27 @@ class Settings(BaseSettings):
     cookie_samesite: Literal["lax", "none", "strict"] | None = None
     cors_origins: str = ""
 
+    # Email verification (magic link). Required in production, skipped in
+    # development unless set explicitly.
+    email_verification_required: bool | None = None
+    # Where the magic link points: the frontend's public origin.
+    frontend_url: str = "http://localhost:3000"
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_username: str = ""
+    smtp_password: str = ""
+    smtp_from: str = ""
+    smtp_starttls: bool = True
+    # Public origin of this API, used to show the webhook URL during
+    # onboarding. Falls back to the request's own base URL.
+    public_api_url: str = ""
+
     # WhatsApp Cloud API
     meta_graph_version: str = "v21.0"
+    # The five values below are not configured through the environment: they
+    # are the connection a user enters during onboarding, stored in the
+    # `whatsapp_connections` table and loaded here at startup and whenever the
+    # connection changes (see modules/whatsapp/connection.py).
     meta_access_token: str = ""
     meta_waba_id: str = ""
     meta_phone_number_id: str = ""
@@ -55,6 +74,23 @@ class Settings(BaseSettings):
                 "repository can mint a session for any user."
             )
         return self
+
+    @model_validator(mode="after")
+    def validate_email_settings(self) -> "Settings":
+        if self.resolved_email_verification_required and not (
+            self.smtp_host and self.smtp_from
+        ):
+            raise ValueError(
+                "Email verification is on, so SMTP_HOST and SMTP_FROM must be "
+                "set — otherwise no one can verify their address and sign in."
+            )
+        return self
+
+    @property
+    def resolved_email_verification_required(self) -> bool:
+        if self.email_verification_required is not None:
+            return self.email_verification_required
+        return self.app_env == "production"
 
     @property
     def resolved_cookie_secure(self) -> bool:

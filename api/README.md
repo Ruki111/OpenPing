@@ -410,22 +410,33 @@ them so the builder never offers a field the API would refuse.
 
 ```
 META_GRAPH_VERSION=v21.0
-META_ACCESS_TOKEN=          # System User token — see below
-META_WABA_ID=
-META_PHONE_NUMBER_ID=
-META_APP_SECRET=            # signs webhook payloads
-META_WEBHOOK_VERIFY_TOKEN=  # any string; echoed during the handshake
 META_USE_MM_LITE=false      # route MARKETING templates via /marketing_messages
 BROADCAST_CONCURRENCY=10    # Graph calls in flight during a fan-out
 ```
 
-`META_PHONE_NUMBER_ID` is only needed to *send*. Templates are an asset of the
-WABA; a broadcast has to be sent from a number, and `_require_sending_configured`
+The access token, WABA ID, phone number ID and app secret are **not** env
+vars. A user enters them in the onboarding flow (`/onboarding`), the API
+validates them against the Graph API, subscribes the app to the WABA, and
+stores them in the `whatsapp_connections` table (plaintext, for now). They are
+mirrored onto `settings.meta_*` at startup and on every change, so the rest of
+the code reads one place. `GET/PUT/DELETE /whatsapp/connection` manage it; the
+access token and app secret are never returned.
+
+A phone number ID is only needed to *send*; `_require_sending_configured`
 returns 503 rather than POSTing to `/None/messages`.
 
 Use a **System User** token from Business Manager. Tokens from the Graph API
-Explorer are short-lived (~1 hour); a `fb_exchange_token` grant extends that
-to ~60 days, but only a System User token does not expire.
+Explorer expire in about an hour; only a System User token does not expire.
+
+### Email verification
+
+In production, signup sends a magic link (`FRONTEND_URL/verify-email?token=…`)
+and login is refused until it is used. The link is a one-hour, single-use JWT;
+using it also signs the user in. In development nothing is sent and accounts are
+verified at signup. `EMAIL_VERIFICATION_REQUIRED=true|false` overrides the
+default, and the API refuses to boot with verification on but no `SMTP_HOST` /
+`SMTP_FROM`. Accounts created before this was enabled are unverified and need
+`UPDATE users SET email_verified = true` or a resend.
 
 ### Tests
 

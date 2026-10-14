@@ -54,6 +54,7 @@ async def _request(
     path: str,
     timeout: httpx.Timeout | float | None = None,
     client: httpx.AsyncClient | None = None,
+    access_token: str | None = None,
     **kwargs,
 ) -> dict:
     """`client` lets a caller reuse one connection pool across many calls.
@@ -63,19 +64,21 @@ async def _request(
     handshake per message, and at ten thousand recipients that dominates the
     send. Every other caller makes a single request and passes nothing.
     """
-    if not settings.meta_configured:
+    # `access_token` is for validating credentials that are not saved yet
+    # (onboarding); every other caller uses the stored connection.
+    if access_token is None and not settings.meta_configured:
         raise MetaApiError(
             503,
             {
                 "error": {
-                    "message": "WhatsApp Cloud API is not configured. Set "
-                    "META_ACCESS_TOKEN and META_WABA_ID."
+                    "message": "WhatsApp is not connected. Finish onboarding "
+                    "to add your WhatsApp credentials."
                 }
             },
         )
 
     url = f"https://graph.facebook.com/{settings.meta_graph_version}/{path}"
-    headers = {"Authorization": f"Bearer {settings.meta_access_token}"}
+    headers = {"Authorization": f"Bearer {access_token or settings.meta_access_token}"}
 
     owned = client is None
     if owned:
@@ -267,3 +270,71 @@ async def send_template_message(
         client=client,
         timeout=timeout,
     )
+
+
+async def _app_id() -> str:
+    """The app the stored token belongs to — Resumable Upload is app-scoped."""
+    payload = await _request(
+        "GET", "debug_token", params={"input_token": settings.meta_access_token}
+    )
+    app_id = (payload.get("data") or {}).get("app_id")
+    if not app_id:
+        raise MetaApiError(
+            502, {"error": {"message": "Could not determine the Meta app for this token"}}
+        )
+    return str(app_id)
+
+
+async def upload_template_sample(
+    *, file_name: str, file_type: str, content: bytes
+) -> str:
+    """Upload a sample asset for a template header; returns the media handle.
+
+    Two steps, per Meta's Resumable Upload API: open a session on the app,
+    then POST the bytes to it. The handle in `h` is what a template's
+    `header_handle` example takes.
+    """
+    app_id = await _app_id()
+    session = await _request(
+        "POST",
+        f"{app_id}/uploads",
+        params={
+            "file_name": file_name,
+            "file_length": len(content),
+            "file_type": file_type,
+        },
+    )
+    upload_id = session.get("id")
+    if not upload_id:
+        raise MetaApiError(502, {"error": {"message": "Upload session was not opened"}})
+
+    url = f"https://graph.facebook.com/{settings.meta_graph_version}/{upload_id}"
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(120.0)) as client:
+            response = await client.post(
+                url,
+                headers={
+                    # The upload edge wants the OAuth scheme, not Bearer.
+                    "Authorization": f"OAuth {settings.meta_access_token}",
+                    "file_offset": "0",
+                },
+                content=content,
+            )
+    except httpx.HTTPError as exc:
+        raise MetaApiError(
+            502, {"error": {"message": f"Could not reach the Graph API: {exc}"}}
+        ) from exc
+
+    try:
+        payload = response.json()
+    except ValueError:
+        payload = {}
+    if not isinstance(payload, dict):
+        payload = {}
+    if response.status_code >= 400 or "error" in payload:
+        raise MetaApiError(response.status_code, payload)
+
+    handle = payload.get("h")
+    if not handle:
+        raise MetaApiError(502, {"error": {"message": "Meta returned no media handle"}})
+    return handle

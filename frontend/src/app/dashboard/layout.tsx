@@ -1,3 +1,4 @@
+import { OnboardingGate } from "@/components/onboarding-gate"
 import { AppSidebar } from "@/components/app-sidebar"
 import { SiteHeader } from "@/components/site-header"
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar"
@@ -22,7 +23,7 @@ export default function DashboardLayout({
         <AppSidebar variant="inset" />
         <SidebarInset>
           <SiteHeader />
-          {children}
+          <OnboardingGate>{children}</OnboardingGate>
         </SidebarInset>
         <Toaster />
       </SidebarProvider>
