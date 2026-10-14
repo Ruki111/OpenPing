@@ -34,8 +34,8 @@ def _require_sending_configured() -> None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=(
-                "Sending is not configured. Set META_ACCESS_TOKEN, META_WABA_ID "
-                "and META_PHONE_NUMBER_ID."
+                "Sending is not configured. Finish onboarding to connect "
+                "your WhatsApp number."
             ),
         )
 

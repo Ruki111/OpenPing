@@ -1,7 +1,7 @@
 import logging
 from datetime import timedelta
 
-from fastapi import HTTPException, Request, status
+from fastapi import HTTPException, Request, UploadFile, status
 from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import select
@@ -35,9 +35,10 @@ _GONE_STATUSES = ("DELETED", "PENDING_DELETION")
 def _active_waba_id() -> str | None:
     """The WABA the current request operates on.
 
-    Global today. When credentials move into the DB (Embedded Signup gives each
-    customer their own WABA), this becomes a per-tenant lookup and every query
-    below follows automatically.
+    Deployment-wide: the WABA entered during onboarding, mirrored into
+    `settings` by modules/whatsapp/connection.py. If connections ever become
+    per-tenant, this becomes a per-tenant lookup and every query below
+    follows automatically.
     """
     return settings.meta_waba_id or None
 
@@ -84,7 +85,7 @@ def _require_meta_configured() -> None:
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=(
                 "This template exists on Meta, but the WhatsApp Cloud API is "
-                "not configured. Set META_ACCESS_TOKEN and META_WABA_ID."
+                "not connected. Finish onboarding to add your WhatsApp credentials."
             ),
         )
 
@@ -215,6 +216,43 @@ async def list_templates(
         "templates": [row.model_dump() for row in rows],
         "total": total,
     }
+
+
+# Meta's per-format sample limits (image 5MB, video 16MB, document 100MB).
+_SAMPLE_TYPES = {
+    "image/jpeg": 5 * 1024 * 1024,
+    "image/png": 5 * 1024 * 1024,
+    "video/mp4": 16 * 1024 * 1024,
+    "video/3gpp": 16 * 1024 * 1024,
+    "application/pdf": 100 * 1024 * 1024,
+}
+
+
+async def upload_media_sample(file: UploadFile) -> dict:
+    """Turn a picked file into the handle a media header example requires."""
+    _require_meta_configured()
+    content_type = (file.content_type or "").lower()
+    limit = _SAMPLE_TYPES.get(content_type)
+    if limit is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Sample must be a JPEG/PNG image, MP4/3GP video, or PDF.",
+        )
+    content = await file.read(limit + 1)
+    if not content or len(content) > limit:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Sample must be non-empty and at most {limit // (1024 * 1024)} MB.",
+        )
+    try:
+        handle = await whatsapp.upload_template_sample(
+            file_name=file.filename or "sample",
+            file_type=content_type,
+            content=content,
+        )
+    except whatsapp.MetaApiError as error:
+        raise _meta_http_error(error) from error
+    return {"handle": handle}
 
 
 async def create_template(

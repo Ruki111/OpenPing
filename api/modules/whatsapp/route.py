@@ -1,0 +1,93 @@
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from sqlmodel.ext.asyncio.session import AsyncSession
+
+from modules.db.session import get_session
+from modules.environment_variable_settings import settings
+from modules.middlewares import current_user_id
+from modules.middlewares.permissions import _check_permissions
+from modules.user_roles.enums import RolePermission
+from modules.whatsapp import client as whatsapp
+from modules.whatsapp import connection as connections
+from modules.whatsapp.schemas import ConnectionRequest
+
+router = APIRouter(prefix="/whatsapp", tags=["whatsapp"])
+
+
+def _webhook_url(request: Request) -> str:
+    base = settings.public_api_url or str(request.base_url)
+    return f"{base.rstrip('/')}/webhooks/whatsapp"
+
+
+def _can_manage(request: Request) -> bool:
+    try:
+        _check_permissions(request, RolePermission.MANAGE_WHATSAPP)
+    except HTTPException:
+        return False
+    return True
+
+
+@router.get("/connection")
+async def get_connection(
+    request: Request, session: AsyncSession = Depends(get_session)
+):
+    """Connection status. Any signed-in user may ask — the dashboard gate
+    does — but webhook details only go to someone who can manage it."""
+    connection = await connections.load_into_settings(session)
+    if connection is None:
+        return {"connected": False}
+    return connections.public(
+        connection,
+        webhook_url=_webhook_url(request),
+        reveal=_can_manage(request),
+    )
+
+
+@router.put("/connection")
+async def put_connection(
+    request: Request,
+    body: ConnectionRequest,
+    session: AsyncSession = Depends(get_session),
+):
+    _check_permissions(request, RolePermission.MANAGE_WHATSAPP)
+
+    try:
+        phone = await connections.validate_credentials(
+            access_token=body.access_token,
+            waba_id=body.waba_id,
+            phone_number_id=body.phone_number_id,
+        )
+        await connections.subscribe_waba(
+            access_token=body.access_token, waba_id=body.waba_id
+        )
+    except whatsapp.MetaApiError as error:
+        raise HTTPException(
+            status_code=(
+                status.HTTP_400_BAD_REQUEST
+                if error.code
+                else status.HTTP_502_BAD_GATEWAY
+            ),
+            detail=error.message,
+        ) from error
+
+    connection = await connections.save_connection(
+        session,
+        user_id=current_user_id(request),
+        waba_id=body.waba_id,
+        phone_number_id=body.phone_number_id,
+        access_token=body.access_token,
+        app_secret=body.app_secret,
+        webhook_verify_token=body.webhook_verify_token,
+        phone=phone,
+    )
+    return connections.public(
+        connection, webhook_url=_webhook_url(request), reveal=True
+    )
+
+
+@router.delete("/connection")
+async def delete_connection(
+    request: Request, session: AsyncSession = Depends(get_session)
+):
+    _check_permissions(request, RolePermission.MANAGE_WHATSAPP)
+    await connections.delete_connection(session)
+    return {"connected": False}

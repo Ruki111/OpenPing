@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from modules.db.session import get_session
@@ -31,6 +31,16 @@ async def create_template(
     session: AsyncSession = Depends(get_session),
 ):
     return await controller.create_template(request, body, session)
+
+
+@router.post("/media")
+@require_permissions(RolePermission.CREATE_TEMPLATE)
+async def upload_media_sample(
+    request: Request,
+    file: UploadFile = File(...),
+):
+    """Upload a header sample to Meta and return the handle a template needs."""
+    return await controller.upload_media_sample(file)
 
 
 @router.post("/sync")

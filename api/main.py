@@ -8,15 +8,21 @@ from modules.auth.route import router as auth_router
 from modules.broadcasts.route import router as broadcasts_router
 from modules.contacts.route import router as contacts_router
 from modules.db import init_db
+from modules.db.session import engine
+from sqlmodel.ext.asyncio.session import AsyncSession
+from modules.whatsapp.connection import load_into_settings as load_whatsapp_connection
 from modules.environment_variable_settings import settings
 from modules.middlewares import AuthenticationMiddleware
 from modules.templates.route import router as templates_router
 from modules.webhooks.route import router as webhooks_router
+from modules.whatsapp.route import router as whatsapp_router
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await init_db()
+    async with AsyncSession(engine) as session:
+        await load_whatsapp_connection(session)
     yield
 
 
@@ -38,6 +44,7 @@ app.include_router(broadcasts_router)
 app.include_router(contacts_router)
 app.include_router(templates_router)
 app.include_router(webhooks_router)
+app.include_router(whatsapp_router)
 
 
 @app.get("/health")

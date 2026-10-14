@@ -89,6 +89,20 @@ def _button_component(button) -> dict:
             "phone_number": button.phone_number,
         }
 
+    if button.type == "FLOW":
+        component = {
+            "type": "FLOW",
+            "text": button.text,
+            "flow_id": button.flow_id,
+            "flow_action": button.flow_action.lower(),
+        }
+        if button.navigate_screen:
+            component["navigate_screen"] = button.navigate_screen
+        return component
+
+    if button.type == "VOICE_CALL":
+        return {"type": "VOICE_CALL", "text": button.text}
+
     return {"type": "COPY_CODE", "example": button.example}
 
 
@@ -174,11 +188,6 @@ def to_meta_components(body: TemplateCreate) -> list[dict]:
         # The card image, title and price come from the catalog entry.
         components.append({"type": "HEADER", "format": "PRODUCT"})
 
-    components.append(_body_component(body.body, parameter_format))
-
-    if body.footer:
-        components.append({"type": "FOOTER", "text": body.footer.text})
-
     if template_type == "LIMITED_TIME_OFFER":
         components.append(
             {
@@ -186,6 +195,11 @@ def to_meta_components(body: TemplateCreate) -> list[dict]:
                 "limited_time_offer": body.limited_time_offer.model_dump(),
             }
         )
+
+    components.append(_body_component(body.body, parameter_format))
+
+    if body.footer:
+        components.append({"type": "FOOTER", "text": body.footer.text})
 
     if template_type == "CALL_PERMISSION_REQUEST":
         components.append({"type": "CALL_PERMISSION_REQUEST"})
@@ -322,7 +336,19 @@ def _button_from_meta(button: dict) -> dict | None:
         # echoes one back, and keeping it would be permanent phantom drift.
         return {"type": btype, "example": _first(button.get("example"))}
 
-    # OTP / FLOW / CATALOG / MPM / SPM / VOICE_CALL. These must never reach the
+    if btype == "FLOW":
+        return {
+            "type": btype,
+            "text": button.get("text"),
+            "flow_id": str(button.get("flow_id") or ""),
+            "flow_action": str(button.get("flow_action") or "NAVIGATE").upper(),
+            "navigate_screen": button.get("navigate_screen"),
+        }
+
+    if btype == "VOICE_CALL":
+        return {"type": btype, "text": button.get("text")}
+
+    # OTP / CATALOG / MPM / SPM. These must never reach the
     # stored buttons list — the builder does BUTTON_ICONS[button.type] and an
     # unknown type renders undefined, which blanks the whole page. The ones
     # that identify a template type are picked up by _detect_type instead.

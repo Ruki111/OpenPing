@@ -32,6 +32,7 @@ export default function SignupPage() {
   });
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [verifyEmail, setVerifyEmail] = useState(false);
 
   const set = (key: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) =>
     setForm((prev) => ({ ...prev, [key]: e.target.value }));
@@ -68,6 +69,14 @@ export default function SignupPage() {
         return;
       }
 
+      // In production the account must confirm its email first: no session
+      // exists until the magic link is opened.
+      const signup = await signupRes.json().catch(() => ({}));
+      if (signup.verification_required) {
+        setVerifyEmail(true);
+        return;
+      }
+
       // admin-signup doesn't set a cookie — log in to establish the session.
       const loginRes = await fetch(`${API}/auth/login`, {
         method: "POST",
@@ -85,6 +94,27 @@ export default function SignupPage() {
     } finally {
       setLoading(false);
     }
+  }
+
+  if (verifyEmail) {
+    return (
+      <div className="flex min-h-screen items-center justify-center p-4">
+        <Card className="w-full max-w-md">
+          <CardHeader>
+            <CardTitle>Check your email</CardTitle>
+            <CardDescription>
+              We sent a verification link to {form.email}. Open it to finish
+              creating your account. The link expires in one hour.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <Link href="/login" className="text-sm text-primary underline">
+              Back to sign in
+            </Link>
+          </CardContent>
+        </Card>
+      </div>
+    );
   }
 
   return (

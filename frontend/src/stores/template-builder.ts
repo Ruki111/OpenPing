@@ -10,7 +10,13 @@ export type HeaderFormat =
   | "DOCUMENT"
   | "LOCATION";
 export type CardHeaderFormat = "IMAGE" | "VIDEO" | "PRODUCT";
-export type ButtonType = "QUICK_REPLY" | "URL" | "PHONE_NUMBER" | "COPY_CODE";
+export type ButtonType =
+  | "QUICK_REPLY"
+  | "URL"
+  | "PHONE_NUMBER"
+  | "COPY_CODE"
+  | "FLOW"
+  | "VOICE_CALL";
 export type OtpType = "COPY_CODE" | "ONE_TAP" | "ZERO_TAP";
 
 // Meta has no `type` field on a template — the shape is implied by which
@@ -32,7 +38,17 @@ export interface TemplateButton {
   url?: string;
   phone_number?: string;
   example?: string;
+  flow_id?: string;
+  flow_action?: "NAVIGATE" | "DATA_EXCHANGE";
+  navigate_screen?: string | null;
 }
+
+// Meta wants quick replies grouped; keep them together after the other
+// buttons whatever order they were added in.
+const groupQuickReplies = (buttons: TemplateButton[]) => [
+  ...buttons.filter((b) => b.type !== "QUICK_REPLY"),
+  ...buttons.filter((b) => b.type === "QUICK_REPLY"),
+];
 
 export interface SupportedApp {
   package_name: string;
@@ -53,6 +69,8 @@ export const BUTTON_TYPE_LIMITS: Record<ButtonType, number> = {
   URL: 2,
   PHONE_NUMBER: 1,
   COPY_CODE: 1,
+  FLOW: 1,
+  VOICE_CALL: 1,
 };
 
 export const TEMPLATE_TYPE_LABELS: Record<TemplateType, string> = {
@@ -95,7 +113,7 @@ export const TYPE_RULES: Record<
     headers: ["NONE", "TEXT", "IMAGE", "VIDEO", "DOCUMENT", "LOCATION"],
     bodyMax: 1024,
     footer: true,
-    buttons: ["QUICK_REPLY", "URL", "PHONE_NUMBER", "COPY_CODE"],
+    buttons: ["QUICK_REPLY", "URL", "PHONE_NUMBER", "COPY_CODE", "FLOW", "VOICE_CALL"],
   },
   AUTHENTICATION: {
     categories: ["AUTHENTICATION"],
@@ -367,7 +385,9 @@ function payloadFor(state: TemplateBuilderState): Record<string, unknown> {
     footer:
       rules.footer && state.footerText.trim() ? { text: state.footerText.trim() } : null,
     buttons: rules.buttons.length
-      ? state.buttons.filter((button) => rules.buttons.includes(button.type))
+      ? groupQuickReplies(
+          state.buttons.filter((button) => rules.buttons.includes(button.type)),
+        )
       : [],
     carousel:
       type === "CAROUSEL"
@@ -383,7 +403,7 @@ function payloadFor(state: TemplateBuilderState): Record<string, unknown> {
                     text: card.bodyText,
                     examples: alignExamples(card.bodyText, card.bodyExamples),
                   },
-            buttons: card.buttons,
+            buttons: groupQuickReplies(card.buttons),
           }))
         : [],
     limited_time_offer:
@@ -488,7 +508,11 @@ export const useTemplateBuilder = create<TemplateBuilderState>((set, get) => ({
       if (state.buttons.length >= 10 || countOfType >= BUTTON_TYPE_LIMITS[type]) {
         return state;
       }
-      return { buttons: [...state.buttons, { type, text: "" }] };
+      const fresh: TemplateButton =
+        type === "FLOW"
+          ? { type, text: "", flow_id: "", flow_action: "NAVIGATE", navigate_screen: "" }
+          : { type, text: "" };
+      return { buttons: [...state.buttons, fresh] };
     }),
   updateButton: (index, patch) =>
     set((state) => ({

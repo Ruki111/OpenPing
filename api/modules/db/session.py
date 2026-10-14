@@ -82,6 +82,7 @@ async def init_db() -> None:
     from modules.templates import model as templates_model  # noqa: F401
     from modules.user import model  # noqa: F401
     from modules.user_roles import model as user_roles_model  # noqa: F401
+    from modules.whatsapp import model as whatsapp_model  # noqa: F401
 
     async with engine.begin() as conn:
         await conn.run_sync(SQLModel.metadata.create_all)

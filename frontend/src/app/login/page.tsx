@@ -22,6 +22,17 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [unverified, setUnverified] = useState(false);
+  const [resent, setResent] = useState(false);
+
+  async function resend() {
+    await fetch(`${API}/auth/resend-verification`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email }),
+    }).catch(() => {});
+    setResent(true);
+  }
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -36,6 +47,8 @@ export default function LoginPage() {
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
+        setUnverified(res.status === 403);
+        setResent(false);
         setError(data.detail ?? "Login failed");
         return;
       }
@@ -80,6 +93,11 @@ export default function LoginPage() {
               />
             </div>
             {error && <p className="text-sm text-destructive">{error}</p>}
+            {unverified && (
+              <Button type="button" variant="outline" onClick={resend} disabled={resent}>
+                {resent ? "Verification email sent" : "Resend verification email"}
+              </Button>
+            )}
             <Button type="submit" disabled={loading}>
               {loading ? "Signing in…" : "Sign in"}
             </Button>
