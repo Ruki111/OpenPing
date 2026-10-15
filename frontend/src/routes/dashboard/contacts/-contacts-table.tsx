@@ -8,8 +8,10 @@ import {
   useReactTable,
 } from "@tanstack/react-table";
 import { ArrowUpDown } from "lucide-react";
+import { toast } from "sonner";
 
 import { API } from "@/lib/api";
+import { formatError } from "@/lib/api-error";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -27,7 +29,46 @@ type Contact = {
   phone: { country_code: string; number: string };
   instagram_username: string | null;
   facebook_user_id: string | null;
+  opted_out: boolean;
 };
+
+/**
+ * Broadcast opt-out, by hand. A STOP reply on WhatsApp sets the same flag;
+ * either way it is stored against the number, so it covers every list the
+ * person is in.
+ */
+function OptOutToggle({ contact }: { contact: Contact }) {
+  const [optedOut, setOptedOut] = useState(contact.opted_out);
+  const [busy, setBusy] = useState(false);
+
+  async function toggle() {
+    setBusy(true);
+    try {
+      const res = await fetch(`${API}/contacts/${contact.id}/opt-out`, {
+        method: optedOut ? "DELETE" : "PUT",
+        credentials: "include",
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) toast.error(formatError(data.detail, "Could not update opt-out"));
+      else setOptedOut(data.opted_out);
+    } catch {
+      toast.error("Could not reach the server");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <span className="flex items-center gap-2">
+      <span className={optedOut ? "text-muted-foreground" : ""}>
+        {optedOut ? "Opted out" : "Subscribed"}
+      </span>
+      <Button variant="ghost" size="sm" onClick={toggle} disabled={busy}>
+        {optedOut ? "Opt back in" : "Opt out"}
+      </Button>
+    </span>
+  );
+}
 
 const columns: ColumnDef<Contact>[] = [
   {
@@ -63,6 +104,11 @@ const columns: ColumnDef<Contact>[] = [
     accessorKey: "facebook_user_id",
     header: "Facebook",
     cell: ({ getValue }) => getValue<string | null>() ?? "—",
+  },
+  {
+    id: "broadcasts",
+    header: "Broadcasts",
+    cell: ({ row }) => <OptOutToggle key={row.original.id} contact={row.original} />,
   },
 ];
 

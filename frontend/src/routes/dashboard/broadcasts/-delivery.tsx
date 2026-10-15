@@ -17,6 +17,7 @@ export const RECIPIENT_STATUS_ORDER = [
   "IN_FLIGHT",
   "PENDING",
   "FAILED",
+  "SKIPPED",
 ] as const;
 
 // IN_FLIGHT is the one state a user has to make a decision about: a fan-out
@@ -33,6 +34,7 @@ export const RECIPIENT_STATUS_STYLES: Record<string, string> = {
   IN_FLIGHT: "border-transparent bg-purple-100 text-purple-800",
   PENDING: "border-transparent bg-amber-100 text-amber-800",
   FAILED: "border-transparent bg-red-100 text-red-800",
+  SKIPPED: "border-transparent bg-zinc-100 text-zinc-500",
 };
 
 export const BROADCAST_STATUS_STYLES: Record<string, string> = {
@@ -40,7 +42,23 @@ export const BROADCAST_STATUS_STYLES: Record<string, string> = {
   SENDING: "border-transparent bg-sky-100 text-sky-800",
   COMPLETED: "border-transparent bg-emerald-100 text-emerald-800",
   FAILED: "border-transparent bg-red-100 text-red-800",
+  PAUSED: "border-transparent bg-zinc-200 text-zinc-700",
+  CANCELLED: "border-transparent bg-zinc-100 text-zinc-500",
 };
+
+// QUEUED covers three situations the API keeps in one status: due now, a
+// schedule in the future, and a rate-limit backoff (which sets `error`).
+export function broadcastStatusLabel(b: {
+  status: string;
+  run_after: string;
+  error: string | null;
+}): string {
+  if (b.status === "QUEUED" && new Date(b.run_after) > new Date()) {
+    return b.error ? "WAITING" : "SCHEDULED";
+  }
+  if (b.status === "COMPLETED") return "SEND FINISHED";
+  return b.status;
+}
 
 const BAR_COLORS: Record<string, string> = {
   READ: "bg-emerald-500",
@@ -49,6 +67,7 @@ const BAR_COLORS: Record<string, string> = {
   IN_FLIGHT: "bg-purple-400",
   PENDING: "bg-amber-300",
   FAILED: "bg-red-500",
+  SKIPPED: "bg-zinc-300",
 };
 
 export function DeliveryBar({ counts, total }: { counts: Counts; total: number }) {

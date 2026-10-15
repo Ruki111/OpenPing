@@ -29,6 +29,9 @@ _COLUMN_ADDITIONS = (
     # broadcast detail page reads one broadcast's recipients in id order.
     "CREATE INDEX IF NOT EXISTS ix_broadcast_recipients_message_id ON broadcast_recipients (message_id)",
     "CREATE INDEX IF NOT EXISTS ix_broadcast_recipients_broadcast_id ON broadcast_recipients (broadcast_id)",
+    # The worker polls for due broadcasts by these two.
+    "ALTER TABLE broadcasts ADD COLUMN IF NOT EXISTS run_after TIMESTAMPTZ NOT NULL DEFAULT NOW()",
+    "CREATE INDEX IF NOT EXISTS ix_broadcasts_status_run_after ON broadcasts (status, run_after)",
     # Templates imported from Meta have no local creator, and visibility is
     # scoped by waba_id rather than by owner. Naturally idempotent.
     "ALTER TABLE templates ALTER COLUMN owner_id DROP NOT NULL",

@@ -1,8 +1,8 @@
-from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query, Request
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from modules.broadcasts import controller
-from modules.broadcasts.schemas import BroadcastCreate, BroadcastPreview
+from modules.broadcasts.schemas import BroadcastCreate, BroadcastPreview, BroadcastTest
 from modules.db.session import get_session
 from modules.middlewares import require_permissions
 from modules.user_roles.enums import RolePermission
@@ -34,15 +34,25 @@ async def list_broadcasts(
 async def create_broadcast(
     request: Request,
     body: BroadcastCreate,
-    background_tasks: BackgroundTasks,
     session: AsyncSession = Depends(get_session),
 ):
-    """Queue a template send to every selected contact.
+    """Queue a template send to every selected contact, now or at scheduled_at.
 
-    Returns as soon as the recipients are recorded; the fan-out runs in the
-    background. Poll GET /broadcasts/{id} for progress.
+    Returns as soon as the recipients are recorded; the worker does the
+    fan-out. Poll GET /broadcasts/{id} for progress.
     """
-    return await controller.create_broadcast(request, body, session, background_tasks)
+    return await controller.create_broadcast(request, body, session)
+
+
+@router.post("/test")
+@require_permissions(RolePermission.CREATE_BROADCAST)
+async def send_test(
+    request: Request,
+    body: BroadcastTest,
+    session: AsyncSession = Depends(get_session),
+):
+    """Send the message for real to one contact, without creating a broadcast."""
+    return await controller.send_test(request, body, session)
 
 
 @router.post("/preview")
@@ -73,7 +83,6 @@ async def get_broadcast(
 async def retry_broadcast(
     request: Request,
     broadcast_id: int,
-    background_tasks: BackgroundTasks,
     include_unknown: bool = Query(
         False,
         description=(
@@ -86,6 +95,29 @@ async def retry_broadcast(
 ):
     """Resume a broadcast that stopped part way. PENDING recipients only,
     unless include_unknown is set."""
-    return await controller.retry_broadcast(
-        request, broadcast_id, session, background_tasks, include_unknown
-    )
+    return await controller.retry_broadcast(request, broadcast_id, session, include_unknown)
+
+
+@router.post("/{broadcast_id}/pause")
+@require_permissions(RolePermission.CREATE_BROADCAST)
+async def pause_broadcast(
+    request: Request, broadcast_id: int, session: AsyncSession = Depends(get_session)
+):
+    """Stop after the current chunk. Resume continues the pending recipients."""
+    return await controller.pause_broadcast(request, broadcast_id, session)
+
+
+@router.post("/{broadcast_id}/cancel")
+@require_permissions(RolePermission.CREATE_BROADCAST)
+async def cancel_broadcast(
+    request: Request, broadcast_id: int, session: AsyncSession = Depends(get_session)
+):
+    """Stop for good. Pending recipients are never sent."""
+    return await controller.cancel_broadcast(request, broadcast_id, session)
+
+
+@router.get("/{broadcast_id}/export.csv")
+async def export_broadcast(
+    request: Request, broadcast_id: int, session: AsyncSession = Depends(get_session)
+):
+    return await controller.export_broadcast(request, broadcast_id, session)

@@ -192,7 +192,26 @@ check(
 
 check("standard templates are sendable", unsupported_reason(positional) is None)
 check("carousels are refused with a reason", "carousel" in (unsupported_reason(standard(type="CAROUSEL")) or ""))
-check("location headers are refused", "Location" in (unsupported_reason(standard(header={"format": "LOCATION", "text": None, "example": None})) or ""))
+located = standard(header={"format": "LOCATION", "text": None, "example": None})
+check("location headers are sendable", unsupported_reason(located) is None)
+check(
+    "a location header needs numeric coordinates",
+    missing_variables(located, {"header": {"latitude": "north"}})
+    == ["location latitude (a number)", "location longitude (a number)"],
+)
+check(
+    "a location header becomes a location parameter, blanks dropped",
+    build_components(
+        located,
+        {"header": {"latitude": "12.97", "longitude": " 77.59", "name": "Store", "address": ""}},
+    )[0]
+    == {
+        "type": "header",
+        "parameters": [
+            {"type": "location", "location": {"latitude": "12.97", "longitude": "77.59", "name": "Store"}}
+        ],
+    },
+)
 check(
     "a template with components we cannot read is refused",
     "WhatsApp Manager" in (unsupported_reason({**positional, "unsupported": [{"type": "FLOW"}]}) or ""),

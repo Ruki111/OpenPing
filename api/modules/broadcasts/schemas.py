@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from typing import Literal, Optional
 
 from pydantic import model_validator
@@ -23,10 +24,19 @@ class BroadcastCreate(SQLModel):
     # modules/broadcasts/payload.py for how a value is resolved.
     variables: dict = {}
 
+    # Send later instead of now. Must carry a timezone: a naive time would be
+    # read as UTC and land hours off for anyone who is not.
+    scheduled_at: Optional[datetime] = None
+
     @model_validator(mode="after")
     def _validate_audience(self) -> "BroadcastCreate":
         if self.audience == "selected" and not self.contact_ids:
             raise ValueError("Select at least one contact, or choose the whole list")
+        if self.scheduled_at is not None:
+            if self.scheduled_at.tzinfo is None:
+                raise ValueError("scheduled_at needs a timezone offset")
+            if self.scheduled_at <= datetime.now(timezone.utc):
+                raise ValueError("Pick a time in the future, or send now")
         return self
 
 
@@ -36,3 +46,15 @@ class BroadcastPreview(SQLModel):
     template_id: int
     variables: dict = {}
     contact_id: Optional[int] = None
+
+
+class BroadcastTest(SQLModel):
+    """Send the real message to one of your own contacts before the blast.
+
+    A contact rather than a bare number, so `contact.*` variables resolve
+    exactly as they will for everyone else.
+    """
+
+    template_id: int
+    variables: dict = {}
+    contact_id: int

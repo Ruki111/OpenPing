@@ -16,6 +16,7 @@ import asyncio
 import json
 import secrets
 import sys
+from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 import httpx
@@ -76,8 +77,13 @@ class SendStub:
         self.calls: list[dict] = []
         self.fail_for: set[str] = set()
         self.rate_limit_for: set[str] = set()
+        # Awaited once, on the next send — to act "while the send is running".
+        self.during_send = None
 
     async def send(self, *, to, name, language, components=None, marketing=False, client=None, timeout=None):
+        if self.during_send is not None:
+            hook, self.during_send = self.during_send, None
+            await hook()
         self.calls.append(
             {
                 "to": to,
@@ -126,6 +132,43 @@ def webhook_statuses(*entries: dict) -> dict:
             }
         ],
     }
+
+
+def webhook_reply(phone: str, text: str) -> dict:
+    """An inbound customer message, as Meta sends it."""
+    return {
+        "object": "whatsapp_business_account",
+        "entry": [
+            {
+                "id": settings.meta_waba_id,
+                "changes": [
+                    {
+                        "field": "messages",
+                        "value": {
+                            "messaging_product": "whatsapp",
+                            "messages": [
+                                {
+                                    "from": phone,
+                                    "id": f"wamid.in.{uuid4().hex}",
+                                    "timestamp": "1",
+                                    "type": "text",
+                                    "text": {"body": text},
+                                }
+                            ],
+                        },
+                    }
+                ],
+            }
+        ],
+    }
+
+
+async def drain() -> None:
+    """Run the worker until nothing is due — what the lifespan loop does."""
+    from modules.broadcasts.worker import run_due
+
+    while await run_due() is not None:
+        pass
 
 
 async def broadcast_flow(client, stub, template_id, contact_ids, fail) -> None:
@@ -191,6 +234,11 @@ async def broadcast_flow(client, stub, template_id, contact_ids, fail) -> None:
         fail(f"create broadcast: {response.status_code} {response.text[:300]}")
         return
     broadcast_id = response.json()["broadcast"]["id"]
+
+    # The request itself sends nothing; the worker does.
+    if stub.calls:
+        fail(f"create sent {len(stub.calls)} messages inline; the worker should")
+    await drain()
 
     if len(stub.calls) != 2:
         fail(f"expected 2 sends after deduplication, got {len(stub.calls)}")
@@ -308,8 +356,9 @@ async def broadcast_flow(client, stub, template_id, contact_ids, fail) -> None:
             "variables": VARIABLES,
         },
     )
-    stub.fail_for = set()
     partial_id = response.json()["broadcast"]["id"]
+    await drain()
+    stub.fail_for = set()
 
     detail = (await client.get(f"/broadcasts/{partial_id}")).json()
     if detail["counts"] != {"SENT": 1, "FAILED": 1}:
@@ -337,6 +386,7 @@ async def broadcast_flow(client, stub, template_id, contact_ids, fail) -> None:
         },
     )
     raced_id = response.json()["broadcast"]["id"]
+    await drain()
     sends_from_create = len(stub.calls)
 
     async with engine.begin() as conn:
@@ -375,6 +425,7 @@ async def broadcast_flow(client, stub, template_id, contact_ids, fail) -> None:
         },
     )
     crashed_id = response.json()["broadcast"]["id"]
+    await drain()
 
     # Exactly the state a process death mid-chunk leaves behind.
     async with engine.begin() as conn:
@@ -407,6 +458,7 @@ async def broadcast_flow(client, stub, template_id, contact_ids, fail) -> None:
     )
     if response.json().get("released") != 2:
         fail(f"include_unknown did not release the rows: {response.text[:200]}")
+    await drain()
     if len(stub.calls) != 2:
         fail(f"include_unknown sent {len(stub.calls)} messages, expected 2")
 
@@ -422,20 +474,28 @@ async def broadcast_flow(client, stub, template_id, contact_ids, fail) -> None:
             "variables": VARIABLES,
         },
     )
-    stub.rate_limit_for = set()
     limited_id = response.json()["broadcast"]["id"]
+    await drain()
+    stub.rate_limit_for = set()
 
     detail = (await client.get(f"/broadcasts/{limited_id}")).json()
     if detail["counts"] != {"SENT": 1, "PENDING": 1}:
         fail(f"a rate-limited recipient should stay PENDING: {detail['counts']}")
-    if detail["broadcast"]["status"] != "FAILED":
-        fail(f"a throttled fan-out should stop early: {detail['broadcast']['status']!r}")
+    # Waiting to retry by itself, not failed: the status has to say so.
+    if detail["broadcast"]["status"] != "QUEUED":
+        fail(f"a throttled fan-out should back off as QUEUED: {detail['broadcast']['status']!r}")
+    run_after = datetime.fromisoformat(detail["broadcast"]["run_after"])
+    if run_after <= datetime.now(timezone.utc):
+        fail(f"a throttled broadcast should retry later, run_after={run_after}")
+    if "retried automatically" not in (detail["broadcast"]["error"] or ""):
+        fail(f"the backoff is not explained: {detail['broadcast']['error']!r}")
 
     # And Resume actually finishes it once the limit has passed.
     stub.calls.clear()
     response = await client.post(f"/broadcasts/{limited_id}/retry")
     if response.json().get("queued") != 1:
         fail(f"Resume after a rate limit: {response.text[:200]}")
+    await drain()
     detail = (await client.get(f"/broadcasts/{limited_id}")).json()
     if detail["counts"] != {"SENT": 2}:
         fail(f"Resume did not finish the throttled broadcast: {detail['counts']}")
@@ -444,6 +504,9 @@ async def broadcast_flow(client, stub, template_id, contact_ids, fail) -> None:
     response = await client.post(f"/broadcasts/{partial_id}/retry")
     if response.status_code != 200 or response.json()["queued"] != 0:
         fail(f"retry with nothing pending: {response.text[:200]}")
+
+    await lifecycle_flow(client, stub, template_id, contact_ids, fail)
+    await opt_out_flow(client, stub, template_id, contact_ids, fail)
 
     # Sending is refused outright without a phone number to send from.
     phone_number_id, settings.meta_phone_number_id = settings.meta_phone_number_id, ""
@@ -456,6 +519,213 @@ async def broadcast_flow(client, stub, template_id, contact_ids, fail) -> None:
             fail(f"sending without a phone number id should be 503, got {response.status_code}")
     finally:
         settings.meta_phone_number_id = phone_number_id
+
+
+async def create(client, **overrides) -> dict:
+    body = {"name": "Run", "template_id": None, "audience": "all", "variables": VARIABLES}
+    body.update(overrides)
+    return (await client.post("/broadcasts", json=body)).json()
+
+
+async def lifecycle_flow(client, stub, template_id, contact_ids, fail) -> None:
+    from modules.db import engine
+
+    # --- a dead worker's broadcast is picked up again ----------------------
+    stub.calls.clear()
+    stale_id = (await create(client, template_id=template_id))["broadcast"]["id"]
+    async with engine.begin() as conn:
+        await conn.execute(
+            sql_text("UPDATE broadcasts SET status='SENDING', updated_at=NOW() WHERE id=:id"),
+            {"id": stale_id},
+        )
+    await drain()
+    if stub.calls:
+        fail("a live SENDING broadcast (fresh heartbeat) was taken over")
+    async with engine.begin() as conn:
+        await conn.execute(
+            sql_text(
+                "UPDATE broadcasts SET updated_at=NOW() - INTERVAL '10 minutes' WHERE id=:id"
+            ),
+            {"id": stale_id},
+        )
+    await drain()
+    detail = (await client.get(f"/broadcasts/{stale_id}")).json()
+    if len(stub.calls) != 2 or detail["broadcast"]["status"] != "COMPLETED":
+        fail(f"a stale SENDING broadcast was not reclaimed: {len(stub.calls)} sends, {detail['broadcast']['status']}")
+
+    # --- Pause while sending wins over the sender's final write ------------
+    stub.calls.clear()
+    paused_id = (await create(client, template_id=template_id))["broadcast"]["id"]
+
+    async def pause():
+        response = await client.post(f"/broadcasts/{paused_id}/pause")
+        if response.status_code != 200:
+            fail(f"pause while sending: {response.status_code} {response.text[:200]}")
+
+    # With a rate limit in the same chunk, so the run ends through the sender's
+    # final write (back to QUEUED) rather than the per-chunk heartbeat.
+    stub.during_send = pause
+    stub.rate_limit_for = {"919000000001"}
+    await drain()
+    stub.rate_limit_for = set()
+    detail = (await client.get(f"/broadcasts/{paused_id}")).json()
+    if detail["broadcast"]["status"] != "PAUSED":
+        fail(f"the end-of-run write clobbered PAUSED: {detail['broadcast']['status']!r}")
+    response = await client.post(f"/broadcasts/{paused_id}/retry")
+    if response.json().get("queued") != 1:
+        fail(f"Resume after pause: {response.text[:200]}")
+    await drain()
+
+    # --- scheduling ---------------------------------------------------------
+    later = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()
+    response = await client.post(
+        "/broadcasts",
+        json={"name": "Past", "template_id": template_id, "audience": "all", "variables": VARIABLES,
+              "scheduled_at": (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()},
+    )
+    if response.status_code != 422:
+        fail(f"a schedule in the past should be 422, got {response.status_code}")
+    response = await client.post(
+        "/broadcasts",
+        json={"name": "Naive", "template_id": template_id, "audience": "all", "variables": VARIABLES,
+              "scheduled_at": "2099-01-01T10:00:00"},
+    )
+    if response.status_code != 422:
+        fail(f"a schedule without a timezone should be 422, got {response.status_code}")
+
+    stub.calls.clear()
+    scheduled = await create(client, template_id=template_id, scheduled_at=later)
+    scheduled_id = scheduled["broadcast"]["id"]
+    if not scheduled.get("message", "").startswith("Scheduled"):
+        fail(f"scheduled create message: {scheduled.get('message')!r}")
+    await drain()
+    if stub.calls:
+        fail("a scheduled broadcast was sent early")
+    async with engine.begin() as conn:
+        await conn.execute(
+            sql_text("UPDATE broadcasts SET run_after=NOW() - INTERVAL '1 second' WHERE id=:id"),
+            {"id": scheduled_id},
+        )
+    await drain()
+    if len(stub.calls) != 2:
+        fail(f"a due scheduled broadcast sent {len(stub.calls)}, expected 2")
+
+    # --- the template is checked again when the send starts ----------------
+    stub.calls.clear()
+    lapsed_id = (await create(client, template_id=template_id, scheduled_at=later))["broadcast"]["id"]
+    async with engine.begin() as conn:
+        await conn.execute(
+            sql_text("UPDATE templates SET status='PAUSED' WHERE id=:id"), {"id": template_id}
+        )
+        await conn.execute(
+            sql_text("UPDATE broadcasts SET run_after=NOW() WHERE id=:id"), {"id": lapsed_id}
+        )
+    await drain()
+    async with engine.begin() as conn:
+        await conn.execute(
+            sql_text("UPDATE templates SET status='APPROVED' WHERE id=:id"), {"id": template_id}
+        )
+    detail = (await client.get(f"/broadcasts/{lapsed_id}")).json()
+    if stub.calls or detail["broadcast"]["status"] != "FAILED":
+        fail(f"a template paused before the run still sent: {detail['broadcast']}")
+
+    # --- cancel is final ----------------------------------------------------
+    stub.calls.clear()
+    cancel_id = (await create(client, template_id=template_id, scheduled_at=later))["broadcast"]["id"]
+    response = await client.post(f"/broadcasts/{cancel_id}/cancel")
+    if response.status_code != 200:
+        fail(f"cancel a scheduled broadcast: {response.status_code} {response.text[:200]}")
+    async with engine.begin() as conn:
+        await conn.execute(
+            sql_text("UPDATE broadcasts SET run_after=NOW() WHERE id=:id"), {"id": cancel_id}
+        )
+    await drain()
+    if stub.calls:
+        fail("a cancelled broadcast was sent")
+    for action in ("retry", "pause", "cancel"):
+        response = await client.post(f"/broadcasts/{cancel_id}/{action}")
+        if response.status_code != 409:
+            fail(f"{action} on a cancelled broadcast should be 409, got {response.status_code}")
+
+    # --- test send: one real call, nothing recorded ------------------------
+    stub.calls.clear()
+    before = (await client.get("/broadcasts")).json()["total"]
+    response = await client.post(
+        "/broadcasts/test",
+        json={"template_id": template_id, "variables": VARIABLES, "contact_id": contact_ids[0]},
+    )
+    if response.status_code != 200 or len(stub.calls) != 1:
+        fail(f"test send: {response.status_code} {response.text[:200]}, {len(stub.calls)} calls")
+    elif stub.calls[0]["components"][0]["parameters"][0]["text"] != "Ada Lovelace":
+        fail(f"test send did not resolve contact variables: {stub.calls[0]['components']}")
+    if (await client.get("/broadcasts")).json()["total"] != before:
+        fail("a test send created a broadcast row")
+
+    # --- CSV export ---------------------------------------------------------
+    response = await client.get(f"/broadcasts/{paused_id}/export.csv")
+    lines = response.text.strip().splitlines()
+    if response.status_code != 200 or not response.headers["content-type"].startswith("text/csv"):
+        fail(f"export: {response.status_code} {response.headers.get('content-type')}")
+    elif lines[0] != "phone,name,status,reason,message_id,error_code,error,updated_at" or len(lines) != 3:
+        fail(f"export contents: {lines[:3]}")
+
+
+async def opt_out_flow(client, stub, template_id, contact_ids, fail) -> None:
+    from modules.db import engine
+
+    grace = "919000000001"
+
+    # A STOP reply excludes the number from the next broadcast.
+    response = await client.post("/webhooks/whatsapp", json=webhook_reply(grace, " stop "))
+    if response.status_code != 200:
+        fail(f"STOP webhook: {response.status_code} {response.text[:200]}")
+    created = await create(client, template_id=template_id)
+    if created["broadcast"]["total"] != 1 or created.get("skipped") != 1:
+        fail(f"an opted-out number was not left out: {created}")
+
+    contacts = (await client.get("/contacts?limit=50")).json()["contacts"]
+    flags = {c["name"]: c["opted_out"] for c in contacts}
+    if not flags.get("Grace Hopper") or flags.get("Ada Lovelace"):
+        fail(f"contacts list opt-out flags: {flags}")
+
+    response = await client.post(
+        "/broadcasts/test",
+        json={"template_id": template_id, "variables": VARIABLES, "contact_id": contact_ids[1]},
+    )
+    if response.status_code != 409:
+        fail(f"a test send to an opted-out contact should be 409, got {response.status_code}")
+
+    # A sentence that merely contains "stop" is not an opt-out.
+    await client.post("/webhooks/whatsapp", json=webhook_reply(grace, "START"))
+    await client.post("/webhooks/whatsapp", json=webhook_reply(grace, "don't stop the sale"))
+
+    # A STOP that arrives after scheduling still counts at send time.
+    later = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()
+    scheduled = await create(client, template_id=template_id, scheduled_at=later)
+    if scheduled["broadcast"]["total"] != 2:
+        fail(f"START did not opt the number back in: {scheduled}")
+    scheduled_id = scheduled["broadcast"]["id"]
+    await client.post("/webhooks/whatsapp", json=webhook_reply(grace, "Stop promotions"))
+    async with engine.begin() as conn:
+        await conn.execute(
+            sql_text("UPDATE broadcasts SET run_after=NOW() WHERE id=:id"), {"id": scheduled_id}
+        )
+    stub.calls.clear()
+    await drain()
+    detail = (await client.get(f"/broadcasts/{scheduled_id}")).json()
+    if detail["counts"] != {"SENT": 1, "SKIPPED": 1} or grace in {c["to"] for c in stub.calls}:
+        fail(f"a late opt-out was still messaged: {detail['counts']}")
+
+    # Manual toggle from the contacts list, both ways.
+    response = await client.delete(f"/contacts/{contact_ids[1]}/opt-out")
+    if response.status_code != 200:
+        fail(f"manual opt-in: {response.status_code} {response.text[:200]}")
+    response = await client.put(f"/contacts/{contact_ids[0]}/opt-out")
+    created = await create(client, template_id=template_id)
+    if created["broadcast"]["total"] != 1 or created.get("skipped") != 1:
+        fail(f"a manual opt-out was not honoured: {created}")
+    await client.delete(f"/contacts/{contact_ids[0]}/opt-out")
+    await drain()
 
 
 async def seed() -> tuple[int, int, list[int]]:
@@ -512,6 +782,9 @@ async def cleanup(user_id: int) -> None:
             {"id": user_id},
         )
         await conn.execute(sql_text("DELETE FROM broadcasts WHERE owner_id = :id"), {"id": user_id})
+        await conn.execute(
+            sql_text("DELETE FROM opt_outs WHERE waba_id = :waba"), {"waba": settings.meta_waba_id}
+        )
         await conn.execute(sql_text("DELETE FROM contacts WHERE owner_id = :id"), {"id": user_id})
         await conn.execute(sql_text("DELETE FROM templates WHERE owner_id = :id"), {"id": user_id})
         await conn.execute(sql_text("DELETE FROM users WHERE id = :id"), {"id": user_id})

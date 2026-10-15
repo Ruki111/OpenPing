@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import Column, DateTime
+from sqlalchemy import Column, DateTime, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
 
@@ -40,8 +40,15 @@ class Broadcast(SQLModel, table=True):
     variables: dict = Field(default_factory=dict, sa_column=Column(JSONB, nullable=False))
 
     # QUEUED -> SENDING -> COMPLETED, or FAILED if the fan-out itself broke.
+    # PAUSED and CANCELLED are set by an operator only. A rate limit puts the
+    # broadcast back to QUEUED with a later run_after rather than failing it.
     # A recipient Meta refused does not fail the broadcast; it fails itself.
     status: str = Field(default="QUEUED", index=True)
+    # When the worker may pick this up. A future value is either a schedule or
+    # a rate-limit backoff — one column, because both just mean "not yet".
+    run_after: datetime = Field(
+        default_factory=utcnow, sa_column=Column(DateTime(timezone=True), nullable=False)
+    )
     total: int = Field(default=0)
     error: Optional[str] = None
 
@@ -75,7 +82,8 @@ class BroadcastRecipient(SQLModel, table=True):
     # Digits only, country code included — what Meta's `to` field wants.
     phone: str = Field(index=True)
 
-    # PENDING -> SENT -> DELIVERED -> READ, or FAILED at any point.
+    # PENDING -> IN_FLIGHT -> SENT -> DELIVERED -> READ, or FAILED at any
+    # point, or SKIPPED if the number opted out before its turn came.
     status: str = Field(default="PENDING", index=True)
     # Meta's wamid. The join key for every delivery status webhook, which is
     # the only thing that ever moves a row past SENT.
@@ -84,5 +92,26 @@ class BroadcastRecipient(SQLModel, table=True):
     error: Optional[str] = None
 
     updated_at: datetime = Field(
+        default_factory=utcnow, sa_column=Column(DateTime(timezone=True), nullable=False)
+    )
+
+
+class OptOut(SQLModel, table=True):
+    """A phone number that asked this WABA to stop broadcasting to it.
+
+    Keyed by number rather than by contact: the same person can sit in several
+    users' contact lists, and a STOP reply is to the business, not to one list.
+    """
+
+    __tablename__ = "opt_outs"
+    __table_args__ = (UniqueConstraint("waba_id", "phone"),)
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    waba_id: Optional[str] = Field(default=None, index=True)
+    # Digits only, as on BroadcastRecipient.phone.
+    phone: str = Field(index=True)
+    # "keyword" (a STOP reply) or "manual" (toggled in the contacts list).
+    source: str = "keyword"
+    created_at: datetime = Field(
         default_factory=utcnow, sa_column=Column(DateTime(timezone=True), nullable=False)
     )

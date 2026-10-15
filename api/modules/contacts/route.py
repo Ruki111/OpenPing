@@ -55,3 +55,20 @@ async def upload_contacts(
     session: AsyncSession = Depends(get_session),
 ):
     return await controller.upload_contacts(request, file, session, mapping)
+
+
+@router.put("/{contact_id}/opt-out")
+@require_permissions(RolePermission.CREATE_CONTACT)
+async def opt_out_contact(
+    request: Request, contact_id: int, session: AsyncSession = Depends(get_session)
+):
+    """Exclude this number from every future broadcast."""
+    return await controller.set_opt_out(request, contact_id, True, session)
+
+
+@router.delete("/{contact_id}/opt-out")
+@require_permissions(RolePermission.CREATE_CONTACT)
+async def opt_in_contact(
+    request: Request, contact_id: int, session: AsyncSession = Depends(get_session)
+):
+    return await controller.set_opt_out(request, contact_id, False, session)
