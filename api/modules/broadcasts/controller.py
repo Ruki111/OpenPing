@@ -1,11 +1,13 @@
+import csv
+import io
 import logging
 
-from fastapi import BackgroundTasks, HTTPException, Request, status
+from fastapi import HTTPException, Request, Response, status
 from sqlalchemy import func, update
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from modules.broadcasts.model import Broadcast, BroadcastRecipient
+from modules.broadcasts.model import Broadcast, BroadcastRecipient, OptOut
 from modules.broadcasts.payload import (
     MissingValue,
     build_components,
@@ -14,19 +16,39 @@ from modules.broadcasts.payload import (
     required_variables,
     unsupported_reason,
 )
-from modules.broadcasts.schemas import BroadcastCreate, BroadcastPreview
-from modules.broadcasts.sender import run_broadcast
+from modules.broadcasts.schemas import BroadcastCreate, BroadcastPreview, BroadcastTest
 from modules.contacts.model import Contact
 from modules.environment_variable_settings import settings
 from modules.middlewares import current_user_id
 from modules.templates.controller import _active_waba_id, _scoped_template, _waba_scope
 from modules.templates.model import Template, utcnow
+from modules.whatsapp import client as whatsapp
 
 logger = logging.getLogger(__name__)
 
 # Meta will not send an unapproved template, and a broadcast is the wrong
 # place to find that out.
 _SENDABLE_STATUS = "APPROVED"
+
+# What a Meta error code means to the person reading the report. Only codes
+# with something actionable to say — anything else shows Meta's own text.
+ERROR_LABELS = {
+    130429: "Meta's throughput limit was hit; retried automatically",
+    131026: "Not deliverable — the number may not be on WhatsApp",
+    131047: "More than 24 hours since this person last messaged you",
+    131048: "Too many of your recent messages were reported as spam",
+    131049: "Meta capped marketing messages to this person — retry after 24 hours",
+    131050: "This person stopped marketing messages from you",
+    131056: "Too many messages to this number in a short time",
+    132000: "The number of variables does not match the template",
+    132001: "The template does not exist in this language, or is not approved",
+    132015: "Meta paused this template for low quality",
+    132016: "Meta disabled this template for low quality",
+}
+
+
+def error_label(recipient: BroadcastRecipient) -> str | None:
+    return ERROR_LABELS.get(recipient.error_code) or recipient.error
 
 
 def _require_sending_configured() -> None:
@@ -143,17 +165,15 @@ async def preview_broadcast(
     }
 
 
-async def create_broadcast(
-    request: Request,
-    body: BroadcastCreate,
-    session: AsyncSession,
-    background_tasks: BackgroundTasks,
-) -> dict:
-    owner_id = current_user_id(request)
-    waba_id = _active_waba_id()
-    _require_sending_configured()
+async def _sendable_template(
+    session: AsyncSession, template_id: int, waba_id: str | None, variables: dict
+) -> Template:
+    """The template, if it can be sent with these variables; 4xx otherwise.
 
-    template = await _scoped_template(session, body.template_id, waba_id)
+    Shared by the real send and the test send, so a test that passes means
+    the broadcast will not be refused for the same reason.
+    """
+    template = await _scoped_template(session, template_id, waba_id)
 
     if template.status != _SENDABLE_STATUS:
         raise HTTPException(
@@ -168,12 +188,35 @@ async def create_broadcast(
     if reason:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=reason)
 
-    missing = missing_variables(template.components, body.variables)
+    missing = missing_variables(template.components, variables)
     if missing:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"Fill in every variable first: {', '.join(missing)}",
         )
+    return template
+
+
+async def _opted_out(session: AsyncSession, waba_id: str | None, phones) -> set[str]:
+    return set(
+        (
+            await session.exec(
+                select(OptOut.phone).where(
+                    OptOut.waba_id == waba_id, OptOut.phone.in_(list(phones))
+                )
+            )
+        ).all()
+    )
+
+
+async def create_broadcast(
+    request: Request, body: BroadcastCreate, session: AsyncSession
+) -> dict:
+    owner_id = current_user_id(request)
+    waba_id = _active_waba_id()
+    _require_sending_configured()
+
+    template = await _sendable_template(session, body.template_id, waba_id, body.variables)
 
     query = select(Contact).where(Contact.owner_id == owner_id)
     if body.audience == "selected":
@@ -194,6 +237,17 @@ async def create_broadcast(
             detail="None of the selected contacts have a usable phone number",
         )
 
+    # Left out entirely rather than written as SKIPPED: they were never part
+    # of this send. The sender re-checks per chunk for later opt-outs.
+    opted_out = await _opted_out(session, waba_id, recipients)
+    for digits in opted_out:
+        del recipients[digits]
+    if not recipients:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Every selected contact has opted out of broadcasts",
+        )
+
     # Read before the commit below: committing expires every attribute on
     # both rows, and touching template.name afterwards is a lazy load in a
     # context that cannot do IO.
@@ -209,6 +263,7 @@ async def create_broadcast(
         category=template.category,
         variables=body.variables,
         status="QUEUED",
+        run_after=body.scheduled_at or utcnow(),
         total=len(recipients),
     )
     session.add(broadcast)
@@ -228,9 +283,8 @@ async def create_broadcast(
     await session.commit()
     await session.refresh(broadcast)
 
-    # Queued only after the rows are committed: a task that started first
-    # would find nothing to send.
-    background_tasks.add_task(run_broadcast, broadcast.id)
+    # Nothing is sent from here: the worker picks the row up once run_after
+    # passes — within seconds for a send-now.
     logger.info(
         "Queued broadcast %s (%s) to %d recipients",
         broadcast.id,
@@ -238,10 +292,67 @@ async def create_broadcast(
         len(recipients),
     )
 
+    message = (
+        f"Scheduled '{template_name}' to {len(recipients)} contacts"
+        if body.scheduled_at
+        else f"Sending '{template_name}' to {len(recipients)} contacts"
+    )
+    if opted_out:
+        message += f" ({len(opted_out)} skipped: opted out)"
     return {
-        "message": f"Sending '{template_name}' to {len(recipients)} contacts",
+        "message": message,
         "broadcast": broadcast.model_dump(),
+        "skipped": len(opted_out),
     }
+
+
+async def send_test(request: Request, body: BroadcastTest, session: AsyncSession) -> dict:
+    """Send the real message to one contact. No broadcast row, no recipients."""
+    owner_id = current_user_id(request)
+    waba_id = _active_waba_id()
+    _require_sending_configured()
+    template = await _sendable_template(session, body.template_id, waba_id, body.variables)
+
+    contact = await session.get(Contact, body.contact_id)
+    if contact is None or contact.owner_id != owner_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Contact not found")
+    to = phone_digits(contact.phone)
+    if not to:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="This contact has no usable phone number",
+        )
+    if await _opted_out(session, waba_id, [to]):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This contact has opted out of broadcasts",
+        )
+
+    try:
+        components = build_components(template.components, body.variables, contact)
+    except MissingValue as error:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error)
+        ) from error
+
+    try:
+        response = await whatsapp.send_template_message(
+            to=to,
+            name=template.name,
+            language=template.language,
+            components=components,
+            marketing=template.category == "MARKETING",
+        )
+    except whatsapp.MetaApiError as error:
+        label = ERROR_LABELS.get(error.code)
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Meta refused the test: {label or error.message}",
+        ) from error
+
+    messages = response.get("messages") if isinstance(response, dict) else None
+    message_id = messages[0].get("id") if isinstance(messages, list) and messages else None
+    return {"message": f"Test sent to {contact.name}", "message_id": message_id}
 
 
 async def list_broadcasts(
@@ -302,15 +413,113 @@ async def get_broadcast(
     return {
         "broadcast": broadcast.model_dump(),
         "counts": await _status_counts(session, broadcast_id),
-        "recipients": [row.model_dump() for row in recipients],
+        "recipients": [
+            {**row.model_dump(), "error_label": error_label(row)} for row in recipients
+        ],
     }
+
+
+async def export_broadcast(
+    request: Request, broadcast_id: int, session: AsyncSession
+) -> Response:
+    """Every recipient as CSV, for support and audit.
+
+    ponytail: built in memory — ~10 MB at 100k recipients. Stream it if
+    broadcasts grow past that.
+    """
+    owner_id = current_user_id(request)
+    broadcast = await _owned_broadcast(session, broadcast_id, owner_id)
+    rows = (
+        await session.exec(
+            select(BroadcastRecipient)
+            .where(BroadcastRecipient.broadcast_id == broadcast_id)
+            .order_by(BroadcastRecipient.id)
+        )
+    ).all()
+
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow(
+        ["phone", "name", "status", "reason", "message_id", "error_code", "error", "updated_at"]
+    )
+    for row in rows:
+        writer.writerow(
+            [
+                row.phone,
+                row.name or "",
+                # IN_FLIGHT on a broadcast that is not sending is a fan-out
+                # that died mid-call: Meta may or may not have the message.
+                "UNKNOWN"
+                if row.status == "IN_FLIGHT" and broadcast.status != "SENDING"
+                else row.status,
+                error_label(row) or "",
+                row.message_id or "",
+                row.error_code if row.error_code is not None else "",
+                row.error or "",
+                row.updated_at.isoformat(),
+            ]
+        )
+
+    return Response(
+        content=buffer.getvalue(),
+        media_type="text/csv",
+        headers={
+            "Content-Disposition": f'attachment; filename="broadcast-{broadcast_id}.csv"'
+        },
+    )
+
+
+# Which states each operator action may start from.
+_PAUSABLE = ("QUEUED", "SENDING")
+_CANCELLABLE = ("QUEUED", "SENDING", "PAUSED")
+
+
+async def _set_status(
+    request: Request,
+    broadcast_id: int,
+    session: AsyncSession,
+    new_status: str,
+    allowed: tuple[str, ...],
+) -> dict:
+    """Pause or cancel, as one conditional UPDATE.
+
+    Conditional so it cannot race the worker's own final write: whichever
+    lands first wins, and the sender's end-state write only applies while the
+    row is still SENDING. A sending broadcast stops after its current chunk.
+    """
+    owner_id = current_user_id(request)
+    broadcast = await _owned_broadcast(session, broadcast_id, owner_id)
+
+    values = {"status": new_status, "updated_at": utcnow()}
+    if new_status == "CANCELLED":
+        values["completed_at"] = utcnow()
+    result = await session.execute(
+        update(Broadcast)
+        .where(Broadcast.id == broadcast_id, Broadcast.status.in_(allowed))
+        .values(**values)
+    )
+    await session.commit()
+    if not result.rowcount:
+        await session.refresh(broadcast)
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"A {broadcast.status.lower()} broadcast cannot be {new_status.lower()}",
+        )
+    return {"message": f"Broadcast {new_status.lower()}", "status": new_status}
+
+
+async def pause_broadcast(request: Request, broadcast_id: int, session: AsyncSession) -> dict:
+    return await _set_status(request, broadcast_id, session, "PAUSED", _PAUSABLE)
+
+
+async def cancel_broadcast(request: Request, broadcast_id: int, session: AsyncSession) -> dict:
+    return await _set_status(request, broadcast_id, session, "CANCELLED", _CANCELLABLE)
 
 
 async def retry_broadcast(
     request: Request,
     broadcast_id: int,
     session: AsyncSession,
-    background_tasks: BackgroundTasks,
     include_unknown: bool = False,
 ) -> dict:
     """Re-queue the recipients a send never reached.
@@ -326,10 +535,10 @@ async def retry_broadcast(
     is a decision with a real chance of a duplicate. It is opt-in for exactly
     that reason, and never the default.
 
-    The SENDING check below is a friendly early answer, not the guard — a
-    background task only starts once the response is flushed, so two retries
-    pressed at once would both read QUEUED and both pass it. What actually
-    stops a second fan-out is the atomic claim at the top of run_broadcast.
+    Nothing is sent from here: the broadcast goes back to QUEUED, due now,
+    and the worker's atomic claim decides who runs it — so two retries pressed
+    at once still produce one fan-out. Also how a rate-limited broadcast is
+    pushed to retry immediately instead of waiting out its backoff.
     """
     owner_id = current_user_id(request)
     broadcast = await _owned_broadcast(session, broadcast_id, owner_id)
@@ -339,6 +548,11 @@ async def retry_broadcast(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="This broadcast is already sending",
+        )
+    if broadcast.status == "CANCELLED":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A cancelled broadcast cannot be resumed",
         )
 
     released = 0
@@ -368,12 +582,12 @@ async def retry_broadcast(
         return {"message": "Every recipient has already been sent to", "queued": 0}
 
     broadcast.status = "QUEUED"
+    broadcast.run_after = utcnow()
     broadcast.error = None
     broadcast.updated_at = utcnow()
     session.add(broadcast)
     await session.commit()
 
-    background_tasks.add_task(run_broadcast, broadcast_id)
     message = f"Resuming {pending} recipients"
     if released:
         message += f", including {released} whose outcome was never recorded"

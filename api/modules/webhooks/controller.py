@@ -24,11 +24,13 @@ import hmac
 import logging
 
 from fastapi import HTTPException, Request, Response, status
+from sqlalchemy import delete
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from modules.broadcasts.model import BroadcastRecipient
+from modules.broadcasts.model import BroadcastRecipient, OptOut
 from modules.environment_variable_settings import settings
 from modules.templates.controller import apply_meta_state
 from modules.templates.meta_payload import from_meta_components, merge_media_handles
@@ -75,6 +77,28 @@ _DELIVERY_STATUSES = {"sent": "SENT", "delivered": "DELIVERED", "read": "READ"}
 # practice it is never the current value here — but ranking it keeps the
 # comparison total rather than silently defaulting to 0.
 _DELIVERY_RANK = {"PENDING": 0, "IN_FLIGHT": 1, "SENT": 2, "DELIVERED": 3, "READ": 4}
+
+
+# Replies that opt a number out of, or back into, broadcasts. Matched on the
+# whole message, so "stop" opts out but "don't stop the sale" does not.
+# "STOP PROMOTIONS" is the quick-reply text of Meta's marketing opt-out button.
+# ponytail: English keywords only; add your markets' words here.
+_OPT_OUT_WORDS = {"STOP", "STOP PROMOTIONS", "UNSUBSCRIBE", "OPT OUT"}
+_OPT_IN_WORDS = {"START", "SUBSCRIBE"}
+
+
+def _reply_text(message: dict) -> str:
+    """The words a customer sent, whether typed or tapped on a button."""
+    kind = message.get("type")
+    if kind == "text":
+        text = (message.get("text") or {}).get("body")
+    elif kind == "button":
+        text = (message.get("button") or {}).get("text")
+    elif kind == "interactive":
+        text = ((message.get("interactive") or {}).get("button_reply") or {}).get("title")
+    else:
+        text = None
+    return " ".join(str(text or "").upper().split())
 
 
 def _status_from_event(event) -> str | None:
@@ -257,6 +281,35 @@ async def _handle_status(session: AsyncSession, value: dict) -> list[dict]:
     return applied
 
 
+async def _handle_inbound(
+    session: AsyncSession, waba_id: str | None, value: dict
+) -> list[dict]:
+    """Record STOP / START replies against the WABA they were sent to.
+
+    Upsert and delete are both idempotent, which is what an at-least-once
+    webhook needs.
+    """
+    applied = []
+    for message in value.get("messages") or []:
+        if not isinstance(message, dict) or not message.get("from"):
+            continue
+        phone = "".join(ch for ch in str(message["from"]) if ch.isdigit())
+        words = _reply_text(message)
+        if words in _OPT_OUT_WORDS:
+            await session.execute(
+                insert(OptOut)
+                .values(waba_id=waba_id, phone=phone, source="keyword", created_at=utcnow())
+                .on_conflict_do_nothing(index_elements=["waba_id", "phone"])
+            )
+            applied.append({"phone": phone, "opted_out": True, "field": "messages"})
+        elif words in _OPT_IN_WORDS:
+            await session.execute(
+                delete(OptOut).where(OptOut.waba_id == waba_id, OptOut.phone == phone)
+            )
+            applied.append({"phone": phone, "opted_out": False, "field": "messages"})
+    return applied
+
+
 async def _handle_change(
     session: AsyncSession, field: str, value: dict, budget: list[int]
 ) -> dict | None:
@@ -343,6 +396,7 @@ async def receive_event(request: Request, session: AsyncSession) -> dict:
 
             if field == "messages":
                 applied += await _handle_status(session, value)
+                applied += await _handle_inbound(session, entry.get("id"), value)
                 continue
 
             if field not in TEMPLATE_FIELDS:

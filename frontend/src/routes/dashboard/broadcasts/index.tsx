@@ -20,7 +20,12 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { BROADCAST_STATUS_STYLES, DeliveryBar, type Counts } from "./-delivery";
+import {
+  BROADCAST_STATUS_STYLES,
+  broadcastStatusLabel,
+  DeliveryBar,
+  type Counts,
+} from "./-delivery";
 
 export const Route = createFileRoute("/dashboard/broadcasts/")({
   component: BroadcastsPage,
@@ -35,6 +40,7 @@ type Broadcast = {
   status: string;
   total: number;
   error: string | null;
+  run_after: string;
   created_at: string;
   counts: Counts;
 };
@@ -131,7 +137,7 @@ function BroadcastsPage() {
                             variant="outline"
                             className={BROADCAST_STATUS_STYLES[b.status] ?? ""}
                           >
-                            {b.status}
+                            {broadcastStatusLabel(b)}
                           </Badge>
                           {b.error ? (
                             <span className="text-xs text-destructive">{b.error}</span>

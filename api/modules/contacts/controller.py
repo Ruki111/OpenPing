@@ -3,11 +3,14 @@ from itertools import islice
 from pathlib import Path
 
 from fastapi import HTTPException, Request, UploadFile, status
-from sqlalchemy import func, or_
+from sqlalchemy import delete, func, or_
+from sqlalchemy.dialects.postgresql import insert
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
+from modules.broadcasts.model import OptOut
+from modules.broadcasts.payload import phone_digits
 from modules.contacts.model import Contact
 from modules.contacts.parser import (
     SUPPORTED_EXTENSIONS,
@@ -17,6 +20,8 @@ from modules.contacts.parser import (
 )
 from modules.contacts.schemas import ContactCreate
 from modules.middlewares import current_user_id
+from modules.templates.controller import _active_waba_id
+from modules.templates.model import utcnow
 
 _BATCH_SIZE = 5000
 _SORTABLE = {"id": Contact.id, "name": Contact.name}
@@ -90,10 +95,60 @@ async def list_contacts(
         await session.exec(query.order_by(sort_column).offset(offset).limit(limit))
     ).all()
 
+    phones = {contact.id: phone_digits(contact.phone) for contact in rows}
+    opted_out = set()
+    if rows:
+        opted_out = set(
+            (
+                await session.exec(
+                    select(OptOut.phone).where(
+                        OptOut.waba_id == _active_waba_id(),
+                        OptOut.phone.in_(list(phones.values())),
+                    )
+                )
+            ).all()
+        )
+
     return {
-        "contacts": [contact.model_dump() for contact in rows],
+        "contacts": [
+            {**contact.model_dump(), "opted_out": phones[contact.id] in opted_out}
+            for contact in rows
+        ],
         "total": total,
     }
+
+
+async def set_opt_out(
+    request: Request, contact_id: int, opted_out: bool, session: AsyncSession
+) -> dict:
+    """Opt a contact's number out of (or back into) broadcasts by hand.
+
+    Stored against the number, like a STOP reply, so it covers every list
+    the same person appears in.
+    """
+    contact = await session.get(Contact, contact_id)
+    if contact is None or contact.owner_id != current_user_id(request):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Contact not found")
+    phone = phone_digits(contact.phone)
+    if not phone:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="This contact has no usable phone number",
+        )
+
+    waba_id = _active_waba_id()
+    if opted_out:
+        await session.execute(
+            insert(OptOut)
+            .values(waba_id=waba_id, phone=phone, source="manual", created_at=utcnow())
+            .on_conflict_do_nothing(index_elements=["waba_id", "phone"])
+        )
+    else:
+        await session.execute(
+            delete(OptOut).where(OptOut.waba_id == waba_id, OptOut.phone == phone)
+        )
+    await session.commit()
+    return {"message": "Opted out" if opted_out else "Opted back in", "opted_out": opted_out}
 
 
 async def create_contact(

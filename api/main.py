@@ -1,10 +1,12 @@
-from contextlib import asynccontextmanager
+import asyncio
+from contextlib import asynccontextmanager, suppress
 
 import uvicorn
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from modules.auth.route import router as auth_router
+from modules.broadcasts import worker as broadcast_worker
 from modules.broadcasts.route import router as broadcasts_router
 from modules.contacts.route import router as contacts_router
 from modules.db import init_db
@@ -23,7 +25,11 @@ async def lifespan(app: FastAPI):
     await init_db()
     async with AsyncSession(engine) as session:
         await load_whatsapp_connection(session)
+    worker = asyncio.create_task(broadcast_worker.run_forever())
     yield
+    worker.cancel()
+    with suppress(asyncio.CancelledError):
+        await worker
 
 
 app = FastAPI(lifespan=lifespan)

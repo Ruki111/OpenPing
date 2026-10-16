@@ -23,6 +23,7 @@ import {
 } from "@/components/ui/table";
 import {
   BROADCAST_STATUS_STYLES,
+  broadcastStatusLabel,
   DeliveryBar,
   RECIPIENT_STATUS_LABELS,
   RECIPIENT_STATUS_STYLES,
@@ -42,6 +43,7 @@ type Broadcast = {
   status: string;
   total: number;
   error: string | null;
+  run_after: string;
   created_at: string;
   completed_at: string | null;
 };
@@ -54,12 +56,13 @@ type Recipient = {
   message_id: string | null;
   error_code: number | null;
   error: string | null;
+  error_label: string | null;
 };
 
 const POLL_MS = 4000;
 // Statuses still move after the fan-out finishes: delivered and read arrive by
 // webhook minutes later, so polling follows the recipients, not the broadcast.
-const SETTLED = new Set(["COMPLETED", "FAILED"]);
+const SETTLED = new Set(["COMPLETED", "FAILED", "CANCELLED"]);
 // A hard stop as well as the settled check. SENT only advances when a delivery
 // webhook arrives, so one recipient with their phone off — or a deployment not
 // subscribed to the `messages` field at all — would otherwise keep a forgotten
@@ -72,7 +75,7 @@ function BroadcastPage() {
   const [counts, setCounts] = useState<Counts>({});
   const [recipients, setRecipients] = useState<Recipient[]>([]);
   const [loadError, setLoadError] = useState("");
-  const [retrying, setRetrying] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [tick, setTick] = useState(0);
 
   useEffect(() => {
@@ -128,32 +131,49 @@ function BroadcastPage() {
     ) {
       return;
     }
-    setRetrying(true);
+    await act(`retry${includeUnknown ? "?include_unknown=true" : ""}`, "Resuming");
+  }
+
+  async function onCancel() {
+    if (
+      !window.confirm(
+        "Cancel this broadcast? Recipients not yet sent to will never be " +
+          "messaged, and it cannot be resumed.",
+      )
+    ) {
+      return;
+    }
+    await act("cancel", "Cancelled");
+  }
+
+  async function act(path: string, fallback: string) {
+    setBusy(true);
     try {
-      const res = await fetch(
-        `${API}/broadcasts/${id}/retry${includeUnknown ? "?include_unknown=true" : ""}`,
-        {
-          method: "POST",
-          credentials: "include",
-        },
-      );
+      const res = await fetch(`${API}/broadcasts/${id}/${path}`, {
+        method: "POST",
+        credentials: "include",
+      });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        toast.error(formatError(data.detail, "Could not resume the broadcast"));
+        toast.error(formatError(data.detail, "Could not update the broadcast"));
         return;
       }
-      toast.success(data.message ?? "Resuming");
+      toast.success(data.message ?? fallback);
       setTick((t) => t + 1);
     } catch {
       toast.error("Could not reach the server");
     } finally {
-      setRetrying(false);
+      setBusy(false);
     }
   }
 
   const pending = counts.PENDING ?? 0;
   const unknown = counts.IN_FLIGHT ?? 0;
-  const idle = broadcast ? broadcast.status !== "SENDING" : false;
+  const status = broadcast?.status ?? "";
+  const idle = !!broadcast && status !== "SENDING" && status !== "CANCELLED";
+  const scheduled =
+    broadcast && status === "QUEUED" && !broadcast.error &&
+    new Date(broadcast.run_after) > new Date();
 
   return (
     <div className="flex flex-1 flex-col gap-4 p-4 md:gap-6 md:p-6">
@@ -167,6 +187,9 @@ function BroadcastPage() {
                   <span className="font-mono">{broadcast.template_name}</span> ·{" "}
                   {broadcast.category} · {broadcast.language} · {broadcast.total}{" "}
                   recipients
+                  {scheduled
+                    ? ` · scheduled for ${new Date(broadcast.run_after).toLocaleString()}`
+                    : null}
                 </>
               ) : loadError ? (
                 <span className="text-destructive">{loadError}</span>
@@ -181,21 +204,38 @@ function BroadcastPage() {
                 variant="outline"
                 className={BROADCAST_STATUS_STYLES[broadcast.status] ?? ""}
               >
-                {broadcast.status}
+                {broadcastStatusLabel(broadcast)}
               </Badge>
             ) : null}
-            {pending > 0 && idle ? (
-              <Button variant="outline" onClick={() => onRetry()} disabled={retrying}>
-                {retrying ? "Resuming…" : `Resume ${pending} pending`}
+            {status === "QUEUED" || status === "SENDING" ? (
+              <Button variant="outline" onClick={() => act("pause", "Paused")} disabled={busy}>
+                Pause
+              </Button>
+            ) : null}
+            {pending > 0 && (status === "PAUSED" || status === "FAILED") ? (
+              <Button variant="outline" onClick={() => onRetry()} disabled={busy}>
+                {`Resume ${pending} pending`}
               </Button>
             ) : null}
             {unknown > 0 && idle ? (
               <Button
                 variant="outline"
                 onClick={() => onRetry(true)}
-                disabled={retrying}
+                disabled={busy}
               >
                 {`Re-send ${unknown} unknown`}
+              </Button>
+            ) : null}
+            {status === "QUEUED" || status === "SENDING" || status === "PAUSED" ? (
+              <Button variant="outline" onClick={onCancel} disabled={busy}>
+                Cancel
+              </Button>
+            ) : null}
+            {broadcast ? (
+              <Button variant="outline" asChild>
+                <a href={`${API}/broadcasts/${id}/export.csv`} download>
+                  Export CSV
+                </a>
               </Button>
             ) : null}
             <Button variant="outline" asChild>
@@ -211,13 +251,21 @@ function BroadcastPage() {
           <p className="text-xs text-muted-foreground">
             <strong>Sent</strong> means Meta accepted the message.{" "}
             <strong>Delivered</strong> and <strong>read</strong> arrive later,
-            by webhook.
+            by webhook — and a sent message can still turn into a failure then,
+            most often Meta's per-person marketing cap.
             {unknown > 0 ? (
               <>
                 {" "}
                 <strong>Unknown</strong> means a send was interrupted after the
                 recipient was handed to WhatsApp but before the result was
                 written down — re-sending one may duplicate it.
+              </>
+            ) : null}
+            {counts.SKIPPED ? (
+              <>
+                {" "}
+                <strong>Skipped</strong> recipients opted out after the broadcast
+                was created, and were not messaged.
               </>
             ) : null}
           </p>
@@ -258,9 +306,12 @@ function BroadcastPage() {
                         </Badge>
                       </TableCell>
                       <TableCell className="text-xs text-muted-foreground">
-                        {r.error ? (
-                          <span className="text-destructive">
-                            {r.error}
+                        {r.error_label ? (
+                          <span
+                            className={r.status === "SKIPPED" ? "" : "text-destructive"}
+                            title={r.error ?? undefined}
+                          >
+                            {r.error_label}
                             {r.error_code ? ` (${r.error_code})` : ""}
                           </span>
                         ) : (

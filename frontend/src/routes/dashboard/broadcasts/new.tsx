@@ -33,7 +33,7 @@ export const Route = createFileRoute("/dashboard/broadcasts/new")({
 // second copy in TypeScript would drift the first time Meta changes one.
 type RequiredVariables = {
   parameter_format: "POSITIONAL" | "NAMED";
-  header: { format: string | null; tokens: string[]; media: boolean };
+  header: { format: string | null; tokens: string[]; media: boolean; location: boolean };
   body: { tokens: string[] };
   buttons: { index: number; type: string; label: string; url?: string; default?: string }[];
   contact_fields: string[];
@@ -55,7 +55,13 @@ type Contact = {
   id: number;
   name: string;
   phone: { country_code: string; number: string };
+  opted_out: boolean;
 };
+
+// Above this, warn: Meta's daily messaging limit and its portfolio pacing can
+// hold back part of a big send. The real limit is per account and changes, so
+// this is a nudge, not a calculation.
+const LARGE_SEND = 1000;
 
 const CUSTOM = "__custom__"; // Radix Select has no empty-string value.
 
@@ -142,6 +148,11 @@ function NewBroadcastPage() {
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [search, setSearch] = useState("");
 
+  const [scheduleAt, setScheduleAt] = useState(""); // datetime-local, local time
+  const [consent, setConsent] = useState(false);
+  const [testContact, setTestContact] = useState("");
+  const [testing, setTesting] = useState(false);
+
   useEffect(() => {
     fetch(`${API}/broadcasts/templates`, { credentials: "include" })
       .then(async (r) => {
@@ -203,10 +214,49 @@ function NewBroadcastPage() {
       if (!body[token]?.trim()) missing.push(`body {{${token}}}`);
     for (const button of required.buttons)
       if (!buttons[String(button.index)]?.trim()) missing.push(button.label || "button value");
+    if (required.header.location)
+      for (const key of ["latitude", "longitude"])
+        if (!header[key]?.trim() || Number.isNaN(Number(header[key])))
+          missing.push(`location ${key}`);
   }
 
+  const marketing = template?.category === "MARKETING";
+  const scheduledDate = scheduleAt ? new Date(scheduleAt) : null;
+  const scheduleInPast = !!scheduledDate && scheduledDate <= new Date();
+  const variables = { header, body, buttons };
+
   const blocked =
-    !template || !template.sendable || !name.trim() || !recipientCount || missing.length > 0;
+    !template ||
+    !template.sendable ||
+    !name.trim() ||
+    !recipientCount ||
+    missing.length > 0 ||
+    (marketing && !consent) ||
+    scheduleInPast;
+
+  async function onTest() {
+    if (!template || !testContact) return;
+    setTesting(true);
+    try {
+      const res = await fetch(`${API}/broadcasts/test`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          template_id: template.id,
+          variables,
+          contact_id: Number(testContact),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) toast.error(formatError(data.detail, "The test send failed"));
+      else toast.success(data.message ?? "Test sent");
+    } catch {
+      toast.error("Could not reach the server");
+    } finally {
+      setTesting(false);
+    }
+  }
 
   async function onSend() {
     if (!template) return;
@@ -221,7 +271,9 @@ function NewBroadcastPage() {
           template_id: template.id,
           audience,
           contact_ids: audience === "selected" ? [...selected] : [],
-          variables: { header, body, buttons },
+          variables,
+          // toISOString carries the offset (Z), which the API insists on.
+          scheduled_at: scheduledDate ? scheduledDate.toISOString() : null,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -315,6 +367,7 @@ function NewBroadcastPage() {
       {required &&
       (required.header.tokens.length ||
         required.header.media ||
+        required.header.location ||
         required.body.tokens.length ||
         required.buttons.length) ? (
         <Card>
@@ -345,6 +398,31 @@ function NewBroadcastPage() {
                 <p className="text-xs text-muted-foreground">
                   A public HTTPS link. Meta fetches the asset at send time — the
                   handle used when the template was created is only a sample.
+                </p>
+              </div>
+            ) : null}
+
+            {required.header.location ? (
+              <div className="grid gap-1.5">
+                <Label>Location header</Label>
+                <div className="grid grid-cols-2 gap-2">
+                  {(["latitude", "longitude", "name", "address"] as const).map((key) => (
+                    <Input
+                      key={key}
+                      value={header[key] ?? ""}
+                      placeholder={
+                        key === "latitude"
+                          ? "Latitude, e.g. 12.9716"
+                          : key === "longitude"
+                            ? "Longitude, e.g. 77.5946"
+                            : `${key[0].toUpperCase()}${key.slice(1)} (optional)`
+                      }
+                      onChange={(e) => setHeader((h) => ({ ...h, [key]: e.target.value }))}
+                    />
+                  ))}
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  The same pin is sent to every recipient.
                 </p>
               </div>
             ) : null}
@@ -393,9 +471,10 @@ function NewBroadcastPage() {
         <CardHeader>
           <CardTitle>Recipients</CardTitle>
           <CardDescription>
-            Duplicate numbers are sent to once. Meta caps how many marketing
-            messages a person receives per day across all businesses, so some
-            may come back undelivered.
+            Duplicate numbers are sent to once, and contacts who opted out
+            (replied STOP) are skipped. Meta caps how many marketing messages a
+            person receives per day across all businesses, so some may come
+            back undelivered.
           </CardDescription>
         </CardHeader>
         <CardContent className="grid gap-4">
@@ -440,6 +519,11 @@ function NewBroadcastPage() {
                         }
                       />
                       <span className="flex-1">{c.name}</span>
+                      {c.opted_out ? (
+                        <Badge variant="outline" className="text-xs">
+                          opted out
+                        </Badge>
+                      ) : null}
                       <span className="font-mono text-xs text-muted-foreground">
                         +{c.phone?.country_code} {c.phone?.number}
                       </span>
@@ -457,6 +541,81 @@ function NewBroadcastPage() {
               </p>
             </>
           ) : null}
+          {recipientCount > LARGE_SEND ? (
+            <p className="text-xs text-amber-700">
+              Large send. Meta&rsquo;s daily messaging limit for your account,
+              and its pacing of big campaigns, may hold some of these back —
+              the broadcast keeps retrying the rest by itself.
+            </p>
+          ) : null}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Check and send</CardTitle>
+          <CardDescription>
+            Send the real message to one of your contacts first, then send now
+            or pick a time.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="grid gap-4">
+          <div className="flex flex-wrap items-end gap-2">
+            <div className="grid gap-1.5">
+              <Label>Test send</Label>
+              <Select value={testContact} onValueChange={setTestContact}>
+                <SelectTrigger className="w-72">
+                  <SelectValue placeholder="Pick a contact" />
+                </SelectTrigger>
+                <SelectContent>
+                  {contacts
+                    .filter((c) => !c.opted_out)
+                    .map((c) => (
+                      <SelectItem key={c.id} value={String(c.id)}>
+                        {c.name} · +{c.phone?.country_code} {c.phone?.number}
+                      </SelectItem>
+                    ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <Button
+              variant="outline"
+              onClick={onTest}
+              disabled={!template?.sendable || !testContact || missing.length > 0 || testing}
+            >
+              {testing ? "Sending test…" : "Send test"}
+            </Button>
+          </div>
+
+          <div className="grid gap-1.5">
+            <Label htmlFor="schedule-at">Send at (optional)</Label>
+            <Input
+              id="schedule-at"
+              type="datetime-local"
+              className="w-64"
+              value={scheduleAt}
+              onChange={(e) => setScheduleAt(e.target.value)}
+            />
+            <p className={`text-xs ${scheduleInPast ? "text-destructive" : "text-muted-foreground"}`}>
+              {scheduleInPast
+                ? "That time has passed — pick a later one, or clear it to send now."
+                : "Your local time. Leave empty to send now. A scheduled broadcast can be cancelled until it starts."}
+            </p>
+          </div>
+
+          {marketing ? (
+            <label className="flex items-start gap-2 text-sm">
+              <Checkbox
+                checked={consent}
+                onCheckedChange={(checked) => setConsent(checked === true)}
+              />
+              <span>
+                These contacts agreed to receive marketing messages from us on
+                WhatsApp. Meta requires opt-in; messaging people who did not
+                agree gets numbers blocked and accounts restricted.
+              </span>
+            </label>
+          ) : null}
         </CardContent>
       </Card>
 
@@ -468,7 +627,7 @@ function NewBroadcastPage() {
             </span>
           ) : template && recipientCount ? (
             <>
-              Sending{" "}
+              {scheduledDate ? "Scheduling" : "Sending"}{" "}
               <Badge variant="outline" className="font-mono">
                 {template.name}
               </Badge>{" "}
@@ -483,7 +642,11 @@ function NewBroadcastPage() {
             <Link to="/dashboard/broadcasts">Cancel</Link>
           </Button>
           <Button onClick={onSend} disabled={blocked || sending}>
-            {sending ? "Starting…" : `Send to ${recipientCount}`}
+            {sending
+              ? "Starting…"
+              : scheduledDate
+                ? `Schedule for ${recipientCount}`
+                : `Send to ${recipientCount}`}
           </Button>
         </div>
       </div>

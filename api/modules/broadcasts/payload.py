@@ -130,12 +130,6 @@ def unsupported_reason(stored: dict | None) -> str | None:
             "WhatsApp Manager and press Sync."
         )
 
-    header = stored.get("header") or {}
-    if header.get("format") == "LOCATION":
-        # ponytail: a location header needs latitude/longitude/name/address per
-        # send. Add the four fields to the form and a "location" branch below.
-        return "Location headers are not supported in broadcasts yet."
-
     return None
 
 
@@ -185,6 +179,8 @@ def required_variables(stored: dict | None) -> dict:
             "tokens": header_tokens,
             # Media headers always need an asset at send time, variables or not.
             "media": header_format in MEDIA_FORMATS,
+            # So does a location header: a pin, the same for every recipient.
+            "location": header_format == "LOCATION",
         },
         "body": {"tokens": body_tokens},
         "buttons": buttons,
@@ -206,6 +202,12 @@ def missing_variables(stored: dict | None, variables: dict | None) -> list[str]:
             missing.append(f"header {{{{{token}}}}}")
     if required["header"]["media"] and not str(header.get("media") or "").strip():
         missing.append(f"{required['header']['format'].lower()} header asset")
+    if required["header"]["location"]:
+        for key in ("latitude", "longitude"):
+            try:
+                float(str(header.get(key)).strip())
+            except ValueError:
+                missing.append(f"location {key} (a number)")
 
     body = variables.get("body") or {}
     for token in required["body"]["tokens"]:
@@ -273,6 +275,20 @@ def build_components(stored: dict | None, variables: dict | None, contact=None) 
             # signed link is a wall of query string.
             media["filename"] = header_vars.get("filename") or link.rsplit("/", 1)[-1][:60]
         components.append({"type": "header", "parameters": [{"type": kind, kind: media}]})
+    elif header_format == "LOCATION":
+        # Literal values only: one pin for the whole broadcast. Name and
+        # address are optional to Meta and dropped when blank.
+        location = {
+            "latitude": str(header_vars.get("latitude")).strip(),
+            "longitude": str(header_vars.get("longitude")).strip(),
+        }
+        for key in ("name", "address"):
+            value = _clean(header_vars.get(key) or "")
+            if value:
+                location[key] = value
+        components.append(
+            {"type": "header", "parameters": [{"type": "location", "location": location}]}
+        )
 
     body_tokens = variable_tokens((stored.get("body") or {}).get("text") or "")
     if body_tokens:
