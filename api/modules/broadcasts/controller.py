@@ -38,6 +38,7 @@ ERROR_LABELS = {
     130429: "Meta's throughput limit was hit; retried automatically",
     131026: "Not deliverable — the number may not be on WhatsApp",
     131047: "More than 24 hours since this person last messaged you",
+    131053: "WhatsApp could not download the attachment — upload the file instead of using this URL",
     131048: "Too many of your recent messages were reported as spam",
     131049: "Meta capped marketing messages to this person — retry after 24 hours",
     131050: "This person stopped marketing messages from you",
@@ -46,7 +47,6 @@ ERROR_LABELS = {
     132001: "The template does not exist in this language, or is not approved",
     132015: "Meta paused this template for low quality",
     132016: "Meta disabled this template for low quality",
-    131053: "WhatsApp could not download the attachment — upload the file instead of using this URL",
 }
 
 
@@ -55,10 +55,10 @@ def error_label(recipient: BroadcastRecipient) -> str | None:
 
 
 def _require_sending_configured() -> None:
-    if configuration_error():
+    if error := configuration_error():
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=f"WhatsApp configuration is invalid: {configuration_error()}",
+            detail=f"WhatsApp configuration is invalid: {error}",
         )
     if not settings.meta_sending_configured:
         raise HTTPException(

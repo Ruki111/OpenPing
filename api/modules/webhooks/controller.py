@@ -69,9 +69,7 @@ _EVENT_STATUSES = {
 }
 _EVENT_ALIASES = {"REINSTATED": "APPROVED"}
 
-# Delivery statuses, in the order they can only ever move forward. Meta
-# delivers webhooks at least once and not in order, so a `sent` arriving after
-# a `read` would otherwise walk a recipient backwards.
+# Meta delivery statuses; ordering is enforced by broadcasts.delivery.PRIORITY.
 _DELIVERY_STATUSES = {"sent": "SENT", "failed": "FAILED", "delivered": "DELIVERED", "read": "READ"}
 
 
@@ -373,14 +371,12 @@ async def receive_event(request: Request, session: AsyncSession) -> dict:
             if result:
                 applied.append(result)
 
-    # Sort across the complete payload, not only within each change, so
-    # reversed multi-change batches use the same lock order as each sender.
+    # Sorted across the whole payload so lock order matches the sender's.
     for waba_id, statuses in sorted(delivery_batches.items()):
         applied += await _handle_status(session, {"statuses": statuses}, waba_id)
 
     try:
-        # An unmatched delivery receipt must also be committed: the send
-        # response may not have reached the worker yet. It is reconciled later.
+        # Always commit: an unmatched receipt is reconciled when the sender saves.
         await session.commit()
         if applied:
             logger.info("Applied %d WhatsApp webhook update(s)", len(applied))

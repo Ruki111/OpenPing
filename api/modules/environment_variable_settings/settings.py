@@ -36,9 +36,7 @@ class Settings(BaseSettings):
 
     # WhatsApp Cloud API
     meta_graph_version: str = "v21.0"
-    # auto: development uses environment credentials when supplied; production
-    # uses the connection saved through onboarding. Explicit modes are useful
-    # for local testing of either path.
+    # auto: env credentials in development if set, otherwise the onboarding DB row.
     meta_credentials_source: Literal["auto", "environment", "database"] = "auto"
     meta_access_token: str = ""
     meta_waba_id: str = ""

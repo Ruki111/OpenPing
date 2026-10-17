@@ -129,6 +129,13 @@ function VariableInput({
   );
 }
 
+// Mirrors the API's allowed upload types (broadcasts/controller.py _MEDIA_TYPES).
+const MEDIA_ACCEPT: Record<string, string> = {
+  IMAGE: "image/jpeg,image/png",
+  VIDEO: "video/mp4,video/3gpp",
+  DOCUMENT: "application/pdf",
+};
+
 function NewBroadcastPage() {
   const navigate = useNavigate();
 
@@ -419,7 +426,7 @@ function NewBroadcastPage() {
                 <Input
                   id="header-file"
                   type="file"
-                  accept={required.header.format === "IMAGE" ? "image/jpeg,image/png" : required.header.format === "VIDEO" ? "video/mp4,video/3gpp" : "application/pdf"}
+                  accept={MEDIA_ACCEPT[required.header.format ?? ""] ?? "application/pdf"}
                   disabled={uploadingMedia || sending || testing}
                   onChange={(e) => {
                     const file = e.target.files?.[0];

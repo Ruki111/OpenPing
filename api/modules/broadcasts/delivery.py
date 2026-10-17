@@ -8,8 +8,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from modules.broadcasts.model import Broadcast, BroadcastRecipient, DeliveryReceipt
 from modules.templates.model import utcnow
 
-# A confirmed delivery is stronger evidence than a reordered failure. A
-# failure in turn must not be undone by a late acceptance-only event.
+# Status only moves up: DELIVERED beats a reordered FAILED, FAILED beats a late SENT.
 PRIORITY = {"SENT": 1, "FAILED": 2, "DELIVERED": 3, "READ": 4}
 
 
@@ -21,11 +20,9 @@ async def record_status(
     session: AsyncSession, *, message_id: str, waba_id: str, status: str,
     error_code: int | None = None, error: str | None = None,
 ) -> dict | None:
-    """Upsert and lock the receipt before touching any recipient row.
+    """Upsert and row-lock the receipt; sender and webhook both serialize here.
 
-    Both the sender and webhook take this same row lock. A callback arriving
-    before the send transaction is committed is retained; simultaneous status
-    changes can only advance. No application-level read/modify/write race.
+    Returns None if the wamid belongs to a different WABA.
     """
     statement = insert(DeliveryReceipt).values(
         message_id=message_id, waba_id=waba_id, status=status,
@@ -45,8 +42,7 @@ async def record_status(
         ),
     )
     await session.execute(statement)
-    # A conflict whose WHERE is false still holds the row lock. Read columns
-    # directly so an ORM identity cached earlier cannot return stale status.
+    # Column select, not ORM get: a cached identity could hold a stale status.
     receipt = (
         await session.execute(
             select(

@@ -97,11 +97,7 @@ class BroadcastRecipient(SQLModel, table=True):
 
 
 class DeliveryReceipt(SQLModel, table=True):
-    """Latest signed provider status, including callbacks that beat the sender.
-
-    One row per wamid. No message body, credentials, or recipient phone is
-    retained here. The sender reconciles this when it saves the send result.
-    """
+    """Latest webhook status per wamid, kept even if it beats the sender's commit."""
 
     __tablename__ = "delivery_receipts"
 

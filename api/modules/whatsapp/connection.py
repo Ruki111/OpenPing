@@ -1,14 +1,6 @@
-"""Resolve the WhatsApp connection and mirror it into runtime settings.
+"""Resolve the WhatsApp connection (env or DB, never mixed) into `settings.meta_*`.
 
-The Graph client, the template and broadcast controllers and the webhook all
-read `settings.meta_*`. Rather than thread a connection object through every
-one of them, the selected connection is applied at startup and when it changes.
-Development may use environment credentials; production's default is the
-connection saved through onboarding. Credentials from the two sources are
-never combined.
-
-The mirror is per process. `GET /whatsapp/connection` re-applies the row, so a
-worker that missed a change catches up on the next dashboard load.
+The mirror is per process; `GET /whatsapp/connection` re-applies it.
 """
 
 import logging
@@ -25,9 +17,7 @@ from modules.whatsapp import client as whatsapp
 from modules.whatsapp.model import WhatsAppConnection
 
 logger = logging.getLogger(__name__)
-# Preserve the original configuration: settings.meta_* is the mutable runtime
-# mirror, so reading it to choose a source would mistake a loaded DB token for
-# an environment token on the next dashboard request.
+# Pristine env config: settings.meta_* is mutated by the mirror, so it can't pick the source.
 _configured = Settings()
 _configuration_error: str | None = None
 _environment_phone: dict = {}

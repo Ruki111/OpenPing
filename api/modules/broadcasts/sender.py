@@ -44,15 +44,10 @@ RATE_LIMIT_BACKOFF = timedelta(minutes=2)
 # A single send is one small POST; the 30s default is for template CRUD.
 _SEND_TIMEOUT = httpx.Timeout(15.0)
 
-# Errors that say "not now" rather than "not ever". These must not become
-# FAILED: a rate-limited recipient is perfectly deliverable in a minute, and
-# burying it in a terminal state loses it, because Resume only picks up
-# PENDING. Other explicit client rejections are terminal; ambiguous responses
-# remain unknown rather than becoming automatically retryable.
-# A definite throttle can be retried. A timeout or server error is ambiguous:
-# Meta may have accepted the POST before the response was lost. Re-queuing it
-# would risk a second billable message.
+# Explicit throttles go back to PENDING for retry. Timeouts/5xx may already be
+# accepted by Meta, so they stay IN_FLIGHT rather than risk a double bill.
 _TRANSIENT_HTTP = {429}
+_UNKNOWN_OUTCOME_HTTP = {408, 500, 502, 503, 504}
 _TRANSIENT_CODES = {
     4,       # application request limit reached
     80007,   # rate limit issues
@@ -71,16 +66,12 @@ def claimable(now: datetime):
 
 
 def _is_transient(error: "whatsapp.MetaApiError") -> bool:
-    """Worth trying again, as opposed to permanently refused.
-
-    Only explicit throttling is safe to retry automatically. A missing code,
-    timeout, or 5xx has an unknown send outcome.
-    """
+    """Explicit throttling: the only failure safe to retry automatically."""
     return error.code in _TRANSIENT_CODES or error.status_code in _TRANSIENT_HTTP
 
 
 def _is_unknown_outcome(error: "whatsapp.MetaApiError") -> bool:
-    return error.code is None or error.status_code in {408, 500, 502, 503, 504}
+    return error.code is None or error.status_code in _UNKNOWN_OUTCOME_HTTP
 
 
 async def _send_one(
@@ -95,11 +86,7 @@ async def _send_one(
 ) -> bool:
     """Send to one recipient and record the outcome on the row.
 
-    Returns True if the failure was transient, which tells the caller to stop
-    the fan-out rather than keep hammering a rate limit.
-
-    Handles provider refusals per recipient. The caller preserves an unknown
-    outcome if an unexpected exception escapes, without cancelling siblings.
+    Returns True on a transient failure so the caller stops the fan-out.
     """
     try:
         components = build_components(template.components, variables, contact)
@@ -137,8 +124,6 @@ async def _send_one(
             )
         except whatsapp.MetaApiError as error:
             transient = _is_transient(error)
-            # The response to a timed-out or server-failed POST tells us
-            # nothing about acceptance. Keep it out of automatic retries.
             recipient.status = (
                 "PENDING" if transient else "IN_FLIGHT" if _is_unknown_outcome(error) else "FAILED"
             )
@@ -150,16 +135,13 @@ async def _send_one(
             recipient.updated_at = utcnow()
             return transient
 
-    # Read defensively: Meta accepted the message, so this must not raise —
-    # an exception here would discard a send that has already been billed for.
-    # A missing id is an unknown outcome, never proof of acceptance.
+    # Read defensively: raising here would discard an already-billed send.
     messages = response.get("messages") if isinstance(response, dict) else None
     message_id = None
     if isinstance(messages, list) and messages and isinstance(messages[0], dict):
         message_id = messages[0].get("id")
 
-    # SENT here means Meta accepted it, not that it reached a handset. Only the
-    # delivery webhook moves a row past this, keyed by the wamid above.
+    # SENT = accepted by Meta; only the delivery webhook moves it further.
     recipient.message_id = str(message_id) if message_id else None
     recipient.status = "SENT" if message_id else "IN_FLIGHT"
     recipient.error = None if message_id else "Meta returned no message ID; send outcome unknown. Check before resending."
@@ -211,8 +193,7 @@ async def _finish(session: AsyncSession, broadcast_id: int, **values) -> None:
 async def _persist_outcomes(
     session: AsyncSession, recipients: list[BroadcastRecipient], waba_id: str
 ) -> None:
-    # Match the webhook's lock order across batches to avoid deadlocks when
-    # several callbacks and one sender transaction touch the same messages.
+    # Same lock order as the webhook (by wamid) to avoid deadlocks.
     for recipient in sorted(recipients, key=lambda row: (row.message_id or "", row.id)):
         values = {
             "status": recipient.status, "message_id": recipient.message_id,
@@ -276,13 +257,14 @@ async def run_broadcast(broadcast_id: int) -> None:
                 ),
             )
             return
-        if configuration_error() or not settings.meta_sending_configured:
+        config_error = configuration_error()
+        if config_error or not settings.meta_sending_configured:
             await _finish(
                 session,
                 broadcast_id,
                 status="FAILED",
                 completed_at=utcnow(),
-                error=configuration_error() or "WhatsApp sending is not configured. Reconnect, then press Resume.",
+                error=config_error or "WhatsApp sending is not configured. Reconnect, then press Resume.",
             )
             return
 
@@ -338,9 +320,8 @@ async def run_broadcast(broadcast_id: int) -> None:
                             .order_by(BroadcastRecipient.id)
                         )
                     ).all()
-                    # Results are applied conditionally below, after locking
-                    # each message receipt. An automatic ORM flush of stale
-                    # objects must not overwrite a concurrent delivery event.
+                    # Detached: _persist_outcomes writes conditionally, so an
+                    # ORM autoflush can't clobber a concurrent webhook update.
                     for recipient in chunk:
                         session.expunge(recipient)
                     pending = await _skip_opted_out(session, broadcast, list(chunk))
@@ -387,11 +368,8 @@ async def run_broadcast(broadcast_id: int) -> None:
                             continue
                         if not isinstance(outcome, BaseException):
                             continue
-                        # _send_one is written not to raise, so this is a bug
-                        # rather than a rejection — and the recipient's real
-                        # state is unknown. IN_FLIGHT rather than PENDING on
-                        # purpose: Resume must not risk billing for a message
-                        # Meta may already have accepted.
+                        # A bug, not a rejection: outcome unknown, so IN_FLIGHT
+                        # (never PENDING) to avoid billing twice on Resume.
                         logger.error(
                             "Unexpected error sending to recipient %s: %r",
                             recipient.id,
