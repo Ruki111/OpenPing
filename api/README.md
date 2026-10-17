@@ -43,6 +43,21 @@ POST /broadcasts  ──► rows written  ──► background fan-out ──►
 the delivery webhook moves a recipient past that, which is why the two are
 separate columns and not one number.
 
+Delivery callbacks are recorded in `delivery_receipts` before updating a
+recipient. A fast callback can arrive while another send in the same chunk
+is still running, before the worker has saved the wamid. The worker and
+webhook reconcile through the same locked receipt row, so that callback is
+retained and cannot be overwritten by the later acceptance response.
+Duplicate, batched, and concurrent callbacks preserve the strongest evidence:
+`SENT` < `FAILED` < `DELIVERED` < `READ`. Confirmed delivery clears stale
+failure details, and a late failure cannot undo a delivery. Receipts are
+scoped to the WABA and store status metadata, without message bodies or
+credentials. Define an audit retention period when deploying at high volume.
+
+A provider response without a wamid is `UNKNOWN` (`IN_FLIGHT` in the database),
+not a confirmed send. Automatic resume skips it. The test-send API also
+reports this uncertainty instead of returning a success toast.
+
 ### Endpoints
 
 | Route | What it does |
@@ -490,6 +505,7 @@ default, and the API refuses to boot with verification on but no `SMTP_HOST` /
 Run database-backed suites against a separate test database while the API
 worker is running. Its polling loop otherwise competes with test workers for
 queued rows, even when the test process stubs its own Graph client.
+Run suites sequentially if they share one test database.
 
 ```
 PYTHONPATH=. .venv/bin/python test_meta_payload.py      # no dependencies
@@ -501,7 +517,15 @@ PYTHONPATH=. .venv/bin/python test_broadcast_payload.py # no dependencies
 PYTHONPATH=. .venv/bin/python test_broadcast_media.py   # offline upload API + multipart contract
 PYTHONPATH=. .venv/bin/python test_webhook_logging.py   # keeps handshake tokens out of access logs
 PYTHONPATH=. .venv/bin/python test_broadcasts_api.py   # skips without a database
+# Requires DATABASE_URL pointing to an isolated openping_tests database:
+PYTHONPATH=. .venv/bin/python test_broadcast_edge_cases.py
 ```
+
+The edge-case suite includes early delivery/failure callbacks, reordered and
+concurrent status updates, missing send IDs, malformed variables, WABA scoping,
+and one 80-recipient campaign spanning chunks with accepted, failed,
+rate-limited, unknown, and locally invalid recipients. All sends are mocked;
+any unexpected provider API request fails the test locally.
 
 `test_meta_payload.py` asserts that `to_stored_components` and
 `from_meta_components` agree for every template type. They have to: sync

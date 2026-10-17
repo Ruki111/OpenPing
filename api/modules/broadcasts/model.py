@@ -82,8 +82,8 @@ class BroadcastRecipient(SQLModel, table=True):
     # Digits only, country code included — what Meta's `to` field wants.
     phone: str = Field(index=True)
 
-    # PENDING -> IN_FLIGHT -> SENT -> DELIVERED -> READ, or FAILED at any
-    # point, or SKIPPED if the number opted out before its turn came.
+    # PENDING -> IN_FLIGHT -> SENT -> DELIVERED -> READ; FAILED until a
+    # stronger delivery receipt arrives, or SKIPPED before an opted-out send.
     status: str = Field(default="PENDING", index=True)
     # Meta's wamid. The join key for every delivery status webhook, which is
     # the only thing that ever moves a row past SENT.
@@ -91,6 +91,25 @@ class BroadcastRecipient(SQLModel, table=True):
     error_code: Optional[int] = None
     error: Optional[str] = None
 
+    updated_at: datetime = Field(
+        default_factory=utcnow, sa_column=Column(DateTime(timezone=True), nullable=False)
+    )
+
+
+class DeliveryReceipt(SQLModel, table=True):
+    """Latest signed provider status, including callbacks that beat the sender.
+
+    One row per wamid. No message body, credentials, or recipient phone is
+    retained here. The sender reconciles this when it saves the send result.
+    """
+
+    __tablename__ = "delivery_receipts"
+
+    message_id: str = Field(primary_key=True)
+    waba_id: str = Field(index=True)
+    status: str
+    error_code: Optional[int] = None
+    error: Optional[str] = None
     updated_at: datetime = Field(
         default_factory=utcnow, sa_column=Column(DateTime(timezone=True), nullable=False)
     )

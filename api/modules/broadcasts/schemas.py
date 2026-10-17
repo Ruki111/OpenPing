@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from typing import Literal, Optional
 
-from pydantic import model_validator
+from pydantic import field_validator, model_validator
 from sqlmodel import Field, SQLModel
 
 # Deliberately no per-recipient cap here. Meta's messaging limit (1K / 10K /
@@ -11,7 +11,28 @@ from sqlmodel import Field, SQLModel
 Audience = Literal["all", "selected"]
 
 
-class BroadcastCreate(SQLModel):
+class BroadcastVariables(SQLModel):
+    # {"header": {...}, "body": {...}, "buttons": {...}}; see payload.py.
+    variables: dict = Field(default_factory=dict)
+
+    @field_validator("variables")
+    @classmethod
+    def _validate_variables(cls, value: dict) -> dict:
+        for section in ("header", "body", "buttons"):
+            fields = value.get(section)
+            if fields is None:
+                continue
+            if not isinstance(fields, dict):
+                raise ValueError(f"{section} variables must be an object")
+            if any(item is not None and type(item) not in (str, int, float) for item in fields.values()):
+                raise ValueError(f"{section} variable values must be text or numbers")
+        media_id = (value.get("header") or {}).get("media_id")
+        if media_id is not None and str(media_id).strip() and not str(media_id).strip().isdigit():
+            raise ValueError("header media_id must be a numeric WhatsApp media ID")
+        return value
+
+
+class BroadcastCreate(BroadcastVariables):
     name: str = Field(min_length=1, max_length=120)
     template_id: int
 
@@ -19,10 +40,6 @@ class BroadcastCreate(SQLModel):
     # Ignored when audience is "all". Sending the whole list as ids would be a
     # multi-megabyte request body for an account with 50k contacts.
     contact_ids: list[int] = []
-
-    # {"header": {...}, "body": {...}, "buttons": {...}} — see
-    # modules/broadcasts/payload.py for how a value is resolved.
-    variables: dict = {}
 
     # Send later instead of now. Must carry a timezone: a naive time would be
     # read as UTC and land hours off for anyone who is not.
@@ -40,15 +57,14 @@ class BroadcastCreate(SQLModel):
         return self
 
 
-class BroadcastPreview(SQLModel):
+class BroadcastPreview(BroadcastVariables):
     """Render one recipient's message without sending anything."""
 
     template_id: int
-    variables: dict = {}
     contact_id: Optional[int] = None
 
 
-class BroadcastTest(SQLModel):
+class BroadcastTest(BroadcastVariables):
     """Send the real message to one of your own contacts before the blast.
 
     A contact rather than a bare number, so `contact.*` variables resolve
@@ -56,5 +72,4 @@ class BroadcastTest(SQLModel):
     """
 
     template_id: int
-    variables: dict = {}
     contact_id: int

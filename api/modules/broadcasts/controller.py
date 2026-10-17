@@ -410,7 +410,15 @@ async def send_test(request: Request, body: BroadcastTest, session: AsyncSession
         ) from error
 
     messages = response.get("messages") if isinstance(response, dict) else None
-    message_id = messages[0].get("id") if isinstance(messages, list) and messages else None
+    message_id = (
+        messages[0].get("id")
+        if isinstance(messages, list) and messages and isinstance(messages[0], dict) else None
+    )
+    if not message_id:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Meta returned no message ID; the send outcome is unknown. Check the recipient before retrying.",
+        )
     return {"message": f"Test sent to {contact.name}", "message_id": message_id}
 
 

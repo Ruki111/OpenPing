@@ -88,6 +88,9 @@ async def init_db() -> None:
     from modules.whatsapp import model as whatsapp_model  # noqa: F401
 
     async with engine.begin() as conn:
+        # Serialize additive schema initialization across API replicas/test
+        # processes. create_all's existence check alone races on new tables.
+        await conn.execute(text("SELECT pg_advisory_xact_lock(711946205)"))
         await conn.run_sync(SQLModel.metadata.create_all)
         for statement in _COLUMN_ADDITIONS:
             await conn.execute(text(statement))

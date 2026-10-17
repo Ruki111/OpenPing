@@ -19,6 +19,7 @@ from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from modules.broadcasts.model import Broadcast, BroadcastRecipient, OptOut
+from modules.broadcasts.delivery import record_status
 from modules.broadcasts.payload import MissingValue, build_components
 from modules.contacts.model import Contact
 from modules.db.session import engine
@@ -46,7 +47,8 @@ _SEND_TIMEOUT = httpx.Timeout(15.0)
 # Errors that say "not now" rather than "not ever". These must not become
 # FAILED: a rate-limited recipient is perfectly deliverable in a minute, and
 # burying it in a terminal state loses it, because Resume only picks up
-# PENDING. Anything not listed here is treated as a real rejection.
+# PENDING. Other explicit client rejections are terminal; ambiguous responses
+# remain unknown rather than becoming automatically retryable.
 # A definite throttle can be retried. A timeout or server error is ambiguous:
 # Meta may have accepted the POST before the response was lost. Re-queuing it
 # would risk a second billable message.
@@ -96,8 +98,8 @@ async def _send_one(
     Returns True if the failure was transient, which tells the caller to stop
     the fan-out rather than keep hammering a rate limit.
 
-    Never raises: one refused recipient — a frequency cap, a number that is
-    not on WhatsApp — must not take down the other nine thousand.
+    Handles provider refusals per recipient. The caller preserves an unknown
+    outcome if an unexpected exception escapes, without cancelling siblings.
     """
     try:
         components = build_components(template.components, variables, contact)
@@ -150,7 +152,7 @@ async def _send_one(
 
     # Read defensively: Meta accepted the message, so this must not raise —
     # an exception here would discard a send that has already been billed for.
-    # A missing id costs us delivery tracking, not the message.
+    # A missing id is an unknown outcome, never proof of acceptance.
     messages = response.get("messages") if isinstance(response, dict) else None
     message_id = None
     if isinstance(messages, list) and messages and isinstance(messages[0], dict):
@@ -159,8 +161,8 @@ async def _send_one(
     # SENT here means Meta accepted it, not that it reached a handset. Only the
     # delivery webhook moves a row past this, keyed by the wamid above.
     recipient.message_id = str(message_id) if message_id else None
-    recipient.status = "SENT"
-    recipient.error = None
+    recipient.status = "SENT" if message_id else "IN_FLIGHT"
+    recipient.error = None if message_id else "Meta returned no message ID; send outcome unknown. Check before resending."
     recipient.error_code = None
     recipient.updated_at = utcnow()
     return False
@@ -204,6 +206,32 @@ async def _finish(session: AsyncSession, broadcast_id: int, **values) -> None:
         .values(updated_at=utcnow(), **values)
     )
     await session.commit()
+
+
+async def _persist_outcomes(
+    session: AsyncSession, recipients: list[BroadcastRecipient], waba_id: str
+) -> None:
+    # Match the webhook's lock order across batches to avoid deadlocks when
+    # several callbacks and one sender transaction touch the same messages.
+    for recipient in sorted(recipients, key=lambda row: (row.message_id or "", row.id)):
+        values = {
+            "status": recipient.status, "message_id": recipient.message_id,
+            "error": recipient.error, "error_code": recipient.error_code,
+            "updated_at": recipient.updated_at,
+        }
+        if recipient.status == "SENT" and recipient.message_id:
+            receipt = await record_status(
+                session, message_id=recipient.message_id, waba_id=waba_id, status="SENT",
+            )
+            if receipt is None:
+                raise ValueError("Provider message ID belongs to a different WABA")
+            values.update(status=receipt["status"], error=receipt["error"], error_code=receipt["error_code"])
+        await session.execute(
+            update(BroadcastRecipient)
+            .where(BroadcastRecipient.id == recipient.id, BroadcastRecipient.status == "IN_FLIGHT")
+            .values(**values)
+            .execution_options(synchronize_session=False)
+        )
 
 
 async def run_broadcast(broadcast_id: int) -> None:
@@ -310,6 +338,11 @@ async def run_broadcast(broadcast_id: int) -> None:
                             .order_by(BroadcastRecipient.id)
                         )
                     ).all()
+                    # Results are applied conditionally below, after locking
+                    # each message receipt. An automatic ORM flush of stale
+                    # objects must not overwrite a concurrent delivery event.
+                    for recipient in chunk:
+                        session.expunge(recipient)
                     pending = await _skip_opted_out(session, broadcast, list(chunk))
 
                     # One query for the chunk's contacts rather than one per
@@ -356,7 +389,7 @@ async def run_broadcast(broadcast_id: int) -> None:
                             continue
                         # _send_one is written not to raise, so this is a bug
                         # rather than a rejection — and the recipient's real
-                        # state is unknown. FAILED rather than PENDING on
+                        # state is unknown. IN_FLIGHT rather than PENDING on
                         # purpose: Resume must not risk billing for a message
                         # Meta may already have accepted.
                         logger.error(
@@ -364,13 +397,13 @@ async def run_broadcast(broadcast_id: int) -> None:
                             recipient.id,
                             outcome,
                         )
-                        recipient.status = "FAILED"
+                        recipient.status = "IN_FLIGHT"
                         recipient.error = (
                             "The send failed unexpectedly; check before resending"
                         )
                         recipient.updated_at = utcnow()
 
-                    session.add_all(chunk)
+                    await _persist_outcomes(session, list(chunk), broadcast.waba_id)
                     await session.commit()
 
                     if rate_limited:

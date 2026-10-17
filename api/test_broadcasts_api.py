@@ -87,6 +87,7 @@ class SendStub:
         if self.during_send is not None:
             hook, self.during_send = self.during_send, None
             await hook()
+        message_id = f"wamid.{RUN}.{uuid4().hex}"
         self.calls.append(
             {
                 "to": to,
@@ -94,6 +95,7 @@ class SendStub:
                 "language": language,
                 "components": components,
                 "marketing": marketing,
+                "message_id": message_id,
             }
         )
         if to in self.rate_limit_for:
@@ -112,7 +114,7 @@ class SendStub:
         return {
             "messaging_product": "whatsapp",
             "contacts": [{"input": to, "wa_id": to}],
-            "messages": [{"id": f"wamid.{RUN}.{to}"}],
+            "messages": [{"id": message_id}],
         }
 
 
@@ -296,8 +298,8 @@ async def broadcast_flow(client, stub, template_id, contact_ids, fail) -> None:
 
     # --- delivery statuses, the only thing that moves a row past SENT -------
 
-    wamid = f"wamid.{RUN}.919876543210"
-    other = f"wamid.{RUN}.919000000001"
+    wamid = next(c["message_id"] for c in stub.calls if c["to"] == "919876543210")
+    other = next(c["message_id"] for c in stub.calls if c["to"] == "919000000001")
 
     response = await post_webhook(
         client,
@@ -852,6 +854,9 @@ async def cleanup(user_id: int) -> None:
     from modules.db import engine
 
     async with engine.begin() as conn:
+        await conn.execute(
+            sql_text("DELETE FROM delivery_receipts WHERE waba_id = :waba"), {"waba": settings.meta_waba_id}
+        )
         await conn.execute(
             sql_text(
                 "DELETE FROM broadcast_recipients WHERE broadcast_id IN "
