@@ -30,7 +30,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from modules.broadcasts.model import BroadcastRecipient, OptOut
+from modules.broadcasts.model import OptOut
+from modules.broadcasts.delivery import apply_receipt, record_status
 from modules.environment_variable_settings import settings
 from modules.templates.controller import apply_meta_state
 from modules.templates.meta_payload import from_meta_components, merge_media_handles
@@ -68,15 +69,8 @@ _EVENT_STATUSES = {
 }
 _EVENT_ALIASES = {"REINSTATED": "APPROVED"}
 
-# Delivery statuses, in the order they can only ever move forward. Meta
-# delivers webhooks at least once and not in order, so a `sent` arriving after
-# a `read` would otherwise walk a recipient backwards.
-_DELIVERY_STATUSES = {"sent": "SENT", "delivered": "DELIVERED", "read": "READ"}
-# IN_FLIGHT sits between them: claimed by a fan-out, outcome not yet
-# recorded. A status webhook can only reach a row whose wamid we stored, so in
-# practice it is never the current value here — but ranking it keeps the
-# comparison total rather than silently defaulting to 0.
-_DELIVERY_RANK = {"PENDING": 0, "IN_FLIGHT": 1, "SENT": 2, "DELIVERED": 3, "READ": 4}
+# Meta delivery statuses; ordering is enforced by broadcasts.delivery.PRIORITY.
+_DELIVERY_STATUSES = {"sent": "SENT", "failed": "FAILED", "delivered": "DELIVERED", "read": "READ"}
 
 
 # Replies that opt a number out of, or back into, broadcasts. Matched on the
@@ -210,74 +204,43 @@ async def _fetch_components(meta_template_id: str) -> dict | None:
         return None
 
 
-async def _handle_status(session: AsyncSession, value: dict) -> list[dict]:
-    """Apply one `messages` change's delivery statuses to broadcast recipients.
-
-    A status for a message we did not send as part of a broadcast — a reply, a
-    one-off — simply matches nothing. That is not an error.
-    """
+async def _handle_status(
+    session: AsyncSession, value: dict, waba_id: str | None = None
+) -> list[dict]:
+    """Retain callbacks that arrive before the send response is committed."""
     statuses = value.get("statuses")
     if not isinstance(statuses, list) or not statuses:
         return []
-
-    by_id: dict[str, dict] = {}
-    for status_entry in statuses:
-        if isinstance(status_entry, dict) and status_entry.get("id"):
-            # Last one wins within a single delivery; ordering across
-            # deliveries is handled by the rank check below.
-            by_id[str(status_entry["id"])] = status_entry
-
-    rows = (
-        await session.exec(
-            select(BroadcastRecipient).where(
-                BroadcastRecipient.message_id.in_(list(by_id))
-            )
-        )
-    ).all()
-
+    if waba_id is None:
+        waba_id = settings.meta_waba_id
+    if not waba_id:
+        return []
+    entries = [entry for entry in statuses if isinstance(entry, dict) and entry.get("id")]
     applied = []
-    for recipient in rows:
-        entry = by_id[recipient.message_id]
+    for entry in sorted(entries, key=lambda item: str(item["id"])):
         raw = str(entry.get("status") or "").lower()
-
+        mapped = _DELIVERY_STATUSES.get(raw)
+        if mapped is None:
+            continue
+        error_code = None
+        error_message = None
         if raw == "failed":
-            # Monotonic like the rest: a row we have already seen delivered or
-            # read demonstrably reached the handset, and a re-delivered or
-            # reordered `failed` frame must not undo that. Meta delivers
-            # webhooks at least once and out of order.
-            if _DELIVERY_RANK.get(recipient.status, 0) >= _DELIVERY_RANK["DELIVERED"]:
-                continue
-            # Terminal, and the reason is the whole point: 131049 is Meta's
-            # per-user marketing frequency cap, not a bug on our side.
             errors = entry.get("errors") or []
             error = errors[0] if errors and isinstance(errors[0], dict) else {}
-            recipient.status = "FAILED"
-            recipient.error_code = error.get("code")
-            recipient.error = (
-                (error.get("error_data") or {}).get("details")
+            error_code = error.get("code")
+            details = error.get("error_data") or {}
+            error_message = (
+                (details.get("details") if isinstance(details, dict) else None)
                 or error.get("title")
                 or error.get("message")
                 or "Meta could not deliver this message"
             )
-        else:
-            mapped = _DELIVERY_STATUSES.get(raw)
-            if mapped is None or recipient.status == "FAILED":
-                continue
-            if _DELIVERY_RANK.get(mapped, 0) <= _DELIVERY_RANK.get(recipient.status, 0):
-                continue
-            recipient.status = mapped
-
-        recipient.updated_at = utcnow()
-        session.add(recipient)
-        applied.append(
-            {
-                "broadcast_id": recipient.broadcast_id,
-                "message_id": recipient.message_id,
-                "status": recipient.status,
-                "field": "messages",
-            }
+        receipt = await record_status(
+            session, message_id=str(entry["id"]), waba_id=waba_id,
+            status=mapped, error_code=error_code, error=error_message,
         )
-
+        if receipt:
+            applied += await apply_receipt(session, receipt)
     return applied
 
 
@@ -383,6 +346,7 @@ async def receive_event(request: Request, session: AsyncSession) -> dict:
 
     applied = []
     budget = [_MAX_COMPONENT_FETCHES]
+    delivery_batches: dict[str, list] = {}
     for entry in payload.get("entry") or []:
         if not isinstance(entry, dict):
             continue
@@ -395,7 +359,9 @@ async def receive_event(request: Request, session: AsyncSession) -> dict:
                 continue
 
             if field == "messages":
-                applied += await _handle_status(session, value)
+                statuses = value.get("statuses")
+                if isinstance(statuses, list):
+                    delivery_batches.setdefault(str(entry.get("id") or ""), []).extend(statuses)
                 applied += await _handle_inbound(session, entry.get("id"), value)
                 continue
 
@@ -405,15 +371,19 @@ async def receive_event(request: Request, session: AsyncSession) -> dict:
             if result:
                 applied.append(result)
 
-    if applied:
-        try:
-            await session.commit()
-            logger.info("Applied %d template webhook update(s)", len(applied))
-        except IntegrityError:
-            # A Meta retry racing the original delivery. Still answer 200.
-            await session.rollback()
-            logger.warning("Webhook commit collided; dropping duplicate delivery")
-            applied = []
+    # Sorted across the whole payload so lock order matches the sender's.
+    for waba_id, statuses in sorted(delivery_batches.items()):
+        applied += await _handle_status(session, {"statuses": statuses}, waba_id)
+
+    try:
+        # Always commit: an unmatched receipt is reconciled when the sender saves.
+        await session.commit()
+        if applied:
+            logger.info("Applied %d WhatsApp webhook update(s)", len(applied))
+    except IntegrityError:
+        await session.rollback()
+        logger.warning("Webhook commit collided; dropping duplicate delivery")
+        applied = []
 
     # Always 200 — a non-2xx makes Meta retry and eventually disable the
     # subscription, and a payload we could not match is not a failure.

@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from modules.broadcasts import controller
@@ -53,6 +53,13 @@ async def send_test(
 ):
     """Send the message for real to one contact, without creating a broadcast."""
     return await controller.send_test(request, body, session)
+
+
+@router.post("/media")
+@require_permissions(RolePermission.CREATE_BROADCAST)
+async def upload_media(request: Request, file: UploadFile = File(...)):
+    """Upload an attachment for use as variables.header.media_id. Sends nothing."""
+    return await controller.upload_media(file)
 
 
 @router.post("/preview")

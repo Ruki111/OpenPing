@@ -43,6 +43,21 @@ POST /broadcasts  ──► rows written  ──► background fan-out ──►
 the delivery webhook moves a recipient past that, which is why the two are
 separate columns and not one number.
 
+Delivery callbacks are recorded in `delivery_receipts` before updating a
+recipient. A fast callback can arrive while another send in the same chunk
+is still running, before the worker has saved the wamid. The worker and
+webhook reconcile through the same locked receipt row, so that callback is
+retained and cannot be overwritten by the later acceptance response.
+Duplicate, batched, and concurrent callbacks preserve the strongest evidence:
+`SENT` < `FAILED` < `DELIVERED` < `READ`. Confirmed delivery clears stale
+failure details, and a late failure cannot undo a delivery. Receipts are
+scoped to the WABA and store status metadata, without message bodies or
+credentials. Define an audit retention period when deploying at high volume.
+
+A provider response without a wamid is `UNKNOWN` (`IN_FLIGHT` in the database),
+not a confirmed send. Automatic resume skips it. The test-send API also
+reports this uncertainty instead of returning a success toast.
+
 ### Endpoints
 
 | Route | What it does |
@@ -50,6 +65,7 @@ separate columns and not one number.
 | `GET /broadcasts/templates` | Approved templates plus the variables each needs at send time |
 | `POST /broadcasts` | Records the recipients, then fans out in the background |
 | `POST /broadcasts/preview` | The exact `components` one recipient would get. Sends nothing |
+| `POST /broadcasts/media` | Upload an attachment and return a send-time media ID. Sends nothing |
 | `GET /broadcasts` | List with per-status counts |
 | `GET /broadcasts/{id}` | One broadcast and its recipients |
 | `POST /broadcasts/{id}/retry` | Re-queues `PENDING` recipients; `?include_unknown=true` also releases `IN_FLIGHT` |
@@ -85,9 +101,18 @@ Values are whitespace-collapsed before sending. Meta rejects a parameter
 containing a newline, a tab, or more than four consecutive spaces, and a name
 pasted out of a spreadsheet carries all three.
 
-A media header always needs an asset at send time — a public HTTPS link, not
-the upload handle the template was created with. That handle is only the
-review sample.
+A media header always needs an asset at send time. Upload the file through
+`POST /broadcasts/media` (multipart `file`), then put its `media_id` in
+`variables.header.media_id`. The same upload is shared by the campaign's
+recipients, and WhatsApp sends it without downloading an external URL.
+The frontend broadcast form offers this upload directly.
+
+`variables.header.media` still accepts a public HTTPS URL, but WhatsApp must
+be able to fetch it. A signed template-review sample URL can load in a browser
+and still return 403 to WhatsApp; error `131053` reports that failure. Upload
+the file instead. A template-review upload handle is not a send-time media ID.
+Uploaded media expires at Meta, so scheduled campaigns need an asset that
+remains valid until their send time.
 
 ### What can be broadcast
 
@@ -108,6 +133,7 @@ Graph error code, and the ones worth recognising are Meta's, not ours:
 | `131049` | Per-user marketing frequency cap. Meta chose not to deliver; a user receives only a couple of marketing messages a day across *all* businesses |
 | `131047` | Outside the customer service window and no template applies |
 | `131026` | Not a WhatsApp user, or cannot receive the message |
+| `131053` | Attachment download/upload failed; upload the file rather than reusing a blocked sample URL |
 | `130429` / `4` / `80007` | Throughput limit. **Transient** — the recipient returns to `PENDING` and the fan-out stops |
 
 Contacts are deduplicated by number, not by row: the same person imported
@@ -121,10 +147,10 @@ recipients per rolling 24 hours by tier (1K / 10K / 100K / unlimited).
 the tier limit is Meta's to enforce, and hard-coding a number here would be
 wrong for most accounts most of the time.
 
-The fan-out runs as a FastAPI background task in the API process. A restart
-mid-broadcast leaves recipients `PENDING` — nothing is lost and
-`POST /broadcasts/{id}/retry` resumes them, but nothing resumes automatically.
-Move it to a worker queue when a broadcast has to survive a deploy.
+The API process runs a polling worker. A restart leaves unclaimed recipients
+`PENDING`; the worker resumes the broadcast after its five-minute lease.
+Recipients already claimed stay `IN_FLIGHT` if their outcome was not recorded,
+so they require a human check before any resend.
 
 ### Not sending twice
 
@@ -134,11 +160,9 @@ alone deliberately: a frequency cap or an invalid number does not become
 deliverable by asking again, and retrying one burns money on a guaranteed
 rejection.
 
-Two fan-outs must also never share a broadcast, and the route's "already
-sending" check cannot be what stops them — a background task only starts once
-the response is flushed, so two retries pressed at once both read `QUEUED` and
-both pass it. The actual guard is a conditional `UPDATE ... WHERE status <>
-'SENDING'` at the top of `run_broadcast`; losing that race is a normal outcome
+Two fan-outs must also never share a broadcast. The actual guard is a
+conditional claim of a due `QUEUED` broadcast (or an expired `SENDING` lease)
+at the top of `run_broadcast`; losing that race is a normal outcome
 and the second task simply returns. `test_broadcasts_api.py` runs two fan-outs
 concurrently and asserts the message count does not double.
 
@@ -157,21 +181,22 @@ it, and re-sending is a separate, confirmed action —
 `POST /broadcasts/{id}/retry?include_unknown=true` — because it has a real
 chance of duplicating. Never the default.
 
-So: **Resume is exactly-once.** It cannot send to anyone already `SENT`,
+So: **Resume is at-most-once by default.** It cannot send to anyone already `SENT`,
 `DELIVERED`, `READ`, `FAILED` or `IN_FLIGHT`. Only the explicit
 `include_unknown` path can duplicate, and only for rows that say so.
 
 ### Rate limits are not failures
 
-A `429`, a `5xx`, an unreachable Graph API, or codes `4` / `80007` / `130429` /
-`131056` / `133016` are transient. Those recipients go **back to `PENDING`**,
-not to `FAILED` — burying a rate limit in a terminal state would quietly drop
-every recipient caught in the burst, because Resume only looks at `PENDING`.
+A `429` or explicit rate-limit code `4` / `80007` / `130429` / `131056` /
+`133016` puts the recipient **back to `PENDING`**. A timeout, unreachable
+Graph API, or `5xx` has an unknown outcome and stays `IN_FLIGHT`; Meta may
+have accepted the message before the response was lost, so automatic retry
+could duplicate it.
 
 The fan-out then **stops** rather than continuing: every throttled row is back
 in the queue, so carrying on would re-claim the same rows and spin against the
-limit. The broadcast ends `FAILED` with an error saying so, and Resume is the
-deliberate retry once the window has moved. Anything not on that list — `131049`
+limit. The broadcast returns to `QUEUED` for an automatic retry after the
+backoff. Anything not on that list — `131049`
 frequency capping, `131026` not-a-WhatsApp-user — is a real rejection and stays
 `FAILED`, because asking again just buys another guaranteed refusal.
 
@@ -274,6 +299,24 @@ missing:
    with `GET /{waba-id}/subscribed_apps`.
 
 For local testing, point the callback URL at an ngrok tunnel.
+
+To expose only the webhook during local development, start these in separate
+terminals from the repository root:
+
+```
+python api/dev_webhook_relay.py
+ngrok http http://127.0.0.1:18080 --inspect=false
+```
+
+Set `PUBLIC_API_URL` to the tunnel's HTTPS origin and recreate the API
+container. Register `<origin>/webhooks/whatsapp` for the app's
+`whatsapp_business_account` object with the `messages` field, using
+`META_WEBHOOK_VERIFY_TOKEN`; subscribe the WABA to the app as described above.
+The relay returns 404 for other paths, and the API verifies POST signatures.
+Keep the relay and tunnel running while testing delivery. A stopped tunnel
+cannot receive statuses; production needs a stable public callback URL.
+An accepted send without a delivery webhook stays `SENT` /
+`AWAITING_DELIVERY` and does not prove that the recipient received it.
 
 ### Path 2 — sync (pull, reconciliation + import)
 
@@ -414,13 +457,32 @@ META_USE_MM_LITE=false      # route MARKETING templates via /marketing_messages
 BROADCAST_CONCURRENCY=10    # Graph calls in flight during a fan-out
 ```
 
-The access token, WABA ID, phone number ID and app secret are **not** env
-vars. A user enters them in the onboarding flow (`/onboarding`), the API
-validates them against the Graph API, subscribes the app to the WABA, and
-stores them in the `whatsapp_connections` table (plaintext, for now). They are
-mirrored onto `settings.meta_*` at startup and on every change, so the rest of
-the code reads one place. `GET/PUT/DELETE /whatsapp/connection` manage it; the
-access token and app secret are never returned.
+Production uses the connection entered through frontend onboarding
+(`GET/PUT/DELETE /whatsapp/connection`). The API validates the number's WABA,
+subscribes the app, and saves the credentials in `whatsapp_connections`.
+Access tokens and app secrets are never returned by these routes.
+
+For local tests, set `META_ACCESS_TOKEN`, `META_WABA_ID`,
+`META_PHONE_NUMBER_ID`, `META_APP_SECRET`, and `META_WEBHOOK_VERIFY_TOKEN`
+in `api/.env`. `META_CREDENTIALS_SOURCE=auto` (default) selects those values
+in development when any sending credential is supplied; in production it
+selects the database connection. Explicit `environment` and `database` modes
+are also supported. Partial environment credentials never fall back to a
+stale database token, and reading the connection API does not switch sources.
+Environment mode blocks connection edits through onboarding; select database
+mode and restart to test frontend onboarding locally.
+
+Environment credentials are validated at startup, including whether the
+sender belongs to the configured WABA. `GET /whatsapp/connection` reports
+`source`, `sending_ready`, and `configuration_error`. Invalid configuration
+returns 503 from the send routes before a campaign is queued. Templates must
+come from that same WABA: call `POST /templates/sync` before selecting one.
+Worker status `COMPLETED` means processing finished; `delivery_outcome` and
+recipient counts report actual message outcomes. `SENT` only means provider
+acceptance; delivery requires a signed provider webhook.
+
+Docker captures environment variables when a container is created. After
+editing `api/.env`, run `docker compose up -d --force-recreate api`.
 
 A phone number ID is only needed to *send*; `_require_sending_configured`
 returns 503 rather than POSTing to `/None/messages`.
@@ -440,14 +502,30 @@ default, and the API refuses to boot with verification on but no `SMTP_HOST` /
 
 ### Tests
 
+Run database-backed suites against a separate test database while the API
+worker is running. Its polling loop otherwise competes with test workers for
+queued rows, even when the test process stubs its own Graph client.
+Run suites sequentially if they share one test database.
+
 ```
 PYTHONPATH=. .venv/bin/python test_meta_payload.py      # no dependencies
 PYTHONPATH=. .venv/bin/python test_contacts_parser.py   # no dependencies
+PYTHONPATH=. .venv/bin/python test_whatsapp_connection.py # offline source and onboarding checks
 docker compose up -d db
 PYTHONPATH=. .venv/bin/python test_templates_api.py     # skips without a database
 PYTHONPATH=. .venv/bin/python test_broadcast_payload.py # no dependencies
+PYTHONPATH=. .venv/bin/python test_broadcast_media.py   # offline upload API + multipart contract
+PYTHONPATH=. .venv/bin/python test_webhook_logging.py   # keeps handshake tokens out of access logs
 PYTHONPATH=. .venv/bin/python test_broadcasts_api.py   # skips without a database
+# Requires DATABASE_URL pointing to an isolated openping_tests database:
+PYTHONPATH=. .venv/bin/python test_broadcast_edge_cases.py
 ```
+
+The edge-case suite includes early delivery/failure callbacks, reordered and
+concurrent status updates, missing send IDs, malformed variables, WABA scoping,
+and one 80-recipient campaign spanning chunks with accepted, failed,
+rate-limited, unknown, and locally invalid recipients. All sends are mocked;
+any unexpected provider API request fails the test locally.
 
 `test_meta_payload.py` asserts that `to_stored_components` and
 `from_meta_components` agree for every template type. They have to: sync

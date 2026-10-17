@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from contextlib import asynccontextmanager, suppress
 
 import uvicorn
@@ -15,16 +16,19 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from modules.whatsapp.connection import load_into_settings as load_whatsapp_connection
 from modules.environment_variable_settings import settings
 from modules.middlewares import AuthenticationMiddleware
+from modules.middlewares.access_logging import RedactQuerySecrets
 from modules.templates.route import router as templates_router
 from modules.webhooks.route import router as webhooks_router
 from modules.whatsapp.route import router as whatsapp_router
+
+logging.getLogger("uvicorn.access").addFilter(RedactQuerySecrets())
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await init_db()
     async with AsyncSession(engine) as session:
-        await load_whatsapp_connection(session)
+        await load_whatsapp_connection(session, validate_environment=True)
     worker = asyncio.create_task(broadcast_worker.run_forever())
     yield
     worker.cancel()

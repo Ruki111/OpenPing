@@ -1,5 +1,5 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { API } from "@/lib/api";
@@ -129,6 +129,13 @@ function VariableInput({
   );
 }
 
+// Mirrors the API's allowed upload types (broadcasts/controller.py _MEDIA_TYPES).
+const MEDIA_ACCEPT: Record<string, string> = {
+  IMAGE: "image/jpeg,image/png",
+  VIDEO: "video/mp4,video/3gpp",
+  DOCUMENT: "application/pdf",
+};
+
 function NewBroadcastPage() {
   const navigate = useNavigate();
 
@@ -139,6 +146,8 @@ function NewBroadcastPage() {
   const [sending, setSending] = useState(false);
 
   const [header, setHeader] = useState<Record<string, string>>({});
+  const [uploadingMedia, setUploadingMedia] = useState(false);
+  const mediaUploadVersion = useRef(0);
   const [body, setBody] = useState<Record<string, string>>({});
   const [buttons, setButtons] = useState<Record<string, string>>({});
 
@@ -186,6 +195,8 @@ function NewBroadcastPage() {
   );
 
   function pickTemplate(next: string) {
+    mediaUploadVersion.current += 1;
+    setUploadingMedia(false);
     setTemplateId(next);
     // Variables belong to the template that declared them; carrying values
     // across a switch produces a mapping for tokens that no longer exist.
@@ -208,7 +219,7 @@ function NewBroadcastPage() {
   if (required) {
     for (const token of required.header.tokens)
       if (!header[token]?.trim()) missing.push(`header {{${token}}}`);
-    if (required.header.media && !header.media?.trim())
+    if (required.header.media && !header.media_id?.trim() && !header.media?.trim())
       missing.push(`${(required.header.format ?? "media").toLowerCase()} header`);
     for (const token of required.body.tokens)
       if (!body[token]?.trim()) missing.push(`body {{${token}}}`);
@@ -226,6 +237,7 @@ function NewBroadcastPage() {
   const variables = { header, body, buttons };
 
   const blocked =
+    uploadingMedia ||
     !template ||
     !template.sendable ||
     !name.trim() ||
@@ -233,6 +245,32 @@ function NewBroadcastPage() {
     missing.length > 0 ||
     (marketing && !consent) ||
     scheduleInPast;
+
+  async function uploadAttachment(file: File) {
+    const version = ++mediaUploadVersion.current;
+    setUploadingMedia(true);
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      const res = await fetch(`${API}/broadcasts/media`, {
+        method: "POST",
+        credentials: "include",
+        body: form,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (version !== mediaUploadVersion.current) return;
+      if (!res.ok) throw new Error(formatError(data.detail, "Could not upload the attachment"));
+      const expected = required?.header.format?.toLowerCase();
+      if (data.media_type !== expected)
+        throw new Error(`Choose a file for the ${expected} header`);
+      setHeader((h) => ({ ...h, media: "", media_id: data.media_id, filename: data.filename }));
+    } catch (error) {
+      if (version === mediaUploadVersion.current)
+        toast.error(error instanceof Error ? error.message : "Could not upload the attachment");
+    } finally {
+      if (version === mediaUploadVersion.current) setUploadingMedia(false);
+    }
+  }
 
   async function onTest() {
     if (!template || !testContact) return;
@@ -384,20 +422,36 @@ function NewBroadcastPage() {
           <CardContent className="grid gap-4">
             {required.header.media ? (
               <div className="grid gap-1.5">
+                <Label htmlFor="header-file">Upload {required.header.format} attachment</Label>
+                <Input
+                  id="header-file"
+                  type="file"
+                  accept={MEDIA_ACCEPT[required.header.format ?? ""] ?? "application/pdf"}
+                  disabled={uploadingMedia || sending || testing}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) void uploadAttachment(file);
+                    e.target.value = "";
+                  }}
+                />
+                {uploadingMedia ? <p className="text-xs text-muted-foreground">Uploading attachment…</p> : header.media_id ? (
+                  <p className="text-xs text-muted-foreground">Uploaded: {header.filename}</p>
+                ) : null}
                 <Label htmlFor="header-media">
-                  {required.header.format} header
+                  Or use a public {required.header.format?.toLowerCase()} URL
                 </Label>
                 <Input
                   id="header-media"
                   value={header.media ?? ""}
                   placeholder="https://example.com/banner.jpg"
+                  disabled={uploadingMedia}
                   onChange={(e) =>
-                    setHeader((h) => ({ ...h, media: e.target.value }))
+                    setHeader((h) => ({ ...h, media: e.target.value, media_id: "", filename: "" }))
                   }
                 />
                 <p className="text-xs text-muted-foreground">
-                  A public HTTPS link. Meta fetches the asset at send time — the
-                  handle used when the template was created is only a sample.
+                  Upload the file to attach it directly. If you use a URL,
+                  WhatsApp must be able to download it without signing in.
                 </p>
               </div>
             ) : null}
@@ -581,7 +635,7 @@ function NewBroadcastPage() {
             <Button
               variant="outline"
               onClick={onTest}
-              disabled={!template?.sendable || !testContact || missing.length > 0 || testing}
+              disabled={!template?.sendable || !testContact || missing.length > 0 || testing || uploadingMedia}
             >
               {testing ? "Sending test…" : "Send test"}
             </Button>

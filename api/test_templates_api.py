@@ -449,6 +449,10 @@ async def cleanup(user_id: int) -> None:
 
 
 async def run() -> int:
+    # The no-Meta cases must stay offline even when a real connection is
+    # present in .env or the database. Never submit test templates upstream.
+    settings.meta_access_token = ""
+    settings.meta_waba_id = ""
     import main
     from modules.db import init_db
 

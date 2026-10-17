@@ -1,14 +1,9 @@
-"""The stored WhatsApp connection, and its mirror in `settings`.
+"""Resolve the WhatsApp connection (env or DB, never mixed) into `settings.meta_*`.
 
-The Graph client, the template and broadcast controllers and the webhook all
-read `settings.meta_*`. Rather than thread a connection object through every
-one of them, the stored row is applied onto `settings` at startup and whenever
-it changes, so there is one source of truth to read.
-
-The mirror is per process. `GET /whatsapp/connection` re-applies the row, so a
-worker that missed a change catches up on the next dashboard load.
+The mirror is per process; `GET /whatsapp/connection` re-applies it.
 """
 
+import logging
 import secrets
 from datetime import datetime
 
@@ -16,9 +11,48 @@ from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from modules.environment_variable_settings import settings
+from modules.environment_variable_settings.settings import Settings
 from modules.templates.model import utcnow
 from modules.whatsapp import client as whatsapp
 from modules.whatsapp.model import WhatsAppConnection
+
+logger = logging.getLogger(__name__)
+# Pristine env config: settings.meta_* is mutated by the mirror, so it can't pick the source.
+_configured = Settings()
+_configuration_error: str | None = None
+_environment_phone: dict = {}
+
+
+def uses_environment(config: Settings | None = None) -> bool:
+    config = config or _configured
+    if config.meta_credentials_source != "auto":
+        return config.meta_credentials_source == "environment"
+    return config.app_env == "development" and any(
+        (config.meta_access_token, config.meta_waba_id, config.meta_phone_number_id)
+    )
+
+
+def environment_connection(config: Settings | None = None) -> WhatsAppConnection:
+    config = config or _configured
+    missing = [
+        key for key in ("META_ACCESS_TOKEN", "META_WABA_ID", "META_PHONE_NUMBER_ID")
+        if not getattr(config, key.lower()).strip()
+    ]
+    if missing:
+        raise ValueError(f"Environment WhatsApp connection is incomplete: set {', '.join(missing)}")
+    return WhatsAppConnection(
+        access_token=config.meta_access_token.strip(),
+        waba_id=config.meta_waba_id.strip(),
+        phone_number_id=config.meta_phone_number_id.strip(),
+        app_secret=config.meta_app_secret.strip(),
+        webhook_verify_token=config.meta_webhook_verify_token.strip(),
+        display_phone_number=_environment_phone.get("display_phone_number"),
+        verified_name=_environment_phone.get("verified_name"),
+    )
+
+
+def configuration_error() -> str | None:
+    return _configuration_error
 
 
 def apply_to_settings(connection: WhatsAppConnection | None) -> None:
@@ -35,7 +69,34 @@ async def get_connection(session: AsyncSession) -> WhatsAppConnection | None:
     return (await session.exec(select(WhatsAppConnection))).first()
 
 
-async def load_into_settings(session: AsyncSession) -> WhatsAppConnection | None:
+async def load_into_settings(
+    session: AsyncSession, *, validate_environment: bool = False
+) -> WhatsAppConnection | None:
+    global _configuration_error, _environment_phone
+    if uses_environment():
+        try:
+            connection = environment_connection()
+        except ValueError as error:
+            _configuration_error = str(error)
+            apply_to_settings(None)
+            return None
+        apply_to_settings(connection)
+        if validate_environment:
+            try:
+                _environment_phone = await validate_credentials(
+                    access_token=connection.access_token,
+                    waba_id=connection.waba_id,
+                    phone_number_id=connection.phone_number_id,
+                )
+                _configuration_error = None
+                connection.display_phone_number = _environment_phone.get("display_phone_number")
+                connection.verified_name = _environment_phone.get("verified_name")
+            except whatsapp.MetaApiError as error:
+                _configuration_error = error.message
+                logger.warning("Environment WhatsApp validation failed (Meta code %s)", error.code)
+        return connection
+
+    _configuration_error = None
     connection = await get_connection(session)
     apply_to_settings(connection)
     return connection
@@ -138,6 +199,7 @@ def public(connection: WhatsAppConnection, *, webhook_url: str, reveal: bool) ->
     """What the API returns. The access token and app secret never leave."""
     body: dict = {
         "connected": True,
+        "source": "environment" if connection.id is None else "database",
         "waba_id": connection.waba_id,
         "phone_number_id": connection.phone_number_id,
         "display_phone_number": connection.display_phone_number,

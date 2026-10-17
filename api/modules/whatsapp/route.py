@@ -33,13 +33,29 @@ async def get_connection(
     """Connection status. Any signed-in user may ask — the dashboard gate
     does — but webhook details only go to someone who can manage it."""
     connection = await connections.load_into_settings(session)
+    error = connections.configuration_error()
     if connection is None:
-        return {"connected": False}
-    return connections.public(
+        return {
+            "connected": False, "sending_ready": False,
+            "source": "environment" if connections.uses_environment() else "database",
+            "configuration_error": error,
+        }
+    result = connections.public(
         connection,
         webhook_url=_webhook_url(request),
         reveal=_can_manage(request),
     )
+    result["configuration_error"] = error
+    result["sending_ready"] = settings.meta_sending_configured and error is None
+    return result
+
+
+def _require_database_source() -> None:
+    if connections.uses_environment():
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="WhatsApp credentials are managed by the environment. Set META_CREDENTIALS_SOURCE=database and restart the API to manage them through onboarding.",
+        )
 
 
 @router.put("/connection")
@@ -49,6 +65,7 @@ async def put_connection(
     session: AsyncSession = Depends(get_session),
 ):
     _check_permissions(request, RolePermission.MANAGE_WHATSAPP)
+    _require_database_source()
 
     try:
         phone = await connections.validate_credentials(
@@ -89,5 +106,6 @@ async def delete_connection(
     request: Request, session: AsyncSession = Depends(get_session)
 ):
     _check_permissions(request, RolePermission.MANAGE_WHATSAPP)
+    _require_database_source()
     await connections.delete_connection(session)
     return {"connected": False}

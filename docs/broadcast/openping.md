@@ -53,7 +53,7 @@ We ship **broadcasts** (one send). For **campaign** polish and tracking needs, s
 1. **Create** (`POST /broadcasts`) — snapshot template name/language/category, variables, recipient rows as `PENDING` (opted-out numbers left out); broadcast `QUEUED` with `run_after` = now or the schedule.  
 2. **Worker** (`worker.py`) — every 5s, picks a due `QUEUED` broadcast, or a `SENDING` one whose heartbeat is older than the lease.  
 3. **Fan-out** (`sender.py`) — claim broadcast → `SENDING`; re-check the template is still approved; claim recipient chunks (`PENDING` → `IN_FLIGHT` with `SKIP LOCKED`); skip opted-out numbers; call `whatsapp.send_template_message`; heartbeat and stop if paused/cancelled.  
-4. **Per-recipient result** — success → `SENT` + `message_id` (wamid); permanent Meta error → `FAILED`; transient → back to `PENDING`, broadcast backs off and is retried by the worker.  
+4. **Per-recipient result** — Meta acceptance → `SENT` + `message_id` (wamid); permanent rejection → `FAILED`; explicit throttle → `PENDING` for retry; timeout or server error → `IN_FLIGHT` (unknown, never retried automatically).
 5. **Webhooks** — match `wamid` to update delivered / read / failed; STOP / START replies update `opt_outs`.  
 6. **Resume** — only picks up `PENDING`; `IN_FLIGHT` (unknown outcome) only with explicit `include_unknown`.
 

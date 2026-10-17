@@ -36,10 +36,8 @@ class Settings(BaseSettings):
 
     # WhatsApp Cloud API
     meta_graph_version: str = "v21.0"
-    # The five values below are not configured through the environment: they
-    # are the connection a user enters during onboarding, stored in the
-    # `whatsapp_connections` table and loaded here at startup and whenever the
-    # connection changes (see modules/whatsapp/connection.py).
+    # auto: env credentials in development if set, otherwise the onboarding DB row.
+    meta_credentials_source: Literal["auto", "environment", "database"] = "auto"
     meta_access_token: str = ""
     meta_waba_id: str = ""
     meta_phone_number_id: str = ""

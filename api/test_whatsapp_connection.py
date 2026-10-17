@@ -1,0 +1,141 @@
+"""Credential-source regression checks. No database or provider calls."""
+
+import asyncio
+from unittest.mock import AsyncMock, patch
+from types import SimpleNamespace
+
+import httpx
+from fastapi import FastAPI, HTTPException
+
+from modules.environment_variable_settings.settings import Settings
+from modules.environment_variable_settings import settings
+from modules.whatsapp import connection
+from modules.whatsapp.client import MetaApiError
+from modules.whatsapp.model import WhatsAppConnection
+from modules.whatsapp.route import router
+from modules.db.session import get_session
+from modules.user_roles.enums import UserRoleType
+from modules.broadcasts.route import router as broadcasts_router
+
+
+def config(**values) -> Settings:
+    defaults = dict(
+        app_env="development", jwt_secret_key="test-secret-for-configuration-only",
+        email_verification_required=False, meta_credentials_source="auto",
+        meta_access_token="", meta_waba_id="", meta_phone_number_id="",
+        meta_app_secret="", meta_webhook_verify_token="",
+    )
+    return Settings(_env_file=None, **(defaults | values))
+
+
+async def run():
+    environment = config(
+        meta_access_token="environment-token", meta_waba_id="222",
+        meta_phone_number_id="333", meta_app_secret="environment-secret",
+    )
+    stored = WhatsAppConnection(
+        id=1, access_token="old-database-token", waba_id="444", phone_number_id="555",
+        app_secret="database-secret", webhook_verify_token="verify",
+    )
+    assert connection.uses_environment(environment)
+    assert not connection.uses_environment(config(app_env="production", meta_access_token="env-token"))
+    assert not connection.uses_environment(config(meta_credentials_source="database", meta_access_token="env-token"))
+    assert not connection.uses_environment(config())
+
+    with patch.object(connection, "_configured", environment), patch.object(
+        connection, "get_connection", new_callable=AsyncMock, return_value=stored
+    ) as read_database:
+        for _ in range(2):
+            active = await connection.load_into_settings(None)
+            assert active.access_token == "environment-token"
+            assert settings.meta_phone_number_id == "333"
+        read_database.assert_not_awaited()
+        response = connection.public(active, webhook_url="http://tests/webhooks/whatsapp", reveal=False)
+        assert response["source"] == "environment"
+        assert "access_token" not in response and "app_secret" not in response
+
+        with patch.object(connection, "validate_credentials", new_callable=AsyncMock) as validate:
+            validate.side_effect = MetaApiError(400, {"error": {"code": 100, "message": "Wrong WABA"}})
+            await connection.load_into_settings(None, validate_environment=True)
+            assert connection.configuration_error() == "Wrong WABA"
+            from modules.broadcasts.controller import _require_sending_configured
+            try:
+                _require_sending_configured()
+            except HTTPException as error:
+                assert error.status_code == 503
+            else:
+                raise AssertionError("Invalid WABA allowed a broadcast")
+            validate.side_effect = None
+            validate.return_value = {"id": "333", "display_phone_number": "+15550000000"}
+            await connection.load_into_settings(None, validate_environment=True)
+            assert connection.configuration_error() is None
+            _require_sending_configured()
+
+    with patch.object(connection, "_configured", config(meta_access_token="partial")):
+        assert await connection.load_into_settings(None) is None
+        assert "META_WABA_ID" in connection.configuration_error()
+        assert not settings.meta_sending_configured
+
+    with patch.object(connection, "_configured", config(app_env="production", meta_access_token="ignored")), patch.object(
+        connection, "get_connection", new_callable=AsyncMock, return_value=stored
+    ) as read_database:
+        active = await connection.load_into_settings(None)
+        assert active is stored
+        assert settings.meta_access_token == "old-database-token"
+        assert connection.configuration_error() is None
+        read_database.assert_awaited_once()
+
+    app = FastAPI()
+    app.include_router(router)
+    app.include_router(broadcasts_router)
+
+    @app.middleware("http")
+    async def identity(request, call_next):
+        request.state.user = SimpleNamespace(id=17)
+        request.state.role = SimpleNamespace(role_type=UserRoleType.ADMIN)
+        return await call_next(request)
+
+    async def session_override():
+        yield None
+
+    app.dependency_overrides[get_session] = session_override
+    body = dict(access_token="frontend-token", waba_id="444", phone_number_id="555", app_secret="frontend-secret")
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://tests") as client:
+        with patch.object(connection, "_configured", environment):
+            response = await client.get("/whatsapp/connection")
+            assert response.json()["source"] == "environment"
+            assert response.json()["phone_number_id"] == "333"
+            assert (await client.put("/whatsapp/connection", json=body)).status_code == 409
+            assert (await client.delete("/whatsapp/connection")).status_code == 409
+
+            with patch.object(connection, "validate_credentials", new_callable=AsyncMock) as validate, patch(
+                "modules.whatsapp.client.send_template_message", new_callable=AsyncMock
+            ) as send:
+                validate.side_effect = MetaApiError(400, {"error": {"code": 100, "message": "Wrong WABA"}})
+                await connection.load_into_settings(None, validate_environment=True)
+                response = await client.post(
+                    "/broadcasts", json={"name": "Invalid configuration", "template_id": 1, "contact_ids": [1]}
+                )
+                assert response.status_code == 503, response.text
+                assert "Wrong WABA" in response.json()["detail"]
+                send.assert_not_awaited()
+
+        with patch.object(connection, "_configured", config(app_env="production")), patch.object(
+            connection, "validate_credentials", new_callable=AsyncMock, return_value={"id": "555"}
+        ) as validate, patch.object(
+            connection, "subscribe_waba", new_callable=AsyncMock
+        ) as subscribe, patch.object(
+            connection, "save_connection", new_callable=AsyncMock, return_value=stored
+        ) as save:
+            response = await client.put("/whatsapp/connection", json=body)
+            assert response.status_code == 200, response.text
+            assert response.json()["source"] == "database"
+            assert "frontend-token" not in response.text and "frontend-secret" not in response.text
+            validate.assert_awaited_once_with(access_token="frontend-token", waba_id="444", phone_number_id="555")
+            subscribe.assert_awaited_once()
+            save.assert_awaited_once()
+    print("WhatsApp credential sources: all checks passed (offline)")
+
+
+if __name__ == "__main__":
+    asyncio.run(run())

@@ -2,7 +2,7 @@ import csv
 import io
 import logging
 
-from fastapi import HTTPException, Request, Response, status
+from fastapi import HTTPException, Request, Response, UploadFile, status
 from sqlalchemy import func, update
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -23,6 +23,7 @@ from modules.middlewares import current_user_id
 from modules.templates.controller import _active_waba_id, _scoped_template, _waba_scope
 from modules.templates.model import Template, utcnow
 from modules.whatsapp import client as whatsapp
+from modules.whatsapp.connection import configuration_error
 
 logger = logging.getLogger(__name__)
 
@@ -33,9 +34,11 @@ _SENDABLE_STATUS = "APPROVED"
 # What a Meta error code means to the person reading the report. Only codes
 # with something actionable to say — anything else shows Meta's own text.
 ERROR_LABELS = {
+    10: "Meta denied sending for this WhatsApp Business Account — check the token's WABA access and sending-number registration",
     130429: "Meta's throughput limit was hit; retried automatically",
     131026: "Not deliverable — the number may not be on WhatsApp",
     131047: "More than 24 hours since this person last messaged you",
+    131053: "WhatsApp could not download the attachment — upload the file instead of using this URL",
     131048: "Too many of your recent messages were reported as spam",
     131049: "Meta capped marketing messages to this person — retry after 24 hours",
     131050: "This person stopped marketing messages from you",
@@ -52,6 +55,11 @@ def error_label(recipient: BroadcastRecipient) -> str | None:
 
 
 def _require_sending_configured() -> None:
+    if error := configuration_error():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"WhatsApp configuration is invalid: {error}",
+        )
     if not settings.meta_sending_configured:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -60,6 +68,41 @@ def _require_sending_configured() -> None:
                 "your WhatsApp number."
             ),
         )
+
+
+_MEDIA_TYPES = {
+    "image/jpeg": ("image", 5 * 1024 * 1024),
+    "image/png": ("image", 5 * 1024 * 1024),
+    "video/mp4": ("video", 16 * 1024 * 1024),
+    "video/3gpp": ("video", 16 * 1024 * 1024),
+    "application/pdf": ("document", 100 * 1024 * 1024),
+}
+
+
+async def upload_media(file: UploadFile) -> dict:
+    """Upload one shared campaign attachment without sending any messages."""
+    _require_sending_configured()
+    content_type = (file.content_type or "").split(";", 1)[0].strip().lower()
+    media_type = _MEDIA_TYPES.get(content_type)
+    if media_type is None:
+        raise HTTPException(400, "Upload a JPEG/PNG image, MP4/3GP video, or PDF document")
+    kind, limit = media_type
+    content = await file.read(limit + 1)
+    if not content:
+        raise HTTPException(400, "The attachment is empty")
+    if len(content) > limit:
+        raise HTTPException(413, f"{kind.capitalize()} attachments must be at most {limit // (1024 * 1024)} MB")
+    filename = (file.filename or f"attachment.{kind}").replace("\\", "/").rsplit("/", 1)[-1]
+    try:
+        media_id = await whatsapp.upload_message_media(
+            file_name=filename, file_type=content_type, content=content,
+        )
+    except whatsapp.MetaApiError as error:
+        raise HTTPException(
+            400 if error.code and error.status_code < 500 else 502,
+            detail=f"Attachment upload failed: {error.message}",
+        ) from error
+    return {"media_id": media_id, "media_type": kind, "filename": filename}
 
 
 async def _owned_broadcast(
@@ -93,6 +136,22 @@ async def _status_counts(session: AsyncSession, broadcast_id: int) -> dict:
         )
     ).all()
     return {row[0]: row[1] for row in rows}
+
+
+def delivery_outcome(counts: dict[str, int]) -> str:
+    """Separate message delivery from the worker's COMPLETED run state."""
+    if counts.get("PENDING"):
+        return "PENDING"
+    if counts.get("IN_FLIGHT"):
+        return "UNKNOWN"
+    accepted = sum(counts.get(key, 0) for key in ("SENT", "DELIVERED", "READ"))
+    if counts.get("FAILED"):
+        return "PARTIAL_FAILURE" if accepted else "FAILED"
+    if counts.get("SENT"):
+        return "AWAITING_DELIVERY"
+    if counts.get("DELIVERED") or counts.get("READ"):
+        return "DELIVERED"
+    return "SKIPPED" if counts.get("SKIPPED") else "PENDING"
 
 
 async def list_sendable_templates(request: Request, session: AsyncSession) -> dict:
@@ -351,7 +410,15 @@ async def send_test(request: Request, body: BroadcastTest, session: AsyncSession
         ) from error
 
     messages = response.get("messages") if isinstance(response, dict) else None
-    message_id = messages[0].get("id") if isinstance(messages, list) and messages else None
+    message_id = (
+        messages[0].get("id")
+        if isinstance(messages, list) and messages and isinstance(messages[0], dict) else None
+    )
+    if not message_id:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Meta returned no message ID; the send outcome is unknown. Check the recipient before retrying.",
+        )
     return {"message": f"Test sent to {contact.name}", "message_id": message_id}
 
 
@@ -384,7 +451,12 @@ async def list_broadcasts(
 
     return {
         "broadcasts": [
-            {**row.model_dump(), "counts": counts.get(row.id, {})} for row in rows
+            {
+                **row.model_dump(),
+                "counts": counts.get(row.id, {}),
+                "delivery_outcome": delivery_outcome(counts.get(row.id, {})),
+            }
+            for row in rows
         ],
         "total": total,
     }
@@ -410,9 +482,11 @@ async def get_broadcast(
         )
     ).all()
 
+    counts = await _status_counts(session, broadcast_id)
     return {
         "broadcast": broadcast.model_dump(),
-        "counts": await _status_counts(session, broadcast_id),
+        "counts": counts,
+        "delivery_outcome": delivery_outcome(counts),
         "recipients": [
             {**row.model_dump(), "error_label": error_label(row)} for row in recipients
         ],
