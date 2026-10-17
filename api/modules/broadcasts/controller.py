@@ -2,7 +2,7 @@ import csv
 import io
 import logging
 
-from fastapi import HTTPException, Request, Response, status
+from fastapi import HTTPException, Request, Response, UploadFile, status
 from sqlalchemy import func, update
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -46,6 +46,7 @@ ERROR_LABELS = {
     132001: "The template does not exist in this language, or is not approved",
     132015: "Meta paused this template for low quality",
     132016: "Meta disabled this template for low quality",
+    131053: "WhatsApp could not download the attachment — upload the file instead of using this URL",
 }
 
 
@@ -67,6 +68,41 @@ def _require_sending_configured() -> None:
                 "your WhatsApp number."
             ),
         )
+
+
+_MEDIA_TYPES = {
+    "image/jpeg": ("image", 5 * 1024 * 1024),
+    "image/png": ("image", 5 * 1024 * 1024),
+    "video/mp4": ("video", 16 * 1024 * 1024),
+    "video/3gpp": ("video", 16 * 1024 * 1024),
+    "application/pdf": ("document", 100 * 1024 * 1024),
+}
+
+
+async def upload_media(file: UploadFile) -> dict:
+    """Upload one shared campaign attachment without sending any messages."""
+    _require_sending_configured()
+    content_type = (file.content_type or "").split(";", 1)[0].strip().lower()
+    media_type = _MEDIA_TYPES.get(content_type)
+    if media_type is None:
+        raise HTTPException(400, "Upload a JPEG/PNG image, MP4/3GP video, or PDF document")
+    kind, limit = media_type
+    content = await file.read(limit + 1)
+    if not content:
+        raise HTTPException(400, "The attachment is empty")
+    if len(content) > limit:
+        raise HTTPException(413, f"{kind.capitalize()} attachments must be at most {limit // (1024 * 1024)} MB")
+    filename = (file.filename or f"attachment.{kind}").replace("\\", "/").rsplit("/", 1)[-1]
+    try:
+        media_id = await whatsapp.upload_message_media(
+            file_name=filename, file_type=content_type, content=content,
+        )
+    except whatsapp.MetaApiError as error:
+        raise HTTPException(
+            400 if error.code and error.status_code < 500 else 502,
+            detail=f"Attachment upload failed: {error.message}",
+        ) from error
+    return {"media_id": media_id, "media_type": kind, "filename": filename}
 
 
 async def _owned_broadcast(

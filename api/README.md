@@ -50,6 +50,7 @@ separate columns and not one number.
 | `GET /broadcasts/templates` | Approved templates plus the variables each needs at send time |
 | `POST /broadcasts` | Records the recipients, then fans out in the background |
 | `POST /broadcasts/preview` | The exact `components` one recipient would get. Sends nothing |
+| `POST /broadcasts/media` | Upload an attachment and return a send-time media ID. Sends nothing |
 | `GET /broadcasts` | List with per-status counts |
 | `GET /broadcasts/{id}` | One broadcast and its recipients |
 | `POST /broadcasts/{id}/retry` | Re-queues `PENDING` recipients; `?include_unknown=true` also releases `IN_FLIGHT` |
@@ -85,9 +86,18 @@ Values are whitespace-collapsed before sending. Meta rejects a parameter
 containing a newline, a tab, or more than four consecutive spaces, and a name
 pasted out of a spreadsheet carries all three.
 
-A media header always needs an asset at send time — a public HTTPS link, not
-the upload handle the template was created with. That handle is only the
-review sample.
+A media header always needs an asset at send time. Upload the file through
+`POST /broadcasts/media` (multipart `file`), then put its `media_id` in
+`variables.header.media_id`. The same upload is shared by the campaign's
+recipients, and WhatsApp sends it without downloading an external URL.
+The frontend broadcast form offers this upload directly.
+
+`variables.header.media` still accepts a public HTTPS URL, but WhatsApp must
+be able to fetch it. A signed template-review sample URL can load in a browser
+and still return 403 to WhatsApp; error `131053` reports that failure. Upload
+the file instead. A template-review upload handle is not a send-time media ID.
+Uploaded media expires at Meta, so scheduled campaigns need an asset that
+remains valid until their send time.
 
 ### What can be broadcast
 
@@ -108,6 +118,7 @@ Graph error code, and the ones worth recognising are Meta's, not ours:
 | `131049` | Per-user marketing frequency cap. Meta chose not to deliver; a user receives only a couple of marketing messages a day across *all* businesses |
 | `131047` | Outside the customer service window and no template applies |
 | `131026` | Not a WhatsApp user, or cannot receive the message |
+| `131053` | Attachment download/upload failed; upload the file rather than reusing a blocked sample URL |
 | `130429` / `4` / `80007` | Throughput limit. **Transient** — the recipient returns to `PENDING` and the fan-out stops |
 
 Contacts are deduplicated by number, not by row: the same person imported
@@ -273,6 +284,24 @@ missing:
    with `GET /{waba-id}/subscribed_apps`.
 
 For local testing, point the callback URL at an ngrok tunnel.
+
+To expose only the webhook during local development, start these in separate
+terminals from the repository root:
+
+```
+python api/dev_webhook_relay.py
+ngrok http http://127.0.0.1:18080 --inspect=false
+```
+
+Set `PUBLIC_API_URL` to the tunnel's HTTPS origin and recreate the API
+container. Register `<origin>/webhooks/whatsapp` for the app's
+`whatsapp_business_account` object with the `messages` field, using
+`META_WEBHOOK_VERIFY_TOKEN`; subscribe the WABA to the app as described above.
+The relay returns 404 for other paths, and the API verifies POST signatures.
+Keep the relay and tunnel running while testing delivery. A stopped tunnel
+cannot receive statuses; production needs a stable public callback URL.
+An accepted send without a delivery webhook stays `SENT` /
+`AWAITING_DELIVERY` and does not prove that the recipient received it.
 
 ### Path 2 — sync (pull, reconciliation + import)
 
@@ -469,6 +498,8 @@ PYTHONPATH=. .venv/bin/python test_whatsapp_connection.py # offline source and o
 docker compose up -d db
 PYTHONPATH=. .venv/bin/python test_templates_api.py     # skips without a database
 PYTHONPATH=. .venv/bin/python test_broadcast_payload.py # no dependencies
+PYTHONPATH=. .venv/bin/python test_broadcast_media.py   # offline upload API + multipart contract
+PYTHONPATH=. .venv/bin/python test_webhook_logging.py   # keeps handshake tokens out of access logs
 PYTHONPATH=. .venv/bin/python test_broadcasts_api.py   # skips without a database
 ```
 

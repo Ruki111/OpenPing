@@ -123,6 +123,15 @@ check(
     "image header uses a link parameter",
     components[0] == {"type": "header", "parameters": [{"type": "image", "image": {"link": "https://cdn.example/a.jpg"}}]},
 )
+check(
+    "an uploaded media ID satisfies the image header requirement",
+    missing_variables(media, {"header": {"media_id": "12345"}, "body": {"1": "9am"}}) == [],
+)
+components = build_components(media, {"header": {"media_id": "12345", "media": "https://blocked.example/a.jpg"}, "body": {"1": "9am"}})
+check(
+    "an uploaded image uses only its ID and avoids fetching the external URL",
+    components[0] == {"type": "header", "parameters": [{"type": "image", "image": {"id": "12345"}}]},
+)
 
 document = standard(
     header={"format": "DOCUMENT", "text": None, "example": "4::ZG9j"},
@@ -132,6 +141,11 @@ components = build_components(document, {"header": {"media": "https://cdn.exampl
 check(
     "document header gets a filename",
     components[0]["parameters"][0]["document"] == {"link": "https://cdn.example/invoice.pdf", "filename": "invoice.pdf"},
+)
+components = build_components(document, {"header": {"media_id": "45678", "filename": "invoice.pdf"}, "body": {"1": "March"}})
+check(
+    "an uploaded document keeps its filename",
+    components[0]["parameters"][0]["document"] == {"id": "45678", "filename": "invoice.pdf"},
 )
 
 # --- buttons ----------------------------------------------------------------

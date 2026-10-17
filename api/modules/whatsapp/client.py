@@ -216,6 +216,25 @@ async def subscribe_app_to_waba() -> dict:
     return await _request("POST", f"{settings.meta_waba_id}/subscribed_apps")
 
 
+async def upload_message_media(
+    *, file_name: str, file_type: str, content: bytes,
+    client: httpx.AsyncClient | None = None,
+) -> str:
+    """Upload a send-time asset; its ID avoids a later external URL fetch.
+
+    This is different from the resumable-upload handle used for template review.
+    """
+    response = await _request(
+        "POST", f"{settings.meta_phone_number_id}/media",
+        data={"messaging_product": "whatsapp", "type": file_type},
+        files={"file": (file_name, content, file_type)}, client=client,
+    )
+    media_id = response.get("id")
+    if not media_id:
+        raise MetaApiError(502, {"error": {"message": "Meta returned no media ID"}})
+    return str(media_id)
+
+
 async def send_template_message(
     *,
     to: str,
