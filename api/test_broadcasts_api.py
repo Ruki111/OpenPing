@@ -13,6 +13,8 @@ removed at the end.
 """
 
 import asyncio
+import hashlib
+import hmac
 import json
 import secrets
 import sys
@@ -77,6 +79,7 @@ class SendStub:
         self.calls: list[dict] = []
         self.fail_for: set[str] = set()
         self.rate_limit_for: set[str] = set()
+        self.unknown_for: set[str] = set()
         # Awaited once, on the next send — to act "while the send is running".
         self.during_send = None
 
@@ -96,6 +99,10 @@ class SendStub:
         if to in self.rate_limit_for:
             raise whatsapp.MetaApiError(
                 429, {"error": {"code": 130429, "message": "Rate limit hit"}}
+            )
+        if to in self.unknown_for:
+            raise whatsapp.MetaApiError(
+                502, {"error": {"message": "Response lost after sending"}}
             )
         if to in self.fail_for:
             raise whatsapp.MetaApiError(
@@ -161,6 +168,17 @@ def webhook_reply(phone: str, text: str) -> dict:
             }
         ],
     }
+
+
+async def post_webhook(client, payload: dict):
+    """Sign the exact body sent, as Meta does in a configured environment."""
+    raw = json.dumps(payload).encode()
+    signature = hmac.new(settings.meta_app_secret.encode(), raw, hashlib.sha256).hexdigest()
+    return await client.post(
+        "/webhooks/whatsapp",
+        content=raw,
+        headers={"content-type": "application/json", "x-hub-signature-256": f"sha256={signature}"},
+    )
 
 
 async def drain() -> None:
@@ -271,6 +289,8 @@ async def broadcast_flow(client, stub, template_id, contact_ids, fail) -> None:
         fail(f"broadcast did not complete: {detail['broadcast']['status']!r}")
     if detail["counts"].get("SENT") != 2:
         fail(f"counts after sending: {detail['counts']}")
+    if detail["delivery_outcome"] != "AWAITING_DELIVERY":
+        fail(f"Graph acceptance was misreported as delivery: {detail['delivery_outcome']}")
     if detail["broadcast"]["total"] != 2:
         fail(f"total should be deduplicated, got {detail['broadcast']['total']}")
 
@@ -279,9 +299,9 @@ async def broadcast_flow(client, stub, template_id, contact_ids, fail) -> None:
     wamid = f"wamid.{RUN}.919876543210"
     other = f"wamid.{RUN}.919000000001"
 
-    response = await client.post(
-        "/webhooks/whatsapp",
-        json=webhook_statuses(
+    response = await post_webhook(
+        client,
+        webhook_statuses(
             {"id": wamid, "status": "delivered", "timestamp": "1", "recipient_id": "919876543210"}
         ),
     )
@@ -290,16 +310,16 @@ async def broadcast_flow(client, stub, template_id, contact_ids, fail) -> None:
 
     # Meta delivers at least once and out of order: a late `sent` must not
     # walk a delivered recipient backwards.
-    await client.post(
-        "/webhooks/whatsapp",
-        json=webhook_statuses(
+    await post_webhook(
+        client,
+        webhook_statuses(
             {"id": wamid, "status": "sent", "timestamp": "0", "recipient_id": "919876543210"}
         ),
     )
 
-    await client.post(
-        "/webhooks/whatsapp",
-        json=webhook_statuses(
+    await post_webhook(
+        client,
+        webhook_statuses(
             {
                 "id": other,
                 "status": "failed",
@@ -333,9 +353,9 @@ async def broadcast_flow(client, stub, template_id, contact_ids, fail) -> None:
 
     # A status for a message that is not ours matches nothing, and is not an
     # error — replies and one-off sends arrive on this endpoint too.
-    response = await client.post(
-        "/webhooks/whatsapp",
-        json=webhook_statuses(
+    response = await post_webhook(
+        client,
+        webhook_statuses(
             {"id": "wamid.someone-else", "status": "read", "timestamp": "3", "recipient_id": "1"}
         ),
     )
@@ -363,11 +383,48 @@ async def broadcast_flow(client, stub, template_id, contact_ids, fail) -> None:
     detail = (await client.get(f"/broadcasts/{partial_id}")).json()
     if detail["counts"] != {"SENT": 1, "FAILED": 1}:
         fail(f"one refused recipient should not take down the rest: {detail['counts']}")
+    if detail["delivery_outcome"] != "PARTIAL_FAILURE":
+        fail(f"partial failure was not reported: {detail['delivery_outcome']}")
     if detail["broadcast"]["status"] != "COMPLETED":
         fail(f"a per-recipient refusal should not fail the broadcast: {detail['broadcast']}")
     refused = next(r for r in detail["recipients"] if r["phone"] == "919000000001")
     if refused["error_code"] != 131026:
         fail(f"the Graph error was not recorded: {refused}")
+
+    stub.calls.clear()
+    stub.fail_for = {"919876543210"}
+    response = await client.post(
+        "/broadcasts",
+        json={"name": "All refused", "template_id": template_id,
+              "audience": "selected", "contact_ids": [contact_ids[0]],
+              "variables": VARIABLES},
+    )
+    refused_id = response.json()["broadcast"]["id"]
+    await drain()
+    stub.fail_for.clear()
+    detail = (await client.get(f"/broadcasts/{refused_id}")).json()
+    if detail["delivery_outcome"] != "FAILED":
+        fail(f"all-refused broadcast was reported as success: {detail['delivery_outcome']}")
+
+    # A queued campaign must not silently switch to a different sender WABA
+    # after onboarding credentials are changed.
+    stub.calls.clear()
+    response = await client.post(
+        "/broadcasts",
+        json={"name": "Different WABA", "template_id": template_id,
+              "audience": "selected", "contact_ids": [contact_ids[0]],
+              "variables": VARIABLES},
+    )
+    changed_id = response.json()["broadcast"]["id"]
+    async with engine.begin() as conn:
+        await conn.execute(
+            sql_text("UPDATE broadcasts SET waba_id='another-waba' WHERE id=:id"),
+            {"id": changed_id},
+        )
+    await drain()
+    detail = (await client.get(f"/broadcasts/{changed_id}")).json()
+    if stub.calls or detail["broadcast"]["status"] != "FAILED":
+        fail("A campaign was sent through a different WABA")
 
     # Two fan-outs racing over one broadcast must not both send. The
     # controller's status check cannot stop this — background tasks start
@@ -499,6 +556,27 @@ async def broadcast_flow(client, stub, template_id, contact_ids, fail) -> None:
     detail = (await client.get(f"/broadcasts/{limited_id}")).json()
     if detail["counts"] != {"SENT": 2}:
         fail(f"Resume did not finish the throttled broadcast: {detail['counts']}")
+
+    # A lost response may mean Meta accepted the POST. Resume must leave that
+    # recipient alone, even though there is no wamid to reconcile it with.
+    stub.calls.clear()
+    stub.unknown_for = {"919000000001"}
+    response = await client.post(
+        "/broadcasts",
+        json={"name": "Unknown outcome", "template_id": template_id,
+              "audience": "all", "variables": VARIABLES},
+    )
+    unknown_id = response.json()["broadcast"]["id"]
+    await drain()
+    stub.unknown_for.clear()
+    detail = (await client.get(f"/broadcasts/{unknown_id}")).json()
+    if detail["counts"] != {"SENT": 1, "IN_FLIGHT": 1}:
+        fail(f"a lost response must remain unknown: {detail['counts']}")
+    calls_before_retry = len(stub.calls)
+    response = await client.post(f"/broadcasts/{unknown_id}/retry")
+    await drain()
+    if response.json().get("queued") != 0 or len(stub.calls) != calls_before_retry:
+        fail("Resume repeated a send whose outcome was unknown")
 
     # Nothing is pending, so a retry is a no-op rather than a second charge.
     response = await client.post(f"/broadcasts/{partial_id}/retry")
@@ -676,7 +754,7 @@ async def opt_out_flow(client, stub, template_id, contact_ids, fail) -> None:
     grace = "919000000001"
 
     # A STOP reply excludes the number from the next broadcast.
-    response = await client.post("/webhooks/whatsapp", json=webhook_reply(grace, " stop "))
+    response = await post_webhook(client, webhook_reply(grace, " stop "))
     if response.status_code != 200:
         fail(f"STOP webhook: {response.status_code} {response.text[:200]}")
     created = await create(client, template_id=template_id)
@@ -696,8 +774,8 @@ async def opt_out_flow(client, stub, template_id, contact_ids, fail) -> None:
         fail(f"a test send to an opted-out contact should be 409, got {response.status_code}")
 
     # A sentence that merely contains "stop" is not an opt-out.
-    await client.post("/webhooks/whatsapp", json=webhook_reply(grace, "START"))
-    await client.post("/webhooks/whatsapp", json=webhook_reply(grace, "don't stop the sale"))
+    await post_webhook(client, webhook_reply(grace, "START"))
+    await post_webhook(client, webhook_reply(grace, "don't stop the sale"))
 
     # A STOP that arrives after scheduling still counts at send time.
     later = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()
@@ -705,7 +783,7 @@ async def opt_out_flow(client, stub, template_id, contact_ids, fail) -> None:
     if scheduled["broadcast"]["total"] != 2:
         fail(f"START did not opt the number back in: {scheduled}")
     scheduled_id = scheduled["broadcast"]["id"]
-    await client.post("/webhooks/whatsapp", json=webhook_reply(grace, "Stop promotions"))
+    await post_webhook(client, webhook_reply(grace, "Stop promotions"))
     async with engine.begin() as conn:
         await conn.execute(
             sql_text("UPDATE broadcasts SET run_after=NOW() WHERE id=:id"), {"id": scheduled_id}

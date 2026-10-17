@@ -24,7 +24,7 @@ from modules.whatsapp.route import router as whatsapp_router
 async def lifespan(app: FastAPI):
     await init_db()
     async with AsyncSession(engine) as session:
-        await load_whatsapp_connection(session)
+        await load_whatsapp_connection(session, validate_environment=True)
     worker = asyncio.create_task(broadcast_worker.run_forever())
     yield
     worker.cancel()

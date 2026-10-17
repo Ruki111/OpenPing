@@ -57,11 +57,11 @@ services:
       # on the host is picked up on restart without rebuilding the image. This is
       # safe here: both host and container are linux-x64, pnpm's node_modules is
       # self-contained (.pnpm store + relative symlinks) and ships the matching
-      # linux-x64-gnu native binaries. Keep Vite's dep cache and Start's temp dir
-      # container-only so they don't collide with a host `pnpm dev`/`pnpm build`.
+      # linux-x64-gnu native binaries. Keep Vite's dep cache container-only.
+      # TanStack writes a temp route tree then renames it into src; its temp
+      # directory must be on the same filesystem as the mounted source.
       - ./frontend:/app
       - /app/node_modules/.vite
-      - /app/.tanstack
     depends_on:
       - api
 

@@ -23,6 +23,7 @@ from modules.middlewares import current_user_id
 from modules.templates.controller import _active_waba_id, _scoped_template, _waba_scope
 from modules.templates.model import Template, utcnow
 from modules.whatsapp import client as whatsapp
+from modules.whatsapp.connection import configuration_error
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +34,7 @@ _SENDABLE_STATUS = "APPROVED"
 # What a Meta error code means to the person reading the report. Only codes
 # with something actionable to say — anything else shows Meta's own text.
 ERROR_LABELS = {
+    10: "Meta denied sending for this WhatsApp Business Account — check the token's WABA access and sending-number registration",
     130429: "Meta's throughput limit was hit; retried automatically",
     131026: "Not deliverable — the number may not be on WhatsApp",
     131047: "More than 24 hours since this person last messaged you",
@@ -52,6 +54,11 @@ def error_label(recipient: BroadcastRecipient) -> str | None:
 
 
 def _require_sending_configured() -> None:
+    if configuration_error():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"WhatsApp configuration is invalid: {configuration_error()}",
+        )
     if not settings.meta_sending_configured:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -93,6 +100,22 @@ async def _status_counts(session: AsyncSession, broadcast_id: int) -> dict:
         )
     ).all()
     return {row[0]: row[1] for row in rows}
+
+
+def delivery_outcome(counts: dict[str, int]) -> str:
+    """Separate message delivery from the worker's COMPLETED run state."""
+    if counts.get("PENDING"):
+        return "PENDING"
+    if counts.get("IN_FLIGHT"):
+        return "UNKNOWN"
+    accepted = sum(counts.get(key, 0) for key in ("SENT", "DELIVERED", "READ"))
+    if counts.get("FAILED"):
+        return "PARTIAL_FAILURE" if accepted else "FAILED"
+    if counts.get("SENT"):
+        return "AWAITING_DELIVERY"
+    if counts.get("DELIVERED") or counts.get("READ"):
+        return "DELIVERED"
+    return "SKIPPED" if counts.get("SKIPPED") else "PENDING"
 
 
 async def list_sendable_templates(request: Request, session: AsyncSession) -> dict:
@@ -384,7 +407,12 @@ async def list_broadcasts(
 
     return {
         "broadcasts": [
-            {**row.model_dump(), "counts": counts.get(row.id, {})} for row in rows
+            {
+                **row.model_dump(),
+                "counts": counts.get(row.id, {}),
+                "delivery_outcome": delivery_outcome(counts.get(row.id, {})),
+            }
+            for row in rows
         ],
         "total": total,
     }
@@ -410,9 +438,11 @@ async def get_broadcast(
         )
     ).all()
 
+    counts = await _status_counts(session, broadcast_id)
     return {
         "broadcast": broadcast.model_dump(),
-        "counts": await _status_counts(session, broadcast_id),
+        "counts": counts,
+        "delivery_outcome": delivery_outcome(counts),
         "recipients": [
             {**row.model_dump(), "error_label": error_label(row)} for row in recipients
         ],

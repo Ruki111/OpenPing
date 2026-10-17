@@ -25,6 +25,7 @@ from modules.db.session import engine
 from modules.environment_variable_settings import settings
 from modules.templates.model import Template, utcnow
 from modules.whatsapp import client as whatsapp
+from modules.whatsapp.connection import configuration_error
 
 logger = logging.getLogger(__name__)
 
@@ -46,7 +47,10 @@ _SEND_TIMEOUT = httpx.Timeout(15.0)
 # FAILED: a rate-limited recipient is perfectly deliverable in a minute, and
 # burying it in a terminal state loses it, because Resume only picks up
 # PENDING. Anything not listed here is treated as a real rejection.
-_TRANSIENT_HTTP = {408, 429, 500, 502, 503, 504}
+# A definite throttle can be retried. A timeout or server error is ambiguous:
+# Meta may have accepted the POST before the response was lost. Re-queuing it
+# would risk a second billable message.
+_TRANSIENT_HTTP = {429}
 _TRANSIENT_CODES = {
     4,       # application request limit reached
     80007,   # rate limit issues
@@ -67,12 +71,14 @@ def claimable(now: datetime):
 def _is_transient(error: "whatsapp.MetaApiError") -> bool:
     """Worth trying again, as opposed to permanently refused.
 
-    A missing `code` means the Graph API was never reached at all — a timeout
-    or a DNS failure — which is the clearest retryable case of the lot.
+    Only explicit throttling is safe to retry automatically. A missing code,
+    timeout, or 5xx has an unknown send outcome.
     """
-    if error.code is None:
-        return True
     return error.code in _TRANSIENT_CODES or error.status_code in _TRANSIENT_HTTP
+
+
+def _is_unknown_outcome(error: "whatsapp.MetaApiError") -> bool:
+    return error.code is None or error.status_code in {408, 500, 502, 503, 504}
 
 
 async def _send_one(
@@ -129,12 +135,16 @@ async def _send_one(
             )
         except whatsapp.MetaApiError as error:
             transient = _is_transient(error)
-            # Back to PENDING, not FAILED: nothing was sent, and Resume only
-            # looks at PENDING. Marking a rate limit terminal would quietly
-            # drop every recipient caught in the burst.
-            recipient.status = "PENDING" if transient else "FAILED"
+            # The response to a timed-out or server-failed POST tells us
+            # nothing about acceptance. Keep it out of automatic retries.
+            recipient.status = (
+                "PENDING" if transient else "IN_FLIGHT" if _is_unknown_outcome(error) else "FAILED"
+            )
             recipient.error_code = error.code
-            recipient.error = error.message
+            recipient.error = (
+                f"Send outcome unknown: {error.message}. Check before resending."
+                if recipient.status == "IN_FLIGHT" else error.message
+            )
             recipient.updated_at = utcnow()
             return transient
 
@@ -238,13 +248,22 @@ async def run_broadcast(broadcast_id: int) -> None:
                 ),
             )
             return
-        if not settings.meta_sending_configured:
+        if configuration_error() or not settings.meta_sending_configured:
             await _finish(
                 session,
                 broadcast_id,
                 status="FAILED",
                 completed_at=utcnow(),
-                error="WhatsApp sending is not configured. Reconnect, then press Resume.",
+                error=configuration_error() or "WhatsApp sending is not configured. Reconnect, then press Resume.",
+            )
+            return
+
+        if broadcast.waba_id != settings.meta_waba_id or (
+            template.waba_id is not None and template.waba_id != broadcast.waba_id
+        ):
+            await _finish(
+                session, broadcast_id, status="FAILED", completed_at=utcnow(),
+                error="The active WhatsApp Business Account changed. Reconnect the original account before resuming this broadcast.",
             )
             return
 
