@@ -127,8 +127,13 @@ def verify_subscription(mode: str | None, token: str | None, challenge: str | No
             status_code=status.HTTP_403_FORBIDDEN, detail="Verification failed"
         )
 
+    if not challenge:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Missing hub.challenge"
+        )
+
     # Meta expects the raw challenge echoed back, not JSON.
-    return Response(content=challenge or "", media_type="text/plain")
+    return Response(content=challenge, media_type="text/plain")
 
 
 def verify_signature(raw_body: bytes, signature_header: str | None) -> None:
@@ -380,11 +385,16 @@ async def receive_event(request: Request, session: AsyncSession) -> dict:
         await session.commit()
         if applied:
             logger.info("Applied %d WhatsApp webhook update(s)", len(applied))
-    except IntegrityError:
+    except IntegrityError as error:
         await session.rollback()
-        logger.warning("Webhook commit collided; dropping duplicate delivery")
-        applied = []
+        # Deduplication is handled by conditional upserts. An arbitrary integrity
+        # failure is not evidence of a duplicate: acknowledge only persisted work.
+        logger.exception("Webhook commit failed; requesting redelivery")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Webhook could not be persisted; retry later",
+        ) from error
 
-    # Always 200 — a non-2xx makes Meta retry and eventually disable the
-    # subscription, and a payload we could not match is not a failure.
+    # Unknown/unmatched events can be acknowledged, but failed persistence must
+    # remain non-200 so Meta can retry. Early unmatched receipts were committed.
     return {"received": True, "applied": applied}

@@ -1,0 +1,30 @@
+{
+	email {$ACME_EMAIL}
+}
+
+{$WEBHOOK_HOST} {
+	# Avoid access logs here: GET verification puts its secret in the query.
+	# Uvicorn logs status codes with query credentials redacted.
+	@webhook {
+		path /webhooks/whatsapp
+		method GET POST
+	}
+	handle @webhook {
+		request_body {
+			max_size 4MB
+		}
+		reverse_proxy 127.0.0.1:{$API_PORT:8000} {
+			transport http {
+				response_header_timeout 60s
+			}
+		}
+	}
+
+	handle /health {
+		reverse_proxy 127.0.0.1:{$API_PORT:8000}
+	}
+
+	handle {
+		respond "Not found" 404
+	}
+}
