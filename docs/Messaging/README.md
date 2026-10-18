@@ -68,6 +68,15 @@ Study guides:
 
 ## 4. Queue system — Study and choose
 
+Study guides (technology selection remains pending):
+
+- [Queue concepts and terminology](queue-technologies.md)
+- [Redis queue study](redis-queues.md)
+- [RabbitMQ study](rabbitmq-for-messaging.md)
+- [Kafka study](kafka-for-messaging.md)
+- [Options, tradeoffs, and selection criteria](queue-options-and-tradeoffs.md)
+- [Worker responsibilities and handoffs](messaging-worker-architecture.md)
+
 - [ ] Study Redis queues: Understand job queues, delayed jobs, retries, concurrency controls, and worker processing.
 - [ ] Study RabbitMQ: Understand acknowledgements, durable queues, routing, redelivery, and dead-letter queues.
 - [ ] Study Kafka: Understand event streams, partitions, consumer groups, ordering, and replay.
