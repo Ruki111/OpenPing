@@ -8,6 +8,20 @@ The study guides describe concepts, current code, options, and future verificati
 
 Research baseline: **19 October 2026**. Provider pages and product documentation can change; recheck version-specific behavior before implementation. Some Meta developer pages returned HTTP 429 during research. Where noted, guides use Meta's official Postman collection and the existing webhook research, and flag details that still need direct confirmation.
 
+Start with the [messaging system overview](messaging-system-overview.md), then use the [study and implementation roadmap](messaging-implementation-roadmap.md) to understand dependencies and pending decisions.
+
+| Checklist group | Reference documents | Documentation status |
+| --- | --- | --- |
+| 1. Webhooks | Six existing messaging guides, plus existing deployment instructions | Preserved; existing verification evidence remains separately documented. |
+| 2. Message lifecycle | Five guides | Study/design documentation prepared; implementation checklist remains open. |
+| 3. Databases | Six guides | Study/design documentation prepared; database allocation and schemas remain pending. |
+| 4. Queue system | Six guides, including separate Redis/RabbitMQ/Kafka notes | Research prepared; technology selection remains pending. |
+| 5. Sender scheduling and locking | Four guides | Design options and future verification plan prepared; implementation remains pending. |
+| 6. Large audiences | Seven guides | Design options and future capacity plan prepared; seven-million-contact support remains unverified. |
+| Cross-group orientation | System overview and roadmap | Reading order, code map, and decision gates prepared. |
+
+The collection adds **30 guides** across Groups 2–6 and cross-group orientation. Documentation review, decisions, implementation, and executed verification are separate milestones; the unchecked tasks below are deliberately not marked complete merely because a guide exists.
+
 ## 1. Webhooks — Study and understand
 
 Research guide: [Meta WhatsApp webhooks: verification, subscriptions, callbacks, and signatures](whatsapp-webhooks.md).
