@@ -49,6 +49,15 @@ Study guides:
 
 ## 3. Databases — Study and decide
 
+Study guides:
+
+- [PostgreSQL concepts for messaging](postgresql-for-messaging.md)
+- [ClickHouse concepts for analytics](clickhouse-for-messaging.md)
+- [Operational versus analytical responsibilities](database-responsibilities.md)
+- [Candidate operational and analytical schemas](messaging-database-design.md)
+- [Reliable analytics ingestion](analytics-ingestion.md)
+- [Retention and deletion planning](messaging-data-retention.md)
+
 - [ ] Study PostgreSQL for messaging: Understand transactions, relational data, indexes, constraints, and campaign/recipient relationships.
 - [ ] Study ClickHouse for messaging analytics: Understand column-oriented storage, event tables, aggregation, and high-volume analytical queries.
 - [ ] Define what belongs in each database: Decide which records are operational data and which are analytical events.
