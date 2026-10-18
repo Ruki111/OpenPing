@@ -2,6 +2,12 @@
 
 Use this checklist to study the messaging flow, document decisions, and verify the implementation. Check off each item after reviewing the current code and recording the relevant decision or test evidence.
 
+## Documentation status and reading order
+
+The study guides describe concepts, current code, options, and future verification plans. Creating a guide does **not** complete its implementation task. Proposed schemas, policies, and technologies remain pending decisions unless explicitly identified as existing behavior. No application tests or provider sends are performed by this documentation work.
+
+Research baseline: **19 October 2026**. Provider pages and product documentation can change; recheck version-specific behavior before implementation. Some Meta developer pages returned HTTP 429 during research. Where noted, guides use Meta's official Postman collection and the existing webhook research, and flag details that still need direct confirmation.
+
 ## 1. Webhooks — Study and understand
 
 Research guide: [Meta WhatsApp webhooks: verification, subscriptions, callbacks, and signatures](whatsapp-webhooks.md).
@@ -23,6 +29,14 @@ Comparison guide: [Broadcast vs. webhook vs. DLR: differences and interaction in
 - [ ] Set up a stable production webhook: Replace the temporary tunnel with a public HTTPS endpoint. [Deployment configuration and cutover instructions](../../deployment/README.md) are prepared; deployment awaits a confirmed hostname and reachable server.
 
 ## 2. Message lifecycle — Define the logic
+
+Study guides:
+
+- [Outgoing states and worker versus delivery completion](message-lifecycle.md)
+- [Incoming messages, identity, and contact association](incoming-message-handling.md)
+- [Send attempts, failure classification, and retries](send-attempts-and-retries.md)
+- [Duplicate prevention and webhook idempotency](messaging-idempotency.md)
+- [Campaign reporting definitions](campaign-reporting.md)
 
 - [ ] Define outgoing message states: Decide how messages transition through queued, sending, sent, delivered, read, and failed states.
 - [ ] Define incoming message handling: Decide how incoming user messages are stored and associated with the correct contact and WhatsApp number.
