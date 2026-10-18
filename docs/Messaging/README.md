@@ -20,7 +20,12 @@ Start with the [messaging system overview](messaging-system-overview.md), then u
 | 6. Large audiences | Seven guides | Design options and future capacity plan prepared; seven-million-contact support remains unverified. |
 | Cross-group orientation | System overview and roadmap | Reading order, code map, and decision gates prepared. |
 
-The collection adds **30 guides** across Groups 2–6 and cross-group orientation. Documentation review, decisions, implementation, and executed verification are separate milestones; the unchecked tasks below are deliberately not marked complete merely because a guide exists.
+The collection adds **30 guides** across Groups 2–6 and cross-group orientation. Checked documentation items mean the research/reference files have been prepared; they do not claim that the reader has finished studying them. Decisions, implementation, and executed verification remain separate milestones. Their tasks stay unchecked until completed.
+
+Completed cross-group documentation:
+
+- [x] Prepare the [messaging system overview](messaging-system-overview.md).
+- [x] Prepare the [study and implementation roadmap](messaging-implementation-roadmap.md).
 
 ## 1. Webhooks — Study and understand
 
@@ -44,13 +49,13 @@ Comparison guide: [Broadcast vs. webhook vs. DLR: differences and interaction in
 
 ## 2. Message lifecycle — Define the logic
 
-Study guides:
+Completed study documentation:
 
-- [Outgoing states and worker versus delivery completion](message-lifecycle.md)
-- [Incoming messages, identity, and contact association](incoming-message-handling.md)
-- [Send attempts, failure classification, and retries](send-attempts-and-retries.md)
-- [Duplicate prevention and webhook idempotency](messaging-idempotency.md)
-- [Campaign reporting definitions](campaign-reporting.md)
+- [x] Prepare documentation: [Outgoing states and worker versus delivery completion](message-lifecycle.md).
+- [x] Prepare documentation: [Incoming messages, identity, and contact association](incoming-message-handling.md).
+- [x] Prepare documentation: [Send attempts, failure classification, and retries](send-attempts-and-retries.md).
+- [x] Prepare documentation: [Duplicate prevention and webhook idempotency](messaging-idempotency.md).
+- [x] Prepare documentation: [Campaign reporting definitions](campaign-reporting.md).
 
 - [ ] Define outgoing message states: Decide how messages transition through queued, sending, sent, delivered, read, and failed states.
 - [ ] Define incoming message handling: Decide how incoming user messages are stored and associated with the correct contact and WhatsApp number.
@@ -63,17 +68,17 @@ Study guides:
 
 ## 3. Databases — Study and decide
 
-Study guides:
+Completed study documentation:
 
-- [PostgreSQL concepts for messaging](postgresql-for-messaging.md)
-- [ClickHouse concepts for analytics](clickhouse-for-messaging.md)
-- [Operational versus analytical responsibilities](database-responsibilities.md)
-- [Candidate operational and analytical schemas](messaging-database-design.md)
-- [Reliable analytics ingestion](analytics-ingestion.md)
-- [Retention and deletion planning](messaging-data-retention.md)
+- [x] Prepare documentation: [PostgreSQL concepts for messaging](postgresql-for-messaging.md).
+- [x] Prepare documentation: [ClickHouse concepts for analytics](clickhouse-for-messaging.md).
+- [x] Prepare documentation: [Operational versus analytical responsibilities](database-responsibilities.md).
+- [x] Prepare documentation: [Candidate operational and analytical schemas](messaging-database-design.md).
+- [x] Prepare documentation: [Reliable analytics ingestion](analytics-ingestion.md).
+- [x] Prepare documentation: [Retention and deletion planning](messaging-data-retention.md).
 
-- [ ] Study PostgreSQL for messaging: Understand transactions, relational data, indexes, constraints, and campaign/recipient relationships.
-- [ ] Study ClickHouse for messaging analytics: Understand column-oriented storage, event tables, aggregation, and high-volume analytical queries.
+- [x] Study PostgreSQL for messaging: Understand transactions, relational data, indexes, constraints, and campaign/recipient relationships.
+- [x] Study ClickHouse for messaging analytics: Understand column-oriented storage, event tables, aggregation, and high-volume analytical queries.
 - [ ] Define what belongs in each database: Decide which records are operational data and which are analytical events.
 - [ ] Design the PostgreSQL schema: Cover campaigns, recipients, message records, provider IDs, attempts, statuses, and number-level scheduling.
 - [ ] Design the ClickHouse schema: Cover message events, status transitions, delivery latency, failure rates, and campaign analytics.
@@ -82,18 +87,18 @@ Study guides:
 
 ## 4. Queue system — Study and choose
 
-Study guides (technology selection remains pending):
+Completed study documentation (technology selection remains pending):
 
-- [Queue concepts and terminology](queue-technologies.md)
-- [Redis queue study](redis-queues.md)
-- [RabbitMQ study](rabbitmq-for-messaging.md)
-- [Kafka study](kafka-for-messaging.md)
-- [Options, tradeoffs, and selection criteria](queue-options-and-tradeoffs.md)
-- [Worker responsibilities and handoffs](messaging-worker-architecture.md)
+- [x] Prepare documentation: [Queue concepts and terminology](queue-technologies.md).
+- [x] Prepare documentation: [Redis queue study](redis-queues.md).
+- [x] Prepare documentation: [RabbitMQ study](rabbitmq-for-messaging.md).
+- [x] Prepare documentation: [Kafka study](kafka-for-messaging.md).
+- [x] Prepare documentation: [Options, tradeoffs, and selection criteria](queue-options-and-tradeoffs.md).
+- [x] Prepare documentation: [Worker responsibilities and handoffs](messaging-worker-architecture.md).
 
-- [ ] Study Redis queues: Understand job queues, delayed jobs, retries, concurrency controls, and worker processing.
-- [ ] Study RabbitMQ: Understand acknowledgements, durable queues, routing, redelivery, and dead-letter queues.
-- [ ] Study Kafka: Understand event streams, partitions, consumer groups, ordering, and replay.
+- [x] Study Redis queues: Understand job queues, delayed jobs, retries, concurrency controls, and worker processing.
+- [x] Study RabbitMQ: Understand acknowledgements, durable queues, routing, redelivery, and dead-letter queues.
+- [x] Study Kafka: Understand event streams, partitions, consumer groups, ordering, and replay.
 - [ ] Compare the options: Evaluate operational complexity, throughput, ordering, reliability, observability, and expected scale. Include OpenPing's current PostgreSQL-backed polling worker in the comparison.
 - [ ] Select the queue technology: Choose one based on the actual workload rather than adding infrastructure unnecessarily.
 - [ ] Define worker architecture: Separate campaign scheduling, audience preparation, message sending, webhook processing, and analytics ingestion where useful.
@@ -102,12 +107,12 @@ Study guides (technology selection remains pending):
 
 This is a priority requirement.
 
-Study guides:
+Completed study documentation:
 
-- [Sender identity and scheduling](sender-scheduling.md)
-- [Distributed ownership, leases, and recovery](distributed-broadcast-locking.md)
-- [Campaign ordering and fairness](campaign-ordering-and-fairness.md)
-- [Concurrency verification plan, not executed results](sender-concurrency-testing.md)
+- [x] Prepare documentation: [Sender identity and scheduling](sender-scheduling.md).
+- [x] Prepare documentation: [Distributed ownership, leases, and recovery](distributed-broadcast-locking.md).
+- [x] Prepare documentation: [Campaign ordering and fairness](campaign-ordering-and-fairness.md).
+- [x] Prepare documentation: [Concurrency verification plan, not executed results](sender-concurrency-testing.md).
 
 - [ ] Define the sender identity: Use the WhatsApp `phone_number_id` as the key for sender-level scheduling and locking.
 - [ ] Prevent overlapping broadcasts: Do not allow two campaigns using the same phone number ID to send concurrently.
@@ -120,15 +125,15 @@ Study guides:
 
 ## 6. Large audiences — Support 7 million contacts
 
-Study guides (the capacity target is not a verified support claim):
+Completed study documentation (the capacity target is not a verified support claim):
 
-- [Scale requirements and current bottlenecks](large-audience-requirements.md)
-- [Compact selection APIs and audience snapshots](audience-selection-and-snapshots.md)
-- [Bounded, resumable audience preparation](audience-preparation.md)
-- [Deduplication, account scope, and consent](audience-deduplication-and-consent.md)
-- [Database parameters, indexes, and query planning](large-campaign-database-performance.md)
-- [Bounded reporting and exports](large-campaign-reporting-and-exports.md)
-- [Capacity and boundary verification plan, not executed results](messaging-capacity-testing.md)
+- [x] Prepare documentation: [Scale requirements and current bottlenecks](large-audience-requirements.md).
+- [x] Prepare documentation: [Compact selection APIs and audience snapshots](audience-selection-and-snapshots.md).
+- [x] Prepare documentation: [Bounded, resumable audience preparation](audience-preparation.md).
+- [x] Prepare documentation: [Deduplication, account scope, and consent](audience-deduplication-and-consent.md).
+- [x] Prepare documentation: [Database parameters, indexes, and query planning](large-campaign-database-performance.md).
+- [x] Prepare documentation: [Bounded reporting and exports](large-campaign-reporting-and-exports.md).
+- [x] Prepare documentation: [Capacity and boundary verification plan, not executed results](messaging-capacity-testing.md).
 
 ### Findings verified on 2026-10-19
 
