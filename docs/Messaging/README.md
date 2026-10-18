@@ -106,6 +106,16 @@ Study guides:
 
 ## 6. Large audiences — Support 7 million contacts
 
+Study guides (the capacity target is not a verified support claim):
+
+- [Scale requirements and current bottlenecks](large-audience-requirements.md)
+- [Compact selection APIs and audience snapshots](audience-selection-and-snapshots.md)
+- [Bounded, resumable audience preparation](audience-preparation.md)
+- [Deduplication, account scope, and consent](audience-deduplication-and-consent.md)
+- [Database parameters, indexes, and query planning](large-campaign-database-performance.md)
+- [Bounded reporting and exports](large-campaign-reporting-and-exports.md)
+- [Capacity and boundary verification plan, not executed results](messaging-capacity-testing.md)
+
 ### Findings verified on 2026-10-19
 
 The current broadcast creation flow has several separate scaling problems:
