@@ -88,6 +88,13 @@ Study guides (technology selection remains pending):
 
 This is a priority requirement.
 
+Study guides:
+
+- [Sender identity and scheduling](sender-scheduling.md)
+- [Distributed ownership, leases, and recovery](distributed-broadcast-locking.md)
+- [Campaign ordering and fairness](campaign-ordering-and-fairness.md)
+- [Concurrency verification plan, not executed results](sender-concurrency-testing.md)
+
 - [ ] Define the sender identity: Use the WhatsApp `phone_number_id` as the key for sender-level scheduling and locking.
 - [ ] Prevent overlapping broadcasts: Do not allow two campaigns using the same phone number ID to send concurrently.
 - [ ] Allow different numbers to operate independently: Campaigns using different sender IDs can run concurrently, subject to rate limits.
