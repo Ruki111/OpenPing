@@ -87,18 +87,24 @@ def _text_param(token: str, value: str) -> dict:
     return param
 
 
-def _resolve(spec, contact, label: str) -> str:
+def _resolve(spec, contact, label: str, fields: dict | None = None) -> str:
     """A mapping entry resolved for one recipient.
 
-    `contact.<field>` reads the recipient; anything else is a literal that
-    every recipient gets.
+    `contact.<field>` reads the recipient: the upload's row for them first
+    (`fields`, what this file said), then the contact itself. Anything else is
+    a literal that every recipient gets.
     """
     spec = "" if spec is None else str(spec)
     if spec.startswith(_CONTACT_PREFIX):
         field = spec[len(_CONTACT_PREFIX) :]
         if contact is None:
             raise MissingValue(f"{label} needs a contact")
-        raw = phone_digits(contact.phone) if field == "phone" else getattr(contact, field, None)
+        if fields and fields.get(field):
+            raw = fields[field]
+        elif field == "phone":
+            raw = phone_digits(contact.phone)
+        else:
+            raw = getattr(contact, field, None) if field in CONTACT_FIELDS else None
         value = _clean(raw or "")
     else:
         value = _clean(spec)
@@ -188,10 +194,13 @@ def required_variables(stored: dict | None) -> dict:
     }
 
 
-def missing_variables(stored: dict | None, variables: dict | None) -> list[str]:
+def missing_variables(
+    stored: dict | None, variables: dict | None, columns: list[str] | tuple = ()
+) -> list[str]:
     """What the mapping does not cover. Checked once at create time, before a
     single message goes out — the alternative is discovering it ten thousand
-    identical Graph rejections later."""
+    identical Graph rejections later. `columns` are the upload's own columns,
+    which `contact.<column>` may also name."""
     required = required_variables(stored)
     variables = variables or {}
     missing: list[str] = []
@@ -220,13 +229,14 @@ def missing_variables(stored: dict | None, variables: dict | None) -> list[str]:
         if not str(value or "").strip():
             missing.append(f"button {button['index'] + 1} value")
 
+    known = {*CONTACT_FIELDS, *columns}
     unknown = [
         spec
         for section in ("header", "body", "buttons")
         for spec in (variables.get(section) or {}).values()
         if isinstance(spec, str)
         and spec.startswith(_CONTACT_PREFIX)
-        and spec[len(_CONTACT_PREFIX) :] not in CONTACT_FIELDS
+        and spec[len(_CONTACT_PREFIX) :] not in known
     ]
     missing += [f"unknown contact field in {spec}" for spec in unknown]
 
@@ -236,7 +246,9 @@ def missing_variables(stored: dict | None, variables: dict | None) -> list[str]:
 # --- the send-time payload --------------------------------------------------
 
 
-def build_components(stored: dict | None, variables: dict | None, contact=None) -> list[dict]:
+def build_components(
+    stored: dict | None, variables: dict | None, contact=None, fields: dict | None = None
+) -> list[dict]:
     """The `components` array for one recipient.
 
     Only components that carry a value appear. A template whose body has no
@@ -260,7 +272,7 @@ def build_components(stored: dict | None, variables: dict | None, contact=None) 
                     "parameters": [
                         _text_param(
                             token,
-                            _resolve(header_vars.get(token), contact, f"header {{{{{token}}}}}"),
+                            _resolve(header_vars.get(token), contact, f"header {{{{{token}}}}}", fields),
                         )
                         for token in tokens
                     ],
@@ -272,7 +284,7 @@ def build_components(stored: dict | None, variables: dict | None, contact=None) 
         if media_id:
             media = {"id": media_id}
         else:
-            link = _resolve(header_vars.get("media"), contact, f"{kind} header")
+            link = _resolve(header_vars.get("media"), contact, f"{kind} header", fields)
             media = {"link": link}
         if kind == "document":
             # WhatsApp shows the URL's last segment otherwise, which for a
@@ -305,7 +317,7 @@ def build_components(stored: dict | None, variables: dict | None, contact=None) 
                 "parameters": [
                     _text_param(
                         token,
-                        _resolve(body_vars.get(token), contact, f"body {{{{{token}}}}}"),
+                        _resolve(body_vars.get(token), contact, f"body {{{{{token}}}}}", fields),
                     )
                     for token in body_tokens
                 ],
@@ -321,7 +333,7 @@ def build_components(stored: dict | None, variables: dict | None, contact=None) 
             # A URL button's variable is always the tail of the URL and always
             # a plain text parameter — it never takes parameter_name, whatever
             # format the rest of the template uses.
-            value = _resolve(button_vars.get(key), contact, f"button {index + 1}")
+            value = _resolve(button_vars.get(key), contact, f"button {index + 1}", fields)
             components.append(
                 {
                     "type": "button",
@@ -335,6 +347,7 @@ def build_components(stored: dict | None, variables: dict | None, contact=None) 
                 button_vars.get(key) or button.get("example"),
                 contact,
                 f"button {index + 1}",
+                fields,
             )
             components.append(
                 {

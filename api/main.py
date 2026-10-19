@@ -7,7 +7,6 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from modules.analytics import clickhouse
-from modules.analytics import closeout as analytics_closeout
 from modules.auth.route import router as auth_router
 from modules.broadcasts import consumer as broadcast_consumer
 from modules.broadcasts import queue as broadcast_queue
@@ -40,10 +39,9 @@ async def lifespan(app: FastAPI):
         await load_whatsapp_connection(session, validate_environment=True)
         await backfill_sender_numbers(session)
     worker = asyncio.create_task(broadcast_consumer.run_forever())
-    closeout = asyncio.create_task(analytics_closeout.run_forever())
     imports = asyncio.create_task(upload_importer.run_forever())
     yield
-    for task in (worker, closeout, imports):
+    for task in (worker, imports):
         task.cancel()
         with suppress(asyncio.CancelledError):
             await task

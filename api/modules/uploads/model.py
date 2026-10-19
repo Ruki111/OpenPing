@@ -21,6 +21,9 @@ class Upload(SQLModel, table=True):
     uploaded_by: int = Field(foreign_key="users.id")
     # Our field -> the file's header, as chosen at upload; None = aliases.
     column_mapping: Optional[dict] = Field(default=None, sa_column=Column(JSONB))
+    # The keys every row's fields can have (the file's other columns, plus
+    # "name"): what a template variable can be filled from.
+    columns: list = Field(default_factory=list, sa_column=Column(JSONB, nullable=False, server_default="[]"))
     # IMPORTING, then DONE or FAILED.
     status: str = "IMPORTING"
     error: Optional[str] = None

@@ -212,12 +212,8 @@ def iter_rows(
         return
 
     field_indices = _map_headers(headers, mapping)
-    keys = [_normalize_header(header) for header in headers]
-    phone_columns = {
-        field_indices[field]
-        for field in ("phone_country_code", "phone_number")
-        if field in field_indices
-    }
+    keys = set(_field_keys(headers, field_indices))
+    names = [_normalize_header(header) for header in headers]
     for row in rows:
         if not any(row):
             continue
@@ -225,21 +221,35 @@ def iter_rows(
         if contact is not None:
             # Every column but the phone, by header, for template variables.
             contact["fields"] = {
-                key: value
-                for index, (key, value) in enumerate(zip(keys, row))
-                if key and value and index not in phone_columns
+                key: value for key, value in zip(names, row) if key in keys and value
             } | {"name": contact["name"]}
         yield contact
 
 
+def _field_keys(headers: list[str], field_indices: dict[str, int]) -> list[str]:
+    """The keys of a row's fields: every column but the phone, plus "name"."""
+    phone_columns = {
+        field_indices[field]
+        for field in ("phone_country_code", "phone_number")
+        if field in field_indices
+    }
+    return [
+        key
+        for index, key in enumerate(_normalize_header(header) for header in headers)
+        if key and index not in phone_columns
+    ]
+
+
 def check_headers(
     file: BinaryIO, filename: str, mapping: dict[str, str] | None = None
-) -> None:
-    """Raise ValueError now, at upload, if the file can't be imported."""
+) -> list[str]:
+    """The keys rows' fields will have. Raises ValueError now, at upload, if
+    the file can't be imported."""
     headers = next(_iter_raw_rows(file, filename), None)
     if headers is None:
         raise ValueError("The file is empty")
-    _map_headers(headers, mapping)
+    keys = _field_keys(headers, _map_headers(headers, mapping))
+    return keys + ["name"] if "name" not in keys else keys
 
 
 def parse_headers(file: BinaryIO, filename: str) -> list[str]:

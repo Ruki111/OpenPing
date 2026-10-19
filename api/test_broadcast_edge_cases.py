@@ -166,7 +166,7 @@ async def run():
                 # locally invalid, permanently refused, throttled and unknown
                 # recipients. Everything here is fake and fully mocked.
                 async with AsyncSession(engine) as session:
-                    contacts = [Contact(name=f"Edge person {i}", phone={"country_code": "91", "number": f"700001{i:04d}"}, created_by=owner_id) for i in range(80)]
+                    contacts = [Contact(name=f"Edge person {i}", phone={"country_code": "91", "number": f"7{int(RUN, 16) % 10**5:05d}{i:04d}"}, created_by=owner_id) for i in range(80)]
                     session.add_all(contacts)
                     await session.commit()
                     for contact in contacts:
@@ -181,7 +181,9 @@ async def run():
                 rows = (await client.get(f"/broadcasts/{mixed_id}")).json()["recipients"]
                 permanent, unknown, missing, throttled = rows[:4]
                 async with engine.begin() as conn:
+                    # The name lives on the contact and on the upload's row for it.
                     await conn.execute(text("UPDATE contacts SET name='' WHERE id=:id"), {"id": missing["contact_id"]})
+                    await conn.execute(text("UPDATE upload_contacts SET fields='{}' WHERE contact_id=:id"), {"id": missing["contact_id"]})
                 stub.calls.clear()
                 stub.fail_for = {permanent["phone"]}
                 stub.unknown_for = {unknown["phone"]}

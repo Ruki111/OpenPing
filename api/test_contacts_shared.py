@@ -69,28 +69,19 @@ async def run() -> int:
     owner_id, _, (ada_id, _) = await seed()
     other_email = f"other-{USER['email']}"
     try:
-        # 1. Numbers stored twice before this change are merged on startup,
-        # into the oldest contact, and send lists follow.
+        # 1. Numbers stored twice before the unique index are merged on
+        # startup, into the oldest contact.
         await sql("DROP INDEX uq_contacts_phone_digits")
         twin = (await sql(
             "INSERT INTO contacts (name, phone, created_by) VALUES "
             "('Ada Twin', '{\"country_code\": \"+91\", \"number\": \"98765-43210\"}', :o) RETURNING id",
             o=owner_id,
         )).scalar_one()
-        broadcast = (await sql(
-            "INSERT INTO broadcasts (owner_id, name, template_id, template_name, language, category, variables, status, total, "
-            "created_at, updated_at, run_after) SELECT :o, 'merge', id, name, language, category, '{}', 'COMPLETED', 1, "
-            "now(), now(), now() "
-            "FROM templates WHERE owner_id = :o LIMIT 1 RETURNING id", o=owner_id,
-        )).scalar_one()
-        await sql("INSERT INTO broadcast_recipients (broadcast_id, contact_id, phone, status, updated_at) "
-                  "VALUES (:b, :c, :p, 'SENT', now())", b=broadcast, c=twin, p=ADA)
         await init_db()
         rows = (await sql("SELECT id, name FROM contacts WHERE phone_digits = :p", p=ADA)).all()
         check("startup merges a number stored twice into the oldest contact",
               [tuple(r) for r in rows] == [(ada_id, "Ada Lovelace")], rows)
-        moved = (await sql("SELECT contact_id FROM broadcast_recipients WHERE broadcast_id = :b", b=broadcast)).scalar_one()
-        check("the send list points at the kept contact", moved == ada_id, moved)
+        check("the newer twin is gone", (await sql("SELECT count(*) FROM contacts WHERE id = :t", t=twin)).scalar_one() == 0)
         check("startup twice changes nothing", await init_db() is None)
 
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://tests") as client:

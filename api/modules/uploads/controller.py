@@ -20,11 +20,13 @@ async def create_upload(
     columns = column_mapping(mapping)
     # A file that can't be imported at all is refused now, not minutes later.
     try:
-        await run_in_threadpool(check_headers, file.file, file.filename or "", columns)
+        keys = await run_in_threadpool(check_headers, file.file, file.filename or "", columns)
     except ValueError as error:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(error)) from error
 
-    upload = Upload(file_name=file.filename or "", uploaded_by=current_user_id(request), column_mapping=columns)
+    upload = Upload(
+        file_name=file.filename or "", uploaded_by=current_user_id(request), column_mapping=columns, columns=keys
+    )
     session.add(upload)
     await session.flush()
     path = importer.file_path(upload.id, upload.file_name)

@@ -20,7 +20,6 @@ Rows and queues it creates are removed at the end.
 
 import asyncio
 import os
-import random
 import secrets
 import signal
 import subprocess
@@ -31,13 +30,13 @@ from uuid import uuid4
 
 import aio_pika
 from sqlalchemy import text as sql_text
-from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from modules.analytics import clickhouse
+from modules.analytics import clickhouse, reports
 from modules.auth.security import hash_password
 from modules.broadcasts import consumer, queue, sender
-from modules.broadcasts.model import Broadcast, BroadcastRecipient
+from modules.broadcasts.model import Broadcast
+from modules.uploads.model import Upload
 from modules.environment_variable_settings import settings
 from modules.templates.model import Template, utcnow
 from modules.user.model import User
@@ -46,6 +45,8 @@ from modules.whatsapp import client as whatsapp
 from modules.whatsapp import connection as whatsapp_connection
 
 RUN = os.environ.get("CONSUMER_TEST_RUN") or uuid4().hex[:8]
+# Phone prefixes must be digits: numbers are stored as digits, and unique.
+RUN_N = f"{int(RUN, 16) % 10**6:06d}"
 NUMBER_A = f"pnid-a-{RUN}"
 NUMBER_B = f"pnid-b-{RUN}"
 # Sends take long enough that overlapping broadcasts would be visible.
@@ -140,58 +141,58 @@ async def seed() -> tuple[int, int]:
 
 async def make_broadcast(user_id: int, template_id: int, number: str, prefix: str,
                          count: int = RECIPIENTS, run_after=None) -> int:
-    """A QUEUED broadcast whose recipients' phones all start with `prefix`."""
+    """A QUEUED broadcast to an upload whose phones all start with `prefix`."""
     from modules.db.session import engine
 
     async with AsyncSession(engine) as session:
+        upload = Upload(file_name=prefix, uploaded_by=user_id, status="DONE", rows_done=count, contacts=count)
+        session.add(upload)
+        await session.flush()
+        upload_id = upload.id
+        await session.execute(sql_text("""
+            WITH made AS (
+                INSERT INTO contacts (name, phone, created_by)
+                SELECT 'Person ' || i, jsonb_build_object('country_code', '', 'number', :prefix || lpad(i::text, 4, '0')), :u
+                FROM generate_series(0, :n - 1) i
+                RETURNING id
+            )
+            INSERT INTO upload_contacts (upload_id, contact_id, fields) SELECT :upload, id, '{}' FROM made
+        """), {"prefix": prefix, "u": user_id, "n": count, "upload": upload_id})
         broadcast = Broadcast(
             owner_id=user_id, waba_id=settings.meta_waba_id, phone_number_id=number,
             name=prefix, template_id=template_id, template_name=f"c{RUN}_sale",
             language="en_US", category="MARKETING", variables=VARIABLES,
-            status="QUEUED", run_after=run_after or utcnow(), total=count,
+            status="QUEUED", run_after=run_after or utcnow(), total=count, upload_id=upload_id,
         )
         session.add(broadcast)
         await session.flush()
         broadcast_id = broadcast.id
-        session.add_all(
-            BroadcastRecipient(broadcast_id=broadcast_id, phone=f"{prefix}{i:04d}")
-            for i in range(count)
-        )
         await session.commit()
         return broadcast_id
 
 
 async def state(broadcast_id: int) -> tuple[Broadcast, dict[str, int]]:
+    """The broadcast row, and its counts as the dashboard shows them."""
     from modules.db.session import engine
 
     async with AsyncSession(engine) as session:
         broadcast = await session.get(Broadcast, broadcast_id)
-        counts = dict(
-            (
-                await session.exec(
-                    select(BroadcastRecipient.status, sql_text("count(*)"))
-                    .where(BroadcastRecipient.broadcast_id == broadcast_id)
-                    .group_by(BroadcastRecipient.status)
-                )
-            ).all()
-        )
-        return broadcast, counts
+    found = (await reports.counts([broadcast_id])).get(broadcast_id, {})
+    return broadcast, reports.with_pending(found, broadcast.total)
 
 
-async def phones(broadcast_id: int, *statuses: str) -> set[str]:
+async def reached(broadcast_id: int) -> set[str]:
+    """Phones a worker may have sent to: any with a row in ClickHouse, and
+    the chunk in flight."""
     from modules.db.session import engine
 
-    async with AsyncSession(engine) as session:
-        return set(
-            (
-                await session.exec(
-                    select(BroadcastRecipient.phone).where(
-                        BroadcastRecipient.broadcast_id == broadcast_id,
-                        BroadcastRecipient.status.in_(statuses),
-                    )
-                )
-            ).all()
-        )
+    broadcast, _ = await state(broadcast_id)
+    async with engine.connect() as conn:
+        ids = [r[0] for r in (await conn.execute(sql_text(
+            "SELECT contact_id FROM upload_contacts WHERE upload_id = :u"), {"u": broadcast.upload_id})).all()]
+        recorded = set(await reports.states(broadcast_id, ids)) | set(broadcast.in_flight)
+        return {r[0] for r in (await conn.execute(sql_text(
+            "SELECT phone_digits FROM contacts WHERE id = ANY(:ids)"), {"ids": list(recorded)})).all()}
 
 
 async def wait_for(broadcast_ids, status="COMPLETED", seconds=60) -> bool:
@@ -229,8 +230,8 @@ def sent_once(stub: SendStub, prefix: str, count: int = RECIPIENTS) -> bool:
 async def test_same_number(user_id, template_id, stub) -> None:
     # Two "processes": two connections competing for the same queue. Single
     # active consumer must give the queue to one of them only.
-    x = await make_broadcast(user_id, template_id, NUMBER_A, f"1{RUN[:3]}1")
-    y = await make_broadcast(user_id, template_id, NUMBER_A, f"1{RUN[:3]}2")
+    x = await make_broadcast(user_id, template_id, NUMBER_A, f"1{RUN_N}1")
+    y = await make_broadcast(user_id, template_id, NUMBER_A, f"1{RUN_N}2")
     workers = [await aio_pika.connect_robust(settings.rabbitmq_url) for _ in range(2)]
     try:
         for connection in workers:
@@ -241,17 +242,17 @@ async def test_same_number(user_id, template_id, stub) -> None:
     finally:
         for connection in workers:
             await connection.close()
-    (xs, xe), (ys, ye) = stub.window(f"1{RUN[:3]}1"), stub.window(f"1{RUN[:3]}2")
+    (xs, xe), (ys, ye) = stub.window(f"1{RUN_N}1"), stub.window(f"1{RUN_N}2")
     check("same number: sends never overlap", xe <= ys or ye <= xs)
     check("same number: every recipient sent exactly once",
-          sent_once(stub, f"1{RUN[:3]}1") and sent_once(stub, f"1{RUN[:3]}2"))
+          sent_once(stub, f"1{RUN_N}1") and sent_once(stub, f"1{RUN_N}2"))
 
 
 async def test_same_number_postgres_only(user_id, template_id, stub) -> None:
     # Bypass RabbitMQ entirely: the PostgreSQL claim must still refuse the
     # second broadcast while the first holds the number.
-    x = await make_broadcast(user_id, template_id, NUMBER_A, f"2{RUN[:3]}1")
-    y = await make_broadcast(user_id, template_id, NUMBER_A, f"2{RUN[:3]}2")
+    x = await make_broadcast(user_id, template_id, NUMBER_A, f"2{RUN_N}1")
+    y = await make_broadcast(user_id, template_id, NUMBER_A, f"2{RUN_N}2")
     await asyncio.gather(sender.run_broadcast(x), sender.run_broadcast(y))
     statuses = sorted([(await state(x))[0].status, (await state(y))[0].status])
     check("postgres claim: one ran, the other stayed QUEUED", statuses == ["COMPLETED", "QUEUED"])
@@ -263,9 +264,9 @@ async def test_same_number_postgres_only(user_id, template_id, stub) -> None:
 
 async def test_different_numbers(user_id, template_id, stub) -> None:
     # NUMBER_A is connected; NUMBER_B is another number in the same WABA.
-    a = await make_broadcast(user_id, template_id, NUMBER_A, f"3{RUN[:3]}1")
-    b = await make_broadcast(user_id, template_id, NUMBER_B, f"3{RUN[:3]}2")
-    stranger = await make_broadcast(user_id, template_id, f"pnid-x-{RUN}", f"3{RUN[:3]}3", count=5)
+    a = await make_broadcast(user_id, template_id, NUMBER_A, f"3{RUN_N}1")
+    b = await make_broadcast(user_id, template_id, NUMBER_B, f"3{RUN_N}2")
+    stranger = await make_broadcast(user_id, template_id, f"pnid-x-{RUN}", f"3{RUN_N}3", count=5)
     connection = await aio_pika.connect_robust(settings.rabbitmq_url)
     try:
         for number in (NUMBER_A, NUMBER_B, f"pnid-x-{RUN}"):
@@ -277,15 +278,15 @@ async def test_different_numbers(user_id, template_id, stub) -> None:
               and "Cannot send from number" in ((await state(stranger))[0].error or ""))
     finally:
         await connection.close()
-    (as_, ae), (bs, be) = stub.window(f"3{RUN[:3]}1"), stub.window(f"3{RUN[:3]}2")
+    (as_, ae), (bs, be) = stub.window(f"3{RUN_N}1"), stub.window(f"3{RUN_N}2")
     check("different numbers: sends overlap in time", as_ < be and bs < ae)
     check("different numbers: each sent from its own number",
-          {stub.sent_from[p] for p in stub.ok if p.startswith(f"3{RUN[:3]}1")} == {NUMBER_A}
-          and {stub.sent_from[p] for p in stub.ok if p.startswith(f"3{RUN[:3]}2")} == {NUMBER_B})
-    check("number outside the WABA: nobody messaged", not any(p.startswith(f"3{RUN[:3]}3") for p, _, _ in stub.calls))
+          {stub.sent_from[p] for p in stub.ok if p.startswith(f"3{RUN_N}1")} == {NUMBER_A}
+          and {stub.sent_from[p] for p in stub.ok if p.startswith(f"3{RUN_N}2")} == {NUMBER_B})
+    check("number outside the WABA: nobody messaged", not any(p.startswith(f"3{RUN_N}3") for p, _, _ in stub.calls))
 
 async def test_duplicate_jobs(user_id, template_id, stub) -> None:
-    x = await make_broadcast(user_id, template_id, NUMBER_A, f"4{RUN[:3]}1")
+    x = await make_broadcast(user_id, template_id, NUMBER_A, f"4{RUN_N}1")
     connection = await aio_pika.connect_robust(settings.rabbitmq_url)
     try:
         await consumer.consume(connection, NUMBER_A)
@@ -302,14 +303,14 @@ async def test_duplicate_jobs(user_id, template_id, stub) -> None:
         check("duplicate jobs: all consumed", declared.declaration_result.message_count == 0)
     finally:
         await connection.close()
-    check("duplicate jobs: every recipient sent exactly once", sent_once(stub, f"4{RUN[:3]}1"))
+    check("duplicate jobs: every recipient sent exactly once", sent_once(stub, f"4{RUN_N}1"))
 
 
 async def test_scheduler(user_id, template_id, stub) -> None:
-    later = await make_broadcast(user_id, template_id, NUMBER_A, f"5{RUN[:3]}1",
+    later = await make_broadcast(user_id, template_id, NUMBER_A, f"5{RUN_N}1",
                                  count=5, run_after=utcnow() + timedelta(hours=1))
-    limited = await make_broadcast(user_id, template_id, NUMBER_A, f"5{RUN[:3]}2", count=60)
-    stub.rate_limit_once.add(f"5{RUN[:3]}2{55:04d}")  # in the second chunk
+    limited = await make_broadcast(user_id, template_id, NUMBER_A, f"5{RUN_N}2", count=60)
+    stub.rate_limit_once.add(f"5{RUN_N}2{55:04d}")  # in the second chunk
     connection = await aio_pika.connect_robust(settings.rabbitmq_url)
     try:
         await consumer.consume(connection, NUMBER_A)
@@ -326,7 +327,7 @@ async def test_scheduler(user_id, template_id, stub) -> None:
 
         # A broadcast queued behind the throttled one must not start during
         # its backoff, and its no-op job is marked for a prompt republish.
-        behind = await make_broadcast(user_id, template_id, NUMBER_A, f"5{RUN[:3]}3", count=20)
+        behind = await make_broadcast(user_id, template_id, NUMBER_A, f"5{RUN_N}3", count=20)
         await queue.publish_broadcast(behind, NUMBER_A)
         await asyncio.sleep(1.5)
         broadcast, counts = await state(behind)
@@ -344,10 +345,10 @@ async def test_scheduler(user_id, template_id, stub) -> None:
         check("scheduler: completed broadcast not republished", (await state(limited))[0].published_at == published)
     finally:
         await connection.close()
-    check("scheduler: rate-limited recipient sent once after backoff", sent_once(stub, f"5{RUN[:3]}2", 60))
-    resumed_end = stub.window(f"5{RUN[:3]}2")[1]
+    check("scheduler: rate-limited recipient sent once after backoff", sent_once(stub, f"5{RUN_N}2", 60))
+    resumed_end = stub.window(f"5{RUN_N}2")[1]
     check("rate limit: the throttled broadcast finished before the next one started",
-          resumed_end <= stub.window(f"5{RUN[:3]}3")[0])
+          resumed_end <= stub.window(f"5{RUN_N}3")[0])
 
 async def start_worker() -> subprocess.Popen:
     """A separate worker process running the real consume + scheduler loop."""
@@ -364,13 +365,13 @@ async def until_mid_chunk(broadcast_id: int) -> None:
     deadline = time.monotonic() + 30
     while (await state(broadcast_id))[1].get("SENT", 0) < 50 and time.monotonic() < deadline:
         await asyncio.sleep(0.05)
-    while (await state(broadcast_id))[1].get("IN_FLIGHT", 0) == 0 and time.monotonic() < deadline:
+    while not (await state(broadcast_id))[0].in_flight and time.monotonic() < deadline:
         await asyncio.sleep(0.01)
     await asyncio.sleep(0.6)  # some of the chunk's sends have come back
 
 
 async def test_crash_recovery(user_id, template_id, stub) -> None:
-    prefix = f"6{RUN[:3]}1"
+    prefix = f"6{RUN_N}1"
     x = await make_broadcast(user_id, template_id, NUMBER_A, prefix)
     child = await start_worker()
     try:
@@ -382,10 +383,10 @@ async def test_crash_recovery(user_id, template_id, stub) -> None:
     killed_at = time.monotonic()
 
     broadcast, counts = await state(x)
-    killed_mid_chunk = counts.get("IN_FLIGHT", 0)
-    reached_by_dead_worker = await phones(x, "SENT", "IN_FLIGHT")
+    killed_mid_chunk = len(broadcast.in_flight)
+    reached_by_dead_worker = await reached(x)
     check("crash: worker killed mid-send leaves it SENDING", broadcast.status == "SENDING")
-    check("crash: a claimed chunk is left IN_FLIGHT", killed_mid_chunk > 0)
+    check("crash: the taken chunk is left in flight", killed_mid_chunk > 0)
 
     connection = await aio_pika.connect_robust(settings.rabbitmq_url)
     try:
@@ -406,12 +407,12 @@ async def test_crash_recovery(user_id, template_id, stub) -> None:
     check("crash: nobody the dead worker sent or claimed was sent again",
           not set(resent) & reached_by_dead_worker
           and len(set(resent)) == len(resent) == RECIPIENTS - len(reached_by_dead_worker))
-    check("crash: unknown-outcome rows stay IN_FLIGHT for an operator",
-          (await state(x))[1].get("IN_FLIGHT", 0) == killed_mid_chunk)
+    check("crash: the dead worker's chunk is recorded UNKNOWN for an operator",
+          (await state(x))[1].get("IN_FLIGHT", 0) == killed_mid_chunk and not (await state(x))[0].in_flight)
 
 
 async def test_graceful_shutdown(user_id, template_id, stub) -> None:
-    prefix = f"7{RUN[:3]}1"
+    prefix = f"7{RUN_N}1"
     x = await make_broadcast(user_id, template_id, NUMBER_A, prefix)
     child = await start_worker()
     try:
@@ -426,7 +427,7 @@ async def test_graceful_shutdown(user_id, template_id, stub) -> None:
     check("shutdown: only sends cut off mid-request stay IN_FLIGHT",
           0 < counts.get("SENT", 0) and counts.get("IN_FLIGHT", 0) <= settings.broadcast_concurrency
           and counts.get("SENT", 0) > 50)
-    reached_by_old_worker = await phones(x, "SENT", "IN_FLIGHT")
+    reached_by_old_worker = await reached(x)
 
     connection = await aio_pika.connect_robust(settings.rabbitmq_url)
     started = time.monotonic()
@@ -443,7 +444,7 @@ async def test_graceful_shutdown(user_id, template_id, stub) -> None:
 
 
 async def test_backfill(user_id, template_id) -> None:
-    legacy = await make_broadcast(user_id, template_id, None, f"8{RUN[:3]}1", count=1,
+    legacy = await make_broadcast(user_id, template_id, None, f"8{RUN_N}1", count=1,
                                   run_after=utcnow() + timedelta(days=1))
     from modules.db.session import engine
 
@@ -479,9 +480,10 @@ async def test_dead_letter_and_broker_down() -> None:
 
 
 async def cleanup(user_id: int) -> None:
-    await sql("DELETE FROM broadcast_recipients WHERE broadcast_id IN "
-              "(SELECT id FROM broadcasts WHERE owner_id = :u)", u=user_id)
     await sql("DELETE FROM broadcasts WHERE owner_id = :u", u=user_id)
+    await sql("DELETE FROM upload_contacts WHERE upload_id IN (SELECT id FROM uploads WHERE uploaded_by = :u)", u=user_id)
+    await sql("DELETE FROM uploads WHERE uploaded_by = :u", u=user_id)
+    await sql("DELETE FROM contacts WHERE created_by = :u", u=user_id)
     await sql("DELETE FROM templates WHERE owner_id = :u", u=user_id)
     await sql("DELETE FROM users WHERE id = :u", u=user_id)
     connection = await aio_pika.connect_robust(settings.rabbitmq_url)
@@ -521,6 +523,7 @@ async def main() -> int:
     await clickhouse.execute(f"DROP DATABASE IF EXISTS {CH_DB}")
     await clickhouse.execute(f"CREATE DATABASE {CH_DB}")
     clickhouse.DATABASE = CH_DB
+    assert await clickhouse.init_clickhouse()
     user_id, template_id = await seed()
     stub = SendStub()
     original_send, whatsapp.send_template_message = whatsapp.send_template_message, stub.send
