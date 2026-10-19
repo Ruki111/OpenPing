@@ -15,14 +15,37 @@ services:
       timeout: 5s
       retries: 5
 
+  rabbitmq:
+    image: rabbitmq:4-management
+    environment:
+      # The built-in guest user only works from localhost, so the api
+      # container needs its own user.
+      RABBITMQ_DEFAULT_USER: openping
+      RABBITMQ_DEFAULT_PASS: openping
+      # One send job is a whole campaign and stays unacked while it sends,
+      # which outlasts the default 30-minute consumer timeout. See
+      # docs/Messaging/queue-decision.md.
+      RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS: "-rabbit consumer_timeout undefined"
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
   api:
     build: ./api
     env_file:
       - ./api/.env
     environment:
-      # Override the .env default so the API reaches the db service over the
-      # compose network instead of localhost.
+      # Override the .env defaults so the API reaches the db and rabbitmq
+      # services over the compose network instead of localhost.
       DATABASE_URL: postgresql+asyncpg://postgres:postgres@db:5432/openping
+      RABBITMQ_URL: amqp://openping:openping@rabbitmq:5672/
     ports:
       - "8000:8000"
     volumes:
@@ -35,6 +58,8 @@ services:
       - /app/.venv
     depends_on:
       db:
+        condition: service_healthy
+      rabbitmq:
         condition: service_healthy
 
   frontend:
@@ -67,3 +92,4 @@ services:
 
 volumes:
   postgres_data:
+  rabbitmq_data:
