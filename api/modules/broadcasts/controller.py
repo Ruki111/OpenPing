@@ -541,14 +541,27 @@ async def _recipients(
     from ClickHouse. Contacts with no row yet are PENDING."""
     if broadcast.upload_id is None:
         return []
-    page = (
+    # The page's ids first, from the primary key alone, then just those rows.
+    # Offsetting the join threw away every joined row before the page (3.6s
+    # at offset 3M of 6M), and an IN (subquery) was planned badly (1.3s for
+    # page 1); two queries take milliseconds. Measured in the step 7 load test.
+    ids = (
         await session.exec(
-            select(UploadContact.fields, Contact)
-            .join(Contact, Contact.id == UploadContact.contact_id)
+            select(UploadContact.contact_id)
             .where(UploadContact.upload_id == broadcast.upload_id, UploadContact.contact_id > after_id)
             .order_by(UploadContact.contact_id)
             .offset(offset)
             .limit(limit)
+        )
+    ).all()
+    if not ids:
+        return []
+    page = (
+        await session.exec(
+            select(UploadContact.fields, Contact)
+            .join(Contact, Contact.id == UploadContact.contact_id)
+            .where(UploadContact.upload_id == broadcast.upload_id, UploadContact.contact_id.in_(ids))
+            .order_by(UploadContact.contact_id)
         )
     ).all()
     found = await reports.states(broadcast.id, [contact.id for _, contact in page])

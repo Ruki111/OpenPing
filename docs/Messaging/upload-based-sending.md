@@ -186,7 +186,7 @@ Everything comes from `message_events`, by broadcast ID:
 - **Counts:** each contact's strongest status, counted, for example `READ 3,000,000 · DELIVERED 2,500,000 · FAILED 200,000 · UNKNOWN 12`. Contacts with no row are `total` minus everyone with a row, shown as **pending**. The API still calls `UNKNOWN` `IN_FLIGHT`, as the frontend always has.
 - **Recipient list and CSV export:** a page of the upload's contacts in send order (PostgreSQL), each with its status from `message_events`. Phone from `contacts`, name from the upload's `fields`.
 
-Counting reads every row of the broadcast. No extra table is built for speed: build step 7 times it at 6M contacts, and only a measured problem changes that.
+Counting reads every row of the broadcast. No extra table is built for speed: at 6M contacts it takes half a second (step 7 below), so none is needed.
 
 ## Decisions
 
@@ -203,10 +203,24 @@ Counting reads every row of the broadcast. No extra table is built for speed: bu
 5. Dashboard, export and Resend unknown, from `message_events`. **Done.**
 6. Remove the old send list (`broadcast_recipients`) and the tables it needed (`recipient_state`, `message_statuses`), and the 30-day close-out that pruned it. **Done.** Steps 3–6 landed together: the old send list couldn't be removed piece by piece without breaking the webhook and dashboard in between.
 7. Tests:
-   - A crash at every step of a chunk: no contact is sent twice, and every contact ends with a row.
-   - A stalled worker that wakes up after its lease was taken over can't send.
-   - 60 lakh contacts with Meta stubbed, timing the dashboard.
-   - Live on the test number.
+   - A crash at every step of a chunk: no contact is sent twice, and every contact ends with a row. **Done:** `test_broadcast_consumer.py` (a worker killed with SIGKILL mid-chunk, and a graceful shutdown), `test_broadcasts_api.py`, `test_campaign_report.py`.
+   - A stalled worker that wakes up after its lease was taken over can't send. **Done:** the compare-and-set on `taken_through` / `in_flight`; two concurrent runs of one broadcast in `test_broadcasts_api.py`.
+   - 60 lakh contacts with Meta stubbed. **Done, 20 October 2026**, on the dev machine, isolated test databases:
+
+     | What | Time |
+     | --- | --- |
+     | 6M contacts + upload links, written in PostgreSQL | 140 s (one SQL statement; the importer measured about 12 minutes) |
+     | 14M `message_events` rows (sent, delivered, read, failed, unknown, repeats) | 5 s |
+     | Dashboard counts, unmerged / merged | 0.5 s / 0.5 s |
+     | Recipient page 1 / page at 3M / export page of 1,000 | 0.016 s / 0.38 s / 0.03 s |
+     | Contacts still UNKNOWN (for Resend unknown) | 0.33 s |
+     | Sender, Meta answering instantly | 575 sends/s |
+     | Sender, Meta taking 200 ms per send, 10 at a time | 49 sends/s: **6M take about 34 hours** |
+
+     Two fixes came out of it. The recipient page fetches the page's ids first, then those rows, instead of offsetting a join. And an import runs `ANALYZE` when it finishes: without statistics, page 1 took 0.6 s instead of 16 ms right after a big import.
+
+     Sending speed is Meta's, not ours. Meta's default throughput is 80 messages a second per number, so 6M take at least 21 hours. `BROADCAST_CONCURRENCY=10` only reaches about 50 a second; 16 would reach Meta's 80. And Meta's daily messaging limit (unique people per 24 hours, by account tier) has to allow 6M at all.
+   - Live on the test number: the callback data is checked live (above). The full path (upload, import job, broadcast job, webhooks, dashboard) ran up to the send, which Meta refused because the WhatsApp token stored in the app had expired; nothing was sent. **To redo after reconnecting WhatsApp.**
 
 ## Review
 

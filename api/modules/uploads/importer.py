@@ -18,7 +18,7 @@ from itertools import islice
 from pathlib import Path
 
 import aio_pika
-from sqlalchemy import update
+from sqlalchemy import text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -121,6 +121,12 @@ async def _finish(upload_id: int, error: str | None = None) -> None:
             error = "No valid contacts found in file"
         path = file_path(upload_id, upload.file_name)
         upload.status, upload.error, upload.updated_at = ("FAILED" if error else "DONE"), error, utcnow()
+        await session.commit()
+        # Fresh statistics now, not whenever autovacuum gets to it: right after
+        # a 6M-row import the planner's guesses made the broadcast page take
+        # 0.6s instead of 16ms (step 7 load test).
+        await session.execute(text("ANALYZE upload_contacts"))
+        await session.execute(text("ANALYZE contacts"))
         await session.commit()
     # ponytail: the file is only needed to resume; deleted once finished.
     path.unlink(missing_ok=True)
