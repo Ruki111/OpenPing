@@ -18,7 +18,7 @@ from modules.whatsapp import client as whatsapp
 from modules.contacts.model import Contact
 from test_broadcasts_api import (
     PASSWORD, RUN, USER, VARIABLES, SendStub, cleanup, drain, post_webhook,
-    seed, skip_clickhouse, skip_rabbitmq, webhook_statuses,
+    seed, skip_rabbitmq, use_clickhouse, drop_clickhouse, webhook_statuses,
 )
 
 
@@ -31,11 +31,10 @@ async def run():
     settings.meta_app_secret = "edge-case-test-secret"
     import main
     skip_rabbitmq()
-    skip_clickhouse()
     from modules.db import init_db
-    from modules.webhooks.controller import _handle_status
 
     await asyncio.gather(init_db(), init_db())
+    await use_clickhouse("openping_tests_edge")
     owner_id, template_id, contact_ids = await seed()
     failures = []
     passed = []
@@ -77,19 +76,14 @@ async def run():
                 detail = (await client.get(f"/broadcasts/{bid}")).json()
                 check("replayed status events across multiple changes stay idempotent", detail["counts"] == {"READ": 1})
 
-                # Force two transactions to read the same old state. The
-                # second must wait for the first rather than regress READ.
-                async with engine.begin() as conn:
-                    await conn.execute(text("UPDATE broadcast_recipients SET status='SENT' WHERE broadcast_id=:id"), {"id": bid})
-                async with AsyncSession(engine) as first, AsyncSession(engine) as second:
-                    await _handle_status(first, {"statuses": [event(mid, "read")]})
-                    task = asyncio.create_task(_handle_status(second, {"statuses": [event(mid, "delivered")]}))
-                    await asyncio.sleep(0.05)
-                    await first.commit()
-                    await asyncio.wait_for(task, timeout=5)
-                    await second.commit()
+                # Two webhooks at once, in either order: statuses are only
+                # appended, and the strongest wins whichever lands last.
+                await asyncio.gather(
+                    post_webhook(client, webhook_statuses(event(mid, "delivered"))),
+                    post_webhook(client, webhook_statuses(event(mid, "read"))),
+                )
                 detail = (await client.get(f"/broadcasts/{bid}")).json()
-                check("concurrent status transactions cannot regress READ", detail["counts"] == {"READ": 1})
+                check("concurrent status webhooks cannot regress READ", detail["counts"] == {"READ": 1})
 
                 original_send = stub.send
 
@@ -213,6 +207,7 @@ async def run():
                 stub.unknown_for.clear()
     finally:
         await cleanup(owner_id)
+        await drop_clickhouse("openping_tests_edge")
     print(f"broadcast edge cases: {len(passed)} passed, {len(failures)} failed")
     return 1 if failures else 0
 

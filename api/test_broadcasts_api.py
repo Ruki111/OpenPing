@@ -192,13 +192,23 @@ def skip_rabbitmq() -> None:
     controller.publish_broadcast = AsyncMock(return_value=False)
 
 
-def skip_clickhouse() -> None:
-    """Counts fall back to PostgreSQL, which these suites assert on.
+async def use_clickhouse(database: str) -> None:
+    """Counts and delivery statuses live in ClickHouse: give the suite its own
+    database there, emptied first. drop_clickhouse() removes it."""
+    from modules.analytics import clickhouse
 
-    Nothing relays events here, so ClickHouse would read as all PENDING. The
-    ClickHouse path is covered by the test_analytics_* and report suites.
-    """
-    settings.clickhouse_url = "http://openping:openping@127.0.0.1:1/"
+    clickhouse.DATABASE = "default"
+    await clickhouse.execute(f"DROP DATABASE IF EXISTS {database}")
+    await clickhouse.execute(f"CREATE DATABASE {database}")
+    clickhouse.DATABASE = database
+    assert await clickhouse.init_clickhouse()
+
+
+async def drop_clickhouse(database: str) -> None:
+    from modules.analytics import clickhouse
+
+    clickhouse.DATABASE = "default"
+    await clickhouse.execute(f"DROP DATABASE IF EXISTS {database}")
 
 
 async def postgres_counts(broadcast_id: int) -> dict[str, int]:
@@ -553,9 +563,10 @@ async def broadcast_flow(client, stub, template_id, contact_ids, fail) -> None:
     if stub.calls:
         fail(f"Resume re-sent {len(stub.calls)} messages Meta may already have")
 
-    detail = (await client.get(f"/broadcasts/{crashed_id}")).json()
-    if detail["counts"].get("IN_FLIGHT") != 2:
-        fail(f"unknown rows were not preserved: {detail['counts']}")
+    # The crash is faked on the send list only (ClickHouse saw the sends), so
+    # check the send list itself.
+    if await postgres_counts(crashed_id) != {"IN_FLIGHT": 2}:
+        fail(f"unknown rows were not preserved: {await postgres_counts(crashed_id)}")
 
     # Opting in explicitly does re-send them.
     response = await client.post(
@@ -901,14 +912,6 @@ async def cleanup(user_id: int) -> None:
 
     async with engine.begin() as conn:
         await conn.execute(
-            sql_text("DELETE FROM delivery_receipts WHERE waba_id = :waba"), {"waba": settings.meta_waba_id}
-        )
-        await conn.execute(
-            # By wamid too: cross-WABA webhook tests write under another WABA.
-            sql_text("DELETE FROM analytics_outbox WHERE waba_id = :waba OR message_id LIKE :wamids"),
-            {"waba": settings.meta_waba_id, "wamids": f"wamid.{RUN}.%"},
-        )
-        await conn.execute(
             sql_text(
                 "DELETE FROM broadcast_recipients WHERE broadcast_id IN "
                 "(SELECT id FROM broadcasts WHERE owner_id = :id)"
@@ -934,7 +937,6 @@ async def run() -> int:
     import main
 
     skip_rabbitmq()
-    skip_clickhouse()
     from modules.db import init_db
 
     try:
@@ -942,6 +944,7 @@ async def run() -> int:
     except OSError as error:
         print(f"SKIP: no database ({type(error).__name__}). docker compose up -d db")
         return 0
+    await use_clickhouse("openping_tests_broadcasts")
 
     failures: list[str] = []
     fail = failures.append
@@ -964,6 +967,7 @@ async def run() -> int:
     finally:
         whatsapp.send_template_message = original_send
         await cleanup(user_id)
+        await drop_clickhouse("openping_tests_broadcasts")
 
     for line in failures:
         print("FAIL", line)

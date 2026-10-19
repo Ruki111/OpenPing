@@ -3,9 +3,9 @@
 Two families of event arrive on this one endpoint.
 
 `messages` carries per-message delivery status — sent / delivered / read /
-failed — keyed by the wamid the send call returned. That is the only thing
-that ever moves a broadcast recipient past SENT: the Graph response says Meta
-accepted the message, not that a handset received it.
+failed — keyed by the wamid the send call returned. Each is stored in
+ClickHouse and attached to its broadcast recipient: the Graph response says
+Meta accepted the message, not that a handset received it. Customer replies on the same field drive STOP / START opt-outs.
 
 The rest push template lifecycle events instead of making us poll:
 
@@ -24,6 +24,8 @@ import hmac
 import logging
 from datetime import datetime, timezone
 
+import httpx
+
 from fastapi import HTTPException, Request, Response, status
 from sqlalchemy import delete
 from sqlalchemy.dialects.postgresql import insert
@@ -31,9 +33,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from modules.analytics.model import WEBHOOK_EVENTS, AnalyticsOutbox
+from modules.analytics import clickhouse, history
+from modules.analytics.model import RANKS, WEBHOOK_EVENTS
 from modules.broadcasts.model import OptOut
-from modules.broadcasts.delivery import apply_receipt, record_status
 from modules.environment_variable_settings import settings
 from modules.templates.controller import apply_meta_state
 from modules.templates.meta_payload import from_meta_components, merge_media_handles
@@ -70,9 +72,6 @@ _EVENT_STATUSES = {
     "LIMIT_EXCEEDED",
 }
 _EVENT_ALIASES = {"REINSTATED": "APPROVED"}
-
-# Meta delivery statuses; ordering is enforced by broadcasts.delivery.PRIORITY.
-_DELIVERY_STATUSES = {"sent": "SENT", "failed": "FAILED", "delivered": "DELIVERED", "read": "READ"}
 
 
 # Replies that opt a number out of, or back into, broadcasts. Matched on the
@@ -211,11 +210,10 @@ async def _fetch_components(meta_template_id: str) -> dict | None:
         return None
 
 
-def _outbox_event(entry: dict, raw: str, waba_id: str) -> AnalyticsOutbox:
-    """Every status Meta sends, duplicates and late ones included.
+def _status_row(entry: dict, raw: str, waba_id: str, phone_number_id: str) -> dict:
+    """One message_statuses row: every status Meta sends, repeats included.
 
-    Unlike the ranked receipt, history keeps them all; ClickHouse collapses
-    exact repeats. Meta's timestamp is what makes a repeat exact.
+    Meta's timestamp is what makes a repeat an exact duplicate.
     """
     try:
         event_ts = datetime.fromtimestamp(int(entry["timestamp"]), timezone.utc)
@@ -227,56 +225,35 @@ def _outbox_event(entry: dict, raw: str, waba_id: str) -> AnalyticsOutbox:
     error_code = error.get("code")
     pricing = entry.get("pricing")
     category = pricing.get("category") if isinstance(pricing, dict) else None
-    return AnalyticsOutbox(
-        message_id=str(entry["id"]), waba_id=waba_id, status=WEBHOOK_EVENTS[raw],
-        source="webhook", event_ts=event_ts,
-        error_code=error_code if isinstance(error_code, int) else None,
-        error=(details.get("details") if isinstance(details, dict) else None)
-        or error.get("title") or error.get("message"),
-        pricing_category=str(category) if category else None,
-    )
+    status_ = WEBHOOK_EVENTS[raw]
+    return {
+        "waba_id": waba_id, "phone_number_id": phone_number_id,
+        "message_id": str(entry["id"]), "status": status_, "status_rank": RANKS[status_],
+        "event_ts": event_ts, "received_ts": utcnow(),
+        "error_code": error_code if isinstance(error_code, int) else None,
+        "error": (details.get("details") if isinstance(details, dict) else None)
+        or error.get("title") or error.get("message")
+        or ("Meta could not deliver this message" if raw == "failed" else None),
+        "pricing_category": str(category) if category else None,
+    }
 
 
-async def _handle_status(
-    session: AsyncSession, value: dict, waba_id: str | None = None
-) -> list[dict]:
-    """Retain callbacks that arrive before the send response is committed."""
+def _status_rows(value: dict, waba_id: str | None) -> list[dict]:
+    """Rows for every known status in one `messages` change."""
     statuses = value.get("statuses")
-    if not isinstance(statuses, list) or not statuses:
+    waba_id = waba_id or settings.meta_waba_id
+    if not isinstance(statuses, list) or not waba_id:
         return []
-    if waba_id is None:
-        waba_id = settings.meta_waba_id
-    if not waba_id:
-        return []
-    entries = [entry for entry in statuses if isinstance(entry, dict) and entry.get("id")]
-    applied = []
-    for entry in sorted(entries, key=lambda item: str(item["id"])):
+    metadata = value.get("metadata")
+    phone_number_id = str((metadata or {}).get("phone_number_id") or "") if isinstance(metadata, dict) else ""
+    rows = []
+    for entry in statuses:
+        if not isinstance(entry, dict) or not entry.get("id"):
+            continue
         raw = str(entry.get("status") or "").lower()
         if raw in WEBHOOK_EVENTS:
-            session.add(_outbox_event(entry, raw, waba_id))
-        mapped = _DELIVERY_STATUSES.get(raw)
-        if mapped is None:
-            continue
-        error_code = None
-        error_message = None
-        if raw == "failed":
-            errors = entry.get("errors") or []
-            error = errors[0] if errors and isinstance(errors[0], dict) else {}
-            error_code = error.get("code")
-            details = error.get("error_data") or {}
-            error_message = (
-                (details.get("details") if isinstance(details, dict) else None)
-                or error.get("title")
-                or error.get("message")
-                or "Meta could not deliver this message"
-            )
-        receipt = await record_status(
-            session, message_id=str(entry["id"]), waba_id=waba_id,
-            status=mapped, error_code=error_code, error=error_message,
-        )
-        if receipt:
-            applied += await apply_receipt(session, receipt)
-    return applied
+            rows.append(_status_row(entry, raw, waba_id, phone_number_id))
+    return rows
 
 
 async def _handle_inbound(
@@ -381,7 +358,7 @@ async def receive_event(request: Request, session: AsyncSession) -> dict:
 
     applied = []
     budget = [_MAX_COMPONENT_FETCHES]
-    delivery_batches: dict[str, list] = {}
+    statuses: list[dict] = []
     for entry in payload.get("entry") or []:
         if not isinstance(entry, dict):
             continue
@@ -394,9 +371,7 @@ async def receive_event(request: Request, session: AsyncSession) -> dict:
                 continue
 
             if field == "messages":
-                statuses = value.get("statuses")
-                if isinstance(statuses, list):
-                    delivery_batches.setdefault(str(entry.get("id") or ""), []).extend(statuses)
+                statuses += _status_rows(value, entry.get("id"))
                 applied += await _handle_inbound(session, entry.get("id"), value)
                 continue
 
@@ -406,12 +381,7 @@ async def receive_event(request: Request, session: AsyncSession) -> dict:
             if result:
                 applied.append(result)
 
-    # Sorted across the whole payload so lock order matches the sender's.
-    for waba_id, statuses in sorted(delivery_batches.items()):
-        applied += await _handle_status(session, {"statuses": statuses}, waba_id)
-
     try:
-        # Always commit: an unmatched receipt is reconciled when the sender saves.
         await session.commit()
         if applied:
             logger.info("Applied %d WhatsApp webhook update(s)", len(applied))
@@ -425,6 +395,19 @@ async def receive_event(request: Request, session: AsyncSession) -> dict:
             detail="Webhook could not be persisted; retry later",
         ) from error
 
-    # Unknown/unmatched events can be acknowledged, but failed persistence must
-    # remain non-200 so Meta can retry. Early unmatched receipts were committed.
-    return {"received": True, "applied": applied}
+    # After the PostgreSQL commit: if this fails, Meta retries the whole POST,
+    # the opt-out and template upserts repeat harmlessly, and statuses that
+    # did land are stored twice, which no read can tell apart. Stored first,
+    # then attached to recipients: see modules/analytics/history.py.
+    try:
+        await clickhouse.insert("message_statuses", statuses)
+        await clickhouse.insert("message_events", await history.attach(statuses))
+    except (httpx.HTTPError, RuntimeError) as error:
+        logger.warning("Webhook statuses not stored in ClickHouse; requesting redelivery: %s", error)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Webhook could not be persisted; retry later",
+        ) from error
+    if statuses:
+        logger.info("Stored %d WhatsApp delivery status(es)", len(statuses))
+    return {"received": True, "applied": applied, "statuses": len(statuses)}

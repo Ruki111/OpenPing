@@ -9,11 +9,14 @@ its own ClickHouse database, openping_tests_report, dropped at the end.
 
 import asyncio
 import json
+from datetime import timedelta
 from unittest.mock import AsyncMock, patch
 
 import httpx
+from sqlalchemy import text
 
-from modules.analytics import clickhouse, relay
+from modules.analytics import clickhouse
+from modules.broadcasts import sender
 from modules.environment_variable_settings import settings
 from modules.whatsapp import client as whatsapp
 from modules.broadcasts.controller import delivery_outcome
@@ -35,7 +38,7 @@ async def run() -> int:
     settings.meta_app_secret = "report-test-secret"
     import main
     skip_rabbitmq()
-    from modules.db import init_db
+    from modules.db import engine, init_db
 
     await init_db()
     clickhouse.DATABASE = "default"
@@ -51,10 +54,6 @@ async def run() -> int:
     def check(label, condition, detail=None):
         failures.extend([] if condition else [label])
         print(("ok   " if condition else "FAIL ") + label + ("" if condition or detail is None else f": {detail}"))
-
-    async def relay_all() -> None:
-        while await relay.relay_once():
-            pass
 
     def event(mid, status, timestamp):
         return {"id": mid, "status": status, "recipient_id": ADA, "timestamp": str(timestamp)}
@@ -86,15 +85,8 @@ async def run() -> int:
                 await drain()
                 stub.fail_for = set()
 
-                body = await report(bid)
-                check("before the relay, both recipients are PENDING", body["counts"] == {"PENDING": 2}, body)
-                detail, listed = await dashboard(bid)
-                check("dashboard counts come from ClickHouse too (PENDING until relayed)",
-                      detail["counts"] == listed == {"PENDING": 2}, (detail["counts"], listed))
-
-                await relay_all()
                 body, pg = await report(bid), await postgres_counts(bid)
-                check("after the relay: SENT 1, FAILED 1", body["counts"] == {"SENT": 1, "FAILED": 1}, body)
+                check("after sending: SENT 1, FAILED 1", body["counts"] == {"SENT": 1, "FAILED": 1}, body)
                 check("matches PostgreSQL's counts", body["counts"] == pg, (body["counts"], pg))
                 detail, listed = await dashboard(bid)
                 check("dashboard detail and list equal the report",
@@ -108,18 +100,17 @@ async def run() -> int:
                     event(ada, "sent", 1760860700),
                     event(ada, "played", 1760861000),
                 ))
-                await relay_all()
-                body, pg = await report(bid), await postgres_counts(bid)
+                body = await report(bid)
                 check("duplicate, late and played webhooks: READ 1, FAILED 1", body["counts"] == {"READ": 1, "FAILED": 1}, body)
-                check("still matches PostgreSQL's counts", body["counts"] == pg, (body["counts"], pg))
-                check("same delivery outcome as PostgreSQL",
-                      body["delivery_outcome"] == delivery_outcome(pg) == "PARTIAL_FAILURE")
+                check("the send list is untouched by webhooks", await postgres_counts(bid) == {"SENT": 1, "FAILED": 1})
+                check("delivery outcome follows the counts",
+                      body["delivery_outcome"] == delivery_outcome(body["counts"]) == "PARTIAL_FAILURE")
                 check(
                     "cumulative totals: delivered 1 (via READ), read 1",
                     (body["delivered_total"], body["read_total"], body["total"]) == (1, 1, 2), body,
                 )
 
-                # A relay replay writes copies; the report must not move.
+                # Copies of every event, as a retried insert writes; the report must not move.
                 copies = await clickhouse.execute(
                     "SELECT * FROM message_events WHERE broadcast_id = {b:UInt64} FORMAT JSONEachRow",
                     params={"b": bid},
@@ -144,24 +135,70 @@ async def run() -> int:
                 unknown = response.json()["broadcast"]["id"]
                 await drain()
                 stub.unknown_for = set()
-                await relay_all()
                 detail, _ = await dashboard(unknown)
                 pg = await postgres_counts(unknown)
                 check("unknown send outcome reads IN_FLIGHT, equal to PostgreSQL",
                       detail["counts"] == pg == {"IN_FLIGHT": 1, "SENT": 1}, (detail["counts"], pg))
                 check("and keeps the UNKNOWN delivery outcome", detail["delivery_outcome"] == "UNKNOWN")
 
+                async def create(name):
+                    response = await client.post("/broadcasts", json={
+                        "name": name, "template_id": template_id,
+                        "contact_ids": contact_ids, "variables": VARIABLES,
+                    })
+                    assert response.status_code == 200, response.text
+                    return response.json()["broadcast"]["id"]
+
+                async def row(bid):
+                    async with engine.connect() as conn:
+                        return (await conn.execute(text(
+                            "SELECT status, sender_hold, error FROM broadcasts WHERE id = :b"), {"b": bid})).one()
+
+                # ClickHouse down when a send starts: nothing goes to Meta.
+                calls = len(stub.calls)
+                waiting = await create("ClickHouse down at start")
+                url = settings.clickhouse_url
+                settings.clickhouse_url = "http://openping:openping@127.0.0.1:1/"
+                try:
+                    await drain()
+                finally:
+                    settings.clickhouse_url = url
+                status_, hold, error = await row(waiting)
+                check("ClickHouse down: nothing is sent, the broadcast waits holding its number",
+                      len(stub.calls) == calls and status_ == "QUEUED" and hold and "ClickHouse" in error,
+                      (status_, hold, error))
+                async with engine.begin() as conn:
+                    await conn.execute(text("UPDATE broadcasts SET run_after = now() WHERE id = :b"), {"b": waiting})
+                await drain()
+                check("ClickHouse back: it sends and reports", len(stub.calls) == calls + 2
+                      and (await report(waiting))["counts"] == {"SENT": 2})
+
+                # ClickHouse lost after Meta accepted: stop, never resend.
+                calls = len(stub.calls)
+                lost = await create("ClickHouse lost mid-send")
+                with patch.object(sender, "CLICKHOUSE_RETRY", timedelta(0)), patch.object(
+                    clickhouse, "insert", new_callable=AsyncMock, side_effect=httpx.ConnectError("synthetic outage")
+                ):
+                    await drain()
+                status_, _, error = await row(lost)
+                check("results not recorded: the broadcast stops as FAILED and says why",
+                      status_ == "FAILED" and "ClickHouse" in error, (status_, error))
+                check("the send list still knows they were sent", await postgres_counts(lost) == {"SENT": 2})
+                resumed = await client.post(f"/broadcasts/{lost}/retry")
+                await drain()
+                check("Resume sends nobody twice", resumed.json()["queued"] == 0 and len(stub.calls) == calls + 2)
+
                 url = settings.clickhouse_url
                 settings.clickhouse_url = "http://openping:openping@127.0.0.1:1/"
                 try:
                     down = await client.get(f"/broadcasts/{bid}/report")
-                    detail, listed = await dashboard(bid)
+                    detail = await client.get(f"/broadcasts/{bid}")
+                    listing = (await client.get("/broadcasts", params={"limit": 200})).json()["broadcasts"]
                 finally:
                     settings.clickhouse_url = url
                 check("ClickHouse down: report is 503, not 500", down.status_code == 503)
-                pg = await postgres_counts(bid)
-                check("ClickHouse down: dashboard falls back to PostgreSQL counts",
-                      detail["counts"] == listed == pg, (detail["counts"], listed, pg))
+                check("ClickHouse down: detail is 503, list still lists it without counts",
+                      detail.status_code == 503 and next(b["counts"] for b in listing if b["id"] == bid) == {})
 
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://tests") as anonymous:
                 check("needs a login", (await anonymous.get(f"/broadcasts/{bid}/report")).status_code == 401)

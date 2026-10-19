@@ -20,9 +20,8 @@ from sqlalchemy.orm import aliased
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from modules.analytics.model import SENDER_EVENTS, AnalyticsOutbox
+from modules.analytics import clickhouse, history
 from modules.broadcasts.model import Broadcast, BroadcastRecipient, OptOut
-from modules.broadcasts.delivery import record_status
 from modules.broadcasts.payload import MissingValue, build_components
 from modules.contacts.model import Contact
 from modules.db.session import engine
@@ -47,6 +46,12 @@ HEARTBEAT = timedelta(seconds=15)
 # minutes for hours — each attempt a few unbilled refusals. Make it
 # exponential, with an auto-PAUSE, if that noise starts to matter.
 RATE_LIMIT_BACKOFF = timedelta(minutes=2)
+# ClickHouse is where every send outcome is recorded, so nothing is sent
+# while it is down: a run that finds it unreachable waits this long. Outcomes
+# of a chunk already sent are retried for up to CLICKHOUSE_RETRY before the
+# broadcast stops. See docs/Messaging/clickhouse-only-messages.md.
+CLICKHOUSE_BACKOFF = timedelta(minutes=1)
+CLICKHOUSE_RETRY = timedelta(minutes=5)
 # A single send is one small POST; the 30s default is for template CRUD.
 _SEND_TIMEOUT = httpx.Timeout(15.0)
 
@@ -176,7 +181,8 @@ async def _send_one(
     if isinstance(messages, list) and messages and isinstance(messages[0], dict):
         message_id = messages[0].get("id")
 
-    # SENT = accepted by Meta; only the delivery webhook moves it further.
+    # SENT = accepted by Meta. Delivery and reads are Meta's statuses, kept
+    # only in ClickHouse; the send list never moves past this.
     recipient.message_id = str(message_id) if message_id else None
     recipient.status = "SENT" if message_id else "IN_FLIGHT"
     recipient.error = None if message_id else "Meta returned no message ID; send outcome unknown. Check before resending."
@@ -225,38 +231,53 @@ async def _finish(session: AsyncSession, broadcast_id: int, **values) -> None:
     await session.commit()
 
 
-async def _persist_outcomes(
-    session: AsyncSession, recipients: list[BroadcastRecipient], waba_id: str
-) -> None:
-    # Same lock order as the webhook (by wamid) to avoid deadlocks.
-    for recipient in sorted(recipients, key=lambda row: (row.message_id or "", row.id)):
-        values = {
-            "status": recipient.status, "message_id": recipient.message_id,
-            "error": recipient.error, "error_code": recipient.error_code,
-            "updated_at": recipient.updated_at,
-        }
-        if recipient.status == "SENT" and recipient.message_id:
-            receipt = await record_status(
-                session, message_id=recipient.message_id, waba_id=waba_id, status="SENT",
-            )
-            if receipt is None:
-                raise ValueError("Provider message ID belongs to a different WABA")
-            values.update(status=receipt["status"], error=receipt["error"], error_code=receipt["error_code"])
-        updated = await session.execute(
+async def _record(rows: list[dict], *, patience: timedelta = CLICKHOUSE_RETRY) -> bool:
+    """Insert into ClickHouse, retrying with backoff for up to `patience`.
+
+    Repeats are harmless: a duplicate event never changes a status.
+    """
+    deadline = utcnow() + patience
+    delay = 1.0
+    while True:
+        try:
+            await clickhouse.insert("message_events", rows)
+            return True
+        except (httpx.HTTPError, RuntimeError) as error:
+            if utcnow() + timedelta(seconds=delay) > deadline:
+                logger.error("Send outcomes not recorded in ClickHouse: %s", error)
+                return False
+            logger.warning("ClickHouse insert failed, retrying in %.0fs: %s", delay, error)
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, 60)
+
+
+async def _attach_early_statuses(recipients: list[BroadcastRecipient]) -> None:
+    """Attach Meta statuses that arrived before these wamids were saved.
+
+    The webhook attaches the rest itself; see modules/analytics/history.py.
+    Best effort: if this fails, those statuses stay in message_statuses but
+    the report shows the recipient as SENT.
+    """
+    wamids = [r.message_id for r in recipients if r.message_id]
+    try:
+        await clickhouse.insert("message_events", await history.attach(await history.stored_statuses(wamids)))
+    except (httpx.HTTPError, RuntimeError) as error:
+        logger.warning("Early delivery statuses not attached: %s", error)
+
+
+async def _persist_outcomes(session: AsyncSession, recipients: list[BroadcastRecipient]) -> None:
+    """Write the chunk's outcomes to the send list."""
+    for recipient in sorted(recipients, key=lambda row: row.id):
+        await session.execute(
             update(BroadcastRecipient)
             .where(BroadcastRecipient.id == recipient.id, BroadcastRecipient.status == "IN_FLIGHT")
-            .values(**values)
-            .returning(BroadcastRecipient.id)
+            .values(
+                status=recipient.status, message_id=recipient.message_id,
+                error=recipient.error, error_code=recipient.error_code,
+                updated_at=recipient.updated_at,
+            )
             .execution_options(synchronize_session=False)
         )
-        # Only what PostgreSQL kept, so close-out's reconcile can match.
-        event = SENDER_EVENTS.get(recipient.status)
-        if event and updated.first():
-            session.add(AnalyticsOutbox(
-                recipient_id=recipient.id, message_id=recipient.message_id, waba_id=waba_id,
-                status=event, source="api", event_ts=recipient.updated_at,
-                error_code=recipient.error_code, error=recipient.error,
-            ))
 
 
 async def _heartbeat(broadcast_id: int) -> None:
@@ -276,9 +297,7 @@ async def _heartbeat(broadcast_id: int) -> None:
             logger.warning("Heartbeat for broadcast %s failed", broadcast_id, exc_info=True)
 
 
-async def _hand_back(
-    broadcast_id: int, chunk: list[BroadcastRecipient], started: set[int], waba_id: str
-) -> None:
+async def _hand_back(broadcast: Broadcast, chunk: list[BroadcastRecipient], started: set[int]) -> None:
     """On shutdown, record what the interrupted chunk did and requeue now.
 
     Without this a deploy left the broadcast SENDING until the lease ran
@@ -290,15 +309,19 @@ async def _hand_back(
         if recipient.status == "IN_FLIGHT" and recipient.id not in started:
             recipient.status = "PENDING"
             recipient.updated_at = utcnow()
+    # One quick try: shutdown can't wait. If it fails, the sends that came
+    # back are still on the send list; their events are what is lost.
+    await _record(history.sender_events(broadcast, chunk), patience=timedelta(0))
     async with AsyncSession(engine, expire_on_commit=False) as session:
         if chunk:
-            await _persist_outcomes(session, chunk, waba_id)
+            await _persist_outcomes(session, chunk)
         await session.execute(
             update(Broadcast)
-            .where(Broadcast.id == broadcast_id, Broadcast.status == "SENDING")
+            .where(Broadcast.id == broadcast.id, Broadcast.status == "SENDING")
             .values(status="QUEUED", run_after=utcnow(), updated_at=utcnow())
         )
         await session.commit()
+    await _attach_early_statuses(chunk)
 
 
 async def backfill_sender_numbers(session: AsyncSession) -> None:
@@ -427,6 +450,16 @@ async def _run_claimed(session: AsyncSession, broadcast_id: int) -> None:
             )
             return
 
+    # Nothing is sent that ClickHouse can't record. Also creates its tables
+    # if the API started while it was down.
+    if not await clickhouse.init_clickhouse():
+        retry_at = utcnow() + CLICKHOUSE_BACKOFF
+        await _finish(
+            session, broadcast_id, status="QUEUED", run_after=retry_at, sender_hold=True,
+            error=f"ClickHouse is unavailable; sending resumes automatically at {retry_at:%H:%M} UTC.",
+        )
+        return
+
     marketing = broadcast.category == "MARKETING"
     variables = broadcast.variables or {}
     semaphore = asyncio.Semaphore(max(1, settings.broadcast_concurrency))
@@ -476,7 +509,7 @@ async def _run_claimed(session: AsyncSession, broadcast_id: int) -> None:
                     )
                 ).all()
                 # Detached: _persist_outcomes writes conditionally, so an
-                # ORM autoflush can't clobber a concurrent webhook update.
+                # ORM autoflush can't clobber an operator's concurrent change.
                 for recipient in chunk:
                     session.expunge(recipient)
                 pending = await _skip_opted_out(session, broadcast, list(chunk))
@@ -538,9 +571,20 @@ async def _run_claimed(session: AsyncSession, broadcast_id: int) -> None:
                     )
                     recipient.updated_at = utcnow()
 
-                await _persist_outcomes(session, list(chunk), broadcast.waba_id)
+                # ClickHouse first: a crash between the two leaves the send
+                # list IN_FLIGHT (never resent) with the outcome recorded.
+                recorded = await _record(history.sender_events(broadcast, list(chunk)))
+                await _persist_outcomes(session, list(chunk))
                 await session.commit()
+                await _attach_early_statuses(list(chunk))
                 chunk = []
+                if not recorded:
+                    await _finish(
+                        session, broadcast_id, status="FAILED", completed_at=utcnow(),
+                        error="ClickHouse is unavailable, so send results could not be recorded. "
+                        "Press Resume once it is back.",
+                    )
+                    return
 
                 if rate_limited:
                     # Every transient failure went back to PENDING, so
@@ -568,7 +612,7 @@ async def _run_claimed(session: AsyncSession, broadcast_id: int) -> None:
     except asyncio.CancelledError:
         # Shutdown, not a failure: hand the broadcast to the next worker
         # now. Shielded so the cleanup itself is not cancelled.
-        await asyncio.shield(_hand_back(broadcast_id, list(chunk), started, broadcast.waba_id))
+        await asyncio.shield(_hand_back(broadcast, list(chunk), started))
         raise
     except Exception:
         logger.exception("Broadcast %s failed mid-send", broadcast_id)

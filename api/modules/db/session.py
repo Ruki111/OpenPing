@@ -38,9 +38,10 @@ _COLUMN_ADDITIONS = (
     "ALTER TABLE broadcasts ADD COLUMN IF NOT EXISTS published_at TIMESTAMPTZ",
     "ALTER TABLE broadcasts ADD COLUMN IF NOT EXISTS sender_hold BOOLEAN NOT NULL DEFAULT FALSE",
     "CREATE INDEX IF NOT EXISTS ix_broadcasts_phone_number_id_status ON broadcasts (phone_number_id, status)",
-    # Existing broadcasts get FALSE: they predate the outbox and are backfilled
-    # into ClickHouse once. The model writes TRUE for new ones.
-    "ALTER TABLE broadcasts ADD COLUMN IF NOT EXISTS history_backfilled BOOLEAN NOT NULL DEFAULT FALSE",
+    # Message history moved to ClickHouse only: the outbox that copied it
+    # there, and the flag that tracked copying old broadcasts, are gone.
+    "DROP TABLE IF EXISTS analytics_outbox",
+    "ALTER TABLE broadcasts DROP COLUMN IF EXISTS history_backfilled",
     "ALTER TABLE broadcasts ADD COLUMN IF NOT EXISTS closed_out_at TIMESTAMPTZ",
     # Duplicate sends: one create request makes one broadcast, and one
     # broadcast messages a number once. Subtransactions for the same reason
@@ -64,8 +65,8 @@ _COLUMN_ADDITIONS = (
         RAISE WARNING 'broadcast_recipients has a number twice in one broadcast, index skipped: %', SQLERRM;
     END $$;
     """,
-    # The analytics relay resolves webhook events to recipients by wamid.
-    "CREATE INDEX IF NOT EXISTS ix_analytics_outbox_unresolved ON analytics_outbox (message_id) WHERE recipient_id IS NULL",
+    # Delivery statuses live only in ClickHouse now.
+    "DROP TABLE IF EXISTS delivery_receipts",
     # Templates imported from Meta have no local creator, and visibility is
     # scoped by waba_id rather than by owner. Naturally idempotent.
     "ALTER TABLE templates ALTER COLUMN owner_id DROP NOT NULL",
@@ -113,7 +114,6 @@ _COLUMN_ADDITIONS = (
 
 async def init_db() -> None:
     # Import models so they register with SQLModel.metadata before create_all.
-    from modules.analytics import model as analytics_model  # noqa: F401
     from modules.aws_credentials import model as aws_credentials_model  # noqa: F401
     from modules.broadcasts import model as broadcasts_model  # noqa: F401
     from modules.contacts import model as contacts_model  # noqa: F401

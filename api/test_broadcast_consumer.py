@@ -34,6 +34,7 @@ from sqlalchemy import text as sql_text
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
+from modules.analytics import clickhouse
 from modules.auth.security import hash_password
 from modules.broadcasts import consumer, queue, sender
 from modules.broadcasts.model import Broadcast, BroadcastRecipient
@@ -93,12 +94,18 @@ class SendStub:
         return min(s for s, _ in times), max(e for _, e in times)
 
 
+CH_DB = "openping_tests_consumer"
+
+
 def configure() -> None:
     if not settings.database_url.endswith("/openping_tests"):
         raise RuntimeError("Set DATABASE_URL to the isolated openping_tests database")
     settings.meta_access_token = "stub-token"
     settings.meta_waba_id = f"waba-{RUN}"
     settings.meta_phone_number_id = NUMBER_A
+    # The sender records outcomes in ClickHouse; never into the dev database.
+    # Set here so the crash-test child process writes to it too.
+    clickhouse.DATABASE = CH_DB
 
 
 async def seed() -> tuple[int, int]:
@@ -472,8 +479,6 @@ async def test_dead_letter_and_broker_down() -> None:
 
 
 async def cleanup(user_id: int) -> None:
-    await sql("DELETE FROM delivery_receipts WHERE waba_id = :w", w=settings.meta_waba_id)
-    await sql("DELETE FROM analytics_outbox WHERE waba_id = :w", w=settings.meta_waba_id)
     await sql("DELETE FROM broadcast_recipients WHERE broadcast_id IN "
               "(SELECT id FROM broadcasts WHERE owner_id = :u)", u=user_id)
     await sql("DELETE FROM broadcasts WHERE owner_id = :u", u=user_id)
@@ -512,6 +517,10 @@ async def main() -> int:
     except OSError as error:
         print(f"SKIP: no database ({type(error).__name__}). docker compose up -d db rabbitmq")
         return 0
+    clickhouse.DATABASE = "default"
+    await clickhouse.execute(f"DROP DATABASE IF EXISTS {CH_DB}")
+    await clickhouse.execute(f"CREATE DATABASE {CH_DB}")
+    clickhouse.DATABASE = CH_DB
     user_id, template_id = await seed()
     stub = SendStub()
     original_send, whatsapp.send_template_message = whatsapp.send_template_message, stub.send
@@ -537,6 +546,8 @@ async def main() -> int:
         whatsapp.send_template_message = original_send
         await queue.close()
         await cleanup(user_id)
+        clickhouse.DATABASE = "default"
+        await clickhouse.execute(f"DROP DATABASE IF EXISTS {CH_DB}")
     print(f"\nbroadcast consumer: {len(failures)} failure(s)")
     return 1 if failures else 0
 

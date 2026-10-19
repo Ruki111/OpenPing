@@ -128,35 +128,21 @@ async def _owned_broadcast(
     return broadcast
 
 
-async def _dashboard_counts(
-    session: AsyncSession, owner_id: int, broadcasts: list[Broadcast]
-) -> dict[int, dict]:
-    """Recipient counts per broadcast, from ClickHouse's recipient_state.
+async def _dashboard_counts(owner_id: int, broadcasts: list[Broadcast]) -> dict[int, dict]:
+    """Recipient counts per broadcast, from ClickHouse only.
 
     Derived on read, never stored: webhooks arrive out of order and more than
-    once. ClickHouse lags webhooks by about a second. If it is unreachable,
-    open broadcasts fall back to counting their PostgreSQL rows; closed-out
-    ones have none left and are absent from the result.
+    once. Empty if ClickHouse is unreachable; the list still shows the
+    broadcasts, and the detail page answers 503.
     """
     if not broadcasts:
         return {}
     try:
         found = await reports.counts(owner_id, [b.id for b in broadcasts])
-        return {b.id: reports.with_pending(found.get(b.id, {}), b.total) for b in broadcasts}
     except (httpx.HTTPError, RuntimeError) as error:
-        logger.warning("ClickHouse counts unavailable, using PostgreSQL: %s", error)
-
-    counts: dict[int, dict] = {b.id: {} for b in broadcasts if not b.closed_out_at}
-    if counts:
-        for broadcast_id, row_status, count in (
-            await session.exec(
-                select(BroadcastRecipient.broadcast_id, BroadcastRecipient.status, func.count())
-                .where(BroadcastRecipient.broadcast_id.in_(list(counts)))
-                .group_by(BroadcastRecipient.broadcast_id, BroadcastRecipient.status)
-            )
-        ).all():
-            counts[broadcast_id][row_status] = count
-    return counts
+        logger.warning("ClickHouse counts unavailable: %s", error)
+        return {}
+    return {b.id: reports.with_pending(found.get(b.id, {}), b.total) for b in broadcasts}
 
 
 def delivery_outcome(counts: dict[str, int]) -> str:
@@ -488,7 +474,7 @@ async def list_broadcasts(
         await session.exec(query.order_by(Broadcast.id.desc()).offset(offset).limit(limit))
     ).all()
 
-    counts = await _dashboard_counts(session, owner_id, list(rows))
+    counts = await _dashboard_counts(owner_id, list(rows))
     return {
         "broadcasts": [
             {
@@ -512,35 +498,49 @@ async def get_broadcast(
     owner_id = current_user_id(request)
     broadcast = await _owned_broadcast(session, broadcast_id, owner_id)
 
-    counts = (await _dashboard_counts(session, owner_id, [broadcast])).get(broadcast_id)
-    if counts is None:  # closed out, and ClickHouse is down
+    counts = (await _dashboard_counts(owner_id, [broadcast])).get(broadcast_id)
+    if counts is None:  # ClickHouse is down
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="This broadcast's report is temporarily unavailable; try again shortly",
         )
-    if broadcast.closed_out_at:
-        # Its recipient rows now live only in ClickHouse.
-        async with _clickhouse_or_503(broadcast_id):
+    async with _clickhouse_or_503(broadcast_id):
+        if broadcast.closed_out_at:
+            # Its send list is pruned; recipients live only in ClickHouse.
             recipients = await reports.recipients(owner_id, broadcast_id, limit=limit, offset=offset)
-    else:
-        recipients = [
-            row.model_dump()
-            for row in (
-                await session.exec(
-                    select(BroadcastRecipient)
-                    .where(BroadcastRecipient.broadcast_id == broadcast_id)
-                    .order_by(BroadcastRecipient.id)
-                    .offset(offset)
-                    .limit(limit)
-                )
-            ).all()
-        ]
+        else:
+            recipients = await reports.with_history(
+                owner_id, broadcast_id, await _send_list(session, broadcast_id, offset=offset, limit=limit)
+            )
     return {
         "broadcast": broadcast.model_dump(),
         "counts": counts,
         "delivery_outcome": delivery_outcome(counts),
         "recipients": [{**row, "error_label": error_label(row)} for row in recipients],
     }
+
+
+# Send-list rows per ClickHouse lookup when exporting; their wamids go in
+# the request URL.
+_EXPORT_PAGE = 1000
+
+
+async def _send_list(
+    session: AsyncSession, broadcast_id: int, *, limit: int, offset: int = 0, after_id: int = 0
+) -> list[dict]:
+    """A page of the broadcast's send list, as the sender left it."""
+    return [
+        row.model_dump()
+        for row in (
+            await session.exec(
+                select(BroadcastRecipient)
+                .where(BroadcastRecipient.broadcast_id == broadcast_id, BroadcastRecipient.id > after_id)
+                .order_by(BroadcastRecipient.id)
+                .offset(offset)
+                .limit(limit)
+            )
+        ).all()
+    ]
 
 
 @asynccontextmanager
@@ -561,12 +561,12 @@ async def _clickhouse_counts(broadcast: Broadcast) -> dict[str, int]:
 
 
 async def broadcast_report(request: Request, broadcast_id: int, session: AsyncSession) -> dict:
-    """Recipient counts from ClickHouse's recipient_state, one row per recipient.
+    """Recipient counts from ClickHouse, one per recipient.
 
-    Each recipient counts once, at its highest-ranked event, so duplicate and
-    late webhooks can't inflate anything. Keys match GET /broadcasts/{id}.
-    Recipients with no event yet (not sent, outcome unknown, or still in the
-    relay) count as PENDING.
+    Each recipient counts once, at its strongest event (the sender's outcome
+    or Meta's status), so duplicate and late webhooks can't inflate
+    anything. Keys match GET /broadcasts/{id}. Recipients with no event yet
+    (not sent yet) count as PENDING.
     """
     owner_id = current_user_id(request)
     broadcast = await _owned_broadcast(session, broadcast_id, owner_id)
@@ -593,20 +593,15 @@ async def export_broadcast(
     """
     owner_id = current_user_id(request)
     broadcast = await _owned_broadcast(session, broadcast_id, owner_id)
-    if broadcast.closed_out_at:
-        async with _clickhouse_or_503(broadcast_id):
+    async with _clickhouse_or_503(broadcast_id):
+        if broadcast.closed_out_at:
             rows = await reports.recipients(owner_id, broadcast_id, limit=broadcast.total or 1)
-    else:
-        rows = [
-            row.model_dump()
-            for row in (
-                await session.exec(
-                    select(BroadcastRecipient)
-                    .where(BroadcastRecipient.broadcast_id == broadcast_id)
-                    .order_by(BroadcastRecipient.id)
-                )
-            ).all()
-        ]
+        else:
+            rows = []
+            while page := await _send_list(
+                session, broadcast_id, limit=_EXPORT_PAGE, after_id=rows[-1]["id"] if rows else 0
+            ):
+                rows += await reports.with_history(owner_id, broadcast_id, page)
 
     buffer = io.StringIO()
     writer = csv.writer(buffer)

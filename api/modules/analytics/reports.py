@@ -1,4 +1,9 @@
-"""Broadcast reads served from ClickHouse: counts, and recipients once closed out."""
+"""Broadcast reads served from ClickHouse.
+
+Every event, the sender's and Meta's, is in message_events against its
+recipient (see history.py), so a recipient's status is its strongest event
+and counts read recipient_state, one row per recipient.
+"""
 
 import json
 
@@ -12,7 +17,7 @@ _COUNTS = """
 """
 
 # One row per recipient, rebuilt from its events. The error and timestamp
-# come from the event that set the final status, as on the PostgreSQL row.
+# come from the event that set the final status.
 _RECIPIENTS = """
     SELECT recipient_id,
            anyIf(name, name != '') AS name,
@@ -25,12 +30,14 @@ _RECIPIENTS = """
                                 status = 'SKIPPED', 2, status = 'UNKNOWN', 1, 0), event_ts)) AS failure,
            max(event_ts) AS updated_at
     FROM message_events
-    WHERE owner_id = {owner:UInt64} AND broadcast_id = {broadcast:UInt64}
+    WHERE owner_id = {owner:UInt64} AND broadcast_id = {broadcast:UInt64} {only}
     GROUP BY recipient_id
     ORDER BY recipient_id
     LIMIT {limit:UInt64} OFFSET {offset:UInt64}
     FORMAT JSONEachRow
 """
+
+_STATE_OF = {name: state for state, name in clickhouse.STATES.items()}
 
 
 async def counts(owner_id: int, broadcast_ids: list[int]) -> dict[int, dict[str, int]]:
@@ -60,12 +67,12 @@ def with_pending(counts_: dict[str, int], total: int) -> dict[str, int]:
     return counts_
 
 
-async def recipients(owner_id: int, broadcast_id: int, *, limit: int, offset: int = 0) -> list[dict]:
-    rows = await clickhouse.execute(
-        _RECIPIENTS,
-        params={"owner": owner_id, "broadcast": broadcast_id, "limit": limit, "offset": offset},
-        timeout=120,
-    )
+async def _rebuild(owner_id: int, broadcast_id: int, *, limit: int, offset: int = 0, only: list[int] | None = None):
+    sql = _RECIPIENTS.replace("{only}", "AND recipient_id IN {only:Array(UInt64)}" if only is not None else "")
+    params = {"owner": owner_id, "broadcast": broadcast_id, "limit": limit, "offset": offset}
+    if only is not None:
+        params["only"] = "[" + ",".join(map(str, only)) + "]"
+    rows = await clickhouse.execute(sql, params=params, timeout=120)
     out = []
     for line in rows.splitlines():
         row = json.loads(line)
@@ -73,7 +80,7 @@ async def recipients(owner_id: int, broadcast_id: int, *, limit: int, offset: in
         out.append({
             "id": int(row["recipient_id"]),
             "broadcast_id": broadcast_id,
-            "contact_id": None,  # not kept after close-out
+            "contact_id": None,  # not kept once the send list is pruned
             "name": row["name"] or None,
             "phone": row["phone"],
             "status": clickhouse.STATES[row.pop("state")],
@@ -83,3 +90,30 @@ async def recipients(owner_id: int, broadcast_id: int, *, limit: int, offset: in
             "updated_at": row["updated_at"],
         })
     return out
+
+
+async def with_history(owner_id: int, broadcast_id: int, rows: list[dict]) -> list[dict]:
+    """Send-list rows (PostgreSQL) with ClickHouse's status applied where stronger.
+
+    The send list only knows what the sender did; delivered, read and later
+    failures exist only in ClickHouse. Pages of at most a few thousand rows:
+    the ids travel in the request URL.
+    """
+    if not rows:
+        return rows
+    found = {
+        row["id"]: row
+        for row in await _rebuild(owner_id, broadcast_id, limit=len(rows), only=[r["id"] for r in rows])
+    }
+    out = []
+    for row in rows:
+        event = found.get(row["id"])
+        if event and _STATE_OF[event["status"]] > _STATE_OF.get(row["status"], 0):
+            row = {**row, **{k: event[k] for k in ("status", "error_code", "error", "updated_at")}}
+        out.append(row)
+    return out
+
+
+async def recipients(owner_id: int, broadcast_id: int, *, limit: int, offset: int = 0) -> list[dict]:
+    """Recipients of a broadcast whose send list has been pruned."""
+    return await _rebuild(owner_id, broadcast_id, limit=limit, offset=offset)

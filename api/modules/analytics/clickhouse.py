@@ -1,6 +1,8 @@
 """ClickHouse over its HTTP interface. See docs/Messaging/clickhouse-decision.md."""
 
+import json
 import logging
+from datetime import datetime, timezone
 
 import httpx
 
@@ -12,7 +14,7 @@ logger = logging.getLogger(__name__)
 DATABASE = "openping"
 
 # Append-only: rows are never updated. A recipient's status is its highest
-# status_rank, with the same ranks as modules/broadcasts/delivery.py. The sort
+# status_rank (modules/analytics/model.py RANKS). The sort
 # key is the event's identity, so a row written twice collapses on merge.
 # IF NOT EXISTS keeps this safe on every start; schema changes must be
 # additive ALTERs, never a drop and recreate.
@@ -37,12 +39,13 @@ _SCHEMA = (
     ) ENGINE = ReplacingMergeTree
     PARTITION BY toYYYYMM(event_ts)
     ORDER BY (owner_id, broadcast_id, recipient_id, status, event_ts)
-    TTL toDateTime(event_ts) + INTERVAL 13 MONTH
+    TTL toDateTime(received_ts) + INTERVAL 13 MONTH
     """,
     # The recipient's name as the broadcast recorded it, so lists and exports
     # still read correctly once close-out deletes the PostgreSQL rows.
     "ALTER TABLE message_events ADD COLUMN IF NOT EXISTS name String DEFAULT '' AFTER phone",
-    # One row per recipient after merges, so a campaign's counts read
+    # last_event_ts is when the newest event was received (it only drives
+    # the TTL). One row per recipient after merges, so a campaign's counts read
     # thousands of times fewer rows than reducing message_events. `state` is
     # max()-able: rank * 4 keeps delivery.py's order, and the rank-0 statuses
     # get their own values. max() is order- and duplicate-insensitive, so
@@ -58,12 +61,20 @@ _SCHEMA = (
     ORDER BY (owner_id, broadcast_id, recipient_id)
     TTL toDateTime(last_event_ts) + INTERVAL 13 MONTH
     """,
-    # The recipient's wamid, so Meta's statuses (message_state, keyed by
-    # wamid) can be joined to it when reading.
-    "ALTER TABLE recipient_state ADD COLUMN IF NOT EXISTS message_id SimpleAggregateFunction(max, String) DEFAULT ''",
-    # One row per Meta status webhook, as received: webhooks only know the
-    # wamid, and are joined to recipients when reading rather than resolved
-    # when written. See docs/Messaging/clickhouse-only-messages.md.
+    """
+    CREATE MATERIALIZED VIEW IF NOT EXISTS recipient_state_mv TO recipient_state AS
+    SELECT owner_id, broadcast_id, recipient_id,
+           multiIf(status_rank > 0, status_rank * 4,
+                   status = 'SKIPPED', 2, status = 'UNKNOWN', 1, 0) AS state,
+           received_ts AS last_event_ts
+    FROM message_events
+    """,
+    # Every Meta status webhook as received, keyed by wamid. A status is also
+    # written to message_events once its recipient is known, which is what
+    # reports read; this table is the record of what Meta sent, and where the
+    # sender finds statuses that beat it to the wamid. Retention follows our
+    # receive time: a bad or ancient Meta timestamp must not expire a row the
+    # moment it is inserted. See docs/Messaging/clickhouse-only-messages.md.
     """
     CREATE TABLE IF NOT EXISTS message_statuses (
         waba_id          LowCardinality(String),
@@ -77,67 +88,25 @@ _SCHEMA = (
         error            Nullable(String),
         pricing_category LowCardinality(Nullable(String))
     ) ENGINE = ReplacingMergeTree
-    PARTITION BY toYYYYMM(event_ts)
+    PARTITION BY toYYYYMM(received_ts)
     ORDER BY (message_id, status, event_ts)
-    TTL toDateTime(event_ts) + INTERVAL 13 MONTH
-    """,
-    # Strongest Meta status per wamid, in recipient_state's state numbers.
-    """
-    CREATE TABLE IF NOT EXISTS message_state (
-        message_id    String,
-        state         SimpleAggregateFunction(max, UInt8),
-        last_event_ts SimpleAggregateFunction(max, DateTime64(3, 'UTC'))
-    ) ENGINE = AggregatingMergeTree
-    ORDER BY message_id
-    TTL toDateTime(last_event_ts) + INTERVAL 13 MONTH
-    """,
-    """
-    CREATE MATERIALIZED VIEW IF NOT EXISTS message_state_mv TO message_state AS
-    SELECT message_id, status_rank * 4 AS state, event_ts AS last_event_ts
-    FROM message_statuses
+    TTL toDateTime(received_ts) + INTERVAL 13 MONTH
     """,
 )
-
-# message_events row -> recipient_state.state. CLAIMED (picked up by the
-# sender) and UNKNOWN (outcome unknown) are both IN_FLIGHT, as on the send list.
-_STATE = "multiIf(status_rank > 0, status_rank * 4, status = 'SKIPPED', 2, status IN ('UNKNOWN', 'CLAIMED'), 1, 0)"
-
-# Recreated when its query is out of date (see _migrate_view): an MV's
-# SELECT can't be changed with IF NOT EXISTS.
-_RECIPIENT_STATE_MV = f"""
-    CREATE MATERIALIZED VIEW IF NOT EXISTS recipient_state_mv TO recipient_state AS
-    SELECT owner_id, broadcast_id, recipient_id, {_STATE} AS state,
-           event_ts AS last_event_ts, ifNull(message_id, '') AS message_id
-    FROM message_events
-"""
 
 # recipient_state.state -> the recipient status names of GET /broadcasts/{id}.
 STATES = {0: "PENDING", 1: "IN_FLIGHT", 2: "SKIPPED", 4: "SENT", 8: "FAILED", 12: "DELIVERED", 16: "READ"}
 
-# The view only sees inserts made after it exists. Fill it from history;
-# re-running is harmless because every column is a max().
-_POPULATE = f"""
-    INSERT INTO recipient_state (owner_id, broadcast_id, recipient_id, state, last_event_ts, message_id)
-    SELECT owner_id, broadcast_id, recipient_id, {_STATE}, event_ts, ifNull(message_id, '')
+# The view only sees inserts made after it exists. Fill it from history once;
+# re-running is harmless because state is a max().
+_POPULATE = """
+    INSERT INTO recipient_state
+    SELECT owner_id, broadcast_id, recipient_id,
+           multiIf(status_rank > 0, status_rank * 4,
+                   status = 'SKIPPED', 2, status = 'UNKNOWN', 1, 0),
+           received_ts
     FROM message_events
 """
-
-
-async def _migrate_view() -> bool:
-    """Create recipient_state_mv, replacing a version without message_id.
-
-    True if it was (re)created and recipient_state needs filling from history.
-    """
-    current = (await execute(
-        "SELECT create_table_query FROM system.tables WHERE database = currentDatabase() AND name = 'recipient_state_mv'"
-    )).strip()
-    if current and "message_id" in current:
-        return False
-    # ponytail: inserts landing between DROP and CREATE miss the view; the
-    # _POPULATE that follows covers them. Fine while one API instance starts.
-    await execute("DROP VIEW IF EXISTS recipient_state_mv")
-    await execute(_RECIPIENT_STATE_MV)
-    return True
 
 
 async def execute(
@@ -161,6 +130,21 @@ async def execute(
     return response.text
 
 
+def timestamp(value: datetime) -> str:
+    """DateTime64(3, 'UTC') text: UTC, millisecond precision."""
+    return value.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
+
+
+async def insert(table: str, rows: list[dict], *, timeout: float = 10) -> None:
+    """Append rows. Safe to repeat: a duplicate never changes a status."""
+    if rows:
+        await execute(
+            f"INSERT INTO {table} FORMAT JSONEachRow",
+            content="\n".join(json.dumps(row, default=timestamp) for row in rows),
+            timeout=timeout,
+        )
+
+
 async def init_clickhouse() -> bool:
     """Create missing tables. False if ClickHouse is unreachable.
 
@@ -170,7 +154,14 @@ async def init_clickhouse() -> bool:
     try:
         for statement in _SCHEMA:
             await execute(statement)
-        if await _migrate_view() and (await execute("SELECT count() FROM message_events")).strip() != "0":
+        # Expire by our receive time, as message_statuses does: Meta's
+        # timestamp can be anything. Checked first, since MODIFY TTL rewrites
+        # every part.
+        ddl = await execute("SHOW CREATE TABLE message_events")
+        if "TTL toDateTime(received_ts)" not in ddl:
+            await execute("ALTER TABLE message_events MODIFY TTL toDateTime(received_ts) + INTERVAL 13 MONTH", timeout=600)
+        empty = (await execute("SELECT count() FROM recipient_state")).strip() == "0"
+        if empty and (await execute("SELECT count() FROM message_events")).strip() != "0":
             await execute(_POPULATE, timeout=600)
             logger.info("Filled recipient_state from existing message_events")
     except (httpx.HTTPError, RuntimeError) as error:

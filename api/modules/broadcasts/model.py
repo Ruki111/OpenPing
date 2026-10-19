@@ -61,13 +61,9 @@ class Broadcast(SQLModel, table=True):
     # Set while QUEUED in a rate-limit backoff: the number stays this
     # broadcast's, so nothing queued behind it starts first. Cleared on claim.
     sender_hold: bool = Field(default=False)
-    # False only on broadcasts that predate the analytics outbox: their
-    # recipients' statuses are copied to ClickHouse once, then this is set.
-    # New broadcasts write events as they happen, so they start True.
-    history_backfilled: bool = Field(default=True)
-    # Set by close-out once ClickHouse holds this broadcast's final state and
-    # matches PostgreSQL. Its recipient rows are then deleted here, and every
-    # read of them goes to ClickHouse. See modules/analytics/closeout.py.
+    # Set when the send list is pruned, 30 days after the broadcast finished.
+    # Its recipients are then read from ClickHouse alone, and it can no
+    # longer be resumed. See modules/analytics/closeout.py.
     closed_out_at: Optional[datetime] = Field(
         default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
     )
@@ -108,30 +104,15 @@ class BroadcastRecipient(SQLModel, table=True):
     # Digits only, country code included — what Meta's `to` field wants.
     phone: str = Field(index=True)
 
-    # PENDING -> IN_FLIGHT -> SENT -> DELIVERED -> READ; FAILED until a
-    # stronger delivery receipt arrives, or SKIPPED before an opted-out send.
+    # The send list: PENDING -> IN_FLIGHT -> SENT (Meta accepted) or FAILED
+    # (refused), or SKIPPED before an opted-out send. Set only by the sender
+    # and Resume; delivered and read are Meta's statuses, in ClickHouse.
     status: str = Field(default="PENDING", index=True)
-    # Meta's wamid. The join key for every delivery status webhook, which is
-    # the only thing that ever moves a row past SENT.
+    # Meta's wamid: the key ClickHouse joins Meta's statuses on.
     message_id: Optional[str] = Field(default=None, index=True)
     error_code: Optional[int] = None
     error: Optional[str] = None
 
-    updated_at: datetime = Field(
-        default_factory=utcnow, sa_column=Column(DateTime(timezone=True), nullable=False)
-    )
-
-
-class DeliveryReceipt(SQLModel, table=True):
-    """Latest webhook status per wamid, kept even if it beats the sender's commit."""
-
-    __tablename__ = "delivery_receipts"
-
-    message_id: str = Field(primary_key=True)
-    waba_id: str = Field(index=True)
-    status: str
-    error_code: Optional[int] = None
-    error: Optional[str] = None
     updated_at: datetime = Field(
         default_factory=utcnow, sa_column=Column(DateTime(timezone=True), nullable=False)
     )

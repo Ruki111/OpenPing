@@ -22,13 +22,14 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlmodel.ext.asyncio.session import AsyncSession
 from sqlmodel import select
 
-from modules.broadcasts.model import BroadcastRecipient, DeliveryReceipt
+from modules.analytics import clickhouse
+from modules.broadcasts.model import BroadcastRecipient
 from modules.db.session import engine
 from modules.environment_variable_settings import settings
 from modules.whatsapp import client as whatsapp
 from test_broadcasts_api import (
     PASSWORD, RUN, USER, VARIABLES, SendStub, cleanup, drain, seed,
-    skip_clickhouse, skip_rabbitmq, webhook_statuses,
+    skip_rabbitmq, use_clickhouse, drop_clickhouse, webhook_statuses,
 )
 
 
@@ -50,9 +51,9 @@ async def run(report: Path | None = None) -> int:
     from modules.webhooks import controller
 
     skip_rabbitmq()
-    skip_clickhouse()
 
     await init_db()  # Database absence is a failure, never a successful skip.
+    await use_clickhouse("openping_tests_reliability")
     owner_id, template_id, contact_ids = await seed()
     stub = SendStub()
     checks: list[dict] = []
@@ -76,16 +77,22 @@ async def run(report: Path | None = None) -> int:
         return await client.post("/webhooks/whatsapp", content=raw, headers=headers(raw))
 
     async def receipt(mid: str):
-        async with AsyncSession(engine) as session:
-            row = await session.get(DeliveryReceipt, mid)
-            return row.model_dump() if row else None
+        """The strongest status ClickHouse holds for a wamid, or None."""
+        found = await clickhouse.execute(
+            "SELECT argMax(tuple(status, error), tuple(status_rank, event_ts)) AS top FROM message_statuses "
+            "WHERE message_id = {m:String} HAVING count() > 0 FORMAT JSONEachRow", params={"m": mid},
+        )
+        if not found.strip():
+            return None
+        status_, error = json.loads(found)["top"]
+        return {"status": status_, "error": error}
 
     async def count_receipts(mid: str):
-        async with AsyncSession(engine) as session:
-            return (await session.exec(
-                select(func.count()).select_from(DeliveryReceipt)
-                .where(DeliveryReceipt.message_id == mid)
-            )).one()
+        """Stored copies of the wamid's strongest status: one, however often sent."""
+        return int(await clickhouse.execute(
+            "SELECT count() FROM message_statuses FINAL WHERE message_id = {m:String} AND status_rank = "
+            "(SELECT max(status_rank) FROM message_statuses WHERE message_id = {m:String})", params={"m": mid},
+        ))
 
     async def campaign(client):
         response = await client.post("/broadcasts", json={
@@ -164,10 +171,10 @@ async def run(report: Path | None = None) -> int:
 
                 retry_mid = f"wamid.{RUN}.transient"
                 retry_payload = webhook_statuses(event(retry_mid, "delivered"))
-                with patch.object(controller, "record_status", new_callable=AsyncMock,
-                                  side_effect=OperationalError("test", {}, Exception("synthetic unavailable database"))):
+                with patch.object(controller.clickhouse, "insert", new_callable=AsyncMock,
+                                  side_effect=httpx.ConnectError("synthetic ClickHouse outage")):
                     response = await post(client, retry_payload)
-                check("temporary processing failure returns non-200 and stores no receipt", response.status_code >= 500 and await receipt(retry_mid) is None)
+                check("ClickHouse down returns 503 and stores no status", response.status_code == 503 and await receipt(retry_mid) is None)
                 response = await post(client, retry_payload)
                 check("redelivery after temporary failure persists the receipt", response.status_code == 200 and (await receipt(retry_mid))["status"] == "DELIVERED")
 
@@ -213,6 +220,7 @@ async def run(report: Path | None = None) -> int:
                 check("callback replay never creates extra recipients", rows == 1)
     finally:
         await cleanup(owner_id)
+        await drop_clickhouse("openping_tests_reliability")
         await engine.dispose()
 
     result = {

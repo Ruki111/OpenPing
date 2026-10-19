@@ -50,98 +50,111 @@ The send list is also small and short-lived. It holds only what sending needs, a
 What's removed from PostgreSQL:
 - `DELIVERED` and `READ`: webhooks no longer touch PostgreSQL.
 - The `delivery_receipts` table and the `delivery.py` reducer.
-- `analytics_outbox`.
-- `broadcasts.history_backfilled` and `broadcasts.closed_out_at`.
-- The send list's `error` and `error_code` columns: the error is in ClickHouse.
+- `analytics_outbox`, and `broadcasts.history_backfilled`.
 
-Rows are deleted in batches 30 days after their broadcast is `COMPLETED`, `CANCELLED` or `FAILED`, with no check against ClickHouse first. Retry is refused after that, as it is today for closed-out broadcasts.
+The send list keeps `error` and `error_code`: they are the sender's own outcome, shown for an open broadcast without a ClickHouse lookup per field.
+
+Rows are deleted in batches 30 days after their broadcast is `COMPLETED`, `CANCELLED` or `FAILED`, with no check against ClickHouse first. `broadcasts.closed_out_at` marks that this happened: reads then rebuild recipients from ClickHouse alone, and Resume is refused.
 
 ### ClickHouse tables
 
 | Table | Written by | Key | Purpose |
 | --- | --- | --- | --- |
-| `message_events` (exists) | Sender | `owner_id, broadcast_id, recipient_id, status, event_ts` | One row per sender action: `CLAIMED`, `ACCEPTED` (with wamid), `FAILED` (with code), `UNKNOWN`, `SKIPPED` |
-| `recipient_state` (exists, materialized view) | From `message_events` | `owner_id, broadcast_id, recipient_id` | Sender-side state per recipient, plus its wamid: a new column `message_id SimpleAggregateFunction(max, String)` |
-| `message_statuses` (new) | Webhook | `message_id, status, event_ts` | One row per Meta status: wamid, WABA, status, Meta's timestamp, error, pricing |
-| `message_state` (new, materialized view) | From `message_statuses` | `message_id` | Strongest Meta status per wamid |
+| `message_statuses` (new) | Webhook | `message_id, status, event_ts` | Every Meta status as received: wamid, WABA, status, Meta's timestamp, error, pricing |
+| `message_events` (exists) | Sender and webhook | `owner_id, broadcast_id, recipient_id, status, event_ts` | Every event against its recipient: the sender's `ACCEPTED`, `FAILED`, `UNKNOWN`, `SKIPPED`, and Meta's statuses once attached |
+| `recipient_state` (exists, materialized view) | From `message_events` | `owner_id, broadcast_id, recipient_id` | Strongest event per recipient: what counts read |
 
-The `state` numbers stay as they are: `PENDING` 0, `IN_FLIGHT` 1, `SKIPPED` 2, `SENT` 4, `FAILED` 8, `DELIVERED` 12, `READ` 16. `CLAIMED` and `UNKNOWN` both map to 1 (`IN_FLIGHT`), matching the send list.
+The `state` numbers are unchanged: `PENDING` 0, `IN_FLIGHT` 1, `SKIPPED` 2, `SENT` 4, `FAILED` 8, `DELIVERED` 12, `READ` 16. So are the rules: `DELIVERED` beats `FAILED`, and a late `sent` never undoes `READ`.
 
-**Why webhooks get their own table keyed by wamid.** A status webhook carries only the wamid. Today the relay looks the wamid up in PostgreSQL to find the broadcast. That lookup is what made the outbox necessary, because Meta's `sent` webhook can arrive before the sender has saved the wamid. Storing the webhook by wamid and joining when reading removes the lookup and the race: the row waits until the sender's row arrives, however late.
+Retention (13 months) follows when we received a row, not Meta's timestamp, so a status with a bad or ancient timestamp isn't expired the moment it is inserted.
 
-**Reading a recipient's status:**
-1. Take each recipient's sender state and wamid from `recipient_state`.
-2. Take the strongest Meta status for those wamids from `message_state`.
-3. The recipient's status is the larger of the two.
+**Attaching a status to its recipient.** A status webhook carries only the wamid. It is stored in `message_statuses` as received, then looked up in the send list (`broadcast_recipients.message_id`, indexed, same WABA only) and written to `message_events` against that recipient. This is a read of PostgreSQL, not a second copy of the data.
 
-The rules (`DELIVERED` beats `FAILED`, a late `sent` never undoes `READ`) are the same as today.
+Meta's `sent` webhook often arrives before the sender has saved the wamid, so both sides attach, each after its own write:
+- **The webhook:** stores the status, then looks up the send list.
+- **The sender:** saves the chunk's wamids, then looks up `message_statuses` for them.
 
-Rows already in `message_events` from webhooks (written by the relay with `broadcast_id` filled in) keep counting through `recipient_state`, so existing history needs no migration.
+Whichever runs second finds the other's row. If both find it, the duplicate collapses (same sort key). Code: `analytics/history.py`.
+
+**Why not join at read time instead?** That was the first design: keep Meta's statuses by wamid and join them to recipients in every count. At 60 lakh recipients that took **5 s** (1.5 s at best with filtering). Attaching at write time keeps counts a single-table read of one row per recipient:
+
+| 60 lakh recipients, all accepted, then sent, delivered, 60% read | Counts |
+| --- | --- |
+| Join at read time (`recipient_state` × per-wamid Meta state) | 4.95–6.46 s |
+| Attached at write time, before ClickHouse merges | 0.32–0.53 s |
+| Attached at write time, merged | 0.03–0.04 s |
+
+Rows already in `message_events` from webhooks (written by the old relay) keep counting through `recipient_state`, so existing history needs no migration.
 
 ### Write paths
 
-**Sender**, per chunk of 50:
-1. Claim the recipients in PostgreSQL (`IN_FLIGHT`) and commit. *(Unchanged.)*
-2. Insert a `CLAIMED` row per recipient into ClickHouse. If ClickHouse is down, release the chunk back to `PENDING` and put the broadcast back to `QUEUED` with a 1-minute backoff: nothing is sent while ClickHouse can't record it.
+**Sender**, per run and per chunk of 50:
+1. At the start of a run, check that ClickHouse answers (and create its tables if the API started while it was down). If it doesn't, put the broadcast back to `QUEUED` with a 1-minute backoff, keeping its number: nothing is sent that can't be recorded.
+2. Claim the chunk in PostgreSQL (`IN_FLIGHT`) and commit. *(Unchanged.)*
 3. Send to Meta. *(Unchanged.)*
-4. Insert the outcomes (`ACCEPTED`, `FAILED`, `UNKNOWN`, `SKIPPED`) into ClickHouse. Retry with backoff for up to 5 minutes, keeping the heartbeat going. Repeated inserts are harmless.
+4. Insert the outcomes (`ACCEPTED`, `FAILED`, `UNKNOWN`, `SKIPPED`) into `message_events`. Retry with backoff for up to 5 minutes, with the heartbeat still running. Repeated inserts are harmless.
 5. Write the outcomes to the send list in PostgreSQL and commit.
+6. Attach any Meta statuses that arrived before step 5 (see above). This is best effort: if it fails, the report shows those recipients as `SENT` until a newer status arrives.
 
 ClickHouse is written before PostgreSQL in steps 4–5 on purpose. Whatever crashes:
-- **Step 4 can't reach ClickHouse even after 5 minutes:** step 5 still runs, so the send list never resends. The broadcast is set to `FAILED` with the error "ClickHouse unavailable; Resume when it is back". Those recipients read as `IN_FLIGHT` in reports, from their `CLAIMED` rows: an unknown outcome, which is true as far as the reports know.
-- **Crash between steps 4 and 5:** ClickHouse has the outcome, and the send list still says `IN_FLIGHT`, so nobody is resent automatically. Reports show the real outcome.
-- **Crash during step 3:** both stores say `IN_FLIGHT`, exactly as today.
+- **Step 4 can't reach ClickHouse even after 5 minutes:** step 5 still runs, so the send list never resends. The broadcast is set to `FAILED` with "ClickHouse is unavailable … Press Resume once it is back."
+- **Crash between steps 4 and 5:** ClickHouse has the outcome, and the send list still says `IN_FLIGHT`, so nobody is resent automatically.
+- **Crash during step 3, or a step-4 failure:** the send list says `IN_FLIGHT` and nobody is resent. ClickHouse has no event for those recipients, so counts show them as `PENDING`. The recipient list shows `IN_FLIGHT`, because it starts from the send list.
+
+There is no "claimed" event before sending. A recipient's ClickHouse status can only go up, so a claimed recipient released back to `PENDING` (on a rate limit or a shutdown) would read as an unknown outcome forever. The crash gap above (at most one chunk of 50, shown as pending instead of unknown) is the smaller error.
 
 **Webhook**, per POST:
 1. Verify the signature. *(Unchanged.)*
 2. Apply the PostgreSQL parts and commit: opt-out keywords and template status updates. Both are idempotent upserts. *(Unchanged.)*
-3. Insert every status (and later every inbox message and the raw body) into ClickHouse.
+3. Insert every status into `message_statuses`, then attach the ones whose recipient is known into `message_events`.
 4. If step 3 fails, return 503. Meta retries the same POST later, step 2 repeats harmlessly, and step 3 may store some rows twice, which is fine.
 
-ClickHouse is now required to receive webhooks. While it is down, Meta keeps retrying (with backoff, for a period Meta controls), and nothing is lost unless the outage outlasts Meta's retries. Watch it the same way as the API.
+ClickHouse is now required to receive webhooks. While it is down, Meta keeps retrying (with backoff, for a period Meta controls), and nothing is lost unless the outage outlasts Meta's retries. Alert on `GET /health/analytics` returning `"clickhouse": "unreachable"`.
 
 ### Read paths
 
-Everything below reads ClickHouse only, with no PostgreSQL fallback:
+Counts read ClickHouse only, with no PostgreSQL fallback:
 
-- **Dashboard:** broadcast list counts, detail counts, `delivery_outcome`.
-- **`GET /broadcasts/{id}/report`.**
-- **Recipient list on the detail page, and the CSV export.**
+- **Counts:** broadcast list, detail, `delivery_outcome`, and `GET /broadcasts/{id}/report`. They come from `recipient_state`, plus `PENDING` for recipients with no event yet.
+- **Recipient list and CSV export of an open broadcast:** a page of the send list, with each recipient's ClickHouse status applied where it is stronger.
+- **Recipient list and CSV export of a pruned broadcast:** rebuilt from `message_events`. A broadcast cancelled before sending has no events, so after the prune its counts stay (`PENDING`) but its list of never-messaged recipients is empty.
 
 The broadcast's own fields (name, template, status, schedule, total) still come from PostgreSQL. If ClickHouse is down:
 - the list shows broadcasts without counts;
 - detail, report and export return 503.
 
-### What gets deleted
+### What was deleted
 
 | Code | Why it existed |
 | --- | --- |
 | `analytics/relay.py`, `analytics_outbox` | Copying PostgreSQL events to ClickHouse |
 | `analytics/backfill.py`, `history_backfilled` | Copying broadcasts from before the outbox |
-| `analytics/closeout.py`, `closed_out_at` | Reconciling both stores before pruning, which is replaced by a plain 30-day prune |
+| Close-out's snapshot and reconciliation (`analytics/closeout.py` is now only the 30-day prune) | Checking both stores agreed before pruning |
 | `broadcasts/delivery.py`, `delivery_receipts` | Applying webhook statuses to PostgreSQL rows |
 | `_dashboard_counts` fallback, `skip_clickhouse()` in tests | Reading PostgreSQL when ClickHouse is down |
 | `/health/analytics` relay fields | Replaced by a ClickHouse reachability check |
-| Tests: `test_analytics_outbox`, `test_analytics_relay`, `test_analytics_backfill`, `test_analytics_closeout`, the receipt-race parts of `test_webhook_reliability` | Testing the removed paths |
+| Tests: `test_analytics_outbox`, `test_analytics_relay`, `test_analytics_backfill` | Testing the removed paths |
 
-The Resume-then-cancel close-out stall, an accepted known behavior in PR #9, disappears with close-out.
+The Resume-then-cancel close-out stall, an accepted known behavior in PR #9, is gone along with the reconciliation.
 
 ## Risks
 
-- **Report speed.** Counts now join sender state with Meta state by wamid instead of reading one pre-reduced row per recipient. Before the read path is switched (step 3), benchmark at 60 lakh recipients, as was done for [the current report](clickhouse-decision.md#report-performance). Target: under 1 second for a merged broadcast.
-  - If it misses, the webhook insert also writes a copy resolved through the send list's `message_id` index into `message_events`. Duplicates are fine.
-  - A webhook that arrives before its wamid is saved is still covered by the join.
 - **ClickHouse is on the critical path** for sending and for webhooks. It needs the same uptime and alerting as PostgreSQL. It is still one server with no replica, so back it up.
+- **Late statuses after the prune** (more than 30 days after a broadcast finished) can't be attached, because the send list is gone. They stay in `message_statuses` but don't change the report, as before.
 - **Errors per recipient** come only from ClickHouse. Rows past the 13-month TTL disappear from reports entirely; that was already the case for closed-out broadcasts.
 
 ## Build steps
 
-Separate commits, each with its tests passing:
-
-1. **ClickHouse schema:** `message_statuses`, `message_state`, `recipient_state.message_id`, and the `CLAIMED` status.
-2. **Webhook writes ClickHouse directly**, returning 503 on failure. Stop writing PostgreSQL delivery state, and remove `delivery.py` and `delivery_receipts`.
-3. **Read path:** counts, report, recipient list and export from the join. Benchmark at 60 lakh before switching. Remove the PostgreSQL fallback.
-4. **Sender writes ClickHouse directly** (`CLAIMED`, then outcomes), with the ordering and failure rules above. Remove the outbox and relay.
-5. **Remove backfill and close-out;** add the plain 30-day send-list prune. Drop the `history_backfilled`, `closed_out_at`, `analytics_outbox` and `delivery_receipts` schema.
-6. **Docs:** rewrite `docs/clickhouse.md`, mark the superseded parts of `clickhouse-decision.md`, update `message-lifecycle-decision.md` (webhooks no longer move send-list rows), and revise `inbox.md` for ClickHouse storage.
-7. **Live test** with the test number: send, delivered and read reach the dashboard; ClickHouse stopped mid-send pauses and recovers; ClickHouse stopped during webhooks returns 503 and Meta's retry lands.
+1. **ClickHouse schema** (`2cc02b6`): `message_statuses`. Its read-time-join companions (`message_state`, `recipient_state.message_id`, `CLAIMED`) were removed again in step 2, after the benchmark above.
+2. **Steps 2–5 of the original plan, as one change.** They couldn't be separated with tests passing: once webhooks stop writing PostgreSQL, every PostgreSQL read of delivery is wrong, and the outbox tests test what step 4 deletes. It covers:
+   - webhooks write ClickHouse and attach statuses, returning 503 on failure;
+   - the sender writes ClickHouse directly;
+   - reads come from ClickHouse;
+   - the outbox, relay, backfill, `delivery.py` and `delivery_receipts` are removed;
+   - close-out becomes a plain prune;
+   - the test suites run against their own ClickHouse databases.
+3. **Docs:** rewrite `docs/clickhouse.md`, mark the superseded parts of `clickhouse-decision.md`, update `message-lifecycle-decision.md` (webhooks no longer move send-list rows), and revise `inbox.md` for ClickHouse storage.
+4. **Live test** with the test number:
+   - send, delivered and read reach the dashboard;
+   - ClickHouse stopped before a send makes it wait and recover;
+   - ClickHouse stopped during webhooks returns 503, and Meta's retry lands.
