@@ -49,6 +49,18 @@ class Broadcast(SQLModel, table=True):
     run_after: datetime = Field(
         default_factory=utcnow, sa_column=Column(DateTime(timezone=True), nullable=False)
     )
+    # The WhatsApp number this broadcast sends from, snapshotted at create.
+    # Only one broadcast per number may be SENDING; it is also the RabbitMQ
+    # queue key. NULL on rows created before the snapshot existed.
+    phone_number_id: Optional[str] = None
+    # When a job for this broadcast was last confirmed by RabbitMQ. The
+    # scheduler republishes once the broadcast is due again after this.
+    published_at: Optional[datetime] = Field(
+        default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
+    )
+    # Set while QUEUED in a rate-limit backoff: the number stays this
+    # broadcast's, so nothing queued behind it starts first. Cleared on claim.
+    sender_hold: bool = Field(default=False)
     total: int = Field(default=0)
     error: Optional[str] = None
 

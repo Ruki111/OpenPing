@@ -242,6 +242,7 @@ async def send_template_message(
     language: str,
     components: list[dict] | None = None,
     marketing: bool = False,
+    phone_number_id: str | None = None,
     client: httpx.AsyncClient | None = None,
     timeout: httpx.Timeout | float | None = None,
 ) -> dict:
@@ -284,7 +285,8 @@ async def send_template_message(
     # concurrency slot for twice as long as intended.
     return await _request(
         "POST",
-        f"{settings.meta_phone_number_id}/{edge}",
+        # The broadcast's own number; the connected one for one-off sends.
+        f"{phone_number_id or settings.meta_phone_number_id}/{edge}",
         json=payload,
         client=client,
         timeout=timeout,

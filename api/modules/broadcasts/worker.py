@@ -1,4 +1,7 @@
-"""The loop that actually starts broadcasts.
+"""The polling loop that starts broadcasts when BROADCAST_QUEUE=polling.
+
+Kept as the rollback path for the RabbitMQ consumers (consumer.py) until
+RabbitMQ runs in every deployment.
 
 Requests never send. They only write a QUEUED row with a run_after, and this
 picks up whatever is due — so a deploy or a crash mid-send costs at most one
@@ -21,7 +24,7 @@ from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from modules.broadcasts.model import Broadcast
-from modules.broadcasts.sender import claimable, run_broadcast
+from modules.broadcasts.sender import claimable, run_broadcast, sender_free
 from modules.db.session import engine
 from modules.templates.model import utcnow
 
@@ -36,7 +39,9 @@ async def run_due() -> int | None:
         broadcast_id = (
             await session.exec(
                 select(Broadcast.id)
-                .where(claimable(utcnow()))
+                # sender_free: a broadcast waiting on a busy number would
+                # fail its claim and be picked again at once, spinning.
+                .where(claimable(utcnow()), sender_free(utcnow()))
                 .order_by(Broadcast.run_after)
                 .limit(1)
             )

@@ -4,9 +4,10 @@ Meta has no bulk send, so this is the loop that makes a broadcast a broadcast:
 one Graph call per recipient, bounded concurrency, and a per-recipient result
 written back so a partial send is legible afterwards.
 
-Nothing calls this from a request. The worker loop (worker.py) picks up any
-broadcast that is due, and the lease below means a broadcast whose process
-died mid-send is picked up again rather than left SENDING forever.
+Nothing calls this from a request. A RabbitMQ consumer (consumer.py), or the
+polling worker (worker.py) in polling mode, runs a broadcast that is due, and
+the lease below means a broadcast whose process died mid-send is picked up
+again rather than left SENDING forever.
 """
 
 import asyncio
@@ -14,7 +15,8 @@ import logging
 from datetime import datetime, timedelta
 
 import httpx
-from sqlalchemy import and_, or_, update
+from sqlalchemy import and_, exists, or_, text, update
+from sqlalchemy.orm import aliased
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -26,6 +28,7 @@ from modules.db.session import engine
 from modules.environment_variable_settings import settings
 from modules.templates.model import Template, utcnow
 from modules.whatsapp import client as whatsapp
+from modules.whatsapp import connection as whatsapp_connection
 from modules.whatsapp.connection import configuration_error
 
 logger = logging.getLogger(__name__)
@@ -34,9 +37,11 @@ logger = logging.getLogger(__name__)
 # after Pause or Cancel is pressed, so kept small.
 _CHUNK = 50
 # A SENDING broadcast whose heartbeat is older than this belongs to a process
-# that died. It must comfortably exceed one chunk's worst case: 50 recipients
-# at concurrency 10 with a 15s timeout is 75s.
-LEASE = timedelta(minutes=5)
+# that died. A background task beats every HEARTBEAT however long a chunk
+# takes, so the lease only has to outlast a few missed beats — it is how long
+# a crashed worker's broadcast waits before another worker takes it over.
+LEASE = timedelta(seconds=60)
+HEARTBEAT = timedelta(seconds=15)
 # ponytail: fixed backoff. Against a 24h messaging cap this retries every two
 # minutes for hours — each attempt a few unbilled refusals. Make it
 # exponential, with an auto-PAUSE, if that noise starts to matter.
@@ -65,6 +70,30 @@ def claimable(now: datetime):
     )
 
 
+def sender_free(now: datetime):
+    """No other broadcast on this one's number is sending under a live lease,
+    or holding the number through a rate-limit backoff.
+
+    RabbitMQ's single active consumer already serializes a number, but this is
+    the rule itself, in the source of truth: it also holds for the polling
+    worker, a reconnecting consumer whose old send is still running, or a job
+    that reached the wrong process. NULL numbers (pre-snapshot rows) never
+    match, so those are not serialized.
+    """
+    other = aliased(Broadcast)
+    return ~exists().where(
+        other.phone_number_id == Broadcast.phone_number_id,
+        other.id != Broadcast.id,
+        or_(
+            and_(other.status == "SENDING", other.updated_at >= now - LEASE),
+            # Backing off from a rate limit keeps the number: the limit is the
+            # number's, and the throttled broadcast resumes before anything
+            # queued behind it starts.
+            and_(other.status == "QUEUED", other.sender_hold),
+        ),
+    )
+
+
 def _is_transient(error: "whatsapp.MetaApiError") -> bool:
     """Explicit throttling: the only failure safe to retry automatically."""
     return error.code in _TRANSIENT_CODES or error.status_code in _TRANSIENT_HTTP
@@ -81,8 +110,10 @@ async def _send_one(
     variables: dict,
     contact: Contact | None,
     marketing: bool,
+    phone_number_id: str,
     client: httpx.AsyncClient,
     semaphore: asyncio.Semaphore,
+    started: set[int],
 ) -> bool:
     """Send to one recipient and record the outcome on the row.
 
@@ -112,6 +143,8 @@ async def _send_one(
         return False
 
     async with semaphore:
+        # From here Meta may have it; before here, nothing left this process.
+        started.add(recipient.id)
         try:
             response = await whatsapp.send_template_message(
                 to=recipient.phone,
@@ -119,6 +152,7 @@ async def _send_one(
                 language=template.language,
                 components=components,
                 marketing=marketing,
+                phone_number_id=phone_number_id,
                 client=client,
                 timeout=_SEND_TIMEOUT,
             )
@@ -215,11 +249,75 @@ async def _persist_outcomes(
         )
 
 
-async def run_broadcast(broadcast_id: int) -> None:
+async def _heartbeat(broadcast_id: int) -> None:
+    """Keep the lease fresh while a broadcast is ours, even mid-chunk."""
+    while True:
+        await asyncio.sleep(HEARTBEAT.total_seconds())
+        try:
+            async with AsyncSession(engine) as session:
+                await session.execute(
+                    update(Broadcast)
+                    .where(Broadcast.id == broadcast_id, Broadcast.status == "SENDING")
+                    .values(updated_at=utcnow())
+                )
+                await session.commit()
+        except Exception:
+            # A missed beat is fine; LEASE outlasts several.
+            logger.warning("Heartbeat for broadcast %s failed", broadcast_id, exc_info=True)
+
+
+async def _hand_back(
+    broadcast_id: int, chunk: list[BroadcastRecipient], started: set[int], waba_id: str
+) -> None:
+    """On shutdown, record what the interrupted chunk did and requeue now.
+
+    Without this a deploy left the broadcast SENDING until the lease ran
+    out, with the whole chunk marked unknown. Now: sends that came back keep
+    their result, sends that never started go back to PENDING, and only
+    sends cut off mid-request stay IN_FLIGHT, because Meta may have them.
+    """
+    for recipient in chunk:
+        if recipient.status == "IN_FLIGHT" and recipient.id not in started:
+            recipient.status = "PENDING"
+            recipient.updated_at = utcnow()
+    async with AsyncSession(engine, expire_on_commit=False) as session:
+        if chunk:
+            await _persist_outcomes(session, chunk, waba_id)
+        await session.execute(
+            update(Broadcast)
+            .where(Broadcast.id == broadcast_id, Broadcast.status == "SENDING")
+            .values(status="QUEUED", run_after=utcnow(), updated_at=utcnow())
+        )
+        await session.commit()
+
+
+async def backfill_sender_numbers(session: AsyncSession) -> None:
+    """Give unfinished pre-snapshot broadcasts the connected number.
+
+    Without a number they are not serialized (sender_free never matches
+    NULL) and have no queue of their own. Called at startup.
+    """
+    if not settings.meta_phone_number_id:
+        return
+    await session.execute(
+        update(Broadcast)
+        .where(
+            Broadcast.phone_number_id.is_(None),
+            Broadcast.waba_id == settings.meta_waba_id,
+            Broadcast.status.in_(("QUEUED", "SENDING", "PAUSED")),
+        )
+        .values(phone_number_id=settings.meta_phone_number_id)
+    )
+    await session.commit()
+
+
+async def run_broadcast(broadcast_id: int) -> bool:
     """Send every PENDING recipient of a broadcast.
 
     Idempotent by recipient status, so a re-run after a crash picks up where
     it stopped rather than double-charging for everyone already sent.
+    Returns False when the broadcast could not be claimed: not due, held by
+    another worker, or its number busy.
     """
     # expire_on_commit=False because this function commits once per chunk and
     # keeps using the same Broadcast and Template rows afterwards. With the
@@ -230,209 +328,265 @@ async def run_broadcast(broadcast_id: int) -> None:
         # UPDATE: two workers polling at once, or a reclaim racing a slow
         # heartbeat, both resolve here. Losing this race is normal, not an
         # error.
+        # The number's advisory lock makes "is anyone else sending on this
+        # number?" and "then I am" one step: without it, two broadcasts on
+        # one number could each see the other still QUEUED and both claim.
+        # Held until the commit below. hashtext collisions only make two
+        # numbers' claims wait on each other for a moment.
+        await session.execute(
+            text(
+                "SELECT pg_advisory_xact_lock(hashtext('broadcast-sender:' || phone_number_id)) "
+                "FROM broadcasts WHERE id = :id"
+            ),
+            {"id": broadcast_id},
+        )
+        now = utcnow()
         claimed = await session.execute(
             update(Broadcast)
-            .where(Broadcast.id == broadcast_id, claimable(utcnow()))
-            .values(status="SENDING", error=None, updated_at=utcnow())
+            .where(Broadcast.id == broadcast_id, claimable(now), sender_free(now))
+            .values(status="SENDING", error=None, sender_hold=False, updated_at=utcnow())
         )
         await session.commit()
         if not claimed.rowcount:
-            logger.info("Broadcast %s is not due or already held", broadcast_id)
-            return
+            logger.info("Broadcast %s is not due, already held, or its number is busy", broadcast_id)
+            return False
 
-        broadcast = await session.get(Broadcast, broadcast_id)
-        template = await session.get(Template, broadcast.template_id)
-        # Checked when the send starts, not only at create: a scheduled
-        # broadcast can outlive its template's approval or the connection.
-        if template is None or template.status != "APPROVED":
-            await _finish(
-                session,
-                broadcast_id,
-                status="FAILED",
-                completed_at=utcnow(),
-                error=(
-                    "The template was deleted before the broadcast started"
-                    if template is None
-                    else f"The template is {template.status.lower()} at Meta, so nothing was sent"
-                ),
-            )
-            return
-        config_error = configuration_error()
-        if config_error or not settings.meta_sending_configured:
-            await _finish(
-                session,
-                broadcast_id,
-                status="FAILED",
-                completed_at=utcnow(),
-                error=config_error or "WhatsApp sending is not configured. Reconnect, then press Resume.",
-            )
-            return
+        heartbeat = asyncio.create_task(_heartbeat(broadcast_id))
+        try:
+            await _run_claimed(session, broadcast_id)
+        finally:
+            heartbeat.cancel()
+        return True
 
-        if broadcast.waba_id != settings.meta_waba_id or (
-            template.waba_id is not None and template.waba_id != broadcast.waba_id
-        ):
+
+async def _run_claimed(session: AsyncSession, broadcast_id: int) -> None:
+    """The send itself, once run_broadcast holds the broadcast."""
+    broadcast = await session.get(Broadcast, broadcast_id)
+    template = await session.get(Template, broadcast.template_id)
+    # Checked when the send starts, not only at create: a scheduled
+    # broadcast can outlive its template's approval or the connection.
+    if template is None or template.status != "APPROVED":
+        await _finish(
+            session,
+            broadcast_id,
+            status="FAILED",
+            completed_at=utcnow(),
+            error=(
+                "The template was deleted before the broadcast started"
+                if template is None
+                else f"The template is {template.status.lower()} at Meta, so nothing was sent"
+            ),
+        )
+        return
+    config_error = configuration_error()
+    if config_error or not settings.meta_sending_configured:
+        await _finish(
+            session,
+            broadcast_id,
+            status="FAILED",
+            completed_at=utcnow(),
+            error=config_error or "WhatsApp sending is not configured. Reconnect, then press Resume.",
+        )
+        return
+
+    if broadcast.waba_id != settings.meta_waba_id or (
+        template.waba_id is not None and template.waba_id != broadcast.waba_id
+    ):
+        await _finish(
+            session, broadcast_id, status="FAILED", completed_at=utcnow(),
+            error="The active WhatsApp Business Account changed. Reconnect the original account before resuming this broadcast.",
+        )
+        return
+
+    # Sent from the number it was queued for, never whichever number is
+    # connected now. The connected one is known good; any other must
+    # still belong to the WABA, checked once here rather than letting
+    # every recipient fail on it.
+    phone_number_id = broadcast.phone_number_id or settings.meta_phone_number_id
+    if phone_number_id != settings.meta_phone_number_id:
+        try:
+            await whatsapp_connection.validate_credentials(
+                access_token=settings.meta_access_token,
+                waba_id=broadcast.waba_id,
+                phone_number_id=phone_number_id,
+            )
+        except whatsapp.MetaApiError as error:
             await _finish(
                 session, broadcast_id, status="FAILED", completed_at=utcnow(),
-                error="The active WhatsApp Business Account changed. Reconnect the original account before resuming this broadcast.",
+                error=f"Cannot send from number {phone_number_id}: {error.message}",
             )
             return
 
-        marketing = broadcast.category == "MARKETING"
-        variables = broadcast.variables or {}
-        semaphore = asyncio.Semaphore(max(1, settings.broadcast_concurrency))
+    marketing = broadcast.category == "MARKETING"
+    variables = broadcast.variables or {}
+    semaphore = asyncio.Semaphore(max(1, settings.broadcast_concurrency))
 
-        rate_limited = False
+    rate_limited = False
+    # The chunk between its claim and its persist, and which of its sends
+    # reached the network, for _hand_back.
+    chunk: list[BroadcastRecipient] = []
+    started: set[int] = set()
 
-        try:
-            async with httpx.AsyncClient(timeout=_SEND_TIMEOUT) as client:
-                while True:
-                    # Claim the chunk before sending it, as one committed
-                    # UPDATE. This is what closes the crash window: a process
-                    # that dies mid-chunk leaves these rows IN_FLIGHT, not
-                    # PENDING, so Resume cannot re-send someone Meta may
-                    # already have accepted and billed for. SKIP LOCKED means
-                    # two workers can share one broadcast without overlapping.
-                    claimable_rows = (
-                        select(BroadcastRecipient.id)
-                        .where(
-                            BroadcastRecipient.broadcast_id == broadcast_id,
-                            BroadcastRecipient.status == "PENDING",
-                        )
+    try:
+        async with httpx.AsyncClient(timeout=_SEND_TIMEOUT) as client:
+            while True:
+                # Claim the chunk before sending it, as one committed
+                # UPDATE. This is what closes the crash window: a process
+                # that dies mid-chunk leaves these rows IN_FLIGHT, not
+                # PENDING, so Resume cannot re-send someone Meta may
+                # already have accepted and billed for. SKIP LOCKED means
+                # two workers can share one broadcast without overlapping.
+                claimable_rows = (
+                    select(BroadcastRecipient.id)
+                    .where(
+                        BroadcastRecipient.broadcast_id == broadcast_id,
+                        BroadcastRecipient.status == "PENDING",
+                    )
+                    .order_by(BroadcastRecipient.id)
+                    .limit(_CHUNK)
+                    .with_for_update(skip_locked=True)
+                )
+                claimed = await session.execute(
+                    update(BroadcastRecipient)
+                    .where(BroadcastRecipient.id.in_(claimable_rows))
+                    .values(status="IN_FLIGHT", updated_at=utcnow())
+                    .returning(BroadcastRecipient.id)
+                )
+                claimed_ids = [row[0] for row in claimed]
+                await session.commit()
+                if not claimed_ids:
+                    break
+                started = set()
+
+                chunk = (
+                    await session.exec(
+                        select(BroadcastRecipient)
+                        .where(BroadcastRecipient.id.in_(claimed_ids))
                         .order_by(BroadcastRecipient.id)
-                        .limit(_CHUNK)
-                        .with_for_update(skip_locked=True)
                     )
-                    claimed = await session.execute(
-                        update(BroadcastRecipient)
-                        .where(BroadcastRecipient.id.in_(claimable_rows))
-                        .values(status="IN_FLIGHT", updated_at=utcnow())
-                        .returning(BroadcastRecipient.id)
-                    )
-                    claimed_ids = [row[0] for row in claimed]
-                    await session.commit()
-                    if not claimed_ids:
-                        break
+                ).all()
+                # Detached: _persist_outcomes writes conditionally, so an
+                # ORM autoflush can't clobber a concurrent webhook update.
+                for recipient in chunk:
+                    session.expunge(recipient)
+                pending = await _skip_opted_out(session, broadcast, list(chunk))
 
-                    chunk = (
-                        await session.exec(
-                            select(BroadcastRecipient)
-                            .where(BroadcastRecipient.id.in_(claimed_ids))
-                            .order_by(BroadcastRecipient.id)
-                        )
-                    ).all()
-                    # Detached: _persist_outcomes writes conditionally, so an
-                    # ORM autoflush can't clobber a concurrent webhook update.
-                    for recipient in chunk:
-                        session.expunge(recipient)
-                    pending = await _skip_opted_out(session, broadcast, list(chunk))
-
-                    # One query for the chunk's contacts rather than one per
-                    # recipient: the mapping usually reads contact.name, and
-                    # N+1 here would be N+1 round trips per broadcast.
-                    contact_ids = [r.contact_id for r in pending if r.contact_id]
-                    contacts = {}
-                    if contact_ids:
-                        contacts = {
-                            contact.id: contact
-                            for contact in (
-                                await session.exec(
-                                    select(Contact).where(Contact.id.in_(contact_ids))
-                                )
-                            ).all()
-                        }
-
-                    # return_exceptions=True so one unexpected error cannot
-                    # cancel the chunk: without it, gather propagates at once,
-                    # the results of every sibling send are thrown away, and
-                    # recipients Meta already accepted stay PENDING for Resume
-                    # to send a second time.
-                    outcomes = await asyncio.gather(
-                        *(
-                            _send_one(
-                                recipient,
-                                template=template,
-                                variables=variables,
-                                contact=contacts.get(recipient.contact_id),
-                                marketing=marketing,
-                                client=client,
-                                semaphore=semaphore,
+                # One query for the chunk's contacts rather than one per
+                # recipient: the mapping usually reads contact.name, and
+                # N+1 here would be N+1 round trips per broadcast.
+                contact_ids = [r.contact_id for r in pending if r.contact_id]
+                contacts = {}
+                if contact_ids:
+                    contacts = {
+                        contact.id: contact
+                        for contact in (
+                            await session.exec(
+                                select(Contact).where(Contact.id.in_(contact_ids))
                             )
-                            for recipient in pending
-                        ),
-                        return_exceptions=True,
+                        ).all()
+                    }
+
+                # return_exceptions=True so one unexpected error cannot
+                # cancel the chunk: without it, gather propagates at once,
+                # the results of every sibling send are thrown away, and
+                # recipients Meta already accepted stay PENDING for Resume
+                # to send a second time.
+                outcomes = await asyncio.gather(
+                    *(
+                        _send_one(
+                            recipient,
+                            template=template,
+                            variables=variables,
+                            contact=contacts.get(recipient.contact_id),
+                            marketing=marketing,
+                            phone_number_id=phone_number_id,
+                            client=client,
+                            semaphore=semaphore,
+                            started=started,
+                        )
+                        for recipient in pending
+                    ),
+                    return_exceptions=True,
+                )
+
+                for recipient, outcome in zip(pending, outcomes):
+                    if outcome is True:
+                        rate_limited = True
+                        continue
+                    if not isinstance(outcome, BaseException):
+                        continue
+                    # A bug, not a rejection: outcome unknown, so IN_FLIGHT
+                    # (never PENDING) to avoid billing twice on Resume.
+                    logger.error(
+                        "Unexpected error sending to recipient %s: %r",
+                        recipient.id,
+                        outcome,
                     )
-
-                    for recipient, outcome in zip(pending, outcomes):
-                        if outcome is True:
-                            rate_limited = True
-                            continue
-                        if not isinstance(outcome, BaseException):
-                            continue
-                        # A bug, not a rejection: outcome unknown, so IN_FLIGHT
-                        # (never PENDING) to avoid billing twice on Resume.
-                        logger.error(
-                            "Unexpected error sending to recipient %s: %r",
-                            recipient.id,
-                            outcome,
-                        )
-                        recipient.status = "IN_FLIGHT"
-                        recipient.error = (
-                            "The send failed unexpectedly; check before resending"
-                        )
-                        recipient.updated_at = utcnow()
-
-                    await _persist_outcomes(session, list(chunk), broadcast.waba_id)
-                    await session.commit()
-
-                    if rate_limited:
-                        # Every transient failure went back to PENDING, so
-                        # carrying on would re-claim the same rows and spin
-                        # against the limit. Stop; the worker comes back once
-                        # the backoff has passed.
-                        logger.warning(
-                            "Broadcast %s backing off: Meta rate-limited the send",
-                            broadcast_id,
-                        )
-                        break
-
-                    # Heartbeat and stop-check in one statement: it only
-                    # matches while the broadcast is still ours to send, so a
-                    # Pause or Cancel pressed meanwhile ends the loop here.
-                    still_ours = await session.execute(
-                        update(Broadcast)
-                        .where(Broadcast.id == broadcast_id, Broadcast.status == "SENDING")
-                        .values(updated_at=utcnow())
+                    recipient.status = "IN_FLIGHT"
+                    recipient.error = (
+                        "The send failed unexpectedly; check before resending"
                     )
-                    await session.commit()
-                    if not still_ours.rowcount:
-                        logger.info("Broadcast %s stopped by an operator", broadcast_id)
-                        return
-        except Exception:
-            logger.exception("Broadcast %s failed mid-send", broadcast_id)
-            await session.rollback()
-            await _finish(
-                session,
-                broadcast_id,
-                status="FAILED",
-                completed_at=utcnow(),
-                error=(
-                    "The send stopped part way through. Recipients still "
-                    "marked pending were not messaged — press Resume to continue."
-                ),
-            )
-            return
+                    recipient.updated_at = utcnow()
 
-        if rate_limited:
-            retry_at = utcnow() + RATE_LIMIT_BACKOFF
-            await _finish(
-                session,
-                broadcast_id,
-                status="QUEUED",
-                run_after=retry_at,
-                error=(
-                    "Meta rate-limited the send. The recipients still pending "
-                    f"will be retried automatically at {retry_at:%H:%M} UTC."
-                ),
-            )
-        else:
-            await _finish(session, broadcast_id, status="COMPLETED", completed_at=utcnow())
+                await _persist_outcomes(session, list(chunk), broadcast.waba_id)
+                await session.commit()
+                chunk = []
+
+                if rate_limited:
+                    # Every transient failure went back to PENDING, so
+                    # carrying on would re-claim the same rows and spin
+                    # against the limit. Stop; the worker comes back once
+                    # the backoff has passed.
+                    logger.warning(
+                        "Broadcast %s backing off: Meta rate-limited the send",
+                        broadcast_id,
+                    )
+                    break
+
+                # Heartbeat and stop-check in one statement: it only
+                # matches while the broadcast is still ours to send, so a
+                # Pause or Cancel pressed meanwhile ends the loop here.
+                still_ours = await session.execute(
+                    update(Broadcast)
+                    .where(Broadcast.id == broadcast_id, Broadcast.status == "SENDING")
+                    .values(updated_at=utcnow())
+                )
+                await session.commit()
+                if not still_ours.rowcount:
+                    logger.info("Broadcast %s stopped by an operator", broadcast_id)
+                    return
+    except asyncio.CancelledError:
+        # Shutdown, not a failure: hand the broadcast to the next worker
+        # now. Shielded so the cleanup itself is not cancelled.
+        await asyncio.shield(_hand_back(broadcast_id, list(chunk), started, broadcast.waba_id))
+        raise
+    except Exception:
+        logger.exception("Broadcast %s failed mid-send", broadcast_id)
+        await session.rollback()
+        await _finish(
+            session,
+            broadcast_id,
+            status="FAILED",
+            completed_at=utcnow(),
+            error=(
+                "The send stopped part way through. Recipients still "
+                "marked pending were not messaged — press Resume to continue."
+            ),
+        )
+        return
+
+    if rate_limited:
+        retry_at = utcnow() + RATE_LIMIT_BACKOFF
+        await _finish(
+            session,
+            broadcast_id,
+            status="QUEUED",
+            run_after=retry_at,
+            sender_hold=True,
+            error=(
+                "Meta rate-limited the send. The recipients still pending "
+                f"will be retried automatically at {retry_at:%H:%M} UTC."
+            ),
+        )
+    else:
+        await _finish(session, broadcast_id, status="COMPLETED", completed_at=utcnow())

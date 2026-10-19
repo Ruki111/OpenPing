@@ -28,6 +28,7 @@ async def run():
     settings.meta_access_token = "stub-token"
     settings.meta_waba_id = f"waba-{RUN}"
     settings.meta_phone_number_id = f"phone-{RUN}"
+    settings.broadcast_queue = "polling"  # drives the poller via drain()
     settings.meta_app_secret = "edge-case-test-secret"
     import main
     from modules.db import init_db

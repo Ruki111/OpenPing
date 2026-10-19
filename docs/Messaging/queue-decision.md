@@ -1,6 +1,6 @@
 # Decision record: queue technology
 
-Decision date: **19 October 2026**. Status: **accepted**. Implementation: **pending**.
+Decision date: **19 October 2026**. Status: **accepted**. Implementation: **done in development** (`BROADCAST_QUEUE=rabbitmq`); the production Compose file includes RabbitMQ but has not been deployed (no server available).
 
 ## Decision
 
@@ -43,11 +43,36 @@ Sending needs durable jobs, delayed retries, and crash recovery. Two campaigns u
 - **Queue count.** There is one queue per sender. That is fine for tens or hundreds of numbers; check broker limits if the count reaches thousands.
 - **One more service** to deploy, monitor and back up.
 
-## Rollout
+## As built
 
-1. Add RabbitMQ to deployment and `aio-pika` to the API dependencies.
-2. Publish a job when a broadcast is created.
-3. Replace the polling loop with per-sender consumers.
-4. Run the [sender concurrency checks](sender-concurrency-testing.md): two campaigns on the same number, crash during a send, and redelivery.
+- **Code:** [`queue.py`](../../api/modules/broadcasts/queue.py) publishes jobs, and [`consumer.py`](../../api/modules/broadcasts/consumer.py) holds the consumers and the scheduler.
+- **Consumers:** one consumer for every number with an unfinished broadcast, plus the connected number.
+- **Sending number:** each broadcast sends from the number snapshotted at create (`broadcasts.phone_number_id`). A number other than the connected one is checked against the WABA once, before sending.
+- **Publishing:**
+  - create and Resume publish immediately;
+  - every 15 seconds the scheduler publishes due broadcasts that RabbitMQ does not already hold a job for (`broadcasts.published_at`). This covers schedules, rate-limit backoffs, failed publishes, and expired leases;
+  - a job that could not run because its number was busy, or that errored before the claim, is marked for the next tick.
+- **Per-number rule in PostgreSQL too:** the claim takes a per-number advisory lock. It refuses to start while another broadcast on the number holds a live lease, or holds the number through a rate-limit backoff (`sender_hold`). A throttled broadcast therefore resumes before anything queued behind it.
+- **Lease:** 60 seconds, kept fresh by a heartbeat every 15 seconds regardless of chunk duration. A hard-killed worker's broadcast is resumed by another worker after about 60–75 seconds. Recipients left `IN_FLIGHT` are never resent automatically.
+- **Graceful shutdown:** SIGTERM cancels the running job, which:
+  - records the sends that came back;
+  - returns never-started sends to `PENDING`;
+  - leaves only mid-request sends `IN_FLIGHT`;
+  - requeues the broadcast at once. The unacked job goes straight to the next consumer.
+- **Older broadcasts:** at startup, unfinished broadcasts without a number get the connected one.
+- **Verification:** [`test_broadcast_consumer.py`](../../api/test_broadcast_consumer.py) has 38 checks against real PostgreSQL and RabbitMQ, with Meta stubbed. It covers:
+  - same-number exclusion, through RabbitMQ and through PostgreSQL alone;
+  - parallel numbers, each sending from its own number;
+  - a number outside the WABA;
+  - duplicate jobs;
+  - scheduling;
+  - rate-limit hold and ordering;
+  - SIGKILL recovery in real time;
+  - SIGTERM handoff;
+  - backfill of older broadcasts;
+  - dead-lettering;
+  - a broker outage.
+- **Live runs, 19 October 2026:** `hello_world` broadcasts through RabbitMQ to a real recipient. The webhook moved them to `READ`.
+- **Not verified:** real sending from two numbers. The WABA has only one number.
 
-**Rollback:** the `QUEUED` and `run_after` columns stay until the RabbitMQ path is verified, so the polling worker can be re-enabled.
+**Rollback:** set `BROADCAST_QUEUE=polling`. The polling worker uses the same claim, lease, hold and handoff rules.

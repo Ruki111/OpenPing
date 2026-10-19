@@ -40,6 +40,7 @@ async def run(report: Path | None = None) -> int:
     settings.meta_access_token = "reliability-stub-token"
     settings.meta_waba_id = f"waba-reliability-{RUN}"
     settings.meta_phone_number_id = f"phone-reliability-{RUN}"
+    settings.broadcast_queue = "polling"  # drives the poller via drain()
     settings.meta_app_secret = "reliability-test-secret"
     settings.meta_webhook_verify_token = "reliability-verify-token"
     settings.email_verification_required = False

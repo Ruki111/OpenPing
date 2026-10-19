@@ -83,7 +83,7 @@ class SendStub:
         # Awaited once, on the next send — to act "while the send is running".
         self.during_send = None
 
-    async def send(self, *, to, name, language, components=None, marketing=False, client=None, timeout=None):
+    async def send(self, *, to, name, language, components=None, marketing=False, phone_number_id=None, client=None, timeout=None):
         if self.during_send is not None:
             hook, self.during_send = self.during_send, None
             await hook()
@@ -880,6 +880,9 @@ async def run() -> int:
     settings.meta_waba_id = f"waba-{RUN}"
     settings.meta_phone_number_id = f"pnid-{RUN}"
     settings.meta_use_mm_lite = True
+    # These flows drive the polling worker (drain()); RabbitMQ has its own
+    # checks in test_broadcast_consumer.py.
+    settings.broadcast_queue = "polling"
 
     import main
     from modules.db import init_db
