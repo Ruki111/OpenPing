@@ -2,6 +2,8 @@
 
 Decision date: **19 October 2026**. Status: **accepted**. Implementation: **done**. All [implementation steps](#implementation-steps) complete; live-tested on 19 October 2026 (broadcast 397: accepted, sent, delivered and read events in ClickHouse, report equal to PostgreSQL).
 
+> **Being replaced (19 October 2026):** messages move to ClickHouse only, and the outbox, relay, backfill and close-out are removed. See [Messages live only in ClickHouse](clickhouse-only-messages.md). Until that is built, this record still describes the running code.
+
 ## Decision
 
 OpenPing will add **ClickHouse** as the store for message history and delivery reports. Every send outcome and every status webhook becomes one appended row. Nothing in ClickHouse is ever updated.
