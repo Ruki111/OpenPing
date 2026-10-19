@@ -112,8 +112,9 @@ async def run() -> int:
                     [(r["status"], r["error_code"]) for r in failed] == [("FAILED", 131026)],
                 )
                 check(
-                    "unknown outcome (IN_FLIGHT) writes nothing",
-                    outcome[ADA]["status"] == "IN_FLIGHT" and await rows("recipient_id = :r", r=outcome[ADA]["id"]) == [],
+                    "unknown outcome (IN_FLIGHT) writes UNKNOWN",
+                    outcome[ADA]["status"] == "IN_FLIGHT"
+                    and [r["status"] for r in await rows("recipient_id = :r", r=outcome[ADA]["id"])] == ["UNKNOWN"],
                 )
 
                 # Webhook: every status kept, duplicates and played included.

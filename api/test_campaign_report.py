@@ -16,9 +16,10 @@ import httpx
 from modules.analytics import clickhouse, relay
 from modules.environment_variable_settings import settings
 from modules.whatsapp import client as whatsapp
+from modules.broadcasts.controller import delivery_outcome
 from test_broadcasts_api import (
     PASSWORD, RUN, USER, VARIABLES, SendStub, cleanup, drain, post_webhook,
-    seed, skip_rabbitmq, webhook_statuses,
+    postgres_counts, seed, skip_rabbitmq, webhook_statuses,
 )
 
 CH_DB = "openping_tests_report"
@@ -69,8 +70,11 @@ async def run() -> int:
                 async def report(bid):
                     return (await client.get(f"/broadcasts/{bid}/report")).json()
 
-                async def postgres(bid):
-                    return (await client.get(f"/broadcasts/{bid}")).json()
+                async def dashboard(bid):
+                    """What the frontend reads: detail and list counts."""
+                    detail = (await client.get(f"/broadcasts/{bid}")).json()
+                    listing = (await client.get("/broadcasts", params={"limit": 200})).json()["broadcasts"]
+                    return detail, next(b["counts"] for b in listing if b["id"] == bid)
 
                 stub.fail_for = {GRACE}
                 response = await client.post("/broadcasts", json={
@@ -84,13 +88,19 @@ async def run() -> int:
 
                 body = await report(bid)
                 check("before the relay, both recipients are PENDING", body["counts"] == {"PENDING": 2}, body)
+                detail, listed = await dashboard(bid)
+                check("dashboard counts come from ClickHouse too (PENDING until relayed)",
+                      detail["counts"] == listed == {"PENDING": 2}, (detail["counts"], listed))
 
                 await relay_all()
-                body, pg = await report(bid), await postgres(bid)
+                body, pg = await report(bid), await postgres_counts(bid)
                 check("after the relay: SENT 1, FAILED 1", body["counts"] == {"SENT": 1, "FAILED": 1}, body)
-                check("matches PostgreSQL's counts", body["counts"] == pg["counts"], (body["counts"], pg["counts"]))
+                check("matches PostgreSQL's counts", body["counts"] == pg, (body["counts"], pg))
+                detail, listed = await dashboard(bid)
+                check("dashboard detail and list equal the report",
+                      detail["counts"] == listed == body["counts"], (detail["counts"], listed))
 
-                ada = next(r for r in pg["recipients"] if r["phone"] == ADA)["message_id"]
+                ada = next(r for r in detail["recipients"] if r["phone"] == ADA)["message_id"]
                 await post_webhook(client, webhook_statuses(
                     event(ada, "delivered", 1760860800),
                     event(ada, "delivered", 1760860800),
@@ -99,10 +109,11 @@ async def run() -> int:
                     event(ada, "played", 1760861000),
                 ))
                 await relay_all()
-                body, pg = await report(bid), await postgres(bid)
+                body, pg = await report(bid), await postgres_counts(bid)
                 check("duplicate, late and played webhooks: READ 1, FAILED 1", body["counts"] == {"READ": 1, "FAILED": 1}, body)
-                check("still matches PostgreSQL's counts", body["counts"] == pg["counts"], (body["counts"], pg["counts"]))
-                check("same delivery outcome as PostgreSQL", body["delivery_outcome"] == pg["delivery_outcome"] == "PARTIAL_FAILURE")
+                check("still matches PostgreSQL's counts", body["counts"] == pg, (body["counts"], pg))
+                check("same delivery outcome as PostgreSQL",
+                      body["delivery_outcome"] == delivery_outcome(pg) == "PARTIAL_FAILURE")
                 check(
                     "cumulative totals: delivered 1 (via READ), read 1",
                     (body["delivered_total"], body["read_total"], body["total"]) == (1, 1, 2), body,
@@ -124,13 +135,33 @@ async def run() -> int:
                 missing = await client.get("/broadcasts/999999999/report")
                 check("unknown or someone else's broadcast is 404", missing.status_code == 404)
 
+                # Unknown outcome: shown as IN_FLIGHT, as PostgreSQL shows it.
+                stub.unknown_for = {ADA}
+                response = await client.post("/broadcasts", json={
+                    "name": "Unknown", "template_id": template_id,
+                    "contact_ids": contact_ids, "variables": VARIABLES,
+                })
+                unknown = response.json()["broadcast"]["id"]
+                await drain()
+                stub.unknown_for = set()
+                await relay_all()
+                detail, _ = await dashboard(unknown)
+                pg = await postgres_counts(unknown)
+                check("unknown send outcome reads IN_FLIGHT, equal to PostgreSQL",
+                      detail["counts"] == pg == {"IN_FLIGHT": 1, "SENT": 1}, (detail["counts"], pg))
+                check("and keeps the UNKNOWN delivery outcome", detail["delivery_outcome"] == "UNKNOWN")
+
                 url = settings.clickhouse_url
                 settings.clickhouse_url = "http://openping:openping@127.0.0.1:1/"
                 try:
                     down = await client.get(f"/broadcasts/{bid}/report")
+                    detail, listed = await dashboard(bid)
                 finally:
                     settings.clickhouse_url = url
-                check("ClickHouse down is 503, not 500", down.status_code == 503)
+                check("ClickHouse down: report is 503, not 500", down.status_code == 503)
+                pg = await postgres_counts(bid)
+                check("ClickHouse down: dashboard falls back to PostgreSQL counts",
+                      detail["counts"] == listed == pg, (detail["counts"], listed, pg))
 
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://tests") as anonymous:
                 check("needs a login", (await anonymous.get(f"/broadcasts/{bid}/report")).status_code == 401)

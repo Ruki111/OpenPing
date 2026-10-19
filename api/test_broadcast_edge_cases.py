@@ -18,7 +18,7 @@ from modules.whatsapp import client as whatsapp
 from modules.contacts.model import Contact
 from test_broadcasts_api import (
     PASSWORD, RUN, USER, VARIABLES, SendStub, cleanup, drain, post_webhook,
-    seed, skip_rabbitmq, webhook_statuses,
+    seed, skip_clickhouse, skip_rabbitmq, webhook_statuses,
 )
 
 
@@ -31,6 +31,7 @@ async def run():
     settings.meta_app_secret = "edge-case-test-secret"
     import main
     skip_rabbitmq()
+    skip_clickhouse()
     from modules.db import init_db
     from modules.webhooks.controller import _handle_status
 

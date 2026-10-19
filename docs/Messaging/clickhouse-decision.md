@@ -207,10 +207,12 @@ For an exact count of events, as opposed to recipients, query with `FINAL`.
 4. **Mark:** set `broadcasts.closed_out_at`, only if the broadcast is still finished and still unmarked. From here every read of it goes to ClickHouse.
 5. **Prune:** delete recipient rows and their `delivery_receipts` in batches of 10,000. A recipient with an event still in the outbox is skipped until the relay has moved it, so a webhook arriving between marking and pruning still reaches the report.
 
+**Dashboard counts** (`GET /broadcasts`, `GET /broadcasts/{id}`) come from `recipient_state` for every broadcast, closed out or not. They lag webhooks by about a second. If ClickHouse is down, open broadcasts fall back to counting their PostgreSQL rows. The sender writes an `UNKNOWN` event for unknown send outcomes, so those still show as `IN_FLIGHT`.
+
 **Reads after close-out** ([`reports.py`](../../api/modules/analytics/reports.py)):
-- `GET /broadcasts/{id}` takes its counts from `recipient_state` and its recipient page from `message_events`: one row per recipient with its name, phone, final status, latest wamid, and the error and time of the event that set that status.
+- `GET /broadcasts/{id}` takes its recipient page from `message_events`: one row per recipient with its name, phone, final status, latest wamid, and the error and time of the event that set that status.
 - The CSV export reads the same.
-- The broadcast list takes counts for archived rows from ClickHouse. If ClickHouse is down, the list still loads with empty counts for those rows; the detail page returns 503.
+- If ClickHouse is down, the list still loads with empty counts for archived rows; their detail page returns 503.
 - Resume returns 409. `contact_id` is not kept and reads as `null`.
 
 Reclaiming disk: PostgreSQL reuses the deleted space for new rows but does not return it to the operating system. Run `pg_repack` once after the first large prune if the disk must shrink.

@@ -127,20 +127,35 @@ async def _owned_broadcast(
     return broadcast
 
 
-async def _status_counts(session: AsyncSession, broadcast_id: int) -> dict:
-    """Counts derived on read rather than kept on the row.
+async def _dashboard_counts(
+    session: AsyncSession, owner_id: int, broadcasts: list[Broadcast]
+) -> dict[int, dict]:
+    """Recipient counts per broadcast, from ClickHouse's recipient_state.
 
-    Delivery webhooks arrive out of order and more than once; a stored counter
-    and an at-least-once webhook do not survive each other.
+    Derived on read, never stored: webhooks arrive out of order and more than
+    once. ClickHouse lags webhooks by about a second. If it is unreachable,
+    open broadcasts fall back to counting their PostgreSQL rows; closed-out
+    ones have none left and are absent from the result.
     """
-    rows = (
-        await session.exec(
-            select(BroadcastRecipient.status, func.count())
-            .where(BroadcastRecipient.broadcast_id == broadcast_id)
-            .group_by(BroadcastRecipient.status)
-        )
-    ).all()
-    return {row[0]: row[1] for row in rows}
+    if not broadcasts:
+        return {}
+    try:
+        found = await reports.counts(owner_id, [b.id for b in broadcasts])
+        return {b.id: reports.with_pending(found.get(b.id, {}), b.total) for b in broadcasts}
+    except (httpx.HTTPError, RuntimeError) as error:
+        logger.warning("ClickHouse counts unavailable, using PostgreSQL: %s", error)
+
+    counts: dict[int, dict] = {b.id: {} for b in broadcasts if not b.closed_out_at}
+    if counts:
+        for broadcast_id, row_status, count in (
+            await session.exec(
+                select(BroadcastRecipient.broadcast_id, BroadcastRecipient.status, func.count())
+                .where(BroadcastRecipient.broadcast_id.in_(list(counts)))
+                .group_by(BroadcastRecipient.broadcast_id, BroadcastRecipient.status)
+            )
+        ).all():
+            counts[broadcast_id][row_status] = count
+    return counts
 
 
 def delivery_outcome(counts: dict[str, int]) -> str:
@@ -441,32 +456,7 @@ async def list_broadcasts(
         await session.exec(query.order_by(Broadcast.id.desc()).offset(offset).limit(limit))
     ).all()
 
-    # One grouped query for the page, not one per row.
-    counts: dict[int, dict] = {}
-    if rows:
-        for broadcast_id, row_status, count in (
-            await session.exec(
-                select(
-                    BroadcastRecipient.broadcast_id,
-                    BroadcastRecipient.status,
-                    func.count(),
-                )
-                .where(BroadcastRecipient.broadcast_id.in_([row.id for row in rows]))
-                .group_by(BroadcastRecipient.broadcast_id, BroadcastRecipient.status)
-            )
-        ).all():
-            counts.setdefault(broadcast_id, {})[row_status] = count
-
-    closed = [row for row in rows if row.closed_out_at]
-    if closed:
-        try:
-            found = await reports.counts(owner_id, [row.id for row in closed])
-            for row in closed:
-                counts[row.id] = reports.with_pending(found.get(row.id, {}), row.total)
-        except (httpx.HTTPError, RuntimeError) as error:
-            # The list still loads; only archived rows lose their counts.
-            logger.warning("Archived broadcast counts unavailable: %s", error)
-
+    counts = await _dashboard_counts(session, owner_id, list(rows))
     return {
         "broadcasts": [
             {
@@ -490,10 +480,15 @@ async def get_broadcast(
     owner_id = current_user_id(request)
     broadcast = await _owned_broadcast(session, broadcast_id, owner_id)
 
+    counts = (await _dashboard_counts(session, owner_id, [broadcast])).get(broadcast_id)
+    if counts is None:  # closed out, and ClickHouse is down
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="This broadcast's report is temporarily unavailable; try again shortly",
+        )
     if broadcast.closed_out_at:
         # Its recipient rows now live only in ClickHouse.
         async with _clickhouse_or_503(broadcast_id):
-            counts = await _clickhouse_counts(broadcast)
             recipients = await reports.recipients(owner_id, broadcast_id, limit=limit, offset=offset)
     else:
         recipients = [
@@ -508,7 +503,6 @@ async def get_broadcast(
                 )
             ).all()
         ]
-        counts = await _status_counts(session, broadcast_id)
     return {
         "broadcast": broadcast.model_dump(),
         "counts": counts,

@@ -6,9 +6,10 @@ from sqlmodel import Field, SQLModel
 
 from modules.templates.model import utcnow
 
-# What the sender's own outcomes are called in message_events. PENDING and
-# IN_FLIGHT are not outcomes; close-out records whatever is left of them.
-SENDER_EVENTS = {"SENT": "ACCEPTED", "FAILED": "FAILED", "SKIPPED": "SKIPPED"}
+# What the sender's own outcomes are called in message_events. IN_FLIGHT
+# after a send means Meta may or may not have it: UNKNOWN, so dashboard
+# counts show it as the UI always has. PENDING is not an outcome.
+SENDER_EVENTS = {"SENT": "ACCEPTED", "FAILED": "FAILED", "SKIPPED": "SKIPPED", "IN_FLIGHT": "UNKNOWN"}
 # Meta statuses kept in message_events, including `played`, which the
 # PostgreSQL recipient status ignores.
 WEBHOOK_EVENTS = {"sent": "SENT", "delivered": "DELIVERED", "read": "READ", "played": "PLAYED", "failed": "FAILED"}

@@ -19,7 +19,7 @@ from modules.environment_variable_settings import settings
 from modules.whatsapp import client as whatsapp
 from test_broadcasts_api import (
     PASSWORD, RUN, USER, VARIABLES, SendStub, cleanup, drain, post_webhook,
-    seed, skip_rabbitmq, webhook_statuses,
+    postgres_counts, seed, skip_rabbitmq, webhook_statuses,
 )
 
 CH_DB = "openping_tests_backfill"
@@ -132,7 +132,7 @@ async def run() -> int:
                 check("a second run does nothing", await backfill_all() == 0)
                 await relay_all()
                 for bid, label in ((old_sent, "sent"), (old_mixed, "mixed")):
-                    pg = (await postgres(bid))["counts"]
+                    pg = await postgres_counts(bid)
                     got = await report(bid)
                     check(f"old {label} broadcast: report equals PostgreSQL", got == pg, (got, pg))
 
@@ -146,7 +146,7 @@ async def run() -> int:
                 await post_webhook(client, webhook_statuses(event(ada, "read", 1760860900)))
                 await post_webhook(client, webhook_statuses(event(ada, "sent", 1760860700), event(ada, "delivered", 1760860800)))
                 await relay_all()
-                pg = (await postgres(old_sent))["counts"]
+                pg = await postgres_counts(old_sent)
                 got = await report(old_sent)
                 check("read after backfill wins; later sent/delivered don't undo it", got == pg == {"READ": 1, "FAILED": 1}, (got, pg))
                 parts = await clickhouse.execute(
@@ -160,7 +160,7 @@ async def run() -> int:
                 await clickhouse.execute("OPTIMIZE TABLE recipient_state FINAL")
                 await clickhouse.execute("OPTIMIZE TABLE message_events FINAL")
                 for bid, label in ((old_sent, "sent"), (old_mixed, "mixed")):
-                    pg = (await postgres(bid))["counts"]
+                    pg = await postgres_counts(bid)
                     check(f"after merges, old {label} broadcast still equals PostgreSQL", await report(bid) == pg)
                 merged = await clickhouse.execute(
                     "SELECT count() FROM recipient_state WHERE broadcast_id IN ({a:UInt64}, {b:UInt64})",
@@ -174,7 +174,7 @@ async def run() -> int:
                 flag = (await sql("SELECT history_backfilled FROM broadcasts WHERE id = :b", b=new)).scalar_one()
                 check("a new broadcast starts as already backfilled", flag is True and await backfill_all() == 0)
                 await relay_all()
-                pg = (await postgres(new))["counts"]
+                pg = await postgres_counts(new)
                 check("a new broadcast reports from live events", await report(new) == pg == {"SENT": 2}, pg)
     finally:
         await clickhouse.execute("SYSTEM START MERGES")
