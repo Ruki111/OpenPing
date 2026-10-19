@@ -37,15 +37,35 @@ services:
       timeout: 5s
       retries: 10
 
+  # Message history and delivery reports. See docs/Messaging/clickhouse-decision.md.
+  clickhouse:
+    image: clickhouse/clickhouse-server:26.3.56.2
+    environment:
+      CLICKHOUSE_DB: openping
+      CLICKHOUSE_USER: openping
+      CLICKHOUSE_PASSWORD: openping
+    ulimits:
+      nofile: 262144
+    ports:
+      - "8123:8123"
+    volumes:
+      - clickhouse_data:/var/lib/clickhouse
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8123/ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
   api:
     build: ./api
     env_file:
       - ./api/.env
     environment:
-      # Override the .env defaults so the API reaches the db and rabbitmq
-      # services over the compose network instead of localhost.
+      # Override the .env defaults so the API reaches the db, rabbitmq and
+      # clickhouse services over the compose network instead of localhost.
       DATABASE_URL: postgresql+asyncpg://postgres:postgres@db:5432/openping
       RABBITMQ_URL: amqp://openping:openping@rabbitmq:5672/
+      CLICKHOUSE_URL: http://openping:openping@clickhouse:8123/
     ports:
       - "8000:8000"
     volumes:
@@ -60,6 +80,8 @@ services:
       db:
         condition: service_healthy
       rabbitmq:
+        condition: service_healthy
+      clickhouse:
         condition: service_healthy
 
   frontend:
@@ -93,3 +115,4 @@ services:
 volumes:
   postgres_data:
   rabbitmq_data:
+  clickhouse_data:
