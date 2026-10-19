@@ -16,6 +16,7 @@ from modules.broadcasts.payload import (
     required_variables,
     unsupported_reason,
 )
+from modules.broadcasts.queue import publish_broadcast
 from modules.broadcasts.schemas import BroadcastCreate, BroadcastPreview, BroadcastTest
 from modules.contacts.model import Contact
 from modules.environment_variable_settings import settings
@@ -315,6 +316,7 @@ async def create_broadcast(
     broadcast = Broadcast(
         owner_id=owner_id,
         waba_id=waba_id,
+        phone_number_id=settings.meta_phone_number_id or None,
         name=body.name,
         template_id=template.id,
         template_name=template.name,
@@ -342,8 +344,10 @@ async def create_broadcast(
     await session.commit()
     await session.refresh(broadcast)
 
-    # Nothing is sent from here: the worker picks the row up once run_after
-    # passes — within seconds for a send-now.
+    # Nothing is sent from here. A send-now goes straight to RabbitMQ; a
+    # scheduled one waits for run_after; the scheduler publishes it then.
+    if not body.scheduled_at:
+        await publish_broadcast(broadcast.id, broadcast.phone_number_id)
     logger.info(
         "Queued broadcast %s (%s) to %d recipients",
         broadcast.id,
@@ -655,12 +659,16 @@ async def retry_broadcast(
         await session.rollback()
         return {"message": "Every recipient has already been sent to", "queued": 0}
 
+    # Read before the commit expires it. Pre-snapshot rows send from the
+    # connected number.
+    phone_number_id = broadcast.phone_number_id or settings.meta_phone_number_id
     broadcast.status = "QUEUED"
     broadcast.run_after = utcnow()
     broadcast.error = None
     broadcast.updated_at = utcnow()
     session.add(broadcast)
     await session.commit()
+    await publish_broadcast(broadcast_id, phone_number_id)
 
     message = f"Resuming {pending} recipients"
     if released:

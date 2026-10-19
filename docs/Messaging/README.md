@@ -15,7 +15,7 @@ Start with the [messaging system overview](messaging-system-overview.md), then u
 | 1. Webhooks | Six existing messaging guides, plus existing deployment instructions | Preserved; existing verification evidence remains separately documented. |
 | 2. Message lifecycle | Five guides | Study/design documentation prepared; implementation checklist remains open. |
 | 3. Databases | Six guides | Study/design documentation prepared; database allocation and schemas remain pending. |
-| 4. Queue system | Six guides, including separate Redis/RabbitMQ/Kafka notes | Research prepared; technology selection remains pending. |
+| 4. Queue system | Six guides plus the [decision record](queue-decision.md) | RabbitMQ selected and implemented; production configuration prepared, not yet deployed. |
 | 5. Sender scheduling and locking | Four guides | Design options and future verification plan prepared; implementation remains pending. |
 | 6. Large audiences | Seven guides | Design options and future capacity plan prepared; seven-million-contact support remains unverified. |
 | Cross-group orientation | System overview and roadmap | Reading order, code map, and decision gates prepared. |
@@ -99,8 +99,8 @@ Completed study documentation (technology selection remains pending):
 - [x] Study Redis queues: Understand job queues, delayed jobs, retries, concurrency controls, and worker processing.
 - [x] Study RabbitMQ: Understand acknowledgements, durable queues, routing, redelivery, and dead-letter queues.
 - [x] Study Kafka: Understand event streams, partitions, consumer groups, ordering, and replay.
-- [ ] Compare the options: Evaluate operational complexity, throughput, ordering, reliability, observability, and expected scale. Include OpenPing's current PostgreSQL-backed polling worker in the comparison.
-- [ ] Select the queue technology: Choose one based on the actual workload rather than adding infrastructure unnecessarily.
+- [x] Compare the options: Evaluate operational complexity, throughput, ordering, reliability, observability, and expected scale. Include OpenPing's current PostgreSQL-backed polling worker in the comparison. See the [decision record](queue-decision.md).
+- [x] Select the queue technology: RabbitMQ selected; see the [decision record](queue-decision.md).
 - [ ] Define worker architecture: Separate campaign scheduling, audience preparation, message sending, webhook processing, and analytics ingestion where useful.
 
 ## 5. Number-level queueing and broadcast locking
@@ -114,14 +114,14 @@ Completed study documentation:
 - [x] Prepare documentation: [Campaign ordering and fairness](campaign-ordering-and-fairness.md).
 - [x] Prepare documentation: [Concurrency verification plan, not executed results](sender-concurrency-testing.md).
 
-- [ ] Define the sender identity: Use the WhatsApp `phone_number_id` as the key for sender-level scheduling and locking.
-- [ ] Prevent overlapping broadcasts: Do not allow two campaigns using the same phone number ID to send concurrently.
-- [ ] Allow different numbers to operate independently: Campaigns using different sender IDs can run concurrently, subject to rate limits.
-- [ ] Build a per-number queue: Ensure jobs for a particular sender are processed according to the selected ordering and concurrency policy.
-- [ ] Implement distributed locking or serialized workers: Enforce the rule across all worker processes and API instances, not just in application memory.
-- [ ] Handle lock expiry and worker crashes: Prevent a stale lock from permanently blocking a sender, without allowing a second campaign to start prematurely.
+- [x] Define the sender identity: Use the WhatsApp `phone_number_id` as the key for sender-level scheduling and locking.
+- [x] Prevent overlapping broadcasts: Do not allow two campaigns using the same phone number ID to send concurrently.
+- [x] Allow different numbers to operate independently: Campaigns using different sender IDs can run concurrently, subject to rate limits.
+- [x] Build a per-number queue: Ensure jobs for a particular sender are processed according to the selected ordering and concurrency policy.
+- [x] Implement distributed locking or serialized workers: Enforce the rule across all worker processes and API instances, not just in application memory.
+- [x] Handle lock expiry and worker crashes: Prevent a stale lock from permanently blocking a sender, without allowing a second campaign to start prematurely.
 - [ ] Add campaign ordering and fairness: Decide what happens when multiple campaigns wait for the same number.
-- [ ] Test concurrency: Attempt to start two campaigns simultaneously for the same sender and verify that only one is active.
+- [x] Test concurrency: Attempt to start two campaigns simultaneously for the same sender and verify that only one is active. See [`test_broadcast_consumer.py`](../../api/test_broadcast_consumer.py) and the [decision record](queue-decision.md#as-built).
 
 ## 6. Large audiences — Support 7 million contacts
 
@@ -143,7 +143,7 @@ The current broadcast creation flow has several separate scaling problems:
 - [`create_broadcast`](../../api/modules/broadcasts/controller.py) expands selected IDs into `Contact.id.in_(body.contact_ids)`. Local query compilation confirmed that 32,767 IDs produce 32,768 bound parameters because the query also binds `owner_id`.
 - Choosing `audience="all"` avoids the large ID payload, but the same controller loads every contact with `.all()`, builds a phone-number dictionary, and passes every unique phone number into one opt-out `IN (...)` query. With a non-null WABA ID, 32,767 phone numbers also produce 32,768 parameters.
 - The controller builds all `BroadcastRecipient` ORM objects in one list and commits them before responding. Memory use and request duration grow with the audience size.
-- The existing [worker](../../api/modules/broadcasts/worker.py) processes sends after recipient preparation. The [sender](../../api/modules/broadcasts/sender.py) uses chunks of 50 recipients, but audience preparation still happens inside the API request.
+- The [RabbitMQ consumers](../../api/modules/broadcasts/consumer.py) process sends after recipient preparation. The [sender](../../api/modules/broadcasts/sender.py) uses chunks of 50 recipients, but audience preparation still happens inside the API request.
 
 The installed asyncpg version, 0.31.0, limits a query to 32,767 arguments ([source](https://github.com/MagicStack/asyncpg/blob/v0.31.0/asyncpg/protocol/prepared_stmt.pyx#L129-L132)). PostgreSQL itself documents a limit of 65,535 query parameters ([documentation](https://www.postgresql.org/docs/16/limits.html)). Exceeding the driver limit causes a query/request failure; it does not by itself establish that the whole server crashes.
 

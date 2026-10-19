@@ -10,7 +10,7 @@ The business phone-number ID is distinct from the WABA ID, a displayed phone str
 
 ## Current OpenPing behavior
 
-The [connection](../../api/modules/whatsapp/model.py) stores one deployment-wide WABA and phone-number ID. A [campaign](../../api/modules/broadcasts/model.py) snapshots WABA but not phone-number ID. The [client](../../api/modules/whatsapp/client.py) reads the current sending number from settings. The [worker](../../api/modules/broadcasts/worker.py) processes one campaign per process; the sender claim protects a campaign row, not every campaign sharing a sender.
+The [connection](../../api/modules/whatsapp/model.py) stores one deployment-wide WABA and phone-number ID. A [campaign](../../api/modules/broadcasts/model.py) snapshots WABA but not phone-number ID. The [client](../../api/modules/whatsapp/client.py) reads the current sending number from settings. The polling worker at the time (since replaced by [RabbitMQ](queue-decision.md)) processed one campaign per process; the sender claim protects a campaign row, not every campaign sharing a sender.
 
 Consequently, two worker processes can claim different campaigns for the same active number. A process-local semaphore or an atomic update on one campaign cannot enforce the sender-wide invariant. Supporting multiple independent numbers also requires changing the connection/routing model; it is not already achieved by adding a queue key.
 

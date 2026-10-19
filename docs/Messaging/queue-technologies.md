@@ -22,7 +22,7 @@ A worker acknowledgment is not a WhatsApp delivery receipt. Even durable broker 
 
 ## Current baseline
 
-OpenPing already has a [PostgreSQL polling worker](../../api/modules/broadcasts/worker.py). It polls due campaigns, conditionally claims them, and invokes a [bounded sender](../../api/modules/broadcasts/sender.py). Delayed execution uses `run_after`; abandoned broadcasts become claimable after a lease. This is a queue architecture even without a separate broker.
+At the time of this research OpenPing had a PostgreSQL polling worker (since replaced by [RabbitMQ](queue-decision.md)). It polls due campaigns, conditionally claims them, and invokes a [bounded sender](../../api/modules/broadcasts/sender.py). Delayed execution uses `run_after`; abandoned broadcasts become claimable after a lease. This is a queue architecture even without a separate broker.
 
 ## Study paths and official sources
 

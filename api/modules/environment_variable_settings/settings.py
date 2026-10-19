@@ -11,6 +11,7 @@ class Settings(BaseSettings):
 
     app_env: Literal["development", "production"] = "development"
     database_url: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/openping"
+    rabbitmq_url: str = "amqp://openping:openping@localhost:5672/"
     jwt_secret_key: str = _DEFAULT_JWT_SECRET
     jwt_algorithm: str = "HS256"
     jwt_expire_minutes: int = 60
