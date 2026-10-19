@@ -15,7 +15,7 @@ Start with the [messaging system overview](messaging-system-overview.md), then u
 | 1. Webhooks | Six existing messaging guides, plus existing deployment instructions | Preserved; existing verification evidence remains separately documented. |
 | 2. Message lifecycle | Five guides | Study/design documentation prepared; implementation checklist remains open. |
 | 3. Databases | Six guides | Study/design documentation prepared; database allocation and schemas remain pending. |
-| 4. Queue system | Six guides, including separate Redis/RabbitMQ/Kafka notes | Research prepared; technology selection remains pending. |
+| 4. Queue system | Six guides plus the [decision record](queue-decision.md) | RabbitMQ selected; implementation pending. |
 | 5. Sender scheduling and locking | Four guides | Design options and future verification plan prepared; implementation remains pending. |
 | 6. Large audiences | Seven guides | Design options and future capacity plan prepared; seven-million-contact support remains unverified. |
 | Cross-group orientation | System overview and roadmap | Reading order, code map, and decision gates prepared. |
@@ -99,8 +99,8 @@ Completed study documentation (technology selection remains pending):
 - [x] Study Redis queues: Understand job queues, delayed jobs, retries, concurrency controls, and worker processing.
 - [x] Study RabbitMQ: Understand acknowledgements, durable queues, routing, redelivery, and dead-letter queues.
 - [x] Study Kafka: Understand event streams, partitions, consumer groups, ordering, and replay.
-- [ ] Compare the options: Evaluate operational complexity, throughput, ordering, reliability, observability, and expected scale. Include OpenPing's current PostgreSQL-backed polling worker in the comparison.
-- [ ] Select the queue technology: Choose one based on the actual workload rather than adding infrastructure unnecessarily.
+- [x] Compare the options: Evaluate operational complexity, throughput, ordering, reliability, observability, and expected scale. Include OpenPing's current PostgreSQL-backed polling worker in the comparison. See the [decision record](queue-decision.md).
+- [x] Select the queue technology: RabbitMQ selected; see the [decision record](queue-decision.md). Implementation is pending.
 - [ ] Define worker architecture: Separate campaign scheduling, audience preparation, message sending, webhook processing, and analytics ingestion where useful.
 
 ## 5. Number-level queueing and broadcast locking

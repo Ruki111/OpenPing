@@ -1,6 +1,6 @@
 # Queue options and selection criteria
 
-Research date: **19 October 2026**. Group 4 comparison study. **Decision: pending.** This document does not authorize or install a replacement queue.
+Research date: **19 October 2026**. Group 4 comparison study. **Decision: RabbitMQ**, recorded in [queue-decision.md](queue-decision.md). This document is the background comparison.
 
 ## Compare against the existing worker
 
