@@ -49,7 +49,7 @@ async def declare_send_queue(channel: aio_pika.abc.AbstractChannel, phone_number
     )
 
 
-async def _get_channel() -> aio_pika.abc.AbstractChannel:
+async def get_channel() -> aio_pika.abc.AbstractChannel:
     global _connection, _channel
     if _connection is None or _connection.is_closed:
         _connection = await aio_pika.connect_robust(settings.rabbitmq_url)
@@ -76,7 +76,7 @@ async def publish_broadcast(broadcast_id: int, phone_number_id: str | None) -> b
     # read as "due again since the last publish".
     published_at = utcnow()
     try:
-        channel = await _get_channel()
+        channel = await get_channel()
         await declare_send_queue(channel, phone_number_id)
         await channel.default_exchange.publish(
             aio_pika.Message(

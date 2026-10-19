@@ -27,7 +27,7 @@ export const Route = createFileRoute("/dashboard/contacts/")({
 // Our DB fields; the user maps each to one of their sheet's headers.
 const FIELDS = [
   { key: "name", label: "Name", required: true },
-  { key: "phone_country_code", label: "Phone country code", required: true },
+  { key: "phone_country_code", label: "Phone country code", required: false },
   { key: "phone_number", label: "Phone number", required: true },
   { key: "instagram_username", label: "Instagram username", required: false },
   { key: "facebook_user_id", label: "Facebook user ID", required: false },
@@ -119,7 +119,7 @@ function ContactsPage() {
       const form = new FormData();
       form.append("file", file);
       form.append("mapping", JSON.stringify(mapping));
-      const res = await fetch(`${API}/contacts/upload`, {
+      const res = await fetch(`${API}/uploads`, {
         method: "POST",
         credentials: "include",
         body: form,
@@ -129,7 +129,24 @@ function ContactsPage() {
         setError(errorMessage(res.status, data.detail));
         return;
       }
-      setResult(`Imported ${data.count} contact(s) from ${data.filename}.`);
+      // The import runs in the background; poll until it finishes.
+      let upload = data.upload;
+      while (upload.status === "IMPORTING") {
+        setResult(`Importing ${upload.file_name}… ${upload.rows_done} rows read`);
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+        const poll = await fetch(`${API}/uploads/${upload.id}`, { credentials: "include" });
+        if (!poll.ok) continue;
+        upload = (await poll.json()).upload;
+      }
+      if (upload.status === "FAILED") {
+        setResult("");
+        setError(upload.error ?? "The import failed");
+        return;
+      }
+      setResult(
+        `${upload.file_name}: ${upload.rows_done} rows, ${upload.new_contacts} new contacts, ` +
+          `${upload.contacts - upload.new_contacts} already saved, ${upload.invalid_rows} without a usable number.`,
+      );
       setRefreshKey((k) => k + 1); // reload the table below
     } catch {
       setError("Could not reach the server");

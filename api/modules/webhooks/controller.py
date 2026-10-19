@@ -3,9 +3,11 @@
 Two families of event arrive on this one endpoint.
 
 `messages` carries per-message delivery status — sent / delivered / read /
-failed — keyed by the wamid the send call returned. Each is stored in
-ClickHouse and attached to its broadcast recipient: the Graph response says
-Meta accepted the message, not that a handset received it. Customer replies on the same field drive STOP / START opt-outs.
+failed. Each is written to ClickHouse's message_events against the broadcast
+and contact in its biz_opaque_callback_data, which the sender set: no lookup,
+and the order statuses arrive in doesn't matter. The Graph response says Meta
+accepted the message, not that a handset received it. Customer replies on the
+same field drive STOP / START opt-outs.
 
 The rest push template lifecycle events instead of making us poll:
 
@@ -33,9 +35,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from modules.analytics import clickhouse, history
+from modules.analytics import clickhouse
 from modules.analytics.model import RANKS, WEBHOOK_EVENTS
-from modules.broadcasts.model import OptOut
+from modules.broadcasts.model import Broadcast, OptOut
 from modules.environment_variable_settings import settings
 from modules.templates.controller import apply_meta_state
 from modules.templates.meta_payload import from_meta_components, merge_media_handles
@@ -210,8 +212,18 @@ async def _fetch_components(meta_template_id: str) -> dict | None:
         return None
 
 
-def _status_row(entry: dict, raw: str, waba_id: str, phone_number_id: str) -> dict:
-    """One message_statuses row: every status Meta sends, repeats included.
+def _callback(entry: dict) -> tuple[int, int]:
+    """(broadcast_id, contact_id) from the callback data the sender set, or
+    (0, 0) for a message OpenPing didn't send from a broadcast."""
+    try:
+        broadcast_id, contact_id = str(entry["biz_opaque_callback_data"]).split(":")
+        return int(broadcast_id), int(contact_id)
+    except (KeyError, ValueError):
+        return 0, 0
+
+
+def _status_row(entry: dict, raw: str, phone_number_id: str) -> dict:
+    """One message_events row: every status Meta sends, repeats included.
 
     Meta's timestamp is what makes a repeat an exact duplicate.
     """
@@ -226,10 +238,11 @@ def _status_row(entry: dict, raw: str, waba_id: str, phone_number_id: str) -> di
     pricing = entry.get("pricing")
     category = pricing.get("category") if isinstance(pricing, dict) else None
     status_ = WEBHOOK_EVENTS[raw]
+    broadcast_id, contact_id = _callback(entry)
     return {
-        "waba_id": waba_id, "phone_number_id": phone_number_id,
+        "broadcast_id": broadcast_id, "contact_id": contact_id, "phone_number_id": phone_number_id,
         "message_id": str(entry["id"]), "status": status_, "status_rank": RANKS[status_],
-        "event_ts": event_ts, "received_ts": utcnow(),
+        "source": "webhook", "event_ts": event_ts, "received_ts": utcnow(),
         "error_code": error_code if isinstance(error_code, int) else None,
         "error": (details.get("details") if isinstance(details, dict) else None)
         or error.get("title") or error.get("message")
@@ -238,11 +251,11 @@ def _status_row(entry: dict, raw: str, waba_id: str, phone_number_id: str) -> di
     }
 
 
-def _status_rows(value: dict, waba_id: str | None) -> list[dict]:
-    """Rows for every known status in one `messages` change."""
+def _status_rows(value: dict) -> list[dict]:
+    """Rows for every known status in one `messages` change. Each carries its
+    WABA as `_waba` until _own_broadcasts has checked it."""
     statuses = value.get("statuses")
-    waba_id = waba_id or settings.meta_waba_id
-    if not isinstance(statuses, list) or not waba_id:
+    if not isinstance(statuses, list):
         return []
     metadata = value.get("metadata")
     phone_number_id = str((metadata or {}).get("phone_number_id") or "") if isinstance(metadata, dict) else ""
@@ -252,8 +265,25 @@ def _status_rows(value: dict, waba_id: str | None) -> list[dict]:
             continue
         raw = str(entry.get("status") or "").lower()
         if raw in WEBHOOK_EVENTS:
-            rows.append(_status_row(entry, raw, waba_id, phone_number_id))
+            rows.append(_status_row(entry, raw, phone_number_id))
     return rows
+
+
+async def _own_broadcasts(session: AsyncSession, rows: list[dict]) -> list[dict]:
+    """Keep a status on its broadcast only if it came from that broadcast's
+    WABA. The callback data is ours, but another WABA on the same app could
+    send one that looks the same; those are stored under broadcast 0."""
+    ids = {row["broadcast_id"] for row in rows if row["broadcast_id"]}
+    owners = dict(
+        (await session.exec(select(Broadcast.id, Broadcast.waba_id).where(Broadcast.id.in_(ids)))).all()
+    ) if ids else {}
+    checked = []
+    for row in rows:
+        waba = row.pop("_waba")
+        if row["broadcast_id"] and owners.get(row["broadcast_id"]) != (waba or settings.meta_waba_id):
+            row = {**row, "broadcast_id": 0, "contact_id": 0}
+        checked.append(row)
+    return checked
 
 
 async def _handle_inbound(
@@ -371,7 +401,7 @@ async def receive_event(request: Request, session: AsyncSession) -> dict:
                 continue
 
             if field == "messages":
-                statuses += _status_rows(value, entry.get("id"))
+                statuses += [{**row, "_waba": entry.get("id")} for row in _status_rows(value)]
                 applied += await _handle_inbound(session, entry.get("id"), value)
                 continue
 
@@ -381,6 +411,7 @@ async def receive_event(request: Request, session: AsyncSession) -> dict:
             if result:
                 applied.append(result)
 
+    statuses = await _own_broadcasts(session, statuses)
     try:
         await session.commit()
         if applied:
@@ -397,11 +428,9 @@ async def receive_event(request: Request, session: AsyncSession) -> dict:
 
     # After the PostgreSQL commit: if this fails, Meta retries the whole POST,
     # the opt-out and template upserts repeat harmlessly, and statuses that
-    # did land are stored twice, which no read can tell apart. Stored first,
-    # then attached to recipients: see modules/analytics/history.py.
+    # did land are stored twice, which no read can tell apart.
     try:
-        await clickhouse.insert("message_statuses", statuses)
-        await clickhouse.insert("message_events", await history.attach(statuses))
+        await clickhouse.insert("message_events", statuses)
     except (httpx.HTTPError, RuntimeError) as error:
         logger.warning("Webhook statuses not stored in ClickHouse; requesting redelivery: %s", error)
         raise HTTPException(

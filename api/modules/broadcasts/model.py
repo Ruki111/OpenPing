@@ -13,9 +13,9 @@ class Broadcast(SQLModel, table=True):
 
     Meta has no broadcast object — this row exists purely on our side, to give
     a fan-out of per-recipient sends a single thing to name, watch and report
-    on. Delivery counts are derived from broadcast_recipients rather than kept
-    here: a denormalized counter and a webhook that can arrive twice do not
-    survive contact with each other.
+    on. It sends to everyone in one upload, in contact id order; what happened
+    to each message is in ClickHouse's message_events, never counted here. See
+    docs/Messaging/upload-based-sending.md.
     """
 
     __tablename__ = "broadcasts"
@@ -32,11 +32,15 @@ class Broadcast(SQLModel, table=True):
     language: str
     category: str
 
+    # Who to send to. NULL only on rows from before uploads existed.
+    upload_id: Optional[int] = Field(default=None, foreign_key="uploads.id", index=True)
+
     # {"header": {"1": "contact.name", "media": "https://..."},
     #  "body":   {"1": "contact.name", "2": "50%"},
     #  "buttons":{"0": "SUMMER50"}}
-    # A value starting with "contact." is resolved per recipient; anything
-    # else is a literal sent to everyone. See modules/broadcasts/payload.py.
+    # A value starting with "contact." is resolved per recipient, from the
+    # upload's row first; anything else is a literal sent to everyone. See
+    # modules/broadcasts/payload.py.
     variables: dict = Field(default_factory=dict, sa_column=Column(JSONB, nullable=False))
 
     # QUEUED -> SENDING -> COMPLETED, or FAILED if the fan-out itself broke.
@@ -61,13 +65,18 @@ class Broadcast(SQLModel, table=True):
     # Set while QUEUED in a rate-limit backoff: the number stays this
     # broadcast's, so nothing queued behind it starts first. Cleared on claim.
     sender_hold: bool = Field(default=False)
-    # Set when the send list is pruned, 30 days after the broadcast finished.
-    # Its recipients are then read from ClickHouse alone, and it can no
-    # longer be resumed. See modules/analytics/closeout.py.
-    closed_out_at: Optional[datetime] = Field(
-        default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
-    )
     total: int = Field(default=0)
+
+    # Progress, in place of a send list. Moved only by compare-and-set, so two
+    # workers can't take the same contact (sender.py):
+    # The last contact id taken from the upload; everyone after it is untouched.
+    taken_through: int = Field(default=0)
+    # Contacts taken but whose results aren't in ClickHouse yet. Non-empty at
+    # the start of a run means the last worker died mid-send: they're recorded
+    # as UNKNOWN, never resent automatically.
+    in_flight: list = Field(default_factory=list, sa_column=Column(JSONB, nullable=False, server_default="[]"))
+    # Contacts Meta refused with a rate limit: not sent, so sent again first.
+    retry: list = Field(default_factory=list, sa_column=Column(JSONB, nullable=False, server_default="[]"))
     error: Optional[str] = None
     # The client's Idempotency-Key for the create request. Unique per owner,
     # so a double-click or a retried POST returns this broadcast instead of
@@ -85,39 +94,6 @@ class Broadcast(SQLModel, table=True):
     )
 
 
-class BroadcastRecipient(SQLModel, table=True):
-    """One template message to one phone number.
-
-    Written up front as PENDING so a broadcast interrupted mid-fan-out can say
-    exactly who was reached and who was not, rather than leaving the gap to be
-    inferred from a count.
-    """
-
-    __tablename__ = "broadcast_recipients"
-
-    id: Optional[int] = Field(default=None, primary_key=True)
-    broadcast_id: int = Field(foreign_key="broadcasts.id", index=True)
-    # Nullable: deleting a contact must not erase the record of having
-    # messaged them.
-    contact_id: Optional[int] = Field(default=None, foreign_key="contacts.id")
-    name: Optional[str] = None
-    # Digits only, country code included — what Meta's `to` field wants.
-    phone: str = Field(index=True)
-
-    # The send list: PENDING -> IN_FLIGHT -> SENT (Meta accepted) or FAILED
-    # (refused), or SKIPPED before an opted-out send. Set only by the sender
-    # and Resume; delivered and read are Meta's statuses, in ClickHouse.
-    status: str = Field(default="PENDING", index=True)
-    # Meta's wamid: the key ClickHouse joins Meta's statuses on.
-    message_id: Optional[str] = Field(default=None, index=True)
-    error_code: Optional[int] = None
-    error: Optional[str] = None
-
-    updated_at: datetime = Field(
-        default_factory=utcnow, sa_column=Column(DateTime(timezone=True), nullable=False)
-    )
-
-
 class OptOut(SQLModel, table=True):
     """A phone number that asked this WABA to stop broadcasting to it.
 
@@ -130,7 +106,7 @@ class OptOut(SQLModel, table=True):
 
     id: Optional[int] = Field(default=None, primary_key=True)
     waba_id: Optional[str] = Field(default=None, index=True)
-    # Digits only, as on BroadcastRecipient.phone.
+    # Digits only, country code first, as contacts.phone_digits.
     phone: str = Field(index=True)
     # "keyword" (a STOP reply) or "manual" (toggled in the contacts list).
     source: str = "keyword"

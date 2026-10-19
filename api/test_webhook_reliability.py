@@ -16,14 +16,11 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 from fastapi.responses import JSONResponse
-from sqlalchemy import func
 from sqlalchemy.engine import make_url
-from sqlalchemy.exc import IntegrityError, OperationalError
+from sqlalchemy.exc import IntegrityError
 from sqlmodel.ext.asyncio.session import AsyncSession
-from sqlmodel import select
 
 from modules.analytics import clickhouse
-from modules.broadcasts.model import BroadcastRecipient
 from modules.db.session import engine
 from modules.environment_variable_settings import settings
 from modules.whatsapp import client as whatsapp
@@ -79,8 +76,8 @@ async def run(report: Path | None = None) -> int:
     async def receipt(mid: str):
         """The strongest status ClickHouse holds for a wamid, or None."""
         found = await clickhouse.execute(
-            "SELECT argMax(tuple(status, error), tuple(status_rank, event_ts)) AS top FROM message_statuses "
-            "WHERE message_id = {m:String} HAVING count() > 0 FORMAT JSONEachRow", params={"m": mid},
+            "SELECT argMax(tuple(status, error), tuple(status_rank, event_ts)) AS top FROM message_events "
+            "WHERE message_id = {m:String} AND source = 'webhook' HAVING count() > 0 FORMAT JSONEachRow", params={"m": mid},
         )
         if not found.strip():
             return None
@@ -90,8 +87,8 @@ async def run(report: Path | None = None) -> int:
     async def count_receipts(mid: str):
         """Stored copies of the wamid's strongest status: one, however often sent."""
         return int(await clickhouse.execute(
-            "SELECT count() FROM message_statuses FINAL WHERE message_id = {m:String} AND status_rank = "
-            "(SELECT max(status_rank) FROM message_statuses WHERE message_id = {m:String})", params={"m": mid},
+            "SELECT count() FROM message_events FINAL WHERE message_id = {m:String} AND status_rank = "
+            "(SELECT max(status_rank) FROM message_events WHERE message_id = {m:String})", params={"m": mid},
         ))
 
     async def campaign(client):
@@ -215,9 +212,8 @@ async def run(report: Path | None = None) -> int:
                 detail = await recipient_state(client, late_bid)
                 check("receipt survives reconnection and a stale replay", detail["counts"] == {"READ": 1} and len(stub.calls) == calls_before)
 
-                async with AsyncSession(engine) as session:
-                    rows = (await session.exec(select(func.count()).select_from(BroadcastRecipient).where(BroadcastRecipient.broadcast_id == bid))).one()
-                check("callback replay never creates extra recipients", rows == 1)
+                detail = await recipient_state(client, bid)
+                check("callback replay never creates extra recipients", sum(detail["counts"].values()) == 1 and len(detail["recipients"]) == 1)
     finally:
         await cleanup(owner_id)
         await drop_clickhouse("openping_tests_reliability")

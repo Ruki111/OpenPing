@@ -1,17 +1,18 @@
 import csv
 import io
+import json
 import logging
 from contextlib import asynccontextmanager
 
 import httpx
 from fastapi import HTTPException, Request, Response, UploadFile, status
-from sqlalchemy import func, update
+from sqlalchemy import func, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from modules.analytics import reports
-from modules.broadcasts.model import Broadcast, BroadcastRecipient, OptOut
+from modules.broadcasts.model import Broadcast, OptOut
 from modules.broadcasts.payload import (
     MissingValue,
     build_components,
@@ -27,6 +28,7 @@ from modules.environment_variable_settings import settings
 from modules.middlewares import current_user_id
 from modules.templates.controller import _active_waba_id, _scoped_template, _waba_scope
 from modules.templates.model import Template, utcnow
+from modules.uploads.model import Upload, UploadContact
 from modules.whatsapp import client as whatsapp
 from modules.whatsapp.connection import configuration_error
 
@@ -56,7 +58,7 @@ ERROR_LABELS = {
 
 
 def error_label(recipient: dict) -> str | None:
-    """`recipient` is a row dict, from PostgreSQL or from ClickHouse after close-out."""
+    """`recipient` is a recipient row dict (see _recipients)."""
     return ERROR_LABELS.get(recipient["error_code"]) or recipient["error"]
 
 
@@ -138,7 +140,7 @@ async def _dashboard_counts(owner_id: int, broadcasts: list[Broadcast]) -> dict[
     if not broadcasts:
         return {}
     try:
-        found = await reports.counts(owner_id, [b.id for b in broadcasts])
+        found = await reports.counts([b.id for b in broadcasts])
     except (httpx.HTTPError, RuntimeError) as error:
         logger.warning("ClickHouse counts unavailable: %s", error)
         return {}
@@ -205,13 +207,12 @@ async def preview_broadcast(
     request: Request, body: BroadcastPreview, session: AsyncSession
 ) -> dict:
     """The exact components array one recipient would receive. Sends nothing."""
-    owner_id = current_user_id(request)
     template = await _scoped_template(session, body.template_id, _active_waba_id())
 
     contact = None
     if body.contact_id is not None:
         contact = await session.get(Contact, body.contact_id)
-        if contact is None or contact.owner_id != owner_id:
+        if contact is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND, detail="Contact not found"
             )
@@ -232,7 +233,7 @@ async def preview_broadcast(
 
 
 async def _sendable_template(
-    session: AsyncSession, template_id: int, waba_id: str | None, variables: dict
+    session: AsyncSession, template_id: int, waba_id: str | None, variables: dict, columns=()
 ) -> Template:
     """The template, if it can be sent with these variables; 4xx otherwise.
 
@@ -254,7 +255,7 @@ async def _sendable_template(
     if reason:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=reason)
 
-    missing = missing_variables(template.components, variables)
+    missing = missing_variables(template.components, variables, columns)
     if missing:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -293,6 +294,38 @@ async def _created_by(session: AsyncSession, owner_id: int, key: str) -> dict | 
     }
 
 
+_OPTED_OUT = text("""
+    SELECT count(*) FROM upload_contacts uc
+    JOIN contacts c ON c.id = uc.contact_id
+    JOIN opt_outs o ON o.phone = c.phone_digits AND o.waba_id = :waba
+    WHERE uc.upload_id = :upload
+""")
+
+
+async def _selection_upload(session: AsyncSession, owner_id: int, contact_ids: list[int]) -> Upload:
+    """Contacts picked by hand, saved as an upload so there is one way to send.
+
+    Each contact's own name is its row, so `contact.name` reads the same."""
+    contacts = (await session.exec(select(Contact).where(Contact.id.in_(contact_ids)))).all()
+    contacts = [c for c in contacts if phone_digits(c.phone)]
+    if not contacts:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="None of the selected contacts have a usable phone number",
+        )
+    upload = Upload(
+        file_name="Selected contacts", uploaded_by=owner_id, status="DONE", columns=["name"],
+        rows_done=len(contacts), contacts=len(contacts),
+    )
+    session.add(upload)
+    await session.flush()
+    session.add_all(
+        [UploadContact(upload_id=upload.id, contact_id=c.id, fields={"name": c.name}) for c in contacts]
+    )
+    await session.flush()
+    return upload
+
+
 async def create_broadcast(
     request: Request, body: BroadcastCreate, session: AsyncSession
 ) -> dict:
@@ -305,37 +338,31 @@ async def create_broadcast(
     waba_id = _active_waba_id()
     _require_sending_configured()
 
-    template = await _sendable_template(session, body.template_id, waba_id, body.variables)
+    if body.upload_id is not None:
+        upload = await session.get(Upload, body.upload_id)
+        if upload is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Upload not found")
+        if upload.status != "DONE":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="This upload is still importing" if upload.status == "IMPORTING" else "This upload failed to import",
+            )
+        columns = upload.columns
+    else:
+        upload, columns = None, ["name"]
+    template = await _sendable_template(session, body.template_id, waba_id, body.variables, columns)
+    if upload is None:
+        upload = await _selection_upload(session, owner_id, body.contact_ids)
 
-    query = select(Contact).where(Contact.owner_id == owner_id)
-    if body.audience == "selected":
-        query = query.where(Contact.id.in_(body.contact_ids))
-    contacts = (await session.exec(query)).all()
-
-    # Deduplicated by number, not by contact row. The same person imported
-    # twice is one message: two is a double charge and, to the recipient, spam.
-    recipients: dict[str, Contact] = {}
-    for contact in contacts:
-        digits = phone_digits(contact.phone)
-        if digits:
-            recipients.setdefault(digits, contact)
-
-    if not recipients:
+    # Counted, not removed: the sender skips anyone opted out when it gets to
+    # them, so a STOP after this moment counts too.
+    skipped = (await session.execute(_OPTED_OUT, {"upload": upload.id, "waba": waba_id})).scalar_one()
+    if skipped == upload.contacts:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="None of the selected contacts have a usable phone number",
+            detail="Every contact in this upload has opted out of broadcasts",
         )
-
-    # Left out entirely rather than written as SKIPPED: they were never part
-    # of this send. The sender re-checks per chunk for later opt-outs.
-    opted_out = await _opted_out(session, waba_id, recipients)
-    for digits in opted_out:
-        del recipients[digits]
-    if not recipients:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Every selected contact has opted out of broadcasts",
-        )
+    total = upload.contacts
 
     # Read before the commit below: committing expires every attribute on
     # both rows, and touching template.name afterwards is a lazy load in a
@@ -354,7 +381,8 @@ async def create_broadcast(
         variables=body.variables,
         status="QUEUED",
         run_after=body.scheduled_at or utcnow(),
-        total=len(recipients),
+        upload_id=upload.id,
+        total=total,
         request_key=key,
     )
     session.add(broadcast)
@@ -367,17 +395,6 @@ async def create_broadcast(
             return earlier
         raise
 
-    session.add_all(
-        [
-            BroadcastRecipient(
-                broadcast_id=broadcast.id,
-                contact_id=contact.id,
-                name=contact.name,
-                phone=digits,
-            )
-            for digits, contact in recipients.items()
-        ]
-    )
     await session.commit()
     await session.refresh(broadcast)
 
@@ -386,35 +403,34 @@ async def create_broadcast(
     if not body.scheduled_at:
         await publish_broadcast(broadcast.id, broadcast.phone_number_id)
     logger.info(
-        "Queued broadcast %s (%s) to %d recipients",
+        "Queued broadcast %s (%s) to %d contacts",
         broadcast.id,
         template_name,
-        len(recipients),
+        total,
     )
 
     message = (
-        f"Scheduled '{template_name}' to {len(recipients)} contacts"
+        f"Scheduled '{template_name}' to {total} contacts"
         if body.scheduled_at
-        else f"Sending '{template_name}' to {len(recipients)} contacts"
+        else f"Sending '{template_name}' to {total} contacts"
     )
-    if opted_out:
-        message += f" ({len(opted_out)} skipped: opted out)"
+    if skipped:
+        message += f" ({skipped} will be skipped: opted out)"
     return {
         "message": message,
         "broadcast": broadcast.model_dump(),
-        "skipped": len(opted_out),
+        "skipped": skipped,
     }
 
 
 async def send_test(request: Request, body: BroadcastTest, session: AsyncSession) -> dict:
     """Send the real message to one contact. No broadcast row, no recipients."""
-    owner_id = current_user_id(request)
     waba_id = _active_waba_id()
     _require_sending_configured()
     template = await _sendable_template(session, body.template_id, waba_id, body.variables)
 
     contact = await session.get(Contact, body.contact_id)
-    if contact is None or contact.owner_id != owner_id:
+    if contact is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Contact not found")
     to = phone_digits(contact.phone)
     if not to:
@@ -505,13 +521,7 @@ async def get_broadcast(
             detail="This broadcast's report is temporarily unavailable; try again shortly",
         )
     async with _clickhouse_or_503(broadcast_id):
-        if broadcast.closed_out_at:
-            # Its send list is pruned; recipients live only in ClickHouse.
-            recipients = await reports.recipients(owner_id, broadcast_id, limit=limit, offset=offset)
-        else:
-            recipients = await reports.with_history(
-                owner_id, broadcast_id, await _send_list(session, broadcast_id, offset=offset, limit=limit)
-            )
+        recipients = await _recipients(session, broadcast, limit=limit, offset=offset)
     return {
         "broadcast": broadcast.model_dump(),
         "counts": counts,
@@ -520,26 +530,51 @@ async def get_broadcast(
     }
 
 
-# Send-list rows per ClickHouse lookup when exporting; their wamids go in
-# the request URL.
+# Contacts per ClickHouse lookup when exporting; their ids go in the URL.
 _EXPORT_PAGE = 1000
 
 
-async def _send_list(
-    session: AsyncSession, broadcast_id: int, *, limit: int, offset: int = 0, after_id: int = 0
+async def _recipients(
+    session: AsyncSession, broadcast: Broadcast, *, limit: int, offset: int = 0, after_id: int = 0
 ) -> list[dict]:
-    """A page of the broadcast's send list, as the sender left it."""
+    """A page of the broadcast's contacts, in send order, each with its status
+    from ClickHouse. Contacts with no row yet are PENDING."""
+    if broadcast.upload_id is None:
+        return []
+    # The page's ids first, from the primary key alone, then just those rows.
+    # Offsetting the join threw away every joined row before the page (3.6s
+    # at offset 3M of 6M), and an IN (subquery) was planned badly (1.3s for
+    # page 1); two queries take milliseconds. Measured in the step 7 load test.
+    ids = (
+        await session.exec(
+            select(UploadContact.contact_id)
+            .where(UploadContact.upload_id == broadcast.upload_id, UploadContact.contact_id > after_id)
+            .order_by(UploadContact.contact_id)
+            .offset(offset)
+            .limit(limit)
+        )
+    ).all()
+    if not ids:
+        return []
+    page = (
+        await session.exec(
+            select(UploadContact.fields, Contact)
+            .join(Contact, Contact.id == UploadContact.contact_id)
+            .where(UploadContact.upload_id == broadcast.upload_id, UploadContact.contact_id.in_(ids))
+            .order_by(UploadContact.contact_id)
+        )
+    ).all()
+    found = await reports.states(broadcast.id, [contact.id for _, contact in page])
+    pending = {"status": "PENDING", "message_id": None, "error_code": None, "error": None, "updated_at": None}
     return [
-        row.model_dump()
-        for row in (
-            await session.exec(
-                select(BroadcastRecipient)
-                .where(BroadcastRecipient.broadcast_id == broadcast_id, BroadcastRecipient.id > after_id)
-                .order_by(BroadcastRecipient.id)
-                .offset(offset)
-                .limit(limit)
-            )
-        ).all()
+        {
+            "id": contact.id,
+            "contact_id": contact.id,
+            "name": (fields or {}).get("name") or contact.name,
+            "phone": phone_digits(contact.phone),
+            **found.get(contact.id, pending),
+        }
+        for fields, contact in page
     ]
 
 
@@ -556,7 +591,7 @@ async def _clickhouse_or_503(broadcast_id: int):
 
 
 async def _clickhouse_counts(broadcast: Broadcast) -> dict[str, int]:
-    found = await reports.counts(broadcast.owner_id, [broadcast.id])
+    found = await reports.counts([broadcast.id])
     return reports.with_pending(found.get(broadcast.id, {}), broadcast.total)
 
 
@@ -594,14 +629,11 @@ async def export_broadcast(
     owner_id = current_user_id(request)
     broadcast = await _owned_broadcast(session, broadcast_id, owner_id)
     async with _clickhouse_or_503(broadcast_id):
-        if broadcast.closed_out_at:
-            rows = await reports.recipients(owner_id, broadcast_id, limit=broadcast.total or 1)
-        else:
-            rows = []
-            while page := await _send_list(
-                session, broadcast_id, limit=_EXPORT_PAGE, after_id=rows[-1]["id"] if rows else 0
-            ):
-                rows += await reports.with_history(owner_id, broadcast_id, page)
+        rows = []
+        while page := await _recipients(
+            session, broadcast, limit=_EXPORT_PAGE, after_id=rows[-1]["contact_id"] if rows else 0
+        ):
+            rows += page
 
     buffer = io.StringIO()
     writer = csv.writer(buffer)
@@ -614,16 +646,13 @@ async def export_broadcast(
             [
                 row["phone"],
                 row["name"] or "",
-                # IN_FLIGHT on a broadcast that is not sending is a fan-out
-                # that died mid-call: Meta may or may not have the message.
-                "UNKNOWN"
-                if row["status"] == "IN_FLIGHT" and broadcast.status != "SENDING"
-                else row["status"],
+                # A send cut off mid-call: Meta may or may not have it.
+                "UNKNOWN" if row["status"] == "IN_FLIGHT" else row["status"],
                 error_label(row) or "",
                 row["message_id"] or "",
                 row["error_code"] if row["error_code"] is not None else "",
                 row["error"] or "",
-                updated_at if isinstance(updated_at, str) else updated_at.isoformat(),
+                updated_at or "",
             ]
         )
 
@@ -689,21 +718,19 @@ async def retry_broadcast(
     session: AsyncSession,
     include_unknown: bool = False,
 ) -> dict:
-    """Re-queue the recipients a send never reached.
+    """Resume: carry on sending to the contacts not yet taken, retries first.
 
-    Only PENDING rows are picked up, so anyone already SENT stays sent rather
-    than being charged for again. Genuinely FAILED rows are left alone: a
-    frequency cap or an invalid number does not become deliverable by asking
-    again.
+    Nobody already taken is sent to again, so anyone SENT stays sent rather
+    than being charged for again, and FAILED stays failed: a frequency cap or
+    an invalid number does not become deliverable by asking again.
 
-    `include_unknown` also releases IN_FLIGHT rows — ones claimed by a fan-out
-    that died before recording an outcome. Meta may or may not have accepted
-    those, and without a wamid there is no way to find out, so re-sending them
-    is a decision with a real chance of a duplicate. It is opt-in for exactly
-    that reason, and never the default.
+    `include_unknown` also resends to contacts still UNKNOWN: taken by a send
+    that was cut off, and never confirmed by a Meta webhook since. Meta may or
+    may not have those, so resending risks a duplicate. It is opt-in for
+    exactly that reason, and never the default.
 
     Nothing is sent from here: the broadcast goes back to QUEUED, due now,
-    and the worker's atomic claim decides who runs it — so two retries pressed
+    and the worker's atomic claim decides who runs it — so two resumes pressed
     at once still produce one fan-out. Also how a rate-limited broadcast is
     pushed to retry immediately instead of waiting out its backoff.
     """
@@ -721,35 +748,35 @@ async def retry_broadcast(
             status_code=status.HTTP_409_CONFLICT,
             detail="A cancelled broadcast cannot be resumed",
         )
-    if broadcast.closed_out_at:
+    if broadcast.upload_id is None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="This broadcast has been archived and cannot be resumed",
+            detail="This broadcast is from before uploads and can't be resumed; create a new one",
         )
 
     released = 0
     if include_unknown:
-        result = await session.execute(
-            update(BroadcastRecipient)
-            .where(
-                BroadcastRecipient.broadcast_id == broadcast_id,
-                BroadcastRecipient.status == "IN_FLIGHT",
+        async with _clickhouse_or_503(broadcast_id):
+            unknown = await reports.unknown_contacts(broadcast_id, limit=broadcast.total or 1)
+        if unknown:
+            await session.execute(
+                text("UPDATE broadcasts SET retry = retry || CAST(:ids AS jsonb) WHERE id = :id AND status <> 'SENDING'"),
+                {"ids": json.dumps(unknown), "id": broadcast_id},
             )
-            .values(status="PENDING", updated_at=utcnow())
-        )
-        released = result.rowcount or 0
+            released = len(unknown)
+    await session.refresh(broadcast)
 
-    pending = (
+    remaining = len(broadcast.retry) + (
         await session.exec(
             select(func.count())
-            .select_from(BroadcastRecipient)
+            .select_from(UploadContact)
             .where(
-                BroadcastRecipient.broadcast_id == broadcast_id,
-                BroadcastRecipient.status == "PENDING",
+                UploadContact.upload_id == broadcast.upload_id,
+                UploadContact.contact_id > broadcast.taken_through,
             )
         )
     ).one()
-    if not pending:
+    if not remaining and not broadcast.in_flight:
         await session.rollback()
         return {"message": "Every recipient has already been sent to", "queued": 0}
 
@@ -764,7 +791,7 @@ async def retry_broadcast(
     await session.commit()
     await publish_broadcast(broadcast_id, phone_number_id)
 
-    message = f"Resuming {pending} recipients"
+    message = f"Resuming {remaining} recipients"
     if released:
         message += f", including {released} whose outcome was never recorded"
-    return {"message": message, "queued": pending, "released": released}
+    return {"message": message, "queued": remaining, "released": released}

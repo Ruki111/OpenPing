@@ -5,6 +5,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from sqlmodel import SQLModel
 from sqlmodel.ext.asyncio.session import AsyncSession
 
+from modules.contacts.model import PHONE_DIGITS_SQL
 from modules.environment_variable_settings import settings
 
 engine = create_async_engine(settings.database_url, echo=False)
@@ -22,13 +23,41 @@ _COLUMN_ADDITIONS = (
     "ALTER TABLE templates ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()",
     "ALTER TABLE templates ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()",
     "CREATE INDEX IF NOT EXISTS ix_templates_status ON templates (status)",
-    # Every contacts query filters on owner_id.
-    "CREATE INDEX IF NOT EXISTS ix_contacts_owner_id ON contacts (owner_id)",
+    # Broadcasts send to an upload and track progress on their own row; the
+    # send list is gone. See docs/Messaging/upload-based-sending.md.
+    "DROP TABLE IF EXISTS broadcast_recipients",
+    "ALTER TABLE broadcasts DROP COLUMN IF EXISTS closed_out_at",
+    "ALTER TABLE broadcasts ADD COLUMN IF NOT EXISTS upload_id INTEGER REFERENCES uploads (id)",
+    "CREATE INDEX IF NOT EXISTS ix_broadcasts_upload_id ON broadcasts (upload_id)",
+    "ALTER TABLE broadcasts ADD COLUMN IF NOT EXISTS taken_through INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE broadcasts ADD COLUMN IF NOT EXISTS in_flight JSONB NOT NULL DEFAULT '[]'",
+    "ALTER TABLE broadcasts ADD COLUMN IF NOT EXISTS retry JSONB NOT NULL DEFAULT '[]'",
+    "ALTER TABLE uploads ADD COLUMN IF NOT EXISTS columns JSONB NOT NULL DEFAULT '[]'",
+    # Contacts are shared: one per number for every user. owner_id became
+    # created_by, and nothing filters on it any more.
+    """
+    DO $$
+    BEGIN
+        IF EXISTS (SELECT 1 FROM information_schema.columns
+                   WHERE table_name = 'contacts' AND column_name = 'owner_id') THEN
+            ALTER TABLE contacts RENAME COLUMN owner_id TO created_by;
+        END IF;
+    END $$;
+    """,
+    "DROP INDEX IF EXISTS ix_contacts_owner_id",
+    f"ALTER TABLE contacts ADD COLUMN IF NOT EXISTS phone_digits VARCHAR GENERATED ALWAYS AS ({PHONE_DIGITS_SQL}) STORED",
+    # Merge numbers stored more than once, from before the unique index, into
+    # the oldest contact, which is kept exactly as it is.
+    """
+    WITH keep AS (
+        SELECT id, min(id) OVER (PARTITION BY phone_digits) AS kept
+        FROM contacts WHERE phone_digits <> ''
+    )
+    DELETE FROM contacts c USING keep WHERE c.id = keep.id AND keep.id <> keep.kept
+    """,
+    # Partial: a contact with no digits at all isn't a number to dedupe.
+    "CREATE UNIQUE INDEX IF NOT EXISTS uq_contacts_phone_digits ON contacts (phone_digits) WHERE phone_digits <> ''",
     "CREATE INDEX IF NOT EXISTS ix_templates_meta_template_id ON templates (meta_template_id)",
-    # Every delivery-status webhook looks a recipient up by wamid, and the
-    # broadcast detail page reads one broadcast's recipients in id order.
-    "CREATE INDEX IF NOT EXISTS ix_broadcast_recipients_message_id ON broadcast_recipients (message_id)",
-    "CREATE INDEX IF NOT EXISTS ix_broadcast_recipients_broadcast_id ON broadcast_recipients (broadcast_id)",
     # The worker polls for due broadcasts by these two.
     "ALTER TABLE broadcasts ADD COLUMN IF NOT EXISTS run_after TIMESTAMPTZ NOT NULL DEFAULT NOW()",
     "CREATE INDEX IF NOT EXISTS ix_broadcasts_status_run_after ON broadcasts (status, run_after)",
@@ -42,10 +71,8 @@ _COLUMN_ADDITIONS = (
     # there, and the flag that tracked copying old broadcasts, are gone.
     "DROP TABLE IF EXISTS analytics_outbox",
     "ALTER TABLE broadcasts DROP COLUMN IF EXISTS history_backfilled",
-    "ALTER TABLE broadcasts ADD COLUMN IF NOT EXISTS closed_out_at TIMESTAMPTZ",
-    # Duplicate sends: one create request makes one broadcast, and one
-    # broadcast messages a number once. Subtransactions for the same reason
-    # as uq_templates_meta_template_id below.
+    # Duplicate sends: one create request makes one broadcast. A
+    # subtransaction for the same reason as uq_templates_meta_template_id below.
     "ALTER TABLE broadcasts ADD COLUMN IF NOT EXISTS request_key VARCHAR",
     """
     DO $$
@@ -54,15 +81,6 @@ _COLUMN_ADDITIONS = (
             ON broadcasts (owner_id, request_key);
     EXCEPTION WHEN OTHERS THEN
         RAISE WARNING 'broadcasts.request_key is not unique, index skipped: %', SQLERRM;
-    END $$;
-    """,
-    """
-    DO $$
-    BEGIN
-        CREATE UNIQUE INDEX IF NOT EXISTS uq_broadcast_recipients_broadcast_phone
-            ON broadcast_recipients (broadcast_id, phone);
-    EXCEPTION WHEN OTHERS THEN
-        RAISE WARNING 'broadcast_recipients has a number twice in one broadcast, index skipped: %', SQLERRM;
     END $$;
     """,
     # Delivery statuses live only in ClickHouse now.
@@ -118,6 +136,7 @@ async def init_db() -> None:
     from modules.broadcasts import model as broadcasts_model  # noqa: F401
     from modules.contacts import model as contacts_model  # noqa: F401
     from modules.templates import model as templates_model  # noqa: F401
+    from modules.uploads import model as uploads_model  # noqa: F401
     from modules.user import model  # noqa: F401
     from modules.user_roles import model as user_roles_model  # noqa: F401
     from modules.whatsapp import model as whatsapp_model  # noqa: F401

@@ -1,0 +1,595 @@
+# How broadcasts work
+
+Status: **how the system works today**, 20 October 2026. Not a plan: everything here is built, tested, and was checked live against Meta on the test number. The design history and the reasons behind each choice are in [Messaging/upload-based-sending.md](Messaging/upload-based-sending.md).
+
+A broadcast sends one approved WhatsApp template to everyone in one uploaded file of numbers. This document follows a broadcast from the file to the dashboard: what is stored where, which process does what, and what the user sees.
+
+## Contents
+
+1. [The picture](#1-the-picture)
+2. [Where data lives](#2-where-data-lives)
+3. [Contacts](#3-contacts)
+4. [Uploads](#4-uploads)
+5. [Templates and variables](#5-templates-and-variables)
+6. [Creating a broadcast](#6-creating-a-broadcast)
+7. [Workers](#7-workers)
+8. [The send loop](#8-the-send-loop)
+9. [Errors from Meta](#9-errors-from-meta)
+10. [Crashes, restarts and outages](#10-crashes-restarts-and-outages)
+11. [Pause, Cancel, Resume, Resend unknown](#11-pause-cancel-resume-resend-unknown)
+12. [Webhooks](#12-webhooks)
+13. [Statuses and counting](#13-statuses-and-counting)
+14. [The API](#14-the-api)
+15. [The frontend](#15-the-frontend)
+16. [Settings](#16-settings)
+17. [Speed and limits](#17-speed-and-limits)
+18. [Tests](#18-tests)
+19. [Where the code is](#19-where-the-code-is)
+
+## 1. The picture
+
+```
+ User                      API process (FastAPI)                         Meta
+ ────                      ─────────────────────                         ────
+ upload CSV  ──POST /uploads──▶ save file, uploads row ──▶ RabbitMQ "import"
+                                     │
+                         import worker ◀─────────────────┘
+                         reads file 5,000 rows at a time
+                         ▶ contacts (one per number)
+                         ▶ upload_contacts (who is in the file + their row)
+
+ new broadcast ─POST /broadcasts─▶ broadcasts row ──▶ RabbitMQ "send.<number>"
+                                     │
+                         broadcast worker ◀───────────────┘
+                         takes 50 contacts at a time ──────────────▶ send template
+                         (taken_through / in_flight / retry)          (+ callback data
+                                     │                                  "broadcast:contact")
+                                     ▼                                       │
+                              ClickHouse message_events ◀── webhook ◀────────┘
+                                     │                    (sent / delivered /
+                                     ▼                     read / failed)
+ dashboard  ◀─GET /broadcasts/{id}── counts + recipient list
+```
+
+Three stores, one queue:
+
+- **PostgreSQL** holds what we decided: contacts, files, broadcasts and their progress.
+- **ClickHouse** holds what happened: one row per thing that happened to a message. It is only ever appended to.
+- **RabbitMQ** holds the work: one job per import, one job per broadcast run.
+- **Disk** holds uploaded files until they are imported.
+
+There is no send list: no table with a row per person per broadcast.
+
+## 2. Where data lives
+
+### PostgreSQL
+
+| Table | One row per | What it's for |
+| --- | --- | --- |
+| `contacts` | phone number | The person. Shared by every user. |
+| `uploads` | uploaded file | The file, its import progress and its summary. |
+| `upload_contacts` | contact in a file | Who is in which file, and what that file said about them. |
+| `broadcasts` | campaign | What to send, to which file, and how far it got. |
+| `opt_outs` | number that replied STOP | Never broadcast to these. |
+| `templates` | WhatsApp template | Synced from Meta; only `APPROVED` ones can be sent. |
+| `users`, `roles`, `whatsapp_connections`, `aws_credentials` | | Accounts, permissions, the connected WhatsApp number. |
+
+**`contacts`**
+
+| Column | Notes |
+| --- | --- |
+| `id` | |
+| `name` | From the first file (or form) that had this number. Never changed by later files. |
+| `phone` | JSON `{country_code, number}`, digits only, e.g. `{"country_code": "91", "number": "9876543210"}`. |
+| `phone_digits` | Both joined, e.g. `919876543210`. Computed by PostgreSQL from `phone`. **Unique**: the database refuses a number twice. |
+| `instagram_username`, `facebook_user_id` | Optional. |
+| `created_by` | The user who added the number first. Nothing filters on it: every user sees every contact. |
+
+**`uploads`**
+
+| Column | Notes |
+| --- | --- |
+| `id`, `file_name`, `uploaded_by`, `created_at` | |
+| `column_mapping` | Which file column is the name, phone and country code, as chosen in the upload form. Empty means "guess from the headers". |
+| `columns` | The keys every row's `fields` can have: the file's other columns plus `name`. What template variables can be filled from. |
+| `status`, `error` | `IMPORTING`, then `DONE` or `FAILED` with the reason. |
+| `rows_done` | Non-blank rows read so far. Where an import resumes after a crash, and the row total once `DONE`. |
+| `invalid_rows`, `new_contacts`, `contacts` | The summary: rows without a usable number, numbers that became new contacts, and distinct contacts in the file. |
+| `updated_at` | Moved by every chunk. An `IMPORTING` upload that hasn't moved for 5 minutes is queued again. |
+
+**`upload_contacts`**
+
+| Column | Notes |
+| --- | --- |
+| `upload_id`, `contact_id` | Primary key: a contact is in a file once. Sorted by `contact_id`, which is the order a broadcast sends in. |
+| `fields` | That file's row for the contact, every column except the phone, by header: `{"name": "Ada", "coupon": "DIWALI20"}`. |
+
+**`broadcasts`**
+
+| Column | Notes |
+| --- | --- |
+| `id`, `owner_id`, `name`, `created_at` | Broadcasts are per user: you only see your own. |
+| `upload_id` | Who to send to. |
+| `template_id`, `template_name`, `language`, `category` | The template, with its name and category copied at create. |
+| `variables` | How to fill the template: `{"body": {"1": "contact.name", "2": "50%"}, "buttons": {"0": "SAVE50"}}`. See [section 5](#5-templates-and-variables). |
+| `waba_id`, `phone_number_id` | The WhatsApp account and number it sends from, fixed at create. |
+| `status` | `QUEUED`, `SENDING`, `PAUSED`, `CANCELLED`, `COMPLETED` or `FAILED`. |
+| `run_after` | When it may run: now, a schedule, or the end of a rate-limit wait. |
+| `error` | Why it stopped, failed or is waiting, in words for the user. |
+| `total` | Contacts in the upload, counted at create. |
+| `taken_through` | **Progress.** The last contact ID taken from the upload. Everyone after it is untouched. |
+| `in_flight` | Contact IDs taken whose results aren't in ClickHouse yet. Empty except during a chunk. |
+| `retry` | Contact IDs Meta refused **without sending** (rate limit, account problem). Sent first on the next run. |
+| `sender_hold` | Set while waiting out a rate limit: the number stays this broadcast's. |
+| `published_at`, `updated_at` | Queue bookkeeping, and the lease heartbeat. |
+| `request_key` | The create request's Idempotency-Key, unique per user: a double click returns the same broadcast. |
+| `completed_at` | |
+
+**`opt_outs`**: `waba_id` and `phone` (digits), unique together, and `source` (`keyword` for a STOP reply, `manual` for the toggle in the contacts list).
+
+### ClickHouse
+
+One table, **`message_events`**: one row per thing that happened to a message. Rows are never edited or deleted (except by the 13-month retention).
+
+| Column | Notes |
+| --- | --- |
+| `broadcast_id`, `contact_id` | Who. `0, 0` for a status of a message we didn't send from a broadcast. |
+| `message_id` | Meta's message ID (`wamid…`), if there is one. |
+| `status` | From the sender: `ACCEPTED`, `FAILED`, `UNKNOWN`, `SKIPPED`. From Meta: `SENT`, `DELIVERED`, `READ`, `PLAYED`, `FAILED`. |
+| `status_rank` | Strength: `ACCEPTED`/`SENT` 1, `FAILED` 2, `DELIVERED` 3, `READ`/`PLAYED` 4, anything else 0. |
+| `source` | `api` (the sender) or `webhook` (Meta). |
+| `phone_number_id` | The sending number. |
+| `event_ts`, `received_ts` | When it happened (Meta's time for webhooks), and when we stored it. |
+| `error_code`, `error` | Meta's error code and text, or ours. |
+| `pricing_category` | From Meta's webhook, when present. |
+
+Example, one broadcast and two contacts:
+
+| broadcast_id | contact_id | message_id | status | source | error |
+| --- | --- | --- | --- | --- | --- |
+| 501 | 9001 | wamid.A | ACCEPTED | api | |
+| 501 | 9001 | wamid.A | DELIVERED | webhook | |
+| 501 | 9001 | wamid.A | READ | webhook | |
+| 501 | 9002 | | FAILED | api | Receiver is not a WhatsApp user |
+
+- **Engine:** `ReplacingMergeTree`, sorted by `(broadcast_id, contact_id, status, event_ts, message_id)`. An exact repeat (Meta sends some webhooks twice) collapses into one row. The message ID is in the key so different messages under broadcast `0` stay apart.
+- **Partitions and retention:** by month of `received_ts`, kept 13 months. Retention uses our receive time, so a strange Meta timestamp can't expire a row the moment it's written.
+- **Inserts:** `async_insert = 1, wait_for_async_insert = 1`. ClickHouse batches the many small webhook inserts into a few big writes, and each request still waits until its row is stored.
+
+The table is created on API startup (`init_clickhouse`). If ClickHouse is down at startup, the API still starts; whatever writes to ClickHouse tries to create the table again first.
+
+### RabbitMQ
+
+| Queue | One message per | Consumed by |
+| --- | --- | --- |
+| `send.<phone_number_id>` | broadcast run (`{"broadcast_id": 501}`) | The broadcast worker. Quorum queue, single active consumer: one broadcast sends per number at a time, across every process. |
+| `send.dead` | unreadable send job | Nobody: kept for a person to look at. |
+| `import` | upload (`{"upload_id": 77}`) | The import worker. Durable. |
+
+A job carries only an ID. PostgreSQL decides what actually happens, so a job delivered twice does nothing the second time.
+
+### Disk
+
+`UPLOAD_DIR` (`api/data/uploads`, ignored by git) holds each uploaded file as `<upload id>.<ext>` until its import finishes, then deletes it. In production it's the `upload_data` volume (`deployment/compose.webhook.yml`), so a redeploy mid-import doesn't lose the file. Every API process must see the same folder.
+
+## 3. Contacts
+
+**One contact per phone number, shared by every user.** If two files have the same number, there's one contact, in both files.
+
+**An existing contact is never changed.** Adding or importing a number that exists leaves the stored contact exactly as it is. A file's own values for that person are kept in `upload_contacts.fields` instead ([section 4](#4-uploads)).
+
+### Phone numbers
+
+Every number is cleaned the same way (`normalize_phone`, `api/modules/contacts/parser.py`), from an optional country code and a number:
+
+| Input | Stored as | Why |
+| --- | --- | --- |
+| `98765 43210`, no country code | `91` + `9876543210` | 10 digits, no code: `DEFAULT_COUNTRY_CODE` is added. |
+| `09876543210`, no country code | `91` + `9876543210` | A leading `0` is dropped first. |
+| `+44 7911 123456` | `447911123456` | `+` means it has its own code; any country code column is ignored. |
+| `0044 7911 123456` | `447911123456` | `00` means the same as `+`. |
+| `919876543210`, no country code | `919876543210` | More than 10 digits: taken to include a code already. 91 is not added again. |
+| `415 555 2671` with country code `+1` | `1` + `4155552671` | A country code column is used as given, never rewritten. |
+| `12345` | refused | Fewer than 10 digits and no code. |
+| more than 15 digits | refused | Longer than any real number (E.164). |
+
+The 10-digit rule fits India, the US and the UK. A default country with other number lengths would need its own setting.
+
+### Duplicates already stored
+
+Numbers stored twice from before the unique rule are merged on API startup: the oldest contact is kept unchanged and the others are deleted. With the unique index in place this finds nothing.
+
+### Opt-outs
+
+A number opts out by replying `STOP`, `STOP PROMOTIONS`, `UNSUBSCRIBE` or `OPT OUT` (the whole message, any case), or by the toggle in the contacts list. It opts back in with `START` or `SUBSCRIBE`, or the toggle. Opt-outs are per WhatsApp account and per number, so they cover every file the number is in.
+
+### Endpoints
+
+| Endpoint | What it does |
+| --- | --- |
+| `GET /contacts?q=&limit=&offset=&sort=&order=` | Every contact, searchable by name, number, Instagram or Facebook ID, each with `opted_out`. |
+| `POST /contacts` | Add one. An existing number returns the stored contact with "Contact already exists"; an unusable one is a 400. |
+| `POST /contacts/parse-headers` | A file's header row, for the column-mapping form. |
+| `PUT` / `DELETE /contacts/{id}/opt-out` | Opt a number out of, or back into, broadcasts. |
+
+## 4. Uploads
+
+An upload is a file of numbers that becomes contacts. A broadcast sends to everyone in one upload.
+
+### Step by step
+
+1. **Upload** (`POST /uploads`, a file plus the optional column mapping).
+   - CSV, XLSX and XLS are accepted. One Excel sheet holds at most 1,048,576 rows, so big lists should be CSV.
+   - The header row is checked straight away. A file with no phone or name column is refused with a 400 before anything is saved.
+   - Required columns: a name and a phone number. A country code column is optional.
+   - Otherwise an `uploads` row is created (`IMPORTING`), the file is saved to `UPLOAD_DIR`, and an `import` job goes on the queue. The user gets the upload back at once.
+2. **Import** (the import worker, [section 7](#7-workers)). One worker reads the file in order, from `rows_done`, 5,000 rows per transaction. For each chunk:
+   1. **Clean each row:** a usable number (the rules above) and a name, or the row counts as invalid. Blank rows are skipped and don't count.
+   2. **Create the new contacts**, sorted by number so two imports can't deadlock on numbers they share: `INSERT … ON CONFLICT (phone_digits) DO NOTHING`. Existing numbers are left alone. The rows inserted are the new-contact count.
+   3. **Link every number in the chunk**, new or existing, to the upload with its row as `fields`. A number twice in one file keeps its first row.
+   4. **Move `rows_done` and the counts**, only if `rows_done` still has the value this worker read. If another worker got there first, this chunk is rolled back and this worker stops.
+3. **Finish.**
+   - At the end of the file the upload is `DONE`. If it had no usable rows at all, it's `FAILED` with "No valid contacts found in file".
+   - The file is deleted.
+   - `ANALYZE` runs on `upload_contacts` and `contacts`, so PostgreSQL plans the broadcast pages well straight away (without it, page 1 of a 6M upload took 0.6 s instead of 16 ms).
+   - The user sees, for example, **"5,000,000 rows, 2,000,000 new contacts, 2,999,988 already saved, 12 without a usable number."**
+
+### `fields`: each file's own values
+
+```
+contacts                       upload_contacts
+9001  919876543210  Ada        77  9001  {name: Ada,    coupon: D20}
+                               78  9001  {name: Ada L., coupon: NY50}   ← same contact, file 78's row
+```
+
+A broadcast to upload 78 greets her as "Ada L." with coupon NY50; one to upload 77 says "Ada" and D20. The contact itself still says "Ada". Keys are the file's headers, lower-cased with spaces as `_` (`Coupon Code` → `coupon_code`), plus `name`.
+
+### Crashes and stuck imports
+
+- **A worker dies:** its job wasn't acknowledged, so RabbitMQ gives it to another worker, which carries on from `rows_done`. Running a chunk twice changes nothing.
+- **A job is lost** (worker died, broker lost it, publish failed): every 60 seconds each API process queues again any upload still `IMPORTING` that hasn't moved for 5 minutes.
+- **Two workers on one upload:** only one can move `rows_done` past each chunk, so nothing is counted twice.
+
+### Picked contacts
+
+Contacts picked by hand on the New broadcast page are saved as an upload of their own ("Selected contacts", already `DONE`), with each contact's name as their row. There is one way to send.
+
+### Endpoints
+
+| Endpoint | What it does |
+| --- | --- |
+| `POST /uploads` | Upload a file (`file`, optional `mapping`). Answers at once with the upload. |
+| `GET /uploads?limit=&offset=` | Every upload, newest first. Shared by all users, like contacts. |
+| `GET /uploads/{id}` | One upload, for polling its progress. |
+
+## 5. Templates and variables
+
+Only templates Meta has `APPROVED` can be sent, and only the standard shape (header, body, footer, buttons). `GET /broadcasts/templates` lists them with what the form has to collect: header text tokens, a media header, a location header, body tokens and button values.
+
+Each variable is either:
+
+- **The same text for everyone:** any value, e.g. `"50%"`.
+- **Filled per person:** `"contact.<field>"`. For each contact the sender looks in that upload's `fields` first, then the contact itself:
+  - `contact.name`: the file's name for this person, else the contact's name.
+  - `contact.coupon`, or any other file column: the file's value. Allowed only if the upload has that column; otherwise creating the broadcast is a 422 naming it.
+  - `contact.phone`: the contact's number.
+  - `contact.instagram_username`, `contact.facebook_user_id`: from the contact.
+
+If a value is empty for one person, that person is `FAILED` with which variable was missing, and nobody else is affected. Values are cleaned of newlines, tabs and long runs of spaces, which Meta refuses.
+
+**Media headers:** a file uploaded through `POST /broadcasts/media` becomes a Meta media ID that every recipient gets: JPEG/PNG up to 5 MB, MP4/3GP up to 16 MB, PDF up to 100 MB. Or a public URL.
+
+**Preview and test:**
+
+- `POST /broadcasts/preview` shows the exact message one contact would get, and sends nothing.
+- `POST /broadcasts/test` sends the real message to one contact. It records no broadcast and nothing in ClickHouse, and refuses opted-out contacts.
+
+## 6. Creating a broadcast
+
+`POST /broadcasts` with a name, template, variables, optional `scheduled_at`, and **either** `upload_id` **or** `contact_ids`.
+
+1. **Idempotency:** with an `Idempotency-Key` header, a repeat of the same request returns the broadcast the first one made. The frontend sends one per visit to the page, so a double click or a retry after a lost response can't send twice.
+2. **Checks**, before anything is saved:
+   - WhatsApp sending is configured;
+   - the template is `APPROVED` and a supported shape;
+   - every variable has a value, and every `contact.<column>` exists in the upload;
+   - the upload is `DONE` (409 while it's still importing, or if it failed);
+   - `scheduled_at` is in the future and has a timezone.
+3. **Picked contacts** are saved as an upload first ([section 4](#picked-contacts)).
+4. **Opted-out contacts are counted, not removed.** The sender skips them when it reaches them, so a STOP that arrives after this moment counts too. If everyone in the upload has opted out, it's a 400.
+5. **The row:** status `QUEUED`, `run_after` now or the schedule, `total` = contacts in the upload, the sending number and WABA fixed now.
+6. **Queued:** a send-now broadcast is published to `send.<number>` straight away; a scheduled one is published by the scheduler when it's due. The response says, for example, "Sending 'diwali_offer' to 5,000,000 contacts (312 will be skipped: opted out)".
+
+Nothing is copied: a 6M broadcast is one new row.
+
+## 7. Workers
+
+Every API process (`uvicorn main:app`) runs three background tasks next to the web server:
+
+| Task | Loop | What it does |
+| --- | --- | --- |
+| **Broadcast consumer + scheduler** (`broadcasts/consumer.py`) | every 15 s | Consumes `send.<number>` for the connected number and any number an unfinished broadcast uses. Each tick, publishes broadcasts that are due and not already queued: a schedule that arrived, a rate-limit wait that ended, a Resume, a lease that expired. Anything published but not run within 15 minutes is published again. |
+| **Import consumer** (`uploads/importer.py`) | every 60 s | Consumes `import`, one import at a time per process. Each tick, requeues stale imports. |
+| **ClickHouse table setup** | at startup | Creates `message_events` if missing. |
+
+Running more API processes adds workers. Different numbers send in parallel; one number never sends two broadcasts at once.
+
+### Who may send a broadcast
+
+A broadcast job only sends after **claiming** the broadcast, in one PostgreSQL update:
+
+- the broadcast is `QUEUED` and due, or `SENDING` with a lease nobody has renewed for 60 seconds (its worker died);
+- **and** no other broadcast on the same number is `SENDING` under a live lease, or waiting out a rate limit (`sender_hold`).
+
+An advisory lock per number makes "is the number free?" and "then it's mine" one step. The claim sets `SENDING`. A heartbeat renews the lease every 15 seconds while it sends.
+
+A job that loses the claim does nothing. If the broadcast is still due (its number was busy), it's marked so the next scheduler tick publishes it again.
+
+### Before the first message
+
+Each run checks, and fails the broadcast with a reason instead of sending, if:
+
+- it has no upload (only possible for very old rows);
+- the template is gone or no longer `APPROVED`;
+- WhatsApp isn't configured, or the connected WABA changed since it was created;
+- it sends from a number other than the connected one and Meta says that number isn't in the WABA.
+
+If ClickHouse is unreachable, it waits 1 minute (`QUEUED`, holding its number) and tries again, because nothing is sent that can't be recorded.
+
+## 8. The send loop
+
+Once claimed, the worker loops until there's nobody left:
+
+1. **Reload the broadcast.** If it's no longer `SENDING` (paused or cancelled), stop.
+2. **Recover**, if `in_flight` isn't empty: an earlier worker died mid-chunk ([section 10](#10-crashes-restarts-and-outages)).
+3. **Take the next contacts, before sending them.**
+   - If `retry` has contacts, they go first: `retry` moves into `in_flight`.
+   - Otherwise the next 50 of the upload after `taken_through`, in contact ID order: `taken_through` moves to the last of them, and they go into `in_flight`.
+
+   Either way it is one update that only matches if `taken_through`, `retry` and `in_flight` still hold what this worker read and the broadcast is still `SENDING`. If it doesn't match (paused, cancelled, or another worker moved first), the worker stops. **This is what makes a contact sent at most once automatically.**
+4. **If nobody is left** (no `retry`, nothing after `taken_through`), the broadcast is `COMPLETED`.
+5. **Check opt-outs** for these 50, now: opted-out contacts get a `SKIPPED` row; a contact without a usable number gets `FAILED`.
+6. **Send to Meta**, 10 at a time (`BROADCAST_CONCURRENCY`).
+   - One Graph call per contact, with values filled from `fields`.
+   - Each carries `biz_opaque_callback_data: "<broadcast id>:<contact id>"`, which Meta sends back on every status webhook for that message.
+   - Marketing templates go to the Marketing Messages edge if `META_USE_MM_LITE` is on.
+7. **Record every result** in ClickHouse, retrying for up to 5 minutes:
+   - `ACCEPTED` with the message ID;
+   - `FAILED` with Meta's code and text;
+   - `UNKNOWN` (outcome unknown);
+   - `SKIPPED`.
+8. **Clear `in_flight`**, and add anyone Meta refused without sending to `retry`. Again one update that only matches if `in_flight` still holds these contacts.
+9. **Then:**
+   - if one refusal was account-wide, the broadcast is `PAUSED` with the reason;
+   - else if anyone was rate-limited, it waits 2 minutes (`QUEUED`, holding its number) and continues from `retry`;
+   - otherwise, the next chunk.
+
+A 6M broadcast is 120,000 chunks of 50. Pause and Cancel take effect within one chunk.
+
+## 9. Errors from Meta
+
+| Meta says | What happens to the contact | What happens to the broadcast |
+| --- | --- | --- |
+| Accepted, with a message ID | `ACCEPTED` (shown as SENT) | Continues. |
+| Accepted, no message ID | `UNKNOWN` | Continues. |
+| Rate limit: HTTP 429, or codes 4, 80007, 130429, 131056, 133016 | Not sent: goes to `retry` | Waits 2 minutes holding its number, then sends `retry` first. Repeats while Meta keeps refusing. |
+| Account-wide: codes 10, 190, 368, 131031, 131042, 132001, 132015, 132016 (permissions, expired token, policy block, account locked, payment, template missing, paused or disabled) | Not sent: goes to `retry` | `PAUSED` with "Meta refused the send: …. Fix it, then press Resume." |
+| No answer: timeout, HTTP 408 or 5xx, or no error code | `UNKNOWN` (Meta may have it) | Continues. Never resent automatically. |
+| Anything else (invalid number, not on WhatsApp, frequency cap…) | `FAILED` with code and text | Continues. |
+| A bug in our code for one send | `UNKNOWN` | Continues. |
+
+The recipient list shows Meta's text, or a plainer explanation for common codes: 131026 not on WhatsApp, 131047 outside the 24-hour window, 131049 Meta's marketing cap per person, 131050 the person stopped marketing messages, 132015 template paused, and others.
+
+## 10. Crashes, restarts and outages
+
+The rule: **a contact is sent at most once automatically, and nobody is dropped without showing on the dashboard.**
+
+| What happens | What the system does |
+| --- | --- |
+| **Worker killed mid-chunk** (SIGKILL, power, OOM) | Its job wasn't acknowledged, but its lease is still live, so a redelivery does nothing. After 60 seconds the lease expires and the next scheduler tick hands the broadcast to another worker. That worker first **recovers** `in_flight`: each contact with no row in ClickHouse gets an `UNKNOWN` row (nothing is deleted or changed), `in_flight` is cleared, and sending carries on from `taken_through`. At most one chunk, 50 people, is `UNKNOWN`; in practice only the sends still waiting for Meta's answer. |
+| **Unknowns that did reach Meta** | Their `sent`/`delivered` webhook carries `broadcast:contact` and outranks `UNKNOWN`, so they settle by themselves within seconds. |
+| **Graceful shutdown** (deploy, SIGTERM) | The running chunk is handed back: results that came back are recorded, contacts not yet sent go to `retry`, only sends cut off mid-request are `UNKNOWN`. The broadcast is `QUEUED` and due now, and the job is redelivered to the next worker at once. |
+| **A stalled worker wakes up after being replaced** | Its next take or record doesn't match the row any more, so it stops. It can't send to anyone the new worker took. |
+| **Job delivered twice, or two workers race** | Only one claims the broadcast; the other does nothing. |
+| **ClickHouse down before a run** | Nothing is sent; the broadcast waits 1 minute holding its number, and retries. |
+| **ClickHouse down after Meta accepted a chunk** | Results are retried for 5 minutes. Then the broadcast is `FAILED` ("ClickHouse is unavailable… Press Resume once it is back"), with `in_flight` still set. Resume recovers that chunk as above, and Meta's webhooks (which Meta retries while we answer 503) record what was sent. |
+| **PostgreSQL down** | The run fails before or between chunks; nothing unrecorded was sent. The scheduler republishes it. |
+| **RabbitMQ down at create** | The broadcast is saved anyway; the scheduler publishes it once the broker is back. |
+
+## 11. Pause, Cancel, Resume, Resend unknown
+
+| Action | Allowed from | Effect |
+| --- | --- | --- |
+| **Pause** (`POST /broadcasts/{id}/pause`) | `QUEUED`, `SENDING` | Status becomes `PAUSED`. A sending worker stops within one chunk: its next take doesn't match. |
+| **Cancel** (`POST /broadcasts/{id}/cancel`) | `QUEUED`, `SENDING`, `PAUSED` | Status becomes `CANCELLED`, final. Nobody not yet taken is ever messaged. |
+| **Resume** (`POST /broadcasts/{id}/retry`) | anything but `SENDING` and `CANCELLED` | Back to `QUEUED`, due now, error cleared, published. It carries on from `retry` and `taken_through`. Nobody already taken is sent again. If nobody is left, it says "Every recipient has already been sent to". Also how a rate-limit wait is cut short. |
+| **Resend unknown** (`POST /broadcasts/{id}/retry?include_unknown=true`) | same as Resume | Adds every contact whose status is still `UNKNOWN` to `retry`, then resumes. Meta may already have those messages, so it may send a few twice and be charged again. The page asks for confirmation. It's the only way anyone is sent twice, and a person decides it. |
+
+When the run's end and a Pause or Cancel happen at the same time, the user's action wins: the sender's final write only applies while the broadcast is still `SENDING`.
+
+## 12. Webhooks
+
+Meta posts to `POST /webhooks/whatsapp` (verified with `GET` once, when the callback URL is saved).
+
+1. **Signature:** the `X-Hub-Signature-256` HMAC of the exact body, with the app secret. A missing or wrong signature is a 401. Without an app secret, production refuses (503) and development accepts with a warning.
+2. **`messages` field, statuses** (`sent`, `delivered`, `read`, `played`, `failed`). Each becomes one `message_events` row:
+   - **Who:** from `biz_opaque_callback_data` (`"501:9001"` → broadcast 501, contact 9001). There is no lookup, and the order statuses arrive in doesn't matter. In the live test `delivered` arrived before `sent`, and one `delivered` arrived twice.
+   - **Same account:** the broadcasts named in the webhook are looked up in PostgreSQL by ID. A status whose broadcast belongs to a different WABA is stored under broadcast `0`.
+   - **No callback data** (a message not sent from a broadcast): stored under broadcast `0`, with its message ID.
+   - Meta's error code and text and pricing category are kept.
+3. **`messages` field, customer replies:** STOP / START opt-outs ([section 3](#opt-outs)).
+4. **Template fields:** status (approved, rejected, paused…), quality, category and component changes update the `templates` row.
+5. **Storing:** PostgreSQL changes (opt-outs, templates) are committed first, then the statuses go to ClickHouse. If either fails, the answer is a 503 and Meta retries the whole delivery. Repeats change nothing.
+
+Checked live on 20 October 2026: Meta returns the callback data on `sent`, `delivered` and `read`, for a utility template and for a marketing template with variables and a copy-code button. Not yet seen live: `failed` (needs a send to a number other than the test number) and the Marketing Messages edge (switched off).
+
+## 13. Statuses and counting
+
+### A contact's status in a broadcast
+
+It is the **strongest** of that contact's rows in `message_events`:
+
+| Shown as | Comes from | Strength |
+| --- | --- | --- |
+| `READ` | Meta `read` or `played` | 16 |
+| `DELIVERED` | Meta `delivered` | 12 |
+| `FAILED` | sender `FAILED`, or Meta `failed` | 8 |
+| `SENT` | sender `ACCEPTED`, or Meta `sent` | 4 |
+| `SKIPPED` | sender `SKIPPED` (opted out) | 2 |
+| `IN_FLIGHT` (labelled **UNKNOWN** in the UI) | sender `UNKNOWN` | 1 |
+| `PENDING` | no row yet | 0 |
+
+So a late `sent` can't move a `READ` contact back, a `delivered` beats a reordered `failed`, and a repeated webhook changes nothing. The API calls UNKNOWN `IN_FLIGHT`, as the frontend always has; the page shows it as UNKNOWN.
+
+### Counts
+
+`counts` for a broadcast = each contact's strongest status, counted, in one ClickHouse query over `message_events`. Contacts with no row yet are `total` minus everyone counted, shown as `PENDING`. For example `READ 2,939,400 · DELIVERED 2,100,000 · SENT 840,000 · FAILED 120,000 · UNKNOWN 600`.
+
+### Delivery outcome
+
+A one-word summary, separate from the run's status:
+
+| Outcome | When |
+| --- | --- |
+| `PENDING` | someone is still `PENDING` |
+| `UNKNOWN` | someone is `UNKNOWN` |
+| `PARTIAL_FAILURE` / `FAILED` | some failed, with or without anyone accepted |
+| `AWAITING_DELIVERY` | everyone accepted, some not yet delivered |
+| `DELIVERED` | everyone delivered or read |
+| `SKIPPED` | everyone skipped |
+
+A `COMPLETED` broadcast means the sender is finished. Deliveries and reads keep arriving by webhook afterwards.
+
+## 14. The API
+
+All broadcast endpoints need a login. Creating, testing and media need the `create_broadcast` permission; uploading needs `create_contact`. A user only sees their own broadcasts.
+
+| Endpoint | Returns |
+| --- | --- |
+| `GET /broadcasts/templates` | Sendable templates and the variables each needs. |
+| `POST /broadcasts` | Create ([section 6](#6-creating-a-broadcast)). |
+| `POST /broadcasts/preview`, `/test`, `/media` | [Section 5](#5-templates-and-variables). |
+| `GET /broadcasts?limit=&offset=` | Your broadcasts, newest first, each with `counts` and `delivery_outcome`. If ClickHouse is down, they're listed with empty counts. |
+| `GET /broadcasts/{id}?limit=&offset=` | The broadcast, its `counts`, `delivery_outcome`, and a page of `recipients` in send order. Each recipient has contact ID, name (the file's), phone, status, message ID, error code, error and a plain `error_label`, and `updated_at`. Contacts are paged from PostgreSQL and their statuses read from ClickHouse for just that page. 503 if ClickHouse is down. |
+| `GET /broadcasts/{id}/report` | Counts, outcome, `total`, `delivered_total` (delivered + read) and `read_total`. |
+| `GET /broadcasts/{id}/export.csv` | Every recipient: phone, name, status, reason, message ID, error code, error, updated at. Built in pages of 1,000. |
+| `POST /broadcasts/{id}/pause`, `/cancel`, `/retry` | [Section 11](#11-pause-cancel-resume-resend-unknown). |
+| `GET /health/analytics` | Whether ClickHouse answers (always 200; alert on `"unreachable"`). |
+
+## 15. The frontend
+
+The frontend (TanStack Start, `frontend/`, http://localhost:3000 in development) talks only to the API above.
+
+**Contacts page** (`/dashboard/contacts`)
+
+1. Pick a CSV or Excel file. Its headers are read (`/contacts/parse-headers`) and matched to Name, Phone number, Phone country code (optional), Instagram and Facebook by common header names. The user can change any match.
+2. **Upload contacts** posts the file to `/uploads`, then polls `/uploads/{id}` every 2 seconds, showing "Importing people.csv… 120,000 rows read".
+3. At the end it shows the summary ("6 rows, 3 new contacts, 1 already saved, 1 without a usable number"), or the failure reason.
+4. The table below lists every contact with search, sorting, paging and the opt-out toggle. A number without a separate country code shows as `+919876543210`.
+
+**New broadcast page** (`/dashboard/broadcasts/new`)
+
+1. **Name** (for your records) and **template**. Only approved templates are listed; unsupported ones show the reason. The template's body text is shown.
+2. **Values:** for each variable, "Same text for everyone" or a field, filled per person. The fields are name, phone, Instagram, Facebook, plus the chosen file's own columns. Media headers take an uploaded file or a public URL; location headers take coordinates.
+3. **Recipients:**
+   - **Everyone in an uploaded file:** a list of imported files with their contact counts.
+   - **Pick contacts:** a searchable list of the first 200, with checkboxes and an "opted out" badge.
+
+   Above 1,000 it warns that Meta's daily limit may hold some back.
+4. **Check and send:**
+   - **Test send** to one contact.
+   - **Send at** (optional, local time).
+   - For marketing templates, a consent checkbox the user must tick.
+5. **Send to N** / **Schedule for N**. It sends an `Idempotency-Key` that is the same for the whole visit, then opens the broadcast's page.
+
+**Broadcasts list** (`/dashboard/broadcasts`)
+
+- Every broadcast, with status, a delivery bar and counts. It refreshes every 4 seconds.
+- `QUEUED` shows as **SCHEDULED** (in the future), or **WAITING** (a rate-limit wait).
+- `COMPLETED` shows as **SEND FINISHED**: deliveries can still arrive.
+
+**Broadcast page** (`/dashboard/broadcasts/{id}`)
+
+- **Summary and counts:** template, category, language, recipient count, the schedule if any, the delivery bar and counts, and the error or waiting reason.
+- **Recipients:** the first 500, with status, reason and message ID.
+- **Refreshing:** every 4 seconds. It stops once the broadcast is finished and nobody is pending, unknown or merely sent, or after about 10 minutes (reload to resume).
+- **Buttons:**
+  - **Pause** and **Cancel**, with confirmation for Cancel;
+  - **Resume**;
+  - **Resend unknown**, with a confirmation that it may duplicate messages;
+  - **Export CSV**.
+
+## 16. Settings
+
+In `api/.env` (see `api/.env.example`):
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `DATABASE_URL` | local `openping` | PostgreSQL. |
+| `RABBITMQ_URL` | local | RabbitMQ. |
+| `CLICKHOUSE_URL` | local | ClickHouse (database `openping`). |
+| `BROADCAST_CONCURRENCY` | `10` | Sends to Meta at once, per running broadcast. |
+| `DEFAULT_COUNTRY_CODE` | `91` | Added to imported 10-digit numbers without a code. |
+| `UPLOAD_DIR` | `data/uploads` | Where uploaded files wait to be imported. Shared by every API process. |
+| `META_USE_MM_LITE` | `false` | Send marketing templates through Meta's Marketing Messages edge. |
+| `META_*` | | The WhatsApp app and number. Normally saved by connecting WhatsApp in the app, which stores them in `whatsapp_connections`. |
+
+Fixed in code: 50 contacts per chunk, 60-second lease, 15-second heartbeat and scheduler tick, 2-minute rate-limit wait, 1-minute wait while ClickHouse is down, 5-minute ClickHouse retry, 5,000 rows per import transaction, 5-minute stale import, 13-month ClickHouse retention.
+
+## 17. Speed and limits
+
+Measured on the dev machine, 20 October 2026, with 6,000,000 contacts in one upload and 14 million `message_events` rows (Meta stubbed):
+
+| What | Time |
+| --- | --- |
+| Importing through the importer (measured at 100,000 rows) | ~8,000 rows/s, so **6M in about 12 minutes** |
+| Dashboard counts | 0.5 s |
+| Recipient page 1 / a page 3M deep / an export page of 1,000 | 0.016 s / 0.38 s / 0.03 s |
+| Finding the UNKNOWN contacts (Resend unknown) | 0.33 s |
+| The sender, if Meta answered instantly | 575 sends/s |
+| The sender with Meta taking 200 ms a send, 10 at a time | 49 sends/s, so **6M take about 34 hours** |
+
+**Sending speed is set by Meta, not by us.** Meta's default throughput is 80 messages a second per number, so 6M take at least 21 hours on one number. `BROADCAST_CONCURRENCY=10` reaches about 50 a second; about 16 would reach 80. Meta also caps unique people per 24 hours by account tier, and that cap has to allow the list at all. Rate-limited sends wait and retry by themselves.
+
+Other limits:
+
+- One file per broadcast; combine lists into one upload.
+- One Excel sheet holds at most 1,048,576 rows; use CSV for more.
+- A contact's own name is never updated by a later file (by design); the file's name is used in that file's broadcasts.
+- Phone length rules assume 10-digit national numbers for the default country.
+
+## 18. Tests
+
+Run from `api/` with the docker-compose services up and `DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/openping_tests`:
+
+| Test | Covers |
+| --- | --- |
+| `test_contacts_parser.py` | Reading CSV/XLSX/XLS, header matching, `fields`, unreadable files. |
+| `test_contacts_shared.py` | Phone rules, one contact per number, merging old duplicates, every user sees the same contacts. |
+| `test_uploads.py` | Upload, import, summary, `fields`, crash and resume, two workers at once, no valid rows, stale requeue, the real RabbitMQ round trip. |
+| `test_broadcasts_api.py` | The whole flow: create, send, values from a file, webhooks, failures, rate limit and Resume, unknowns and Resend unknown, a faked crash, pause, schedule, cancel, test send, export, opt-outs. |
+| `test_broadcast_edge_cases.py` | Reordered and repeated webhooks, early webhooks, unknown outcomes, bad signatures, another WABA, invalid variables, a 80-contact broadcast with every kind of outcome across two chunks. |
+| `test_broadcast_consumer.py` | RabbitMQ: one broadcast per number at a time, numbers in parallel, duplicate jobs, the scheduler and rate-limit hold, a worker killed with SIGKILL mid-send, a graceful shutdown, dead letters, broker down. |
+| `test_campaign_report.py` | The report and dashboard counts, repeats, ClickHouse down before and during a send. |
+| `test_webhook_reliability.py` | Webhook signatures, duplicates, concurrency, ClickHouse down, lost acknowledgements, late callbacks. |
+| `test_duplicate_sends.py` | Idempotency-Key on create, the unique contact-per-upload rule. |
+| `test_clickhouse_schema.py` | The table, its key and retention, strongest status, retiring the old tables. |
+| `test_broadcast_payload.py`, `test_meta_payload.py`, `test_broadcast_media.py` | Building Meta's message from a template and variables. |
+
+## 19. Where the code is
+
+| Part | File |
+| --- | --- |
+| Contacts: model, phone rules, file reading, endpoints | `api/modules/contacts/` (`model.py`, `parser.py`, `controller.py`) |
+| Uploads: model, import worker, endpoints | `api/modules/uploads/` (`model.py`, `importer.py`, `controller.py`) |
+| Broadcasts: model, endpoints | `api/modules/broadcasts/model.py`, `controller.py`, `schemas.py`, `route.py` |
+| Filling templates | `api/modules/broadcasts/payload.py` |
+| The send loop | `api/modules/broadcasts/sender.py` |
+| Queues and scheduler | `api/modules/broadcasts/queue.py`, `consumer.py` |
+| ClickHouse table and reads | `api/modules/analytics/clickhouse.py`, `reports.py`, `model.py` |
+| Webhooks | `api/modules/webhooks/controller.py` |
+| Sending to Meta | `api/modules/whatsapp/client.py` |
+| Database setup and migrations | `api/modules/db/session.py` |
+| Background tasks started | `api/main.py` |
+| Frontend pages | `frontend/src/routes/dashboard/contacts/`, `frontend/src/routes/dashboard/broadcasts/` |
+| Design history | `docs/Messaging/upload-based-sending.md`, `queue-decision.md`, `clickhouse-decision.md` |

@@ -7,7 +7,6 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from modules.analytics import clickhouse
-from modules.analytics import closeout as analytics_closeout
 from modules.auth.route import router as auth_router
 from modules.broadcasts import consumer as broadcast_consumer
 from modules.broadcasts import queue as broadcast_queue
@@ -22,6 +21,8 @@ from modules.environment_variable_settings import settings
 from modules.middlewares import AuthenticationMiddleware
 from modules.middlewares.access_logging import RedactQuerySecrets
 from modules.templates.route import router as templates_router
+from modules.uploads import importer as upload_importer
+from modules.uploads.route import router as uploads_router
 from modules.webhooks.route import router as webhooks_router
 from modules.whatsapp.route import router as whatsapp_router
 
@@ -38,9 +39,9 @@ async def lifespan(app: FastAPI):
         await load_whatsapp_connection(session, validate_environment=True)
         await backfill_sender_numbers(session)
     worker = asyncio.create_task(broadcast_consumer.run_forever())
-    closeout = asyncio.create_task(analytics_closeout.run_forever())
+    imports = asyncio.create_task(upload_importer.run_forever())
     yield
-    for task in (worker, closeout):
+    for task in (worker, imports):
         task.cancel()
         with suppress(asyncio.CancelledError):
             await task
@@ -64,6 +65,7 @@ app.include_router(auth_router)
 app.include_router(broadcasts_router)
 app.include_router(contacts_router)
 app.include_router(templates_router)
+app.include_router(uploads_router)
 app.include_router(webhooks_router)
 app.include_router(whatsapp_router)
 

@@ -90,7 +90,7 @@ const columns: ColumnDef<Contact>[] = [
       const p = row.original.phone;
       return (
         <span className="font-mono">
-          +{p?.country_code} {p?.number}
+          +{[p?.country_code, p?.number].filter(Boolean).join(" ")}
         </span>
       );
     },

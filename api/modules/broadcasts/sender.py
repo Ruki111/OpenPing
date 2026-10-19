@@ -1,17 +1,30 @@
-"""Fan one broadcast out to its recipients.
+"""Fan one broadcast out to everyone in its upload.
 
 Meta has no bulk send, so this is the loop that makes a broadcast a broadcast:
-one Graph call per recipient, bounded concurrency, and a per-recipient result
-written back so a partial send is legible afterwards.
+one Graph call per contact, bounded concurrency, and every outcome written to
+ClickHouse's message_events.
+
+There is no send list. Progress lives on the broadcast row and only moves by
+compare-and-set (see docs/Messaging/upload-based-sending.md):
+
+- taken_through: contacts are taken from the upload in id order, 50 at a
+  time, by moving this past them before anything is sent. A contact is taken
+  once, so it is sent at most once automatically.
+- in_flight: the contacts taken and not yet recorded. Cleared once their
+  results are in ClickHouse. Non-empty when a run starts means the last
+  worker died mid-send: those with no row are written UNKNOWN, never resent.
+- retry: contacts Meta refused with a rate limit or an account-wide error.
+  Not sent, so sent again first on the next run.
 
 Nothing calls this from a request. A RabbitMQ consumer (consumer.py) runs a
-broadcast that is due, and
-the lease below means a broadcast whose process died mid-send is picked up
-again rather than left SENDING forever.
+broadcast that is due, and the lease below means a broadcast whose process
+died mid-send is picked up again rather than left SENDING forever.
 """
 
 import asyncio
+import json
 import logging
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 import httpx
@@ -20,21 +33,23 @@ from sqlalchemy.orm import aliased
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from modules.analytics import clickhouse, history
-from modules.broadcasts.model import Broadcast, BroadcastRecipient, OptOut
-from modules.broadcasts.payload import MissingValue, build_components
+from modules.analytics import clickhouse, reports
+from modules.analytics.model import RANKS
+from modules.broadcasts.model import Broadcast, OptOut
+from modules.broadcasts.payload import MissingValue, build_components, phone_digits
 from modules.contacts.model import Contact
 from modules.db.session import engine
 from modules.environment_variable_settings import settings
 from modules.templates.model import Template, utcnow
+from modules.uploads.model import UploadContact
 from modules.whatsapp import client as whatsapp
 from modules.whatsapp import connection as whatsapp_connection
 from modules.whatsapp.connection import configuration_error
 
 logger = logging.getLogger(__name__)
 
-# Recipients claimed and committed per pass. Also how far a send runs on
-# after Pause or Cancel is pressed, so kept small.
+# Contacts taken per pass. Also how far a send runs on after Pause or Cancel,
+# and the most a crash can leave UNKNOWN, so kept small.
 _CHUNK = 50
 # A SENDING broadcast whose heartbeat is older than this belongs to a process
 # that died. A background task beats every HEARTBEAT however long a chunk
@@ -44,19 +59,19 @@ LEASE = timedelta(seconds=60)
 HEARTBEAT = timedelta(seconds=15)
 # ponytail: fixed backoff. Against a 24h messaging cap this retries every two
 # minutes for hours — each attempt a few unbilled refusals. Make it
-# exponential, with an auto-PAUSE, if that noise starts to matter.
+# exponential if that noise starts to matter.
 RATE_LIMIT_BACKOFF = timedelta(minutes=2)
 # ClickHouse is where every send outcome is recorded, so nothing is sent
 # while it is down: a run that finds it unreachable waits this long. Outcomes
 # of a chunk already sent are retried for up to CLICKHOUSE_RETRY before the
-# broadcast stops. See docs/Messaging/clickhouse-only-messages.md.
+# broadcast stops.
 CLICKHOUSE_BACKOFF = timedelta(minutes=1)
 CLICKHOUSE_RETRY = timedelta(minutes=5)
 # A single send is one small POST; the 30s default is for template CRUD.
 _SEND_TIMEOUT = httpx.Timeout(15.0)
 
-# Explicit throttles go back to PENDING for retry. Timeouts/5xx may already be
-# accepted by Meta, so they stay IN_FLIGHT rather than risk a double bill.
+# Explicit throttles are retried. Timeouts/5xx may already be accepted by
+# Meta, so they are UNKNOWN rather than risk a double bill.
 _TRANSIENT_HTTP = {429}
 _UNKNOWN_OUTCOME_HTTP = {408, 500, 502, 503, 504}
 _TRANSIENT_CODES = {
@@ -65,6 +80,19 @@ _TRANSIENT_CODES = {
     130429,  # Cloud API throughput limit
     131056,  # pair rate limit (too many messages to one recipient)
     133016,  # temporary account restriction
+}
+# Errors about the account or template, not the contact: every remaining send
+# would fail the same way, so the broadcast pauses instead of writing
+# millions of failures. The contact wasn't sent; it is retried on Resume.
+_ACCOUNT_CODES = {
+    10,      # permission denied
+    190,     # access token expired or invalid
+    368,     # temporarily blocked for policy violations
+    131031,  # business account locked
+    131042,  # payment problem
+    132001,  # template doesn't exist in this language, or isn't approved
+    132015,  # template paused for low quality
+    132016,  # template disabled for low quality
 }
 
 
@@ -100,6 +128,30 @@ def sender_free(now: datetime):
     )
 
 
+@dataclass
+class _Target:
+    """One contact of the upload, with what the file said about them."""
+
+    contact: Contact
+    fields: dict
+    phone: str
+    # Set by _send_one: the message_events row, or a reason to retry.
+    row: dict | None = None
+    retry: str | None = None  # "throttled" or "account"
+    error: str | None = None
+
+
+@dataclass
+class _Run:
+    broadcast: Broadcast
+    template: Template
+    phone_number_id: str
+    client: httpx.AsyncClient
+    semaphore: asyncio.Semaphore
+    # Contacts whose request reached the network: Meta may have them.
+    started: set[int] = field(default_factory=set)
+
+
 def _is_transient(error: "whatsapp.MetaApiError") -> bool:
     """Explicit throttling: the only failure safe to retry automatically."""
     return error.code in _TRANSIENT_CODES or error.status_code in _TRANSIENT_HTTP
@@ -109,112 +161,75 @@ def _is_unknown_outcome(error: "whatsapp.MetaApiError") -> bool:
     return error.code is None or error.status_code in _UNKNOWN_OUTCOME_HTTP
 
 
-async def _send_one(
-    recipient: BroadcastRecipient,
-    *,
-    template: Template,
-    variables: dict,
-    contact: Contact | None,
-    marketing: bool,
-    phone_number_id: str,
-    client: httpx.AsyncClient,
-    semaphore: asyncio.Semaphore,
-    started: set[int],
-) -> bool:
-    """Send to one recipient and record the outcome on the row.
+def _event(broadcast: Broadcast, contact_id: int, status: str, *, message_id=None,
+           error_code=None, error=None) -> dict:
+    """A message_events row for something the sender did."""
+    now = utcnow()
+    return {
+        "broadcast_id": broadcast.id, "contact_id": contact_id, "message_id": message_id,
+        "status": status, "status_rank": RANKS.get(status, 0), "source": "api",
+        "phone_number_id": broadcast.phone_number_id or "",
+        "event_ts": now, "received_ts": now,
+        "error_code": error_code, "error": error, "pricing_category": None,
+    }
 
-    Returns True on a transient failure so the caller stops the fan-out.
-    """
+
+async def _send_one(run: _Run, target: _Target) -> None:
+    """Send to one contact; set target.row, or target.retry if Meta refused
+    it without sending."""
+    broadcast, contact_id = run.broadcast, target.contact.id
     try:
-        components = build_components(template.components, variables, contact)
+        components = build_components(run.template.components, broadcast.variables or {}, target.contact, target.fields)
     except MissingValue as error:
         # Caught before the call: Meta would refuse it anyway, and this way
-        # the row says which variable was empty instead of quoting a Graph
-        # error about parameter counts.
-        recipient.status = "FAILED"
-        recipient.error = str(error)
-        recipient.updated_at = utcnow()
-        return False
+        # the row says which variable was empty.
+        target.row = _event(broadcast, contact_id, "FAILED", error=str(error))
+        return
     except Exception:
-        # A stored component this cannot read. Nothing has been sent, so
-        # FAILED is the honest state — and letting it escape would discard
-        # the whole chunk's results, including recipients Meta already
-        # accepted, and leave them PENDING for Resume to send again.
-        logger.exception(
-            "Could not build the payload for recipient %s", recipient.id
-        )
-        recipient.status = "FAILED"
-        recipient.error = "This template could not be filled in for this contact"
-        recipient.updated_at = utcnow()
-        return False
+        # A stored component this cannot read. Nothing has been sent.
+        logger.exception("Could not build the payload for contact %s", contact_id)
+        target.row = _event(broadcast, contact_id, "FAILED",
+                            error="This template could not be filled in for this contact")
+        return
 
-    async with semaphore:
+    async with run.semaphore:
         # From here Meta may have it; before here, nothing left this process.
-        started.add(recipient.id)
+        run.started.add(contact_id)
         try:
             response = await whatsapp.send_template_message(
-                to=recipient.phone,
-                name=template.name,
-                language=template.language,
+                to=target.phone,
+                name=run.template.name,
+                language=run.template.language,
                 components=components,
-                marketing=marketing,
-                phone_number_id=phone_number_id,
-                client=client,
+                marketing=broadcast.category == "MARKETING",
+                phone_number_id=run.phone_number_id,
+                client=run.client,
                 timeout=_SEND_TIMEOUT,
+                callback_data=f"{broadcast.id}:{contact_id}",
             )
         except whatsapp.MetaApiError as error:
-            transient = _is_transient(error)
-            recipient.status = (
-                "PENDING" if transient else "IN_FLIGHT" if _is_unknown_outcome(error) else "FAILED"
-            )
-            recipient.error_code = error.code
-            recipient.error = (
-                f"Send outcome unknown: {error.message}. Check before resending."
-                if recipient.status == "IN_FLIGHT" else error.message
-            )
-            recipient.updated_at = utcnow()
-            return transient
+            if _is_transient(error):
+                target.retry, target.error = "throttled", error.message
+            elif error.code in _ACCOUNT_CODES:
+                target.retry, target.error = "account", error.message
+            elif _is_unknown_outcome(error):
+                target.row = _event(broadcast, contact_id, "UNKNOWN", error_code=error.code,
+                                    error=f"Send outcome unknown: {error.message}. Check before resending.")
+            else:
+                target.row = _event(broadcast, contact_id, "FAILED", error_code=error.code, error=error.message)
+            return
 
     # Read defensively: raising here would discard an already-billed send.
     messages = response.get("messages") if isinstance(response, dict) else None
     message_id = None
     if isinstance(messages, list) and messages and isinstance(messages[0], dict):
         message_id = messages[0].get("id")
-
-    # SENT = accepted by Meta. Delivery and reads are Meta's statuses, kept
-    # only in ClickHouse; the send list never moves past this.
-    recipient.message_id = str(message_id) if message_id else None
-    recipient.status = "SENT" if message_id else "IN_FLIGHT"
-    recipient.error = None if message_id else "Meta returned no message ID; send outcome unknown. Check before resending."
-    recipient.error_code = None
-    recipient.updated_at = utcnow()
-    return False
-
-
-async def _skip_opted_out(
-    session: AsyncSession, broadcast: Broadcast, recipients: list[BroadcastRecipient]
-) -> list[BroadcastRecipient]:
-    """Mark recipients who opted out since the broadcast was created.
-
-    Checked per chunk rather than only at create: a scheduled broadcast can
-    sit for days, and a STOP that arrives in that time still has to count.
-    """
-    opted_out = set(
-        (
-            await session.exec(
-                select(OptOut.phone).where(
-                    OptOut.waba_id == broadcast.waba_id,
-                    OptOut.phone.in_([r.phone for r in recipients]),
-                )
-            )
-        ).all()
+    target.row = (
+        _event(broadcast, contact_id, "ACCEPTED", message_id=str(message_id))
+        if message_id
+        else _event(broadcast, contact_id, "UNKNOWN",
+                    error="Meta returned no message ID; send outcome unknown. Check before resending.")
     )
-    for recipient in recipients:
-        if recipient.phone in opted_out:
-            recipient.status = "SKIPPED"
-            recipient.error = "Opted out of broadcasts"
-            recipient.updated_at = utcnow()
-    return [r for r in recipients if r.phone not in opted_out]
 
 
 async def _finish(session: AsyncSession, broadcast_id: int, **values) -> None:
@@ -231,12 +246,13 @@ async def _finish(session: AsyncSession, broadcast_id: int, **values) -> None:
     await session.commit()
 
 
-async def _record(rows: list[dict], *, patience: timedelta = CLICKHOUSE_RETRY) -> bool:
-    """Insert into ClickHouse, retrying with backoff for up to `patience`.
+async def _record(rows: list[dict], *, patience: timedelta | None = None) -> bool:
+    """Insert into ClickHouse, retrying with backoff for up to `patience`
+    (CLICKHOUSE_RETRY by default, read at call time).
 
     Repeats are harmless: a duplicate event never changes a status.
     """
-    deadline = utcnow() + patience
+    deadline = utcnow() + (CLICKHOUSE_RETRY if patience is None else patience)
     delay = 1.0
     while True:
         try:
@@ -249,35 +265,6 @@ async def _record(rows: list[dict], *, patience: timedelta = CLICKHOUSE_RETRY) -
             logger.warning("ClickHouse insert failed, retrying in %.0fs: %s", delay, error)
             await asyncio.sleep(delay)
             delay = min(delay * 2, 60)
-
-
-async def _attach_early_statuses(recipients: list[BroadcastRecipient]) -> None:
-    """Attach Meta statuses that arrived before these wamids were saved.
-
-    The webhook attaches the rest itself; see modules/analytics/history.py.
-    Best effort: if this fails, those statuses stay in message_statuses but
-    the report shows the recipient as SENT.
-    """
-    wamids = [r.message_id for r in recipients if r.message_id]
-    try:
-        await clickhouse.insert("message_events", await history.attach(await history.stored_statuses(wamids)))
-    except (httpx.HTTPError, RuntimeError) as error:
-        logger.warning("Early delivery statuses not attached: %s", error)
-
-
-async def _persist_outcomes(session: AsyncSession, recipients: list[BroadcastRecipient]) -> None:
-    """Write the chunk's outcomes to the send list."""
-    for recipient in sorted(recipients, key=lambda row: row.id):
-        await session.execute(
-            update(BroadcastRecipient)
-            .where(BroadcastRecipient.id == recipient.id, BroadcastRecipient.status == "IN_FLIGHT")
-            .values(
-                status=recipient.status, message_id=recipient.message_id,
-                error=recipient.error, error_code=recipient.error_code,
-                updated_at=recipient.updated_at,
-            )
-            .execution_options(synchronize_session=False)
-        )
 
 
 async def _heartbeat(broadcast_id: int) -> None:
@@ -297,31 +284,99 @@ async def _heartbeat(broadcast_id: int) -> None:
             logger.warning("Heartbeat for broadcast %s failed", broadcast_id, exc_info=True)
 
 
-async def _hand_back(broadcast: Broadcast, chunk: list[BroadcastRecipient], started: set[int]) -> None:
+async def _cas(session: AsyncSession, sql: str, **params) -> bool:
+    """One compare-and-set on the broadcast row. False if it didn't match."""
+    params = {k: json.dumps(v) if isinstance(v, list) else v for k, v in params.items()}
+    result = await session.execute(text(sql), params)
+    await session.commit()
+    return bool(result.rowcount)
+
+
+_TAKE_NEXT = """
+    UPDATE broadcasts SET taken_through = :new, in_flight = CAST(:ids AS jsonb), updated_at = now()
+    WHERE id = :id AND status = 'SENDING' AND taken_through = :old AND in_flight = '[]'::jsonb
+"""
+_TAKE_RETRY = """
+    UPDATE broadcasts SET retry = '[]'::jsonb, in_flight = CAST(:ids AS jsonb), updated_at = now()
+    WHERE id = :id AND status = 'SENDING' AND retry = CAST(:ids AS jsonb) AND in_flight = '[]'::jsonb
+"""
+# Recorded: the contacts leave in_flight; those Meta refused without sending
+# join retry.
+_RECORDED = """
+    UPDATE broadcasts SET in_flight = '[]'::jsonb, retry = retry || CAST(:again AS jsonb), updated_at = now()
+    WHERE id = :id AND in_flight = CAST(:ids AS jsonb)
+"""
+
+
+async def _load(session: AsyncSession, upload_id: int, *, after: int = 0, ids: list[int] | None = None):
+    """Contacts of the upload with their fields: the next _CHUNK after
+    `after`, or exactly `ids`."""
+    query = (
+        select(UploadContact.fields, Contact)
+        .join(Contact, Contact.id == UploadContact.contact_id)
+        .where(UploadContact.upload_id == upload_id)
+        .order_by(UploadContact.contact_id)
+    )
+    if ids is None:
+        query = query.where(UploadContact.contact_id > after).limit(_CHUNK)
+    else:
+        query = query.where(UploadContact.contact_id.in_(ids))
+    return [
+        _Target(contact=contact, fields=fields or {}, phone=phone_digits(contact.phone))
+        for fields, contact in (await session.exec(query)).all()
+    ]
+
+
+async def _recover(session: AsyncSession, broadcast: Broadcast) -> bool:
+    """A worker died with contacts in flight: record UNKNOWN for each that has
+    no row yet, and clear them. Any that reached Meta get a `sent` webhook
+    carrying their callback data, which outranks UNKNOWN. False if ClickHouse
+    couldn't be read or written."""
+    ids = list(broadcast.in_flight)
+    try:
+        recorded = await reports.states(broadcast.id, ids)
+    except (httpx.HTTPError, RuntimeError) as error:
+        logger.error("Broadcast %s: could not read in-flight contacts: %s", broadcast.id, error)
+        return False
+    rows = [
+        _event(broadcast, contact_id, "UNKNOWN",
+               error="The send was interrupted; Meta may or may not have this message. Check before resending.")
+        for contact_id in ids if contact_id not in recorded
+    ]
+    if not await _record(rows):
+        return False
+    await _cas(session, _RECORDED, id=broadcast.id, ids=ids, again=[])
+    logger.warning("Broadcast %s: recovered %d in-flight contacts, %d UNKNOWN", broadcast.id, len(ids), len(rows))
+    return True
+
+
+async def _hand_back(broadcast: Broadcast, targets: list[_Target], ids: list[int], started: set[int]) -> None:
     """On shutdown, record what the interrupted chunk did and requeue now.
 
-    Without this a deploy left the broadcast SENDING until the lease ran
-    out, with the whole chunk marked unknown. Now: sends that came back keep
-    their result, sends that never started go back to PENDING, and only
-    sends cut off mid-request stay IN_FLIGHT, because Meta may have them.
+    Sends that came back keep their result, sends that never started go to
+    retry, and only sends cut off mid-request are UNKNOWN, because Meta may
+    have them.
     """
-    for recipient in chunk:
-        if recipient.status == "IN_FLIGHT" and recipient.id not in started:
-            recipient.status = "PENDING"
-            recipient.updated_at = utcnow()
-    # One quick try: shutdown can't wait. If it fails, the sends that came
-    # back are still on the send list; their events are what is lost.
-    await _record(history.sender_events(broadcast, chunk), patience=timedelta(0))
-    async with AsyncSession(engine, expire_on_commit=False) as session:
-        if chunk:
-            await _persist_outcomes(session, chunk)
+    rows, again = [], []
+    for target in targets:
+        if target.row:
+            rows.append(target.row)
+        elif target.retry or target.contact.id not in started:
+            again.append(target.contact.id)
+        else:
+            rows.append(_event(broadcast, target.contact.id, "UNKNOWN",
+                               error="The send was interrupted; Meta may or may not have this message."))
+    async with AsyncSession(engine) as session:
+        # One quick try: shutdown can't wait. If it fails, in_flight stays set
+        # and the next run recovers the chunk as a crash.
+        if ids and await _record(rows, patience=timedelta(0)):
+            await _cas(session, _RECORDED, id=broadcast.id, ids=ids, again=again)
         await session.execute(
             update(Broadcast)
             .where(Broadcast.id == broadcast.id, Broadcast.status == "SENDING")
             .values(status="QUEUED", run_after=utcnow(), updated_at=utcnow())
         )
         await session.commit()
-    await _attach_early_statuses(chunk)
 
 
 async def backfill_sender_numbers(session: AsyncSession) -> None:
@@ -345,10 +400,10 @@ async def backfill_sender_numbers(session: AsyncSession) -> None:
 
 
 async def run_broadcast(broadcast_id: int) -> bool:
-    """Send every PENDING recipient of a broadcast.
+    """Send to everyone in a broadcast's upload not yet taken.
 
-    Idempotent by recipient status, so a re-run after a crash picks up where
-    it stopped rather than double-charging for everyone already sent.
+    A re-run after a crash picks up where it stopped: taken contacts are
+    never taken again.
     Returns False when the broadcast could not be claimed: not due, held by
     another worker, or its number busy.
     """
@@ -392,10 +447,17 @@ async def run_broadcast(broadcast_id: int) -> bool:
         return True
 
 
+
 async def _run_claimed(session: AsyncSession, broadcast_id: int) -> None:
     """The send itself, once run_broadcast holds the broadcast."""
     broadcast = await session.get(Broadcast, broadcast_id)
     template = await session.get(Template, broadcast.template_id)
+    if broadcast.upload_id is None:
+        await _finish(
+            session, broadcast_id, status="FAILED", completed_at=utcnow(),
+            error="This broadcast is from before uploads and can't be resumed; create a new one.",
+        )
+        return
     # Checked when the send starts, not only at create: a scheduled
     # broadcast can outlive its template's approval or the connection.
     if template is None or template.status != "APPROVED":
@@ -460,187 +522,120 @@ async def _run_claimed(session: AsyncSession, broadcast_id: int) -> None:
         )
         return
 
-    marketing = broadcast.category == "MARKETING"
-    variables = broadcast.variables or {}
-    semaphore = asyncio.Semaphore(max(1, settings.broadcast_concurrency))
-
-    rate_limited = False
-    # The chunk between its claim and its persist, and which of its sends
-    # reached the network, for _hand_back.
-    chunk: list[BroadcastRecipient] = []
-    started: set[int] = set()
-
+    run = _Run(
+        broadcast=broadcast,
+        template=template,
+        phone_number_id=phone_number_id,
+        client=None,
+        semaphore=asyncio.Semaphore(max(1, settings.broadcast_concurrency)),
+    )
+    # The chunk in flight, as stored in in_flight, for _hand_back.
+    targets: list[_Target] = []
+    ids: list[int] = []
     try:
         async with httpx.AsyncClient(timeout=_SEND_TIMEOUT) as client:
+            run.client = client
             while True:
-                # Claim the chunk before sending it, as one committed
-                # UPDATE. This is what closes the crash window: a process
-                # that dies mid-chunk leaves these rows IN_FLIGHT, not
-                # PENDING, so Resume cannot re-send someone Meta may
-                # already have accepted and billed for. SKIP LOCKED means
-                # two workers can share one broadcast without overlapping.
-                claimable_rows = (
-                    select(BroadcastRecipient.id)
-                    .where(
-                        BroadcastRecipient.broadcast_id == broadcast_id,
-                        BroadcastRecipient.status == "PENDING",
-                    )
-                    .order_by(BroadcastRecipient.id)
-                    .limit(_CHUNK)
-                    .with_for_update(skip_locked=True)
-                )
-                claimed = await session.execute(
-                    update(BroadcastRecipient)
-                    .where(BroadcastRecipient.id.in_(claimable_rows))
-                    .values(status="IN_FLIGHT", updated_at=utcnow())
-                    .returning(BroadcastRecipient.id)
-                )
-                claimed_ids = [row[0] for row in claimed]
-                await session.commit()
-                if not claimed_ids:
-                    break
-                started = set()
-
-                chunk = (
-                    await session.exec(
-                        select(BroadcastRecipient)
-                        .where(BroadcastRecipient.id.in_(claimed_ids))
-                        .order_by(BroadcastRecipient.id)
-                    )
-                ).all()
-                # Detached: _persist_outcomes writes conditionally, so an
-                # ORM autoflush can't clobber an operator's concurrent change.
-                for recipient in chunk:
-                    session.expunge(recipient)
-                pending = await _skip_opted_out(session, broadcast, list(chunk))
-
-                # One query for the chunk's contacts rather than one per
-                # recipient: the mapping usually reads contact.name, and
-                # N+1 here would be N+1 round trips per broadcast.
-                contact_ids = [r.contact_id for r in pending if r.contact_id]
-                contacts = {}
-                if contact_ids:
-                    contacts = {
-                        contact.id: contact
-                        for contact in (
-                            await session.exec(
-                                select(Contact).where(Contact.id.in_(contact_ids))
-                            )
-                        ).all()
-                    }
-
-                # return_exceptions=True so one unexpected error cannot
-                # cancel the chunk: without it, gather propagates at once,
-                # the results of every sibling send are thrown away, and
-                # recipients Meta already accepted stay PENDING for Resume
-                # to send a second time.
-                outcomes = await asyncio.gather(
-                    *(
-                        _send_one(
-                            recipient,
-                            template=template,
-                            variables=variables,
-                            contact=contacts.get(recipient.contact_id),
-                            marketing=marketing,
-                            phone_number_id=phone_number_id,
-                            client=client,
-                            semaphore=semaphore,
-                            started=started,
+                await session.refresh(broadcast)
+                if broadcast.status != "SENDING":
+                    logger.info("Broadcast %s stopped by an operator", broadcast_id)
+                    return
+                if broadcast.in_flight:
+                    if not await _recover(session, broadcast):
+                        await _finish(
+                            session, broadcast_id, status="FAILED", completed_at=utcnow(),
+                            error="ClickHouse is unavailable, so an interrupted send couldn't be checked. "
+                            "Press Resume once it is back.",
                         )
-                        for recipient in pending
-                    ),
-                    return_exceptions=True,
+                        return
+                    continue
+
+                # Take the next contacts before sending them. Retries first:
+                # they were due before anyone after taken_through.
+                if broadcast.retry:
+                    # Compared as stored: a JSON array's order matters.
+                    ids = list(broadcast.retry)
+                    taken = await _cas(session, _TAKE_RETRY, id=broadcast_id, ids=ids)
+                    targets = await _load(session, broadcast.upload_id, ids=ids) if taken else []
+                else:
+                    targets = await _load(session, broadcast.upload_id, after=broadcast.taken_through)
+                    if not targets:
+                        await _finish(session, broadcast_id, status="COMPLETED", completed_at=utcnow(), error=None)
+                        return
+                    ids = [t.contact.id for t in targets]
+                    taken = await _cas(session, _TAKE_NEXT, id=broadcast_id, old=broadcast.taken_through,
+                                       new=ids[-1], ids=ids)
+                if not taken:
+                    targets, ids = [], []
+                    # Paused, cancelled, or another worker moved first.
+                    logger.info("Broadcast %s: contacts already taken or the broadcast stopped", broadcast_id)
+                    return
+
+                # Checked per chunk, not only at create: a scheduled broadcast
+                # can sit for days, and a STOP in that time still counts.
+                opted_out = set(
+                    (await session.exec(
+                        select(OptOut.phone).where(
+                            OptOut.waba_id == broadcast.waba_id,
+                            OptOut.phone.in_([t.phone for t in targets]),
+                        )
+                    )).all()
                 )
+                for target in targets:
+                    if target.phone in opted_out:
+                        target.row = _event(broadcast, target.contact.id, "SKIPPED", error="Opted out of broadcasts")
+                    elif not target.phone:
+                        target.row = _event(broadcast, target.contact.id, "FAILED", error="No usable phone number")
+                # return_exceptions so one unexpected error can't throw away
+                # the results of sends Meta already accepted.
+                pending = [t for t in targets if t.row is None]
+                outcomes = await asyncio.gather(*(_send_one(run, t) for t in pending), return_exceptions=True)
+                for target, outcome in zip(pending, outcomes):
+                    if isinstance(outcome, BaseException):
+                        logger.error("Unexpected error sending to contact %s: %r", target.contact.id, outcome)
+                        target.row = _event(broadcast, target.contact.id, "UNKNOWN",
+                                            error="The send failed unexpectedly; check before resending")
 
-                for recipient, outcome in zip(pending, outcomes):
-                    if outcome is True:
-                        rate_limited = True
-                        continue
-                    if not isinstance(outcome, BaseException):
-                        continue
-                    # A bug, not a rejection: outcome unknown, so IN_FLIGHT
-                    # (never PENDING) to avoid billing twice on Resume.
-                    logger.error(
-                        "Unexpected error sending to recipient %s: %r",
-                        recipient.id,
-                        outcome,
-                    )
-                    recipient.status = "IN_FLIGHT"
-                    recipient.error = (
-                        "The send failed unexpectedly; check before resending"
-                    )
-                    recipient.updated_at = utcnow()
-
-                # ClickHouse first: a crash between the two leaves the send
-                # list IN_FLIGHT (never resent) with the outcome recorded.
-                recorded = await _record(history.sender_events(broadcast, list(chunk)))
-                await _persist_outcomes(session, list(chunk))
-                await session.commit()
-                await _attach_early_statuses(list(chunk))
-                chunk = []
-                if not recorded:
+                if not await _record([t.row for t in targets if t.row]):
+                    # in_flight stays set: Resume recovers this chunk, and
+                    # Meta's webhooks still record what was sent.
                     await _finish(
                         session, broadcast_id, status="FAILED", completed_at=utcnow(),
                         error="ClickHouse is unavailable, so send results could not be recorded. "
                         "Press Resume once it is back.",
                     )
                     return
+                again = [t.contact.id for t in targets if t.retry]
+                await _cas(session, _RECORDED, id=broadcast_id, ids=ids, again=again)
+                targets, ids = [], []
 
-                if rate_limited:
-                    # Every transient failure went back to PENDING, so
-                    # carrying on would re-claim the same rows and spin
-                    # against the limit. Stop; the worker comes back once
-                    # the backoff has passed.
-                    logger.warning(
-                        "Broadcast %s backing off: Meta rate-limited the send",
-                        broadcast_id,
+                account = next((t for t in pending if t.retry == "account"), None)
+                if account:
+                    await _finish(
+                        session, broadcast_id, status="PAUSED",
+                        error=f"Meta refused the send: {account.error}. Fix it, then press Resume.",
                     )
-                    break
-
-                # Heartbeat and stop-check in one statement: it only
-                # matches while the broadcast is still ours to send, so a
-                # Pause or Cancel pressed meanwhile ends the loop here.
-                still_ours = await session.execute(
-                    update(Broadcast)
-                    .where(Broadcast.id == broadcast_id, Broadcast.status == "SENDING")
-                    .values(updated_at=utcnow())
-                )
-                await session.commit()
-                if not still_ours.rowcount:
-                    logger.info("Broadcast %s stopped by an operator", broadcast_id)
+                    return
+                if again:
+                    retry_at = utcnow() + RATE_LIMIT_BACKOFF
+                    logger.warning("Broadcast %s backing off: Meta rate-limited the send", broadcast_id)
+                    await _finish(
+                        session, broadcast_id, status="QUEUED", run_after=retry_at, sender_hold=True,
+                        error=(
+                            f"Meta rate-limited the send. {len(again)} contacts will be retried "
+                            f"automatically at {retry_at:%H:%M} UTC."
+                        ),
+                    )
                     return
     except asyncio.CancelledError:
         # Shutdown, not a failure: hand the broadcast to the next worker
         # now. Shielded so the cleanup itself is not cancelled.
-        await asyncio.shield(_hand_back(broadcast, list(chunk), started))
+        await asyncio.shield(_hand_back(broadcast, list(targets), list(ids), run.started))
         raise
     except Exception:
         logger.exception("Broadcast %s failed mid-send", broadcast_id)
         await session.rollback()
         await _finish(
-            session,
-            broadcast_id,
-            status="FAILED",
-            completed_at=utcnow(),
-            error=(
-                "The send stopped part way through. Recipients still "
-                "marked pending were not messaged — press Resume to continue."
-            ),
+            session, broadcast_id, status="FAILED", completed_at=utcnow(),
+            error="The send stopped part way through. Nobody was messaged twice — press Resume to continue.",
         )
-        return
-
-    if rate_limited:
-        retry_at = utcnow() + RATE_LIMIT_BACKOFF
-        await _finish(
-            session,
-            broadcast_id,
-            status="QUEUED",
-            run_after=retry_at,
-            sender_hold=True,
-            error=(
-                "Meta rate-limited the send. The recipients still pending "
-                f"will be retried automatically at {retry_at:%H:%M} UTC."
-            ),
-        )
-    else:
-        await _finish(session, broadcast_id, status="COMPLETED", completed_at=utcnow())

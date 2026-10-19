@@ -51,6 +51,15 @@ type SendableTemplate = {
   variables: RequiredVariables;
 };
 
+type Upload = {
+  id: number;
+  file_name: string;
+  status: string;
+  contacts: number;
+  // The file's columns, which variables can be filled from.
+  columns: string[];
+};
+
 type Contact = {
   id: number;
   name: string;
@@ -155,9 +164,10 @@ function NewBroadcastPage() {
   const [body, setBody] = useState<Record<string, string>>({});
   const [buttons, setButtons] = useState<Record<string, string>>({});
 
-  const [audience, setAudience] = useState<"all" | "selected">("all");
+  const [audience, setAudience] = useState<"upload" | "selected">("upload");
+  const [uploads, setUploads] = useState<Upload[]>([]);
+  const [uploadId, setUploadId] = useState("");
   const [contacts, setContacts] = useState<Contact[]>([]);
-  const [contactTotal, setContactTotal] = useState(0);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [search, setSearch] = useState("");
 
@@ -178,17 +188,24 @@ function NewBroadcastPage() {
       );
   }, []);
 
-  // Contacts load whichever audience is picked: the count is what tells you
-  // how many messages "everyone" actually means before you send them.
+  // Only finished imports can be sent to.
+  useEffect(() => {
+    fetch(`${API}/uploads?limit=200`, { credentials: "include" })
+      .then(async (r) => {
+        const d = await r.json().catch(() => ({}));
+        if (r.ok) setUploads((d.uploads ?? []).filter((u: Upload) => u.status === "DONE"));
+      })
+      .catch(() => undefined);
+  }, []);
+
+  // Contacts load either way: the test send picks from them too.
   useEffect(() => {
     const params = new URLSearchParams({ limit: "200" });
     if (search) params.set("q", search);
     fetch(`${API}/contacts?${params}`, { credentials: "include" })
       .then(async (r) => {
         const d = await r.json().catch(() => ({}));
-        if (!r.ok) return;
-        setContacts(d.contacts ?? []);
-        if (!search) setContactTotal(d.total ?? 0);
+        if (r.ok) setContacts(d.contacts ?? []);
       })
       .catch(() => undefined);
   }, [search]);
@@ -217,7 +234,15 @@ function NewBroadcastPage() {
   }
 
   const required = template?.variables;
-  const recipientCount = audience === "all" ? contactTotal : selected.size;
+  const upload = uploads.find((u) => String(u.id) === uploadId) ?? null;
+  const recipientCount = audience === "upload" ? (upload?.contacts ?? 0) : selected.size;
+  // A variable can read the contact, or any column of the chosen file.
+  const fields = [
+    ...new Set([
+      ...(required?.contact_fields ?? []),
+      ...(audience === "upload" && upload ? upload.columns : []),
+    ]),
+  ];
 
   const missing: string[] = [];
   if (required) {
@@ -311,8 +336,9 @@ function NewBroadcastPage() {
         body: JSON.stringify({
           name: name.trim(),
           template_id: template.id,
-          audience,
-          contact_ids: audience === "selected" ? [...selected] : [],
+          ...(audience === "upload"
+            ? { upload_id: Number(uploadId) }
+            : { contact_ids: [...selected] }),
           variables,
           // toISOString carries the offset (Z), which the API insists on.
           scheduled_at: scheduledDate ? scheduledDate.toISOString() : null,
@@ -490,7 +516,7 @@ function NewBroadcastPage() {
                 key={`h-${token}`}
                 label={`Header {{${token}}}`}
                 value={header[token] ?? ""}
-                fields={required.contact_fields}
+                fields={fields}
                 onChange={(next) => setHeader((h) => ({ ...h, [token]: next }))}
               />
             ))}
@@ -500,7 +526,7 @@ function NewBroadcastPage() {
                 key={`b-${token}`}
                 label={`Body {{${token}}}`}
                 value={body[token] ?? ""}
-                fields={required.contact_fields}
+                fields={fields}
                 onChange={(next) => setBody((b) => ({ ...b, [token]: next }))}
               />
             ))}
@@ -515,7 +541,7 @@ function NewBroadcastPage() {
                     : "The coupon code the button copies."
                 }
                 value={buttons[String(button.index)] ?? ""}
-                fields={required.contact_fields}
+                fields={fields}
                 onChange={(next) =>
                   setButtons((b) => ({ ...b, [String(button.index)]: next }))
                 }
@@ -529,8 +555,8 @@ function NewBroadcastPage() {
         <CardHeader>
           <CardTitle>Recipients</CardTitle>
           <CardDescription>
-            Duplicate numbers are sent to once, and contacts who opted out
-            (replied STOP) are skipped. Meta caps how many marketing messages a
+            Everyone in an uploaded file, or contacts you pick. Each number is
+            sent to once, and contacts who opted out (replied STOP) are skipped. Meta caps how many marketing messages a
             person receives per day across all businesses, so some may come
             back undelivered.
           </CardDescription>
@@ -538,18 +564,46 @@ function NewBroadcastPage() {
         <CardContent className="grid gap-4">
           <Select
             value={audience}
-            onValueChange={(v) => setAudience(v as "all" | "selected")}
+            onValueChange={(v) => setAudience(v as "upload" | "selected")}
           >
             <SelectTrigger className="w-72">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="all">
-                Everyone in my contacts ({contactTotal})
-              </SelectItem>
+              <SelectItem value="upload">Everyone in an uploaded file</SelectItem>
               <SelectItem value="selected">Pick contacts</SelectItem>
             </SelectContent>
           </Select>
+
+          {audience === "upload" ? (
+            <div className="grid gap-1.5">
+              <Select value={uploadId} onValueChange={setUploadId}>
+                <SelectTrigger className="w-96">
+                  <SelectValue placeholder="Pick a file" />
+                </SelectTrigger>
+                <SelectContent>
+                  {uploads.length ? (
+                    uploads.map((u) => (
+                      <SelectItem key={u.id} value={String(u.id)}>
+                        {u.file_name} · {u.contacts} contacts
+                      </SelectItem>
+                    ))
+                  ) : (
+                    <SelectItem value="__none__" disabled>
+                      No imported files yet
+                    </SelectItem>
+                  )}
+                </SelectContent>
+              </Select>
+              <p className="text-xs text-muted-foreground">
+                Upload files on the{" "}
+                <Link className="underline" to="/dashboard/contacts">
+                  Contacts
+                </Link>{" "}
+                page. Variables can use the file&rsquo;s own columns.
+              </p>
+            </div>
+          ) : null}
 
           {audience === "selected" ? (
             <>
@@ -583,7 +637,7 @@ function NewBroadcastPage() {
                         </Badge>
                       ) : null}
                       <span className="font-mono text-xs text-muted-foreground">
-                        +{c.phone?.country_code} {c.phone?.number}
+                        +{[c.phone?.country_code, c.phone?.number].filter(Boolean).join(" ")}
                       </span>
                     </label>
                   ))
@@ -595,7 +649,7 @@ function NewBroadcastPage() {
               </div>
               <p className="text-xs text-muted-foreground">
                 {selected.size} selected. Showing the first 200 — search to
-                narrow, or choose &ldquo;Everyone&rdquo;.
+                narrow, or upload a file for big lists.
               </p>
             </>
           ) : null}
@@ -630,7 +684,7 @@ function NewBroadcastPage() {
                     .filter((c) => !c.opted_out)
                     .map((c) => (
                       <SelectItem key={c.id} value={String(c.id)}>
-                        {c.name} · +{c.phone?.country_code} {c.phone?.number}
+                        {c.name} · +{[c.phone?.country_code, c.phone?.number].filter(Boolean).join(" ")}
                       </SelectItem>
                     ))}
                 </SelectContent>

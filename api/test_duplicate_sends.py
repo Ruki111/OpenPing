@@ -58,8 +58,9 @@ async def run() -> int:
             check("same key twice: the same broadcast back", again.json()["broadcast"]["id"] == bid)
             check("same key twice: one broadcast created", await broadcasts() == before + 1)
             check(
-                "same key twice: recipients written once",
-                await scalar("SELECT count(*) FROM broadcast_recipients WHERE broadcast_id = :b", b=bid) == first.json()["broadcast"]["total"],
+                "same key twice: its contacts saved once",
+                await scalar("SELECT count(*) FROM upload_contacts uc JOIN broadcasts b ON b.upload_id = uc.upload_id "
+                             "WHERE b.id = :b", b=bid) == first.json()["broadcast"]["total"] == 2,
             )
 
             racing = await asyncio.gather(*(create(f"race-{RUN}") for _ in range(5)))
@@ -73,18 +74,21 @@ async def run() -> int:
                   len({r.json()["broadcast"]["id"] for r in plain}) == 2 and await broadcasts() == before + 4)
 
             check("an over-long key is refused", (await create("k" * 201)).status_code == 400)
+            check("no stray uploads from requests that lost the race",
+                  await scalar("SELECT count(*) FROM uploads WHERE uploaded_by = :o", o=owner_id) == await broadcasts())
 
         try:
             async with engine.begin() as conn:
                 await conn.execute(
-                    text("INSERT INTO broadcast_recipients (broadcast_id, phone, status, updated_at) "
-                         "SELECT broadcast_id, phone, 'PENDING', now() FROM broadcast_recipients WHERE broadcast_id = :b LIMIT 1"),
+                    text("INSERT INTO upload_contacts (upload_id, contact_id, fields) "
+                         "SELECT upload_id, contact_id, fields FROM upload_contacts WHERE upload_id = "
+                         "(SELECT upload_id FROM broadcasts WHERE id = :b) LIMIT 1"),
                     {"b": bid},
                 )
             duplicate_refused = False
         except IntegrityError:
             duplicate_refused = True
-        check("the database refuses a number twice in one broadcast", duplicate_refused)
+        check("the database refuses a contact twice in one upload", duplicate_refused)
     finally:
         await cleanup(owner_id)
 

@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from typing import Literal, Optional
+from typing import Optional
 
 from pydantic import field_validator, model_validator
 from sqlmodel import Field, SQLModel
@@ -8,7 +8,6 @@ from sqlmodel import Field, SQLModel
 # 100K unique customers per rolling 24 hours, by tier) is the real ceiling, it
 # is per-WABA rather than per-request, and it changes as an account warms up —
 # a number hard-coded here would be wrong for most accounts most of the time.
-Audience = Literal["all", "selected"]
 
 
 class BroadcastVariables(SQLModel):
@@ -36,9 +35,9 @@ class BroadcastCreate(BroadcastVariables):
     name: str = Field(min_length=1, max_length=120)
     template_id: int
 
-    audience: Audience = "selected"
-    # Ignored when audience is "all". Sending the whole list as ids would be a
-    # multi-megabyte request body for an account with 50k contacts.
+    # Who to send to: everyone in an upload, or contacts picked by hand (saved
+    # as an upload of their own). Exactly one.
+    upload_id: Optional[int] = None
     contact_ids: list[int] = []
 
     # Send later instead of now. Must carry a timezone: a naive time would be
@@ -47,8 +46,8 @@ class BroadcastCreate(BroadcastVariables):
 
     @model_validator(mode="after")
     def _validate_audience(self) -> "BroadcastCreate":
-        if self.audience == "selected" and not self.contact_ids:
-            raise ValueError("Select at least one contact, or choose the whole list")
+        if (self.upload_id is None) == (not self.contact_ids):
+            raise ValueError("Choose an upload, or select at least one contact")
         if self.scheduled_at is not None:
             if self.scheduled_at.tzinfo is None:
                 raise ValueError("scheduled_at needs a timezone offset")

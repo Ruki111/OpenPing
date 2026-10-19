@@ -47,12 +47,10 @@ USER = {
     "email": f"broadcast-tests-{RUN}@openping.local",
 }
 
-# Two distinct people and one duplicate of the first, spelled differently.
-# The duplicate is the point: it must not produce a second message.
+# Two people. A number can't be stored twice (test_contacts_shared.py).
 CONTACTS = [
     ("Ada Lovelace", "91", "9876543210"),
     ("Grace Hopper", "91", "9000000001"),
-    ("Ada Again", "+91", "98765 43210"),
 ]
 
 STORED_COMPONENTS = {
@@ -73,6 +71,13 @@ VARIABLES = {
 }
 
 
+# wamid -> the callback data its send carried. webhook_statuses() adds it to a
+# status for that wamid, as Meta does.
+CALLBACKS: dict[str, str] = {}
+# The seeded contacts' ids, for create().
+SEEDED: list[int] = []
+
+
 class SendStub:
     """Stands in for the Graph send edge, and records every call."""
 
@@ -84,11 +89,14 @@ class SendStub:
         # Awaited once, on the next send — to act "while the send is running".
         self.during_send = None
 
-    async def send(self, *, to, name, language, components=None, marketing=False, phone_number_id=None, client=None, timeout=None):
+    async def send(self, *, to, name, language, components=None, marketing=False, phone_number_id=None, client=None,
+                   timeout=None, callback_data=None):
         if self.during_send is not None:
             hook, self.during_send = self.during_send, None
             await hook()
         message_id = f"wamid.{RUN}.{uuid4().hex}"
+        if callback_data:
+            CALLBACKS[message_id] = callback_data
         self.calls.append(
             {
                 "to": to,
@@ -97,6 +105,7 @@ class SendStub:
                 "components": components,
                 "marketing": marketing,
                 "message_id": message_id,
+                "callback_data": callback_data,
             }
         )
         if to in self.rate_limit_for:
@@ -120,7 +129,12 @@ class SendStub:
 
 
 def webhook_statuses(*entries: dict) -> dict:
-    """A `messages` webhook carrying delivery statuses, as Meta sends it."""
+    """A `messages` webhook carrying delivery statuses, as Meta sends it: with
+    the callback data the message was sent with, if it was ours."""
+    entries = tuple(
+        {"biz_opaque_callback_data": CALLBACKS[e["id"]], **e} if e.get("id") in CALLBACKS else e
+        for e in entries
+    )
     return {
         "object": "whatsapp_business_account",
         "entry": [
@@ -190,6 +204,9 @@ def skip_rabbitmq() -> None:
     from modules.broadcasts import controller
 
     controller.publish_broadcast = AsyncMock(return_value=False)
+    from modules.uploads import importer
+
+    importer.publish = AsyncMock(return_value=False)
 
 
 async def use_clickhouse(database: str) -> None:
@@ -209,18 +226,6 @@ async def drop_clickhouse(database: str) -> None:
 
     clickhouse.DATABASE = "default"
     await clickhouse.execute(f"DROP DATABASE IF EXISTS {database}")
-
-
-async def postgres_counts(broadcast_id: int) -> dict[str, int]:
-    """Recipient counts straight from PostgreSQL, to compare ClickHouse against."""
-    from modules.db import engine
-
-    async with engine.connect() as conn:
-        rows = await conn.execute(
-            sql_text("SELECT status, count(*) FROM broadcast_recipients WHERE broadcast_id = :b GROUP BY status"),
-            {"b": broadcast_id},
-        )
-        return {status: count for status, count in rows.all()}
 
 
 async def drain() -> None:
@@ -258,7 +263,7 @@ async def broadcast_flow(client, stub, template_id, contact_ids, fail) -> None:
         )
     response = await client.post(
         "/broadcasts",
-        json={"name": "Too early", "template_id": template_id, "audience": "all", "variables": VARIABLES},
+        json={"name": "Too early", "template_id": template_id, "contact_ids": SEEDED, "variables": VARIABLES},
     )
     if response.status_code != 409:
         fail(f"broadcasting a pending template should be 409, got {response.status_code}")
@@ -274,7 +279,7 @@ async def broadcast_flow(client, stub, template_id, contact_ids, fail) -> None:
         json={
             "name": "Half filled",
             "template_id": template_id,
-            "audience": "all",
+            "contact_ids": SEEDED,
             "variables": {"body": {"1": "contact.name"}},
         },
     )
@@ -302,7 +307,7 @@ async def broadcast_flow(client, stub, template_id, contact_ids, fail) -> None:
         json={
             "name": "Weekend sale",
             "template_id": template_id,
-            "audience": "all",
+            "contact_ids": SEEDED,
             "variables": VARIABLES,
         },
     )
@@ -429,7 +434,7 @@ async def broadcast_flow(client, stub, template_id, contact_ids, fail) -> None:
         json={
             "name": "Partial failure",
             "template_id": template_id,
-            "audience": "selected",
+            
             "contact_ids": contact_ids,
             "variables": VARIABLES,
         },
@@ -454,7 +459,7 @@ async def broadcast_flow(client, stub, template_id, contact_ids, fail) -> None:
     response = await client.post(
         "/broadcasts",
         json={"name": "All refused", "template_id": template_id,
-              "audience": "selected", "contact_ids": [contact_ids[0]],
+              "contact_ids": [contact_ids[0]],
               "variables": VARIABLES},
     )
     refused_id = response.json()["broadcast"]["id"]
@@ -470,7 +475,7 @@ async def broadcast_flow(client, stub, template_id, contact_ids, fail) -> None:
     response = await client.post(
         "/broadcasts",
         json={"name": "Different WABA", "template_id": template_id,
-              "audience": "selected", "contact_ids": [contact_ids[0]],
+              "contact_ids": [contact_ids[0]],
               "variables": VARIABLES},
     )
     changed_id = response.json()["broadcast"]["id"]
@@ -496,7 +501,7 @@ async def broadcast_flow(client, stub, template_id, contact_ids, fail) -> None:
         json={
             "name": "Double click",
             "template_id": template_id,
-            "audience": "all",
+            "contact_ids": SEEDED,
             "variables": VARIABLES,
         },
     )
@@ -504,16 +509,10 @@ async def broadcast_flow(client, stub, template_id, contact_ids, fail) -> None:
     await drain()
     sends_from_create = len(stub.calls)
 
+    # As if nobody had been taken yet.
     async with engine.begin() as conn:
         await conn.execute(
-            sql_text(
-                "UPDATE broadcast_recipients SET status='PENDING', message_id=NULL "
-                "WHERE broadcast_id = :id"
-            ),
-            {"id": raced_id},
-        )
-        await conn.execute(
-            sql_text("UPDATE broadcasts SET status='QUEUED' WHERE id=:id"),
+            sql_text("UPDATE broadcasts SET status='QUEUED', taken_through=0 WHERE id=:id"),
             {"id": raced_id},
         )
 
@@ -527,56 +526,48 @@ async def broadcast_flow(client, stub, template_id, contact_ids, fail) -> None:
 
     # --- a crash mid-chunk must not become a duplicate send ----------------
     #
-    # The claim is what closes this: rows handed to Meta but never written back
-    # are IN_FLIGHT, not PENDING, so Resume cannot re-send them by accident.
+    # Taking is what closes this: contacts handed to Meta but never recorded
+    # are in_flight, and the next run writes them UNKNOWN instead of sending.
     stub.calls.clear()
-    response = await client.post(
-        "/broadcasts",
-        json={
-            "name": "Interrupted",
-            "template_id": template_id,
-            "audience": "all",
-            "variables": VARIABLES,
-        },
-    )
-    crashed_id = response.json()["broadcast"]["id"]
-    await drain()
-
-    # Exactly the state a process death mid-chunk leaves behind.
+    later = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()
+    crashed = await create(client, template_id=template_id, scheduled_at=later)
+    crashed_id = crashed["broadcast"]["id"]
+    # Exactly the state a process death mid-chunk leaves behind: both taken,
+    # nothing recorded.
     async with engine.begin() as conn:
         await conn.execute(
             sql_text(
-                "UPDATE broadcast_recipients SET status='IN_FLIGHT', message_id=NULL "
-                "WHERE broadcast_id = :id"
+                "UPDATE broadcasts SET status='FAILED', taken_through=:last, in_flight=CAST(:ids AS jsonb) WHERE id=:id"
             ),
-            {"id": crashed_id},
-        )
-        await conn.execute(
-            sql_text("UPDATE broadcasts SET status='FAILED' WHERE id=:id"),
-            {"id": crashed_id},
+            {"id": crashed_id, "last": max(contact_ids), "ids": json.dumps(sorted(contact_ids))},
         )
 
-    stub.calls.clear()
     response = await client.post(f"/broadcasts/{crashed_id}/retry")
-    if response.json().get("queued") != 0:
-        fail(f"Resume must not pick up unknown rows: {response.text[:200]}")
+    if response.status_code != 200 or response.json().get("queued") != 0:
+        fail(f"Resume must not count unknown contacts as pending: {response.text[:200]}")
+    await drain()
     if stub.calls:
         fail(f"Resume re-sent {len(stub.calls)} messages Meta may already have")
+    detail = (await client.get(f"/broadcasts/{crashed_id}")).json()
+    if detail["counts"] != {"IN_FLIGHT": 2} or detail["broadcast"]["status"] != "COMPLETED":
+        fail(f"the interrupted chunk should be UNKNOWN: {detail['counts']} {detail['broadcast']['status']}")
 
-    # The crash is faked on the send list only (ClickHouse saw the sends), so
-    # check the send list itself.
-    if await postgres_counts(crashed_id) != {"IN_FLIGHT": 2}:
-        fail(f"unknown rows were not preserved: {await postgres_counts(crashed_id)}")
+    # One had reached Meta after all: its webhook settles it.
+    await post_webhook(client, webhook_statuses({
+        "id": "wamid.crashed", "status": "sent", "timestamp": "5", "recipient_id": "919876543210",
+        "biz_opaque_callback_data": f"{crashed_id}:{min(contact_ids)}",
+    }))
+    detail = (await client.get(f"/broadcasts/{crashed_id}")).json()
+    if detail["counts"] != {"SENT": 1, "IN_FLIGHT": 1}:
+        fail(f"a webhook should settle an UNKNOWN contact: {detail['counts']}")
 
-    # Opting in explicitly does re-send them.
-    response = await client.post(
-        f"/broadcasts/{crashed_id}/retry?include_unknown=true"
-    )
-    if response.json().get("released") != 2:
-        fail(f"include_unknown did not release the rows: {response.text[:200]}")
+    # Opting in explicitly re-sends only the one still unknown.
+    response = await client.post(f"/broadcasts/{crashed_id}/retry?include_unknown=true")
+    if response.json().get("released") != 1:
+        fail(f"include_unknown should release the one unknown contact: {response.text[:200]}")
     await drain()
-    if len(stub.calls) != 2:
-        fail(f"include_unknown sent {len(stub.calls)} messages, expected 2")
+    if [c["to"] for c in stub.calls] != ["919000000001"]:
+        fail(f"include_unknown sent {[c['to'] for c in stub.calls]}, expected only Grace")
 
     # --- a rate limit must stay resumable, not become terminal -------------
     stub.calls.clear()
@@ -586,7 +577,7 @@ async def broadcast_flow(client, stub, template_id, contact_ids, fail) -> None:
         json={
             "name": "Throttled",
             "template_id": template_id,
-            "audience": "all",
+            "contact_ids": SEEDED,
             "variables": VARIABLES,
         },
     )
@@ -623,7 +614,7 @@ async def broadcast_flow(client, stub, template_id, contact_ids, fail) -> None:
     response = await client.post(
         "/broadcasts",
         json={"name": "Unknown outcome", "template_id": template_id,
-              "audience": "all", "variables": VARIABLES},
+              "contact_ids": SEEDED, "variables": VARIABLES},
     )
     unknown_id = response.json()["broadcast"]["id"]
     await drain()
@@ -642,6 +633,7 @@ async def broadcast_flow(client, stub, template_id, contact_ids, fail) -> None:
     if response.status_code != 200 or response.json()["queued"] != 0:
         fail(f"retry with nothing pending: {response.text[:200]}")
 
+    await upload_flow(client, stub, template_id, fail)
     await lifecycle_flow(client, stub, template_id, contact_ids, fail)
     await opt_out_flow(client, stub, template_id, contact_ids, fail)
 
@@ -650,7 +642,7 @@ async def broadcast_flow(client, stub, template_id, contact_ids, fail) -> None:
     try:
         response = await client.post(
             "/broadcasts",
-            json={"name": "No sender", "template_id": template_id, "audience": "all", "variables": VARIABLES},
+            json={"name": "No sender", "template_id": template_id, "contact_ids": SEEDED, "variables": VARIABLES},
         )
         if response.status_code != 503:
             fail(f"sending without a phone number id should be 503, got {response.status_code}")
@@ -658,8 +650,50 @@ async def broadcast_flow(client, stub, template_id, contact_ids, fail) -> None:
         settings.meta_phone_number_id = phone_number_id
 
 
+async def upload_flow(client, stub, template_id, fail) -> None:
+    """Send to an upload: values come from the file's own row."""
+    import tempfile
+
+    from modules.uploads import importer
+
+    settings.upload_dir = tempfile.mkdtemp(prefix="openping-uploads-")
+    sheet = b"Name,Phone,Coupon\nAda From File,+919876543210,ADA20\nGrace,+919000000001,GR30\n"
+    response = await client.post("/uploads", files={"file": ("sale.csv", sheet, "text/csv")})
+    upload = response.json()["upload"]
+    if upload["columns"] != ["name", "coupon"]:
+        fail(f"upload columns: {upload['columns']}")
+
+    body = {"name": "From a file", "template_id": template_id, "upload_id": upload["id"],
+            "variables": {**VARIABLES, "body": {"1": "contact.name", "2": "contact.coupon"}}}
+    response = await client.post("/broadcasts", json=body)
+    if response.status_code != 409:
+        fail(f"an upload still importing should be refused with 409: {response.status_code}")
+    await importer.run_import(upload["id"])
+
+    response = await client.post("/broadcasts", json={**body, "variables": {
+        **VARIABLES, "body": {"1": "contact.name", "2": "contact.nope"}}})
+    if response.status_code != 422 or "contact.nope" not in response.text:
+        fail(f"a column the file doesn't have should be 422: {response.status_code} {response.text[:200]}")
+
+    stub.calls.clear()
+    response = await client.post("/broadcasts", json=body)
+    if response.status_code != 200 or response.json()["broadcast"]["total"] != 2:
+        fail(f"broadcast to an upload: {response.status_code} {response.text[:200]}")
+        return
+    await drain()
+    sent = {c["to"]: [p["text"] for p in c["components"][0]["parameters"]] for c in stub.calls}
+    if sent != {"919876543210": ["Ada From File", "ADA20"], "919000000001": ["Grace", "GR30"]}:
+        fail(f"values should come from the file's rows: {sent}")
+    detail = (await client.get(f"/broadcasts/{response.json()['broadcast']['id']}")).json()
+    if {r["name"] for r in detail["recipients"]} != {"Ada From File", "Grace"} or detail["counts"] != {"SENT": 2}:
+        fail(f"recipients should show the file's names: {detail['recipients']} {detail['counts']}")
+    contact = (await client.get("/contacts", params={"q": "9876543210"})).json()["contacts"][0]
+    if contact["name"] != "Ada Lovelace":
+        fail(f"the contact itself must not change: {contact['name']}")
+
+
 async def create(client, **overrides) -> dict:
-    body = {"name": "Run", "template_id": None, "audience": "all", "variables": VARIABLES}
+    body = {"name": "Run", "template_id": None, "contact_ids": SEEDED, "variables": VARIABLES}
     body.update(overrides)
     return (await client.post("/broadcasts", json=body)).json()
 
@@ -717,14 +751,14 @@ async def lifecycle_flow(client, stub, template_id, contact_ids, fail) -> None:
     later = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()
     response = await client.post(
         "/broadcasts",
-        json={"name": "Past", "template_id": template_id, "audience": "all", "variables": VARIABLES,
+        json={"name": "Past", "template_id": template_id, "contact_ids": SEEDED, "variables": VARIABLES,
               "scheduled_at": (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()},
     )
     if response.status_code != 422:
         fail(f"a schedule in the past should be 422, got {response.status_code}")
     response = await client.post(
         "/broadcasts",
-        json={"name": "Naive", "template_id": template_id, "audience": "all", "variables": VARIABLES,
+        json={"name": "Naive", "template_id": template_id, "contact_ids": SEEDED, "variables": VARIABLES,
               "scheduled_at": "2099-01-01T10:00:00"},
     )
     if response.status_code != 422:
@@ -816,9 +850,14 @@ async def opt_out_flow(client, stub, template_id, contact_ids, fail) -> None:
     response = await post_webhook(client, webhook_reply(grace, " stop "))
     if response.status_code != 200:
         fail(f"STOP webhook: {response.status_code} {response.text[:200]}")
+    stub.calls.clear()
     created = await create(client, template_id=template_id)
-    if created["broadcast"]["total"] != 1 or created.get("skipped") != 1:
-        fail(f"an opted-out number was not left out: {created}")
+    if created["broadcast"]["total"] != 2 or created.get("skipped") != 1:
+        fail(f"an opted-out number was not counted as skipped: {created}")
+    await drain()
+    detail = (await client.get(f"/broadcasts/{created['broadcast']['id']}")).json()
+    if detail["counts"] != {"SENT": 1, "SKIPPED": 1} or grace in {c["to"] for c in stub.calls}:
+        fail(f"an opted-out number was messaged: {detail['counts']}")
 
     contacts = (await client.get("/contacts?limit=50")).json()["contacts"]
     flags = {c["name"]: c["opted_out"] for c in contacts}
@@ -859,7 +898,7 @@ async def opt_out_flow(client, stub, template_id, contact_ids, fail) -> None:
         fail(f"manual opt-in: {response.status_code} {response.text[:200]}")
     response = await client.put(f"/contacts/{contact_ids[0]}/opt-out")
     created = await create(client, template_id=template_id)
-    if created["broadcast"]["total"] != 1 or created.get("skipped") != 1:
+    if created["broadcast"]["total"] != 2 or created.get("skipped") != 1:
         fail(f"a manual opt-out was not honoured: {created}")
     await client.delete(f"/contacts/{contact_ids[0]}/opt-out")
     await drain()
@@ -867,6 +906,14 @@ async def opt_out_flow(client, stub, template_id, contact_ids, fail) -> None:
 
 async def seed() -> tuple[int, int, list[int]]:
     from modules.db import engine
+
+    # Numbers are unique: clear these two if an earlier run died before cleanup.
+    async with engine.begin() as conn:
+        digits = [country + number for _, country, number in CONTACTS]
+        await conn.execute(
+            sql_text("DELETE FROM upload_contacts WHERE contact_id IN "
+                     "(SELECT id FROM contacts WHERE phone_digits = ANY(:d))"), {"d": digits})
+        await conn.execute(sql_text("DELETE FROM contacts WHERE phone_digits = ANY(:d)"), {"d": digits})
 
     async with AsyncSession(engine) as session:
         role = await get_or_create_admin_role(session)
@@ -884,7 +931,7 @@ async def seed() -> tuple[int, int, list[int]]:
             Contact(
                 name=name,
                 phone={"country_code": country, "number": number},
-                owner_id=user_id,
+                created_by=user_id,
             )
             for name, country, number in CONTACTS
         ]
@@ -904,6 +951,7 @@ async def seed() -> tuple[int, int, list[int]]:
         for row in (*contacts, template):
             await session.refresh(row)
 
+        SEEDED[:] = [c.id for c in contacts]
         return user_id, template.id, [c.id for c in contacts]
 
 
@@ -911,18 +959,19 @@ async def cleanup(user_id: int) -> None:
     from modules.db import engine
 
     async with engine.begin() as conn:
-        await conn.execute(
-            sql_text(
-                "DELETE FROM broadcast_recipients WHERE broadcast_id IN "
-                "(SELECT id FROM broadcasts WHERE owner_id = :id)"
-            ),
-            {"id": user_id},
-        )
         await conn.execute(sql_text("DELETE FROM broadcasts WHERE owner_id = :id"), {"id": user_id})
         await conn.execute(
             sql_text("DELETE FROM opt_outs WHERE waba_id = :waba"), {"waba": settings.meta_waba_id}
         )
-        await conn.execute(sql_text("DELETE FROM contacts WHERE owner_id = :id"), {"id": user_id})
+        await conn.execute(
+            sql_text(
+                "DELETE FROM upload_contacts WHERE upload_id IN (SELECT id FROM uploads WHERE uploaded_by = :id) "
+                "OR contact_id IN (SELECT id FROM contacts WHERE created_by = :id)"
+            ),
+            {"id": user_id},
+        )
+        await conn.execute(sql_text("DELETE FROM uploads WHERE uploaded_by = :id"), {"id": user_id})
+        await conn.execute(sql_text("DELETE FROM contacts WHERE created_by = :id"), {"id": user_id})
         await conn.execute(sql_text("DELETE FROM templates WHERE owner_id = :id"), {"id": user_id})
         await conn.execute(sql_text("DELETE FROM users WHERE id = :id"), {"id": user_id})
 

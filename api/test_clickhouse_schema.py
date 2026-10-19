@@ -7,14 +7,12 @@ openping_tests database, which it drops and recreates.
 """
 
 import asyncio
-import json
 
-from modules.analytics import clickhouse
+from modules.analytics import clickhouse, reports
 from modules.environment_variable_settings import settings
 
 ROW = {
-    "owner_id": 1, "broadcast_id": 2, "recipient_id": 3,
-    "phone_number_id": "pnid", "template_name": "hello_world", "phone": "910000000000",
+    "broadcast_id": 2, "contact_id": 3, "phone_number_id": "pnid",
     "message_id": "wamid.test", "status": "DELIVERED", "status_rank": 3, "source": "webhook",
     "event_ts": "2026-10-19 10:00:00.000", "received_ts": "2026-10-19 10:00:01.000",
     "error_code": None, "error": None, "pricing_category": None,
@@ -31,55 +29,58 @@ async def main() -> None:
     await clickhouse.execute("CREATE DATABASE openping_tests")
     clickhouse.DATABASE = "openping_tests"
 
-    # First start creates the table with the agreed engine, key and TTL.
+    # A database from the send-list design: its tables are retired, and its
+    # recipient-keyed message_events is kept aside, not dropped.
+    await clickhouse.execute("CREATE TABLE message_events (recipient_id UInt64) ENGINE = MergeTree ORDER BY recipient_id")
+    await clickhouse.execute("INSERT INTO message_events VALUES (7)")
+    await clickhouse.execute("CREATE TABLE message_statuses (message_id String) ENGINE = MergeTree ORDER BY message_id")
+    await clickhouse.execute("CREATE TABLE recipient_state (recipient_id UInt64) ENGINE = MergeTree ORDER BY recipient_id")
     assert await clickhouse.init_clickhouse() is True
+    tables = (await scalar("SELECT groupArray(name) FROM (SELECT name FROM system.tables "
+                           "WHERE database = 'openping_tests' ORDER BY name)"))
+    assert tables == "['message_events','message_events_v1']", tables
+    assert await scalar("SELECT count() FROM message_events_v1") == "1"
+
     engine, sorting_key = (
         await scalar(
             "SELECT engine, sorting_key FROM system.tables "
             "WHERE database = 'openping_tests' AND name = 'message_events'"
         )
-    ).split("\t")
+    ).replace("\\'", "'").split("\t")  # TSV escapes the quotes
     assert engine == "ReplacingMergeTree", engine
-    assert sorting_key == "owner_id, broadcast_id, recipient_id, status, event_ts", sorting_key
+    assert sorting_key == "broadcast_id, contact_id, status, event_ts, ifNull(message_id, '')", sorting_key
     ddl = await scalar("SHOW CREATE TABLE message_events")
     assert "TTL toDateTime(received_ts) + toIntervalMonth(13)" in ddl, ddl
 
-    # The same event written twice, as a relay replay or Meta duplicate would.
-    rows = "\n".join([json.dumps(ROW)] * 2)
-    await clickhouse.execute("INSERT INTO message_events FORMAT JSONEachRow", content=rows)
+    # The same event written twice, as a Meta duplicate would.
+    await clickhouse.insert("message_events", [ROW, ROW])
 
     # Restart: schema creation runs again and must keep the data.
     assert await clickhouse.init_clickhouse() is True
     assert await clickhouse.init_clickhouse() is True
     assert await scalar("SELECT count() FROM message_events FINAL") == "1"
 
-    # A later status for the same recipient is a new row, not a duplicate.
+    # Later and earlier statuses: the strongest wins, in whatever order.
     later = {**ROW, "status": "READ", "status_rank": 4, "event_ts": "2026-10-19 10:05:00.000"}
-    await clickhouse.execute("INSERT INTO message_events FORMAT JSONEachRow", content=json.dumps(later))
+    late_sent = {**ROW, "status": "SENT", "status_rank": 1, "event_ts": "2026-10-19 09:59:00.000"}
+    await clickhouse.insert("message_events", [later, late_sent])
+    assert await reports.counts([2]) == {2: {"READ": 1}}
+    # An UNKNOWN never outranks anything, and is counted when it's all there is.
+    unknown = {**ROW, "contact_id": 4, "status": "UNKNOWN", "status_rank": 0, "message_id": None}
+    await clickhouse.insert("message_events", [unknown, {**ROW, "status": "UNKNOWN", "status_rank": 0}])
+    assert await reports.counts([2]) == {2: {"READ": 1, "IN_FLIGHT": 1}}
+    assert await reports.unknown_contacts(2, limit=10) == [4]
+    # An ancient Meta timestamp must not expire the row: retention is by
+    # receive time.
+    await clickhouse.insert("message_events", [{**ROW, "contact_id": 5, "event_ts": "1970-01-01 00:00:01.000"}])
+    assert await scalar("SELECT count() FROM message_events WHERE contact_id = 5") == "1"
+
+    # Statuses without callback data share broadcast 0: different messages
+    # with the same status and time must stay apart.
+    stray = {**ROW, "broadcast_id": 0, "contact_id": 0}
+    await clickhouse.insert("message_events", [stray, {**stray, "message_id": "wamid.other"}])
     await clickhouse.execute("OPTIMIZE TABLE message_events FINAL")
-    assert await scalar("SELECT count() FROM message_events") == "2"
-    assert await scalar(
-        "SELECT argMax(status, status_rank) FROM message_events GROUP BY recipient_id"
-    ) == "READ"
-
-    # Meta statuses as received, keyed by wamid; an ancient Meta timestamp
-    # must not expire the row on insert (retention is by receive time).
-    assert await scalar(
-        "SELECT sorting_key FROM system.tables WHERE database = 'openping_tests' AND name = 'message_statuses'"
-    ) == "message_id, status, event_ts"
-    status = {
-        "waba_id": "waba", "phone_number_id": "pnid", "message_id": "wamid.status",
-        "status": "DELIVERED", "status_rank": 3, "event_ts": "1970-01-01 00:00:01.000",
-        "received_ts": "2026-10-19 10:00:01.000", "error_code": None, "error": None, "pricing_category": None,
-    }
-    await clickhouse.insert("message_statuses", [status, status])
-    await clickhouse.execute("OPTIMIZE TABLE message_statuses FINAL")
-    assert await scalar("SELECT count() FROM message_statuses WHERE message_id = 'wamid.status'") == "1"
-
-    # An existing message_events still expiring by event_ts is switched over.
-    await clickhouse.execute("ALTER TABLE message_events MODIFY TTL toDateTime(event_ts) + INTERVAL 13 MONTH")
-    assert await clickhouse.init_clickhouse() is True
-    assert "TTL toDateTime(received_ts)" in await scalar("SHOW CREATE TABLE message_events")
+    assert await scalar("SELECT count() FROM message_events WHERE broadcast_id = 0") == "2"
 
     # ClickHouse down must not stop the API from starting.
     real_url = settings.clickhouse_url

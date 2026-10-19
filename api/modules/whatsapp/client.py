@@ -245,6 +245,7 @@ async def send_template_message(
     phone_number_id: str | None = None,
     client: httpx.AsyncClient | None = None,
     timeout: httpx.Timeout | float | None = None,
+    callback_data: str | None = None,
 ) -> dict:
     """Send one pre-approved template to one recipient.
 
@@ -261,6 +262,10 @@ async def send_template_message(
 
     Returns {messaging_product, contacts:[{input, wa_id}], messages:[{id}]}.
     That `messages[0].id` is the wamid every delivery status is keyed by.
+
+    `callback_data` goes out as biz_opaque_callback_data, and Meta returns it
+    in every status webhook for this message (checked live on sent,
+    delivered and read; docs/Messaging/upload-based-sending.md).
     """
     template: dict = {"name": name, "language": {"code": language}}
     if components:
@@ -273,6 +278,8 @@ async def send_template_message(
         "type": "template",
         "template": template,
     }
+    if callback_data:
+        payload["biz_opaque_callback_data"] = callback_data
 
     edge = "messages"
     if marketing and settings.meta_use_mm_lite:
