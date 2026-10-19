@@ -583,7 +583,7 @@ function NewBroadcastPage() {
                         </Badge>
                       ) : null}
                       <span className="font-mono text-xs text-muted-foreground">
-                        +{c.phone?.country_code} {c.phone?.number}
+                        +{[c.phone?.country_code, c.phone?.number].filter(Boolean).join(" ")}
                       </span>
                     </label>
                   ))
@@ -630,7 +630,7 @@ function NewBroadcastPage() {
                     .filter((c) => !c.opted_out)
                     .map((c) => (
                       <SelectItem key={c.id} value={String(c.id)}>
-                        {c.name} · +{c.phone?.country_code} {c.phone?.number}
+                        {c.name} · +{[c.phone?.country_code, c.phone?.number].filter(Boolean).join(" ")}
                       </SelectItem>
                     ))}
                 </SelectContent>

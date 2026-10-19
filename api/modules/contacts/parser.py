@@ -1,5 +1,6 @@
 import csv
 import io
+import re
 import zipfile
 from collections.abc import Iterator
 from pathlib import Path
@@ -8,6 +9,8 @@ from typing import BinaryIO
 import xlrd
 from openpyxl import load_workbook
 
+from modules.environment_variable_settings import settings
+
 _HEADER_ALIASES = {
     "name": {"name"},
     "phone_country_code": {"phone_country_code", "country_code"},
@@ -15,7 +18,42 @@ _HEADER_ALIASES = {
     "instagram_username": {"instagram_username", "instagram"},
     "facebook_user_id": {"facebook_user_id", "facebook"},
 }
-_REQUIRED_FIELDS = {"name", "phone_country_code", "phone_number"}
+# The country code column is optional: numbers without one get
+# settings.default_country_code.
+_REQUIRED_FIELDS = {"name", "phone_number"}
+# ponytail: national number length for the default country. 10 fits India
+# (and the US and UK); a default country with other lengths needs a setting.
+_NATIONAL_DIGITS = 10
+_MAX_DIGITS = 15  # E.164
+
+
+def normalize_phone(country_code: str | None, number: str | None) -> dict | None:
+    """{country_code, number} in digits, or None if it isn't a usable number.
+
+    - A number written with + or 00 carries its own code: kept as written, and
+      any country code column is ignored.
+    - A number with a country code column: the two joined, never rewritten
+      (see payload.phone_digits for why).
+    - Neither: the default code is added to a 10-digit number (a leading 0
+      trunk prefix is dropped). Longer numbers are taken to include a code
+      already and are kept as written.
+    """
+    raw = (number or "").strip()
+    digits = re.sub(r"\D", "", raw)
+    code = re.sub(r"\D", "", country_code or "")
+    if raw.startswith("00"):
+        digits = digits[2:]
+    if raw.startswith(("+", "00")):
+        code = ""
+    elif not code:
+        national = digits[1:] if len(digits) == _NATIONAL_DIGITS + 1 and digits.startswith("0") else digits
+        if len(national) == _NATIONAL_DIGITS:
+            code, digits = re.sub(r"\D", "", settings.default_country_code), national
+        elif len(digits) < _NATIONAL_DIGITS:
+            return None
+    if not digits or len(code + digits) > _MAX_DIGITS:
+        return None
+    return {"country_code": code, "number": digits}
 
 SUPPORTED_EXTENSIONS = {".csv", ".xlsx", ".xls"}
 UNSUPPORTED_MESSAGE = "Only CSV and Excel files are allowed"
@@ -80,18 +118,14 @@ def _row_to_contact_data(row: list[str], field_indices: dict[str, int]) -> dict 
         return row[index]
 
     name = get("name")
-    phone_country_code = get("phone_country_code")
-    phone_number = get("phone_number")
+    phone = normalize_phone(get("phone_country_code"), get("phone_number"))
     # Also how blank rows are skipped: they have no name or number either.
-    if not name or not phone_country_code or not phone_number:
+    if not name or phone is None:
         return None
 
     return {
         "name": name,
-        "phone": {
-            "country_code": phone_country_code,
-            "number": phone_number,
-        },
+        "phone": phone,
         "instagram_username": get("instagram_username") or None,
         "facebook_user_id": get("facebook_user_id") or None,
     }

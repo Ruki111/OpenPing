@@ -15,7 +15,8 @@ There is no send list: no table with a row per person per broadcast.
 | Column | Notes |
 | --- | --- |
 | `id` | The contact ID |
-| `phone` | Digits with country code, e.g. `919876543210`. **Unique**: a number is never stored twice. |
+| `phone` | `{country_code, number}` in digits, as before |
+| `phone_digits` | Both joined, e.g. `919876543210`, computed by PostgreSQL. **Unique**: a number is never stored twice. |
 | `name` | From the first file that had this number. Never changed by later files. |
 | `created_by` | The user who added it first |
 | `created_at` | |
@@ -92,7 +93,11 @@ Ada is one contact, in two files and two broadcasts. Broadcast 502 greets her as
 
 1. The user uploads a CSV. It is saved to disk and gets an upload ID, say `77`, and an `import` job is queued. The user gets an answer straight away.
 2. One worker reads the file from `rows_done` onward, 5,000 rows at a time. For each chunk, in one transaction:
-   1. **Clean the numbers:** digits only, with a country code. Rows without a usable number are counted as invalid.
+   1. **Clean the numbers** (`normalize_phone`): digits only, with a country code. Rows without a usable number are counted as invalid. The rules:
+      - A number written with `+` or `00` has its own code and is kept as written, whatever the country code column says.
+      - A number with a country code column: the two joined.
+      - Neither: `DEFAULT_COUNTRY_CODE` (default `91`) is added to a 10-digit number, after dropping a leading `0`. A longer number is taken to include its code already and is kept as written.
+      - Fewer than 10 digits, or more than 15 in total: invalid.
    2. **Create the missing contacts**, sorted by phone: `INSERT … ON CONFLICT (phone) DO NOTHING RETURNING id`. New numbers get a contact; existing ones are left exactly as they are. The returned rows are the new-contact count.
    3. **Link every number in the chunk, new or existing,** with the row's other columns as `fields`: `INSERT INTO upload_contacts … ON CONFLICT DO NOTHING`. A number twice in one file keeps its first row.
    4. Add to `rows_done` and the counts.
@@ -177,14 +182,15 @@ Everything comes from `message_events`, by broadcast ID:
 
 Counting reads every row of the broadcast. No extra table is built for speed: build step 7 times it at 6M contacts, and only a measured problem changes that.
 
-## Open questions
+## Decisions
 
-1. **Several files in one broadcast**, or one is enough?
-2. **Default country code** for numbers without one.
+1. **One file per broadcast.** Users who need several lists combine them into one upload.
+2. **Default country code `+91`**, set by `DEFAULT_COUNTRY_CODE`. It is only added to numbers without a code (rules in [Upload](#1-upload)).
+3. **Built on the `clickhouse-only` branch**, reusing its ClickHouse work.
 
 ## Build steps
 
-1. Contacts: unique phone, shared by all users; merge existing duplicates.
+1. Contacts: unique phone, shared by all users; merge existing duplicates. **Done:** `test_contacts_shared.py`.
 2. Uploads: file upload, import job with `fields`, summary.
 3. Sending: broadcasts by upload with `taken_through` / `sent_through`, crash recovery, callback data, values from `fields`, results to ClickHouse, pause on account-wide errors.
 4. Webhooks: write the row from the callback data; `async_insert`.

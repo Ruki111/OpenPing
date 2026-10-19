@@ -47,12 +47,10 @@ USER = {
     "email": f"broadcast-tests-{RUN}@openping.local",
 }
 
-# Two distinct people and one duplicate of the first, spelled differently.
-# The duplicate is the point: it must not produce a second message.
+# Two people. A number can't be stored twice (test_contacts_shared.py).
 CONTACTS = [
     ("Ada Lovelace", "91", "9876543210"),
     ("Grace Hopper", "91", "9000000001"),
-    ("Ada Again", "+91", "98765 43210"),
 ]
 
 STORED_COMPONENTS = {
@@ -884,7 +882,7 @@ async def seed() -> tuple[int, int, list[int]]:
             Contact(
                 name=name,
                 phone={"country_code": country, "number": number},
-                owner_id=user_id,
+                created_by=user_id,
             )
             for name, country, number in CONTACTS
         ]
@@ -922,7 +920,7 @@ async def cleanup(user_id: int) -> None:
         await conn.execute(
             sql_text("DELETE FROM opt_outs WHERE waba_id = :waba"), {"waba": settings.meta_waba_id}
         )
-        await conn.execute(sql_text("DELETE FROM contacts WHERE owner_id = :id"), {"id": user_id})
+        await conn.execute(sql_text("DELETE FROM contacts WHERE created_by = :id"), {"id": user_id})
         await conn.execute(sql_text("DELETE FROM templates WHERE owner_id = :id"), {"id": user_id})
         await conn.execute(sql_text("DELETE FROM users WHERE id = :id"), {"id": user_id})
 

@@ -27,7 +27,7 @@ export const Route = createFileRoute("/dashboard/contacts/")({
 // Our DB fields; the user maps each to one of their sheet's headers.
 const FIELDS = [
   { key: "name", label: "Name", required: true },
-  { key: "phone_country_code", label: "Phone country code", required: true },
+  { key: "phone_country_code", label: "Phone country code", required: false },
   { key: "phone_number", label: "Phone number", required: true },
   { key: "instagram_username", label: "Instagram username", required: false },
   { key: "facebook_user_id", label: "Facebook user ID", required: false },
@@ -129,7 +129,9 @@ function ContactsPage() {
         setError(errorMessage(res.status, data.detail));
         return;
       }
-      setResult(`Imported ${data.count} contact(s) from ${data.filename}.`);
+      setResult(
+        `Read ${data.count} number(s) from ${data.filename}: ${data.created} new, ${data.existing} already saved.`,
+      );
       setRefreshKey((k) => k + 1); // reload the table below
     } catch {
       setError("Could not reach the server");

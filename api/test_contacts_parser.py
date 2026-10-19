@@ -26,13 +26,13 @@ ROWS = [
 EXPECTED = [
     {
         "name": "Ada",
-        "phone": {"country_code": "+44", "number": "7700900001"},
+        "phone": {"country_code": "44", "number": "7700900001"},
         "instagram_username": "ada",
         "facebook_user_id": "fb-1",
     },
     {
         "name": "Grace",
-        "phone": {"country_code": "+1", "number": "5550100"},
+        "phone": {"country_code": "1", "number": "5550100"},
         "instagram_username": None,
         "facebook_user_id": None,
     },
@@ -109,7 +109,7 @@ def main() -> int:
         [
             {
                 "name": "Ada",
-                "phone": {"country_code": "+44", "number": "7700900001"},
+                "phone": {"country_code": "44", "number": "7700900001"},
                 "instagram_username": None,
                 "facebook_user_id": None,
             }

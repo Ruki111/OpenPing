@@ -166,7 +166,7 @@ async def run():
                 # locally invalid, permanently refused, throttled and unknown
                 # recipients. Everything here is fake and fully mocked.
                 async with AsyncSession(engine) as session:
-                    contacts = [Contact(name=f"Edge person {i}", phone={"country_code": "91", "number": f"700001{i:04d}"}, owner_id=owner_id) for i in range(80)]
+                    contacts = [Contact(name=f"Edge person {i}", phone={"country_code": "91", "number": f"700001{i:04d}"}, created_by=owner_id) for i in range(80)]
                     session.add_all(contacts)
                     await session.commit()
                     for contact in contacts:

@@ -5,6 +5,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from sqlmodel import SQLModel
 from sqlmodel.ext.asyncio.session import AsyncSession
 
+from modules.contacts.model import PHONE_DIGITS_SQL
 from modules.environment_variable_settings import settings
 
 engine = create_async_engine(settings.database_url, echo=False)
@@ -22,8 +23,33 @@ _COLUMN_ADDITIONS = (
     "ALTER TABLE templates ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()",
     "ALTER TABLE templates ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()",
     "CREATE INDEX IF NOT EXISTS ix_templates_status ON templates (status)",
-    # Every contacts query filters on owner_id.
-    "CREATE INDEX IF NOT EXISTS ix_contacts_owner_id ON contacts (owner_id)",
+    # Contacts are shared: one per number for every user. owner_id became
+    # created_by, and nothing filters on it any more.
+    """
+    DO $$
+    BEGIN
+        IF EXISTS (SELECT 1 FROM information_schema.columns
+                   WHERE table_name = 'contacts' AND column_name = 'owner_id') THEN
+            ALTER TABLE contacts RENAME COLUMN owner_id TO created_by;
+        END IF;
+    END $$;
+    """,
+    "DROP INDEX IF EXISTS ix_contacts_owner_id",
+    f"ALTER TABLE contacts ADD COLUMN IF NOT EXISTS phone_digits VARCHAR GENERATED ALWAYS AS ({PHONE_DIGITS_SQL}) STORED",
+    # Merge numbers stored more than once into the oldest contact, which is
+    # kept exactly as it is. Send lists point at the kept one.
+    """
+    WITH keep AS (
+        SELECT id, min(id) OVER (PARTITION BY phone_digits) AS kept
+        FROM contacts WHERE phone_digits <> ''
+    ), moved AS (
+        UPDATE broadcast_recipients r SET contact_id = keep.kept
+        FROM keep WHERE r.contact_id = keep.id AND keep.id <> keep.kept
+    )
+    DELETE FROM contacts c USING keep WHERE c.id = keep.id AND keep.id <> keep.kept
+    """,
+    # Partial: a contact with no digits at all isn't a number to dedupe.
+    "CREATE UNIQUE INDEX IF NOT EXISTS uq_contacts_phone_digits ON contacts (phone_digits) WHERE phone_digits <> ''",
     "CREATE INDEX IF NOT EXISTS ix_templates_meta_template_id ON templates (meta_template_id)",
     # Every delivery-status webhook looks a recipient up by wamid, and the
     # broadcast detail page reads one broadcast's recipients in id order.

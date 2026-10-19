@@ -205,13 +205,12 @@ async def preview_broadcast(
     request: Request, body: BroadcastPreview, session: AsyncSession
 ) -> dict:
     """The exact components array one recipient would receive. Sends nothing."""
-    owner_id = current_user_id(request)
     template = await _scoped_template(session, body.template_id, _active_waba_id())
 
     contact = None
     if body.contact_id is not None:
         contact = await session.get(Contact, body.contact_id)
-        if contact is None or contact.owner_id != owner_id:
+        if contact is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND, detail="Contact not found"
             )
@@ -307,7 +306,7 @@ async def create_broadcast(
 
     template = await _sendable_template(session, body.template_id, waba_id, body.variables)
 
-    query = select(Contact).where(Contact.owner_id == owner_id)
+    query = select(Contact)
     if body.audience == "selected":
         query = query.where(Contact.id.in_(body.contact_ids))
     contacts = (await session.exec(query)).all()
@@ -408,13 +407,12 @@ async def create_broadcast(
 
 async def send_test(request: Request, body: BroadcastTest, session: AsyncSession) -> dict:
     """Send the real message to one contact. No broadcast row, no recipients."""
-    owner_id = current_user_id(request)
     waba_id = _active_waba_id()
     _require_sending_configured()
     template = await _sendable_template(session, body.template_id, waba_id, body.variables)
 
     contact = await session.get(Contact, body.contact_id)
-    if contact is None or contact.owner_id != owner_id:
+    if contact is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Contact not found")
     to = phone_digits(contact.phone)
     if not to:
