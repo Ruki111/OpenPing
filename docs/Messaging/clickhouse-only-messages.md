@@ -1,6 +1,8 @@
 # Messages live only in ClickHouse
 
-Status: **decided 19 October 2026, not built.** This replaces the PostgreSQL + ClickHouse split in the [ClickHouse decision record](clickhouse-decision.md): the outbox, relay, backfill, close-out and PostgreSQL delivery state all go. The [inbox design](inbox.md) is on hold and will be revised to store its messages in ClickHouse too.
+Status: **decided 19 October 2026; built on branch `clickhouse-only` (`f2ae7d9`).** This replaces the PostgreSQL + ClickHouse split in the [ClickHouse decision record](clickhouse-decision.md): the outbox, relay, backfill, close-out and PostgreSQL delivery state all go. The [inbox design](inbox.md) is on hold and will be revised to store its messages in ClickHouse too.
+
+> **Proposed next (20 October 2026):** the send list below (`broadcast_recipients`) is to be removed as well. Broadcasts send to an upload's contacts in queued batches. See [Upload-based sending](upload-based-sending.md).
 
 ## The decision
 
