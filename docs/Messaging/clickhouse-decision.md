@@ -1,0 +1,197 @@
+# Decision record: ClickHouse for message history
+
+Decision date: **19 October 2026**. Status: **accepted**. Implementation: **not started**.
+
+## Decision
+
+OpenPing will add **ClickHouse** as the store for message history and delivery reports. Every send outcome and every status webhook becomes one appended row. Nothing in ClickHouse is ever updated.
+
+PostgreSQL stays the source of truth for everything the sender needs: users, contacts, templates, broadcasts, opt-outs, claims and leases, and recipient rows while a broadcast is active. Recipient rows are deleted from PostgreSQL once their broadcast has been handed over to ClickHouse and checked (see [close-out](#close-out-and-postgresql-pruning)).
+
+## Problem
+
+A campaign of 60 lakh messages produces 1.5–2 crore status webhooks. Reporting must group them by status (sent, delivered, read, failed) quickly. In PostgreSQL that `GROUP BY` scans every recipient row and takes seconds. The recipient table also grows without limit.
+
+ClickHouse stores columns compressed (typically 5–15x smaller for this data) and aggregates tens of millions of rows in tens of milliseconds. Its weak point is updating rows, so the design never updates rows.
+
+## Options considered
+
+| Option | Result | Reason |
+| --- | --- | --- |
+| PostgreSQL with summary counters | Rejected | Counters drift with duplicate and out-of-order webhooks, and every new report needs another summary table. |
+| ClickHouse, one row per message updated in place | Rejected | `ALTER TABLE … UPDATE` is a slow background mutation. |
+| ClickHouse, partial rows merged by `AggregatingMergeTree` | Rejected | Every partial row must already know the full sort key (owner, date), which a webhook does not carry. It needs a Redis lookup to work. [Langfuse](https://langfuse.com/handbook/product-engineering/infrastructure/clickhouse) found partial-row merging hard to operate and [moved to complete, unchanging rows](https://langfuse.com/resources/engineering/clickhouse-at-agent-scale). |
+| ScyllaDB / Cassandra | Rejected | Fast upserts, weak aggregation. Reporting is the requirement. |
+| **ClickHouse, complete append-only event rows** | **Selected** | Inserts only. Every row is complete when written. Status is reduced at query time. |
+| Dropping PostgreSQL entirely | Rejected | Claims, leases, opt-outs and retries need transactions and unique constraints, which ClickHouse does not have. |
+
+## What lives where
+
+| Data | Store | Kept for |
+| --- | --- | --- |
+| Users, contacts, templates, opt-outs, WhatsApp settings | PostgreSQL | Until deleted by the user |
+| Broadcasts (campaign row) | PostgreSQL | Indefinitely; one small row per campaign |
+| Recipient rows, `delivery_receipts` | PostgreSQL | Until the broadcast is closed out, at least 30 days after it finishes |
+| `analytics_outbox` | PostgreSQL | Until the relay has copied each row into ClickHouse |
+| `message_events` | ClickHouse | 13 months (TTL) |
+
+## Status rules
+
+Meta sends `sent`, `delivered`, `read`, `played` and `failed` ([status reference](https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/reference/messages/status)). Updates can arrive late, twice or out of order, and `read` can arrive without `delivered` ("it's implied that the message was delivered since it was read").
+
+ClickHouse uses the same ordering as [`delivery.py`](../../api/modules/broadcasts/delivery.py), so both stores always agree on a recipient's status:
+
+| Status | Rank | Written by |
+| --- | ---: | --- |
+| `PENDING`, `UNKNOWN`, `SKIPPED` | 0 | Sender (`SKIPPED`) or close-out |
+| `ACCEPTED` | 1 | Sender: Meta's API returned a wamid |
+| `SENT` | 1 | Webhook |
+| `FAILED` | 2 | Sender (API rejected) or webhook |
+| `DELIVERED` | 3 | Webhook |
+| `READ`, `PLAYED` | 4 | Webhook |
+
+A recipient's status is the status with the highest rank among its events. A late `FAILED` never overrides `DELIVERED` or `READ`.
+
+## ClickHouse schema
+
+```sql
+CREATE TABLE message_events (
+  owner_id         UInt64,
+  broadcast_id     UInt64,
+  recipient_id     UInt64,                   -- broadcast_recipients.id, immutable
+  phone_number_id  LowCardinality(String),
+  template_name    LowCardinality(String),
+  phone            String,
+  message_id       Nullable(String),         -- wamid; NULL when the API rejected the send
+  status           LowCardinality(String),
+  status_rank      UInt8,
+  source           LowCardinality(String),   -- 'api', 'webhook' or 'closeout'
+  event_ts         DateTime64(3, 'UTC'),     -- Meta's timestamp for webhooks; ours otherwise
+  received_ts      DateTime64(3, 'UTC'),     -- when OpenPing recorded it
+  error_code       Nullable(UInt32),
+  error            Nullable(String),
+  pricing_category LowCardinality(Nullable(String))
+) ENGINE = ReplacingMergeTree
+PARTITION BY toYYYYMM(event_ts)
+ORDER BY (owner_id, broadcast_id, recipient_id, status, event_ts)
+TTL toDateTime(event_ts) + INTERVAL 13 MONTH;
+```
+
+- **Identity is the recipient, not the wamid.** A send rejected by Meta has no wamid, and a resumed recipient can get a second one. `recipient_id` is PostgreSQL's primary key and exists from the moment the broadcast is created.
+- **The sort key is the event's identity.** The same event written twice has the same key and lands in the same partition (the key contains `event_ts`), so a merge removes the copy.
+- **Phone numbers are stored.** Recipient-level history and exports must still work after PostgreSQL is pruned. They expire with the 13-month TTL.
+
+Campaign report:
+
+```sql
+SELECT status, count() AS recipients
+FROM (
+  SELECT recipient_id, argMax(status, status_rank) AS status
+  FROM message_events
+  WHERE owner_id = {owner:UInt64} AND broadcast_id = {broadcast:UInt64}
+  GROUP BY recipient_id
+)
+GROUP BY status;
+```
+
+`ACCEPTED` and `SENT` share rank 1 and are both reported as `SENT`, matching the PostgreSQL recipient status. While a broadcast is active, recipients not yet attempted have no event. They are `broadcasts.total` minus the recipients counted above.
+
+## Ingestion: transactional outbox and relay
+
+RabbitMQ is **not** used here. Publishing to it after a PostgreSQL commit leaves a gap: a crash between the commit and the publish loses the event. The outbox closes that gap and also does the batching.
+
+```sql
+CREATE TABLE analytics_outbox (
+  id               bigserial PRIMARY KEY,
+  recipient_id     bigint,        -- set by the sender; NULL for webhooks
+  message_id       text,          -- wamid; set by webhooks
+  waba_id          text NOT NULL,
+  status           text NOT NULL,
+  source           text NOT NULL,
+  event_ts         timestamptz NOT NULL,
+  received_ts      timestamptz NOT NULL DEFAULT now(),
+  error_code       integer,
+  error            text,
+  pricing_category text
+);
+CREATE INDEX ON analytics_outbox (message_id) WHERE recipient_id IS NULL;
+```
+
+1. **Write in the same transaction.** The sender's `_persist_outcomes` and the webhook's `_handle_status` insert outbox rows in the transaction that updates PostgreSQL. Either both commit or neither does.
+2. **Webhooks write every status they parse**, including duplicates and late lower-rank statuses. They carry Meta's timestamp, which the history needs. The ranked recipient update in PostgreSQL is unchanged.
+3. **The relay** is a loop in the API process, next to the RabbitMQ scheduler. About once a second it:
+   - selects up to 5,000 outbox rows that resolve to a recipient (`recipient_id` set, or `message_id` matching a recipient of a broadcast on the same WABA), with `FOR UPDATE SKIP LOCKED`, oldest first;
+   - joins the broadcast and recipient to fill in owner, broadcast, number, template and phone;
+   - inserts them into ClickHouse in one batch and waits for the insert to succeed;
+   - deletes those outbox rows and commits.
+4. **ClickHouse is down:** the insert fails, nothing is deleted, the relay retries with backoff. Sending and webhooks carry on. Rows wait in PostgreSQL.
+
+## Event-loss recovery
+
+| Failure | What happens |
+| --- | --- |
+| Our webhook returns non-200 or times out | Meta retries the webhook (existing behavior). |
+| API crashes before the PostgreSQL commit | Nothing was committed; Meta retries the webhook, and the sender's work is resumed from PostgreSQL. |
+| API crashes after the commit | The outbox row is committed with the state change; the relay copies it later. |
+| Relay crashes before the ClickHouse insert | Rows stay in the outbox; the next loop sends them. |
+| Relay crashes after the insert, before deleting | The same rows are inserted again. See [duplicates](#duplicate-handling). |
+| ClickHouse unavailable for hours | Rows accumulate in the outbox and drain when it returns. No data is dropped. |
+| Webhook arrives before the sender commits its wamid | The row cannot resolve yet; the relay skips it and picks it up once the sender commits. |
+| Event lost anyway (bug, ClickHouse disk loss) | Close-out writes every recipient's final PostgreSQL status before pruning, so final counts are still complete. |
+
+**Unresolvable rows.** A webhook for a message OpenPing did not send (another tool on the same WABA), or a late webhook for a recipient already pruned, never resolves. The relay deletes unresolved rows older than 7 days and logs how many.
+
+**Monitoring.** `/health` reports the outbox row count and the age of the oldest row. Alert when the oldest row is older than 5 minutes. A ClickHouse outage then shows up as a growing outbox, not as silent loss.
+
+## Duplicate handling
+
+Duplicates come from Meta (the same webhook delivered twice) and from the relay (a batch re-inserted after a crash). Three layers handle them:
+
+1. **Every query reduces per recipient** with `argMax(status, status_rank) … GROUP BY recipient_id`. Extra copies of an event cannot change a recipient's highest rank, so counts are correct even before ClickHouse merges anything. This is the rule that guarantees correctness: no report may count raw event rows.
+2. **The sort key collapses identical events** during background merges (same recipient, status and timestamp), so duplicates do not accumulate on disk. Merges are not guaranteed to have run, which is why rule 1 exists.
+3. **Close-out rows are idempotent.** Their `event_ts` is the broadcast's `completed_at`, so running close-out twice writes rows with the same key.
+
+Not duplicates: two `FAILED` events with different timestamps or errors, and a `delivered` followed by `read`. Both are kept as separate observations.
+
+For an exact count of events, as opposed to recipients, query with `FINAL`.
+
+## Close-out and PostgreSQL pruning
+
+A daily job closes out broadcasts that finished (`COMPLETED`, `FAILED` or `CANCELLED`) more than 30 days ago:
+
+1. **Drain:** skip the broadcast if any outbox row still refers to its recipients.
+2. **Snapshot:** insert one `source='closeout'` row per recipient with its final PostgreSQL status. `IN_FLIGHT` is written as `UNKNOWN`. This also covers recipients that never produced an event, such as the remaining recipients of a cancelled broadcast.
+3. **Reconcile:** compare per-status recipient counts in ClickHouse (the report query above) with PostgreSQL. If they differ, keep the PostgreSQL rows and log the broadcast for investigation.
+4. **Prune:** delete the broadcast's recipient rows and their `delivery_receipts`, and set `broadcasts.closed_out_at`.
+
+After close-out, the broadcast's report is read from ClickHouse.
+
+Reclaiming disk: PostgreSQL reuses the deleted space for new rows but does not return it to the operating system. Run `pg_repack` once after the first large prune if the disk must shrink.
+
+## Known limits
+
+- **Late reads after close-out are lost.** A recipient who reads a message more than 30 days after the broadcast finished gets no `READ` in the history. Raise the 30 days if that matters.
+- **Superseded wamids.** When a recipient is resent after an uncertain outcome, webhooks for the old wamid no longer match the recipient row and expire as unresolved.
+- **Single ClickHouse node.** No replication. Back up with `BACKUP TABLE … TO Disk(...)` on a schedule. A lost ClickHouse can be rebuilt only for broadcasts not yet closed out.
+- **Report freshness.** Reports lag webhooks by the relay interval, about a second, longer during a ClickHouse outage.
+- **Deletion requests** for one person's data need `ALTER TABLE … DELETE` in ClickHouse, a slow mutation. Acceptable at low frequency.
+
+## Implementation steps
+
+1. Compose: a ClickHouse service, pinned, loopback-only ports, persistent volume, health check.
+2. ClickHouse table creation at API startup, next to the existing PostgreSQL table creation.
+3. `analytics_outbox` table and outbox writes in `_persist_outcomes` and `_handle_status`.
+4. Relay loop in the API lifespan, plus outbox depth in `/health`.
+5. Campaign report endpoint reading ClickHouse.
+6. Close-out and prune job.
+7. Tests: duplicate webhooks, relay crash between insert and delete, ClickHouse down, early webhook, close-out reconciliation mismatch.
+8. Live test on the test number.
+
+## Sources
+
+- [Meta status webhook reference](https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/reference/messages/status)
+- [ClickHouse ReplacingMergeTree guide](https://clickhouse.com/docs/guides/replacing-merge-tree)
+- [Langfuse ClickHouse handbook](https://langfuse.com/handbook/product-engineering/infrastructure/clickhouse) and [move to immutable rows](https://langfuse.com/resources/engineering/clickhouse-at-agent-scale)
+- [Kapso message status history](https://docs.kapso.ai/docs/platform/webhooks/message-events)
+- [Debezium outbox pattern](https://debezium.io/documentation/reference/stable/transformations/outbox-event-router.html)
+- Study guides: [database responsibilities](database-responsibilities.md), [analytics ingestion](analytics-ingestion.md), [ClickHouse for messaging](clickhouse-for-messaging.md), [retention](messaging-data-retention.md), [delivery reports](whatsapp-delivery-reports.md)
