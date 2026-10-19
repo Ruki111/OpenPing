@@ -1,10 +1,10 @@
 # Decision record: queue technology
 
-Decision date: **19 October 2026**. Status: **accepted**. Implementation: **done in development** (`BROADCAST_QUEUE=rabbitmq`); the production Compose file includes RabbitMQ but has not been deployed (no server available).
+Decision date: **19 October 2026**. Status: **accepted**. Implementation: **done**. RabbitMQ is the only queue; the PostgreSQL polling worker has been removed.
 
 ## Decision
 
-OpenPing will use **RabbitMQ** for messaging work, with the async Python client [`aio-pika`](https://aio-pika.readthedocs.io/). It replaces the current [PostgreSQL polling worker](../../api/modules/broadcasts/worker.py) as the job queue.
+OpenPing will use **RabbitMQ** for messaging work, with the async Python client [`aio-pika`](https://aio-pika.readthedocs.io/). It replaced the PostgreSQL polling worker (`worker.py`, since removed) as the job queue.
 
 PostgreSQL stays the record of message state: campaigns, recipients, attempts, provider IDs and statuses. RabbitMQ carries only jobs. A job payload holds IDs, such as the campaign ID and sender `phone_number_id`. It never holds contact lists or credentials.
 
@@ -75,4 +75,4 @@ Sending needs durable jobs, delayed retries, and crash recovery. Two campaigns u
 - **Live runs, 19 October 2026:** `hello_world` broadcasts through RabbitMQ to a real recipient. The webhook moved them to `READ`.
 - **Not verified:** real sending from two numbers. The WABA has only one number.
 
-**Rollback:** set `BROADCAST_QUEUE=polling`. The polling worker uses the same claim, lease, hold and handoff rules.
+**No rollback switch.** The polling worker was removed once RabbitMQ was verified. PostgreSQL still holds all state, so a wiped broker loses no broadcasts: the scheduler republishes them.

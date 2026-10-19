@@ -68,8 +68,6 @@ async def publish_broadcast(broadcast_id: int, phone_number_id: str | None) -> b
     is down must not turn a successful create into a 500. Anything not
     confirmed here is republished by the scheduler (consumer.py).
     """
-    if settings.broadcast_queue != "rabbitmq":
-        return False
     if not phone_number_id:
         logger.warning("Broadcast %s not published: no sending number", broadcast_id)
         return False

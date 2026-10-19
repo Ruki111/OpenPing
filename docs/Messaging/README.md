@@ -143,7 +143,7 @@ The current broadcast creation flow has several separate scaling problems:
 - [`create_broadcast`](../../api/modules/broadcasts/controller.py) expands selected IDs into `Contact.id.in_(body.contact_ids)`. Local query compilation confirmed that 32,767 IDs produce 32,768 bound parameters because the query also binds `owner_id`.
 - Choosing `audience="all"` avoids the large ID payload, but the same controller loads every contact with `.all()`, builds a phone-number dictionary, and passes every unique phone number into one opt-out `IN (...)` query. With a non-null WABA ID, 32,767 phone numbers also produce 32,768 parameters.
 - The controller builds all `BroadcastRecipient` ORM objects in one list and commits them before responding. Memory use and request duration grow with the audience size.
-- The existing [worker](../../api/modules/broadcasts/worker.py) processes sends after recipient preparation. The [sender](../../api/modules/broadcasts/sender.py) uses chunks of 50 recipients, but audience preparation still happens inside the API request.
+- The [RabbitMQ consumers](../../api/modules/broadcasts/consumer.py) process sends after recipient preparation. The [sender](../../api/modules/broadcasts/sender.py) uses chunks of 50 recipients, but audience preparation still happens inside the API request.
 
 The installed asyncpg version, 0.31.0, limits a query to 32,767 arguments ([source](https://github.com/MagicStack/asyncpg/blob/v0.31.0/asyncpg/protocol/prepared_stmt.pyx#L129-L132)). PostgreSQL itself documents a limit of 65,535 query parameters ([documentation](https://www.postgresql.org/docs/16/limits.html)). Exceeding the driver limit causes a query/request failure; it does not by itself establish that the whole server crashes.
 

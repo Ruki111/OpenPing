@@ -1,7 +1,7 @@
 """Webhook reliability against real PostgreSQL, with provider calls blocked.
 
 Requires DATABASE_URL naming an isolated openping_tests* database. Does not
-start the app lifespan/broadcast polling loop or send real WhatsApp messages.
+start the app lifespan/RabbitMQ consumers or send real WhatsApp messages.
 Use --report PATH to retain a credential-free JSON result report.
 """
 
@@ -28,7 +28,7 @@ from modules.environment_variable_settings import settings
 from modules.whatsapp import client as whatsapp
 from test_broadcasts_api import (
     PASSWORD, RUN, USER, VARIABLES, SendStub, cleanup, drain, seed,
-    webhook_statuses,
+    skip_rabbitmq, webhook_statuses,
 )
 
 
@@ -40,7 +40,6 @@ async def run(report: Path | None = None) -> int:
     settings.meta_access_token = "reliability-stub-token"
     settings.meta_waba_id = f"waba-reliability-{RUN}"
     settings.meta_phone_number_id = f"phone-reliability-{RUN}"
-    settings.broadcast_queue = "polling"  # drives the poller via drain()
     settings.meta_app_secret = "reliability-test-secret"
     settings.meta_webhook_verify_token = "reliability-verify-token"
     settings.email_verification_required = False
@@ -49,6 +48,8 @@ async def run(report: Path | None = None) -> int:
     import main
     from modules.db import init_db
     from modules.webhooks import controller
+
+    skip_rabbitmq()
 
     await init_db()  # Database absence is a failure, never a successful skip.
     owner_id, template_id, contact_ids = await seed()

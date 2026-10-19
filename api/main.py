@@ -9,7 +9,6 @@ from fastapi.middleware.cors import CORSMiddleware
 from modules.auth.route import router as auth_router
 from modules.broadcasts import consumer as broadcast_consumer
 from modules.broadcasts import queue as broadcast_queue
-from modules.broadcasts import worker as broadcast_worker
 from modules.broadcasts.route import router as broadcasts_router
 from modules.broadcasts.sender import backfill_sender_numbers
 from modules.contacts.route import router as contacts_router
@@ -33,11 +32,7 @@ async def lifespan(app: FastAPI):
     async with AsyncSession(engine) as session:
         await load_whatsapp_connection(session, validate_environment=True)
         await backfill_sender_numbers(session)
-    worker = asyncio.create_task(
-        broadcast_consumer.run_forever()
-        if settings.broadcast_queue == "rabbitmq"
-        else broadcast_worker.run_forever()
-    )
+    worker = asyncio.create_task(broadcast_consumer.run_forever())
     yield
     worker.cancel()
     with suppress(asyncio.CancelledError):

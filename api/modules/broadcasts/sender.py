@@ -4,8 +4,8 @@ Meta has no bulk send, so this is the loop that makes a broadcast a broadcast:
 one Graph call per recipient, bounded concurrency, and a per-recipient result
 written back so a partial send is legible afterwards.
 
-Nothing calls this from a request. A RabbitMQ consumer (consumer.py), or the
-polling worker (worker.py) in polling mode, runs a broadcast that is due, and
+Nothing calls this from a request. A RabbitMQ consumer (consumer.py) runs a
+broadcast that is due, and
 the lease below means a broadcast whose process died mid-send is picked up
 again rather than left SENDING forever.
 """
@@ -75,8 +75,8 @@ def sender_free(now: datetime):
     or holding the number through a rate-limit backoff.
 
     RabbitMQ's single active consumer already serializes a number, but this is
-    the rule itself, in the source of truth: it also holds for the polling
-    worker, a reconnecting consumer whose old send is still running, or a job
+    the rule itself, in the source of truth: it also holds for a reconnecting
+    consumer whose old send is still running, or a job
     that reached the wrong process. NULL numbers (pre-snapshot rows) never
     match, so those are not serialized.
     """

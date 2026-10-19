@@ -13,7 +13,7 @@ OpenPing already implements the standard “campaign = your DB + per-recipient t
 | **Template sends** | Approved STANDARD templates, including LOCATION headers. Carousel / LTO / catalog / AUTH are listed but blocked with a reason |
 | **Audience** | Selected contacts; phones normalized; duplicates sent once; opted-out numbers left out |
 | **Variables** | Map template placeholders to literals or per-contact fields (e.g. `contact.name`) |
-| **Worker** | Poll loop in the API process (`worker.py`); requests never send. A 5-minute lease reclaims broadcasts whose process died |
+| **Worker** | RabbitMQ consumers in the API process (`consumer.py`), one queue per sending number; requests never send. A 60-second lease reclaims broadcasts whose process died |
 | **Fan-out** | One Graph API call per recipient (`sender.py`), bounded concurrency, chunks of 50 |
 | **Statuses** | Broadcast: `QUEUED` (now / scheduled / rate-limit backoff, via `run_after`) → `SENDING` → `COMPLETED` / `FAILED`, plus operator `PAUSED` / `CANCELLED`. Recipient: `PENDING` → `IN_FLIGHT` → `SENT` → delivered/read via webhooks, or `FAILED` / `SKIPPED` |
 | **Webhooks** | Delivery updates keyed by Meta `wamid`; inbound STOP / START replies maintain the opt-out list |
@@ -51,7 +51,7 @@ We ship **broadcasts** (one send). For **campaign** polish and tracking needs, s
 ## Lifecycle in code
 
 1. **Create** (`POST /broadcasts`) — snapshot template name/language/category, variables, recipient rows as `PENDING` (opted-out numbers left out); broadcast `QUEUED` with `run_after` = now or the schedule.  
-2. **Worker** (`worker.py`) — every 5s, picks a due `QUEUED` broadcast, or a `SENDING` one whose heartbeat is older than the lease.  
+2. **Worker** (`consumer.py`) — every 15s the scheduler publishes a due `QUEUED` broadcast, or a `SENDING` one whose heartbeat is older than the lease, to its number's RabbitMQ queue; that number's consumer runs it.  
 3. **Fan-out** (`sender.py`) — claim broadcast → `SENDING`; re-check the template is still approved; claim recipient chunks (`PENDING` → `IN_FLIGHT` with `SKIP LOCKED`); skip opted-out numbers; call `whatsapp.send_template_message`; heartbeat and stop if paused/cancelled.  
 4. **Per-recipient result** — Meta acceptance → `SENT` + `message_id` (wamid); permanent rejection → `FAILED`; explicit throttle → `PENDING` for retry; timeout or server error → `IN_FLIGHT` (unknown, never retried automatically).
 5. **Webhooks** — match `wamid` to update delivered / read / failed; STOP / START replies update `opt_outs`.  

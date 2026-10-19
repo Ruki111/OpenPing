@@ -14,9 +14,6 @@ services:
     environment:
       APP_ENV: production
       META_CREDENTIALS_SOURCE: environment
-      # Rollback: set BROADCAST_QUEUE=polling in the env file to use the
-      # PostgreSQL poller instead of RabbitMQ.
-      BROADCAST_QUEUE: ${BROADCAST_QUEUE:-rabbitmq}
       RABBITMQ_URL: amqp://${RABBITMQ_USER:?Set RABBITMQ_USER}:${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD}@127.0.0.1:5672/
       PUBLIC_API_URL: https://${WEBHOOK_HOST:?Set WEBHOOK_HOST}
     command:

@@ -4,7 +4,7 @@ Research date: **19 October 2026**. Group 4 design study. Boundaries below are c
 
 ## Current structure
 
-The [API lifespan](../../api/main.py) starts the [polling worker](../../api/modules/broadcasts/worker.py) in the API process. The [creation controller](../../api/modules/broadcasts/controller.py) prepares recipients synchronously. The [sender](../../api/modules/broadcasts/sender.py) later performs provider calls. The [webhook controller](../../api/modules/webhooks/controller.py) processes callbacks and commits their effects in the request path.
+The [API lifespan](../../api/main.py) starts the [RabbitMQ consumers and scheduler](../../api/modules/broadcasts/consumer.py) in the API process. The [creation controller](../../api/modules/broadcasts/controller.py) prepares recipients synchronously. The [sender](../../api/modules/broadcasts/sender.py) later performs provider calls. The [webhook controller](../../api/modules/webhooks/controller.py) processes callbacks and commits their effects in the request path.
 
 These responsibilities can be separated incrementally. Moving code to another process requires loading the correct connection/settings and coordinating ownership across all instances; it is more than starting another loop.
 

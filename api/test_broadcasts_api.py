@@ -19,6 +19,7 @@ import json
 import secrets
 import sys
 from datetime import datetime, timedelta, timezone
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import httpx
@@ -183,12 +184,36 @@ async def post_webhook(client, payload: dict):
     )
 
 
-async def drain() -> None:
-    """Run the worker until nothing is due — what the lifespan loop does."""
-    from modules.broadcasts.worker import run_due
+def skip_rabbitmq() -> None:
+    """Creates publish nothing; drain() runs due broadcasts in-process instead.
+    RabbitMQ itself is covered by test_broadcast_consumer.py."""
+    from modules.broadcasts import controller
 
-    while await run_due() is not None:
-        pass
+    controller.publish_broadcast = AsyncMock(return_value=False)
+
+
+async def drain() -> None:
+    """Run every due broadcast to its end: the consumer's work, minus RabbitMQ."""
+    from sqlmodel import select
+
+    from modules.broadcasts.model import Broadcast
+    from modules.broadcasts.sender import claimable, run_broadcast, sender_free
+    from modules.db import engine
+    from modules.templates.model import utcnow
+
+    while True:
+        async with AsyncSession(engine) as session:
+            broadcast_id = (
+                await session.exec(
+                    select(Broadcast.id)
+                    .where(claimable(utcnow()), sender_free(utcnow()))
+                    .order_by(Broadcast.run_after)
+                    .limit(1)
+                )
+            ).first()
+        if broadcast_id is None:
+            return
+        await run_broadcast(broadcast_id)
 
 
 async def broadcast_flow(client, stub, template_id, contact_ids, fail) -> None:
@@ -880,11 +905,9 @@ async def run() -> int:
     settings.meta_waba_id = f"waba-{RUN}"
     settings.meta_phone_number_id = f"pnid-{RUN}"
     settings.meta_use_mm_lite = True
-    # These flows drive the polling worker (drain()); RabbitMQ has its own
-    # checks in test_broadcast_consumer.py.
-    settings.broadcast_queue = "polling"
-
     import main
+
+    skip_rabbitmq()
     from modules.db import init_db
 
     try:

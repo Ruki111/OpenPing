@@ -6,7 +6,7 @@ Research date: **19 October 2026**. Group 5 design study. Scheduling policies be
 
 Campaign order, recipient claim order, HTTP request start order, and delivery order are different. OpenPing can choose which campaign starts first without being able to promise that every recipient receives messages in request order. Concurrency and provider behavior must be considered separately.
 
-The current [worker](../../api/modules/broadcasts/worker.py) orders due campaigns by `run_after` and runs the selected campaign to the end of its current pass. There is no persisted per-number waiting policy. An explicit ID tie-breaker is needed for a deterministic order when schedules match.
+The polling worker at the time (since replaced by [RabbitMQ](queue-decision.md)) ordered due campaigns by `run_after` and ran the selected campaign to the end of its current pass. There is no persisted per-number waiting policy. An explicit ID tie-breaker is needed for a deterministic order when schedules match.
 
 ## Policies to compare
 

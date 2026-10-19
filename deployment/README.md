@@ -201,9 +201,9 @@ retries arrive rather than assuming they transfer automatically.
   depth and consumer count (`docker compose ... exec rabbitmq rabbitmqctl
   list_queues name messages consumers`). Every sending number with active
   broadcasts should show one consumer.
-- Queue rollback: set `BROADCAST_QUEUE=polling` in `.env.production` and
-  recreate the API. PostgreSQL holds all broadcast state, so no jobs are lost
-  in either direction. Preserve the `rabbitmq_data` volume.
+- PostgreSQL holds all broadcast state, so a lost or wiped RabbitMQ loses no
+  broadcasts: the scheduler republishes every due one within 15 minutes.
+  Preserve the `rabbitmq_data` volume anyway.
 - Deploys are safe mid-broadcast. On SIGTERM the API hands a running broadcast
   back within `stop_grace_period`, and the next start resumes it at once. A
   hard kill is recovered after the 60-second lease.

@@ -61,7 +61,7 @@ Audience preparation currently happens inside the creation request. This matters
 
 ### Worker responsibilities
 
-The [worker](../../api/modules/broadcasts/worker.py) finds due work, and the [sender](../../api/modules/broadcasts/sender.py) claims the broadcast and recipient chunks, checks configuration/opt-outs, makes provider requests, records results, and honors pause/cancel boundaries.
+The [RabbitMQ consumers](../../api/modules/broadcasts/consumer.py) receive due work, one queue per sending number, and the [sender](../../api/modules/broadcasts/sender.py) claims the broadcast and recipient chunks, checks configuration/opt-outs, makes provider requests, records results, and honors pause/cancel boundaries.
 
 Its role is to **attempt sends safely and record what it knows**. It does not wait for every customer to open WhatsApp or read the message before finishing the send run.
 
@@ -302,7 +302,7 @@ This protects a current-state projection. It does not supply a complete immutabl
 | Work | Current OpenPing mechanism |
 | --- | --- |
 | Audience preparation | Runs inside the create-broadcast request |
-| Outgoing broadcast scheduling | PostgreSQL rows and an in-process polling worker |
+| Outgoing broadcast scheduling | PostgreSQL rows, a 15-second scheduler, and RabbitMQ queues per sending number |
 | Sending | Recipient chunks with bounded concurrency |
 | Incoming callbacks | Direct FastAPI request processing |
 | Delivery tracking | Receipt/recipient database updates during callback handling |
@@ -356,7 +356,7 @@ No throughput/load test in this comparison establishes 7-million-recipient readi
 | Source | Relationship documented |
 | --- | --- |
 | [`broadcasts/controller.py`](../../api/modules/broadcasts/controller.py) | Broadcast preparation, operator actions, recipient counts, `delivery_outcome` |
-| [`broadcasts/worker.py`](../../api/modules/broadcasts/worker.py) | Due-work polling and per-process execution |
+| [`broadcasts/consumer.py`](../../api/modules/broadcasts/consumer.py) | Per-number RabbitMQ consumers and the due-work scheduler |
 | [`broadcasts/sender.py`](../../api/modules/broadcasts/sender.py) | Atomic broadcast claim, recipient dispatch, response classification, early receipt reconciliation |
 | [`whatsapp/client.py`](../../api/modules/whatsapp/client.py) | Individual provider send requests |
 | [`webhooks/route.py`](../../api/modules/webhooks/route.py) | Verification and callback entry points |

@@ -4,7 +4,7 @@ Research date: **19 October 2026**. Group 4 comparison study. **Decision: Rabbit
 
 ## Compare against the existing worker
 
-OpenPing's [current worker](../../api/modules/broadcasts/worker.py) polls PostgreSQL every five seconds when idle and processes one campaign at a time per process. The [sender](../../api/modules/broadcasts/sender.py) uses a five-minute broadcast lease and chunks of 50 recipients with configurable send concurrency. Those are current settings, not demonstrated capacity limits.
+OpenPing's worker at the time (since replaced by [RabbitMQ](queue-decision.md)) polled PostgreSQL every five seconds when idle and processed one campaign at a time per process. The [sender](../../api/modules/broadcasts/sender.py) uses a five-minute broadcast lease and chunks of 50 recipients with configurable send concurrency. Those are current settings, not demonstrated capacity limits.
 
 | Option | Natural role | Additional design or operations to evaluate |
 | --- | --- | --- |

@@ -147,10 +147,12 @@ recipients per rolling 24 hours by tier (1K / 10K / 100K / unlimited).
 the tier limit is Meta's to enforce, and hard-coding a number here would be
 wrong for most accounts most of the time.
 
-The API process runs a polling worker. A restart leaves unclaimed recipients
-`PENDING`; the worker resumes the broadcast after its five-minute lease.
-Recipients already claimed stay `IN_FLIGHT` if their outcome was not recorded,
-so they require a human check before any resend.
+The API process runs RabbitMQ consumers, one per sending number
+(`modules/broadcasts/consumer.py`), so a number sends one broadcast at a time.
+A graceful restart hands a running broadcast back at once; a crash resumes it
+after its 60-second lease. Recipients already claimed stay `IN_FLIGHT` if their
+outcome was not recorded, so they require a human check before any resend.
+See [docs/Messaging/queue-decision.md](../docs/Messaging/queue-decision.md).
 
 ### Not sending twice
 
@@ -506,8 +508,8 @@ default, and the API refuses to boot with verification on but no `SMTP_HOST` /
 ### Tests
 
 Run database-backed suites against a separate test database while the API
-worker is running. Its polling loop otherwise competes with test workers for
-queued rows, even when the test process stubs its own Graph client.
+is running. Its consumers otherwise compete with test workers for queued
+rows, even when the test process stubs its own Graph client.
 Run suites sequentially if they share one test database.
 
 ```

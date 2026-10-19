@@ -4,7 +4,7 @@ Research date: **19 October 2026**. Cross-group study guide. Code baseline: `5ec
 
 ## Current flow
 
-OpenPing represents a broadcast locally as one campaign plus recipient records. The API prepares those records, a polling worker sends individual requests, and webhooks update delivery evidence. The send response and callback can arrive in either order relative to local persistence.
+OpenPing represents a broadcast locally as one campaign plus recipient records. The API prepares those records, RabbitMQ consumers (one queue per sending number) send individual requests, and webhooks update delivery evidence. The send response and callback can arrive in either order relative to local persistence.
 
 ```mermaid
 flowchart TD
@@ -33,7 +33,7 @@ This diagram describes the existing broad structure. It does not show a broker, 
 | Request schemas | [schemas.py](../../api/modules/broadcasts/schemas.py) | Selection input, variables, and scheduling validation. |
 | Campaign API | [controller.py](../../api/modules/broadcasts/controller.py) | Creation, ownership, counts, exports, pause/cancel/resume. |
 | Durable operational data | [model.py](../../api/modules/broadcasts/model.py) | Broadcasts, recipients, latest receipts, and opt-outs. |
-| Scheduling loop | [worker.py](../../api/modules/broadcasts/worker.py) | Poll due or abandoned campaigns. |
+| Queue and scheduler | [consumer.py](../../api/modules/broadcasts/consumer.py), [queue.py](../../api/modules/broadcasts/queue.py) | Publish due or abandoned campaigns to RabbitMQ and consume one queue per number. |
 | Sending | [sender.py](../../api/modules/broadcasts/sender.py) | Claims, chunks, consent rechecks, provider outcomes, backoff. |
 | Provider integration | [client.py](../../api/modules/whatsapp/client.py) | Authenticated Graph requests and endpoint selection. |
 | Callbacks | [webhook controller](../../api/modules/webhooks/controller.py) | Verification, signatures, delivery/template events, consent keywords. |

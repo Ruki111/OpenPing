@@ -99,7 +99,6 @@ def configure() -> None:
     settings.meta_access_token = "stub-token"
     settings.meta_waba_id = f"waba-{RUN}"
     settings.meta_phone_number_id = NUMBER_A
-    settings.broadcast_queue = "rabbitmq"
 
 
 async def seed() -> tuple[int, int]:
