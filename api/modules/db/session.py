@@ -42,6 +42,28 @@ _COLUMN_ADDITIONS = (
     # into ClickHouse once. The model writes TRUE for new ones.
     "ALTER TABLE broadcasts ADD COLUMN IF NOT EXISTS history_backfilled BOOLEAN NOT NULL DEFAULT FALSE",
     "ALTER TABLE broadcasts ADD COLUMN IF NOT EXISTS closed_out_at TIMESTAMPTZ",
+    # Duplicate sends: one create request makes one broadcast, and one
+    # broadcast messages a number once. Subtransactions for the same reason
+    # as uq_templates_meta_template_id below.
+    "ALTER TABLE broadcasts ADD COLUMN IF NOT EXISTS request_key VARCHAR",
+    """
+    DO $$
+    BEGIN
+        CREATE UNIQUE INDEX IF NOT EXISTS uq_broadcasts_owner_request_key
+            ON broadcasts (owner_id, request_key);
+    EXCEPTION WHEN OTHERS THEN
+        RAISE WARNING 'broadcasts.request_key is not unique, index skipped: %', SQLERRM;
+    END $$;
+    """,
+    """
+    DO $$
+    BEGIN
+        CREATE UNIQUE INDEX IF NOT EXISTS uq_broadcast_recipients_broadcast_phone
+            ON broadcast_recipients (broadcast_id, phone);
+    EXCEPTION WHEN OTHERS THEN
+        RAISE WARNING 'broadcast_recipients has a number twice in one broadcast, index skipped: %', SQLERRM;
+    END $$;
+    """,
     # The analytics relay resolves webhook events to recipients by wamid.
     "CREATE INDEX IF NOT EXISTS ix_analytics_outbox_unresolved ON analytics_outbox (message_id) WHERE recipient_id IS NULL",
     # Templates imported from Meta have no local creator, and visibility is

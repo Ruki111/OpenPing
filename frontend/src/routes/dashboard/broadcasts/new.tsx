@@ -148,6 +148,10 @@ function NewBroadcastPage() {
   const [header, setHeader] = useState<Record<string, string>>({});
   const [uploadingMedia, setUploadingMedia] = useState(false);
   const mediaUploadVersion = useRef(0);
+  // One per visit to this page: a second click, or a retry after the
+  // response was lost, returns the broadcast already created instead of
+  // sending to everyone twice.
+  const requestKey = useRef(`${Date.now()}-${Math.random().toString(36).slice(2)}`);
   const [body, setBody] = useState<Record<string, string>>({});
   const [buttons, setButtons] = useState<Record<string, string>>({});
 
@@ -303,7 +307,7 @@ function NewBroadcastPage() {
       const res = await fetch(`${API}/broadcasts`, {
         method: "POST",
         credentials: "include",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "Idempotency-Key": requestKey.current },
         body: JSON.stringify({
           name: name.trim(),
           template_id: template.id,

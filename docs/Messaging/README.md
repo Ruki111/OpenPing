@@ -13,7 +13,7 @@ Start with the [messaging system overview](messaging-system-overview.md), then u
 | Checklist group | Reference documents | Documentation status |
 | --- | --- | --- |
 | 1. Webhooks | Six existing messaging guides, plus existing deployment instructions | Preserved; existing verification evidence remains separately documented. |
-| 2. Message lifecycle | Five guides | Study/design documentation prepared; implementation checklist remains open. |
+| 2. Message lifecycle | Five guides and a [decision record](message-lifecycle-decision.md) | States, error handling and duplicate-send protection decided; incoming messages, attempt tracking, worker/message separation, webhook idempotency and reporting remain open. |
 | 3. Databases | Six guides plus the [decision record](clickhouse-decision.md) | ClickHouse selected for message history and implemented; live-tested locally, not yet deployed. |
 | 4. Queue system | Six guides plus the [decision record](queue-decision.md) | RabbitMQ selected and implemented; production configuration prepared, not yet deployed. |
 | 5. Sender scheduling and locking | Four guides | Design options and future verification plan prepared; implementation remains pending. |
@@ -57,12 +57,12 @@ Completed study documentation:
 - [x] Prepare documentation: [Duplicate prevention and webhook idempotency](messaging-idempotency.md).
 - [x] Prepare documentation: [Campaign reporting definitions](campaign-reporting.md).
 
-- [ ] Define outgoing message states: Decide how messages transition through queued, sending, sent, delivered, read, and failed states.
+- [x] Define outgoing message states: Decide how messages transition through queued, sending, sent, delivered, read, and failed states. See [states and transitions](message-lifecycle-decision.md#allowed-transitions).
 - [ ] Define incoming message handling: Decide how incoming user messages are stored and associated with the correct contact and WhatsApp number.
 - [ ] Track every send attempt: Store attempt time, provider message ID (wamid), response, error code, and retry information.
 - [ ] Separate worker status from message status: A completed worker job must not automatically mean the message was delivered.
-- [ ] Define delivery-failure handling: Distinguish permanent failures from temporary errors and ambiguous timeouts.
-- [ ] Prevent duplicate sends: Make retries safe, particularly when Meta may have accepted a request but the response was lost.
+- [x] Define delivery-failure handling: Distinguish permanent failures from temporary errors and ambiguous timeouts. See [error categories](message-lifecycle-decision.md#error-categories) and [retry rules](message-lifecycle-decision.md#retry-rules).
+- [x] Prevent duplicate sends: Make retries safe, particularly when Meta may have accepted a request but the response was lost. Idempotent broadcast creation and one row per number per broadcast, enforced in the database; see [duplicate sends](message-lifecycle-decision.md#duplicate-sends).
 - [ ] Handle webhook events idempotently: Receiving the same delivery or read event multiple times must not create duplicate records or incorrect state changes.
 - [ ] Define final campaign reporting: Track total recipients, queued, sent, delivered, read, failed, and pending confirmation.
 
