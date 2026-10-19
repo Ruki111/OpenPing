@@ -175,7 +175,7 @@ Everything comes from `message_events`, by broadcast ID:
 - **Counts:** each contact's strongest status, counted, for example `READ 3,000,000 · DELIVERED 2,500,000 · FAILED 200,000 · UNKNOWN 12`. Contacts with no row are `total` minus everyone with a row, shown as **pending**.
 - **Recipient list and CSV export:** the same rows, with phone from `contacts` and name from the upload's `fields`.
 
-Counting reads every row of the broadcast. Measure it at 6M contacts (build step 7); if it takes more than a second, add back a small pre-counted view next to the table (we measured 0.03 s with one).
+Counting reads every row of the broadcast. No extra table is built for speed: build step 7 times it at 6M contacts, and only a measured problem changes that.
 
 ## Open questions
 
@@ -213,4 +213,4 @@ Problems found in the first version of this plan, and what replaced them.
 | 9 | A token that expired or a paused template would have written 6M failures. | Account-wide errors pause the broadcast with the reason. |
 | 10 | Millions of one-row webhook inserts make too many small parts in ClickHouse. | `async_insert`. |
 | 11 | Unanswered: a broadcast on an upload still importing, deleting an upload in use, and the existing pick-contacts page. | Only `DONE` uploads; uploads in use can't be deleted; a selection is saved as an upload. |
-| 12 | Counting from the raw table is assumed fast enough at 6M. | Measured in build step 7, with the fix named if it isn't. |
+| 12 | Counting from the raw table is assumed fast enough at 6M. | Measured in build step 7. No extra table until a test proves it's needed. |
