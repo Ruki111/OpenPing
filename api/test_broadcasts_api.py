@@ -192,6 +192,27 @@ def skip_rabbitmq() -> None:
     controller.publish_broadcast = AsyncMock(return_value=False)
 
 
+def skip_clickhouse() -> None:
+    """Counts fall back to PostgreSQL, which these suites assert on.
+
+    Nothing relays events here, so ClickHouse would read as all PENDING. The
+    ClickHouse path is covered by the test_analytics_* and report suites.
+    """
+    settings.clickhouse_url = "http://openping:openping@127.0.0.1:1/"
+
+
+async def postgres_counts(broadcast_id: int) -> dict[str, int]:
+    """Recipient counts straight from PostgreSQL, to compare ClickHouse against."""
+    from modules.db import engine
+
+    async with engine.connect() as conn:
+        rows = await conn.execute(
+            sql_text("SELECT status, count(*) FROM broadcast_recipients WHERE broadcast_id = :b GROUP BY status"),
+            {"b": broadcast_id},
+        )
+        return {status: count for status, count in rows.all()}
+
+
 async def drain() -> None:
     """Run every due broadcast to its end: the consumer's work, minus RabbitMQ."""
     from sqlmodel import select
@@ -883,6 +904,11 @@ async def cleanup(user_id: int) -> None:
             sql_text("DELETE FROM delivery_receipts WHERE waba_id = :waba"), {"waba": settings.meta_waba_id}
         )
         await conn.execute(
+            # By wamid too: cross-WABA webhook tests write under another WABA.
+            sql_text("DELETE FROM analytics_outbox WHERE waba_id = :waba OR message_id LIKE :wamids"),
+            {"waba": settings.meta_waba_id, "wamids": f"wamid.{RUN}.%"},
+        )
+        await conn.execute(
             sql_text(
                 "DELETE FROM broadcast_recipients WHERE broadcast_id IN "
                 "(SELECT id FROM broadcasts WHERE owner_id = :id)"
@@ -908,6 +934,7 @@ async def run() -> int:
     import main
 
     skip_rabbitmq()
+    skip_clickhouse()
     from modules.db import init_db
 
     try:

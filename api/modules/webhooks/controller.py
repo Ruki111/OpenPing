@@ -22,6 +22,7 @@ app subscribed to these webhook fields in the App Dashboard.
 import hashlib
 import hmac
 import logging
+from datetime import datetime, timezone
 
 from fastapi import HTTPException, Request, Response, status
 from sqlalchemy import delete
@@ -30,6 +31,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
+from modules.analytics.model import WEBHOOK_EVENTS, AnalyticsOutbox
 from modules.broadcasts.model import OptOut
 from modules.broadcasts.delivery import apply_receipt, record_status
 from modules.environment_variable_settings import settings
@@ -209,6 +211,32 @@ async def _fetch_components(meta_template_id: str) -> dict | None:
         return None
 
 
+def _outbox_event(entry: dict, raw: str, waba_id: str) -> AnalyticsOutbox:
+    """Every status Meta sends, duplicates and late ones included.
+
+    Unlike the ranked receipt, history keeps them all; ClickHouse collapses
+    exact repeats. Meta's timestamp is what makes a repeat exact.
+    """
+    try:
+        event_ts = datetime.fromtimestamp(int(entry["timestamp"]), timezone.utc)
+    except (KeyError, TypeError, ValueError, OverflowError, OSError):
+        event_ts = utcnow()
+    errors = entry.get("errors")
+    error = errors[0] if isinstance(errors, list) and errors and isinstance(errors[0], dict) else {}
+    details = error.get("error_data")
+    error_code = error.get("code")
+    pricing = entry.get("pricing")
+    category = pricing.get("category") if isinstance(pricing, dict) else None
+    return AnalyticsOutbox(
+        message_id=str(entry["id"]), waba_id=waba_id, status=WEBHOOK_EVENTS[raw],
+        source="webhook", event_ts=event_ts,
+        error_code=error_code if isinstance(error_code, int) else None,
+        error=(details.get("details") if isinstance(details, dict) else None)
+        or error.get("title") or error.get("message"),
+        pricing_category=str(category) if category else None,
+    )
+
+
 async def _handle_status(
     session: AsyncSession, value: dict, waba_id: str | None = None
 ) -> list[dict]:
@@ -224,6 +252,8 @@ async def _handle_status(
     applied = []
     for entry in sorted(entries, key=lambda item: str(item["id"])):
         raw = str(entry.get("status") or "").lower()
+        if raw in WEBHOOK_EVENTS:
+            session.add(_outbox_event(entry, raw, waba_id))
         mapped = _DELIVERY_STATUSES.get(raw)
         if mapped is None:
             continue

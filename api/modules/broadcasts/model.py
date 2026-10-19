@@ -61,6 +61,16 @@ class Broadcast(SQLModel, table=True):
     # Set while QUEUED in a rate-limit backoff: the number stays this
     # broadcast's, so nothing queued behind it starts first. Cleared on claim.
     sender_hold: bool = Field(default=False)
+    # False only on broadcasts that predate the analytics outbox: their
+    # recipients' statuses are copied to ClickHouse once, then this is set.
+    # New broadcasts write events as they happen, so they start True.
+    history_backfilled: bool = Field(default=True)
+    # Set by close-out once ClickHouse holds this broadcast's final state and
+    # matches PostgreSQL. Its recipient rows are then deleted here, and every
+    # read of them goes to ClickHouse. See modules/analytics/closeout.py.
+    closed_out_at: Optional[datetime] = Field(
+        default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
+    )
     total: int = Field(default=0)
     error: Optional[str] = None
 

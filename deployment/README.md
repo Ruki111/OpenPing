@@ -16,7 +16,8 @@ or Meta subscription was changed.
 - [compose.webhook.yml](compose.webhook.yml): production service commands,
   automatic restart, health checks, single API worker, existing database, and
   the RabbitMQ broadcast queue (pinned 4.3.6, loopback-only ports, persistent
-  volume).
+  volume), and ClickHouse for message history (pinned 26.3 LTS, loopback-only
+  HTTP port, persistent volume).
 - [Caddyfile](Caddyfile): automatic HTTPS, exact callback routing, 4 MB body
   limit, 60-second upstream response-header timeout, no HTTP access logging.
 - [.env.example](.env.example): deployment-specific environment template.
@@ -72,6 +73,10 @@ Set `RABBITMQ_PASSWORD` to a URL-safe random value (`openssl rand -hex 24`).
 It is inserted into the API's `amqp://` URL unescaped. RabbitMQ's ports bind to
 `127.0.0.1` only. For the management UI, open an SSH tunnel:
 `ssh -L 15672:127.0.0.1:15672 <server>`. Don't publish the port.
+
+Set `CLICKHOUSE_PASSWORD` the same way; it goes into the API's `http://` URL
+unescaped. ClickHouse's HTTP port 8123 binds to `127.0.0.1` only. Query it
+from the server with `docker compose ... exec clickhouse clickhouse-client`.
 
 Production defaults require email verification configuration. Preserve the
 existing SMTP/frontend settings. If the installation deliberately disables
@@ -207,6 +212,11 @@ retries arrive rather than assuming they transfer automatically.
 - Deploys are safe mid-broadcast. On SIGTERM the API hands a running broadcast
   back within `stop_grace_period`, and the next start resumes it at once. A
   hard kill is recovered after the 60-second lease.
+- Message history goes to ClickHouse ([decision record](../docs/Messaging/clickhouse-decision.md)).
+  Preserve the `clickhouse_data` volume: history for broadcasts already
+  closed out exists only there. Watch the relay on the server with
+  `curl -s 127.0.0.1:8000/health/analytics` (not routed by Caddy); alert when
+  `last_success_seconds` or `oldest_pending_seconds` exceeds 300.
 
 The application still lacks a general durable raw-webhook inbox. A completely
 missed event that Meta no longer retries cannot be reconstructed from the

@@ -1,6 +1,6 @@
 # ClickHouse for messaging analytics
 
-Research date: **19 October 2026**. Group 3 study guide. ClickHouse is an option under study, not an installed messaging dependency or a selected architecture.
+Research date: **19 October 2026**. Group 3 study guide. ClickHouse was later selected; see the [decision record](clickhouse-decision.md).
 
 ## What problem it could solve
 

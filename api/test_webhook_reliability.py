@@ -28,7 +28,7 @@ from modules.environment_variable_settings import settings
 from modules.whatsapp import client as whatsapp
 from test_broadcasts_api import (
     PASSWORD, RUN, USER, VARIABLES, SendStub, cleanup, drain, seed,
-    skip_rabbitmq, webhook_statuses,
+    skip_clickhouse, skip_rabbitmq, webhook_statuses,
 )
 
 
@@ -50,6 +50,7 @@ async def run(report: Path | None = None) -> int:
     from modules.webhooks import controller
 
     skip_rabbitmq()
+    skip_clickhouse()
 
     await init_db()  # Database absence is a failure, never a successful skip.
     owner_id, template_id, contact_ids = await seed()

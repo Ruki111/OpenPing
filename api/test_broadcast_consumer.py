@@ -473,6 +473,7 @@ async def test_dead_letter_and_broker_down() -> None:
 
 async def cleanup(user_id: int) -> None:
     await sql("DELETE FROM delivery_receipts WHERE waba_id = :w", w=settings.meta_waba_id)
+    await sql("DELETE FROM analytics_outbox WHERE waba_id = :w", w=settings.meta_waba_id)
     await sql("DELETE FROM broadcast_recipients WHERE broadcast_id IN "
               "(SELECT id FROM broadcasts WHERE owner_id = :u)", u=user_id)
     await sql("DELETE FROM broadcasts WHERE owner_id = :u", u=user_id)
