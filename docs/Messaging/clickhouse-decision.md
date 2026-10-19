@@ -1,6 +1,6 @@
 # Decision record: ClickHouse for message history
 
-Decision date: **19 October 2026**. Status: **accepted**. Implementation: **in progress**, steps 1–4 of the [implementation steps](#implementation-steps) done.
+Decision date: **19 October 2026**. Status: **accepted**. Implementation: **in progress**, steps 1–5 of the [implementation steps](#implementation-steps) done.
 
 ## Decision
 
@@ -10,9 +10,9 @@ PostgreSQL stays the source of truth for everything the sender needs: users, con
 
 ## Problem
 
-A campaign of 60 lakh messages produces 1.5–2 crore status webhooks. Reporting must group them by status (sent, delivered, read, failed) quickly. In PostgreSQL that `GROUP BY` scans every recipient row and takes seconds. The recipient table also grows without limit.
+A campaign of 60 lakh messages produces 1.5–2 crore status webhooks. Reporting must group them by status (sent, delivered, read, failed) quickly, keep the full status history, and let PostgreSQL stay small. Today the recipient table grows without limit and keeps only each recipient's latest status.
 
-ClickHouse stores columns compressed (typically 5–15x smaller for this data) and aggregates tens of millions of rows in tens of milliseconds. Its weak point is updating rows, so the design never updates rows.
+ClickHouse stores columns compressed and aggregates tens of millions of rows quickly. Its weak point is updating rows, so the design never updates rows. Measured speeds are in [report performance](#report-performance): for one campaign's current counts, PostgreSQL is not slow; ClickHouse's gains are storage, full history, and analytics across campaigns.
 
 ## Options considered
 
@@ -95,6 +95,25 @@ GROUP BY status;
 ```
 
 `ACCEPTED` and `SENT` share rank 1 and are both reported as `SENT`, matching the PostgreSQL recipient status. While a broadcast is active, recipients not yet attempted have no event. They are `broadcasts.total` minus the recipients counted above.
+
+### Report performance
+
+Measured on 19 October 2026 on the development machine (12 cores, 15 GB RAM, ClickHouse 26.3, PostgreSQL 16 in Docker), with one campaign of 60 lakh recipients: 90% delivered, 60% read, 5% failed, which is 2.13 crore events.
+
+| Query | Time |
+| --- | ---: |
+| ClickHouse, `GET /broadcasts/{id}/report` query (`argMax` per recipient over all events) | 0.54–0.62 s |
+| ClickHouse, `max(status_rank)` per recipient over all events | 0.32–0.35 s |
+| PostgreSQL, current `GROUP BY status` over one row per recipient | 0.34–0.37 s |
+| ClickHouse, per-recipient summary table (`AggregatingMergeTree`), merged, with `FINAL` | 0.013–0.021 s |
+| The same summary table before background merges | 0.22–0.27 s |
+
+| Storage | Size |
+| --- | ---: |
+| ClickHouse `message_events`, 2.13 crore events with full history | 151 MiB |
+| PostgreSQL `broadcast_recipients`, 60 lakh rows with latest status only, with indexes | 888 MB |
+
+The report endpoint reduces raw events per recipient on every read, so it does more work than PostgreSQL's pre-reduced rows. It is correct and acceptable at this size. Reaching tens of milliseconds needs the per-recipient summary table, fed by a materialized view from `message_events`. That is not built yet.
 
 ## Ingestion: transactional outbox and relay
 
@@ -182,7 +201,7 @@ Reclaiming disk: PostgreSQL reuses the deleted space for new rows but does not r
 2. ClickHouse table creation at API startup, next to the existing PostgreSQL table creation.
 3. `analytics_outbox` table and outbox writes in `_persist_outcomes` and `_handle_status`.
 4. Relay loop in the API lifespan, plus outbox depth in `/health/analytics`.
-5. Campaign report endpoint reading ClickHouse.
+5. Campaign report endpoint reading ClickHouse: `GET /broadcasts/{id}/report`, with the same count keys as `GET /broadcasts/{id}`.
 6. Close-out and prune job.
 7. Tests: duplicate webhooks, relay crash between insert and delete, ClickHouse down, early webhook, close-out reconciliation mismatch.
 8. Live test on the test number.

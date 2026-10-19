@@ -85,6 +85,18 @@ async def get_broadcast(
     )
 
 
+@router.get("/{broadcast_id}/report")
+async def broadcast_report(
+    request: Request, broadcast_id: int, session: AsyncSession = Depends(get_session)
+):
+    """Recipient counts by status, read from ClickHouse.
+
+    Same count keys as GET /broadcasts/{id}. Lags webhooks by about a second;
+    503 while ClickHouse is unreachable.
+    """
+    return await controller.broadcast_report(request, broadcast_id, session)
+
+
 @router.post("/{broadcast_id}/retry")
 @require_permissions(RolePermission.CREATE_BROADCAST)
 async def retry_broadcast(

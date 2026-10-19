@@ -42,9 +42,15 @@ _SCHEMA = (
 )
 
 
-async def execute(sql: str, *, content: str | None = None, timeout: float = 10) -> str:
-    """Run one statement. `content`, if given, is sent after it (INSERT data)."""
-    params = {"database": DATABASE}
+async def execute(
+    sql: str, *, content: str | None = None, timeout: float = 10, params: dict | None = None
+) -> str:
+    """Run one statement. `content`, if given, is sent after it (INSERT data).
+
+    `params` fill typed placeholders such as {owner:UInt64}; values never
+    go into the SQL text.
+    """
+    params = {"database": DATABASE, **{f"param_{k}": v for k, v in (params or {}).items()}}
     if content is None:
         body = sql
     else:

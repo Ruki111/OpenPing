@@ -2,11 +2,13 @@ import csv
 import io
 import logging
 
+import httpx
 from fastapi import HTTPException, Request, Response, UploadFile, status
 from sqlalchemy import func, update
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
+from modules.analytics import clickhouse
 from modules.broadcasts.model import Broadcast, BroadcastRecipient, OptOut
 from modules.broadcasts.payload import (
     MissingValue,
@@ -494,6 +496,61 @@ async def get_broadcast(
         "recipients": [
             {**row.model_dump(), "error_label": error_label(row)} for row in recipients
         ],
+    }
+
+
+# message_events statuses in the recipient vocabulary of GET /broadcasts/{id},
+# so the two endpoints' counts compare key for key.
+_REPORT_STATUS = {"ACCEPTED": "SENT", "PLAYED": "READ", "UNKNOWN": "IN_FLIGHT"}
+
+_REPORT = """
+    SELECT status, count()
+    FROM (
+        SELECT recipient_id, argMax(status, status_rank) AS status
+        FROM message_events
+        WHERE owner_id = {owner:UInt64} AND broadcast_id = {broadcast:UInt64}
+        GROUP BY recipient_id
+    )
+    GROUP BY status
+"""
+
+
+async def broadcast_report(request: Request, broadcast_id: int, session: AsyncSession) -> dict:
+    """Recipient counts from ClickHouse, one status per recipient.
+
+    Each recipient counts once, at its highest-ranked event, so duplicate and
+    late webhooks can't inflate anything. Recipients with no event yet (not
+    sent, outcome unknown, or still in the relay) count as PENDING.
+    """
+    owner_id = current_user_id(request)
+    broadcast = await _owned_broadcast(session, broadcast_id, owner_id)
+    try:
+        rows = await clickhouse.execute(
+            _REPORT, params={"owner": owner_id, "broadcast": broadcast_id}
+        )
+    except (httpx.HTTPError, RuntimeError) as error:
+        logger.warning("Report for broadcast %s unavailable: %s", broadcast_id, error)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="The report is temporarily unavailable; try again shortly",
+        ) from error
+
+    counts: dict[str, int] = {}
+    for line in rows.splitlines():
+        name, count = line.split("\t")
+        key = _REPORT_STATUS.get(name, name)
+        counts[key] = counts.get(key, 0) + int(count)
+    unrecorded = broadcast.total - sum(counts.values())
+    if unrecorded > 0:
+        counts["PENDING"] = counts.get("PENDING", 0) + unrecorded
+    return {
+        "broadcast_id": broadcast_id,
+        "total": broadcast.total,
+        "counts": counts,
+        "delivery_outcome": delivery_outcome(counts),
+        # Cumulative: DELIVERED excludes recipients who went on to READ.
+        "delivered_total": counts.get("DELIVERED", 0) + counts.get("READ", 0),
+        "read_total": counts.get("READ", 0),
     }
 
 
