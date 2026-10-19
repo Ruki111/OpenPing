@@ -220,7 +220,7 @@ Counting reads every row of the broadcast. No extra table is built for speed: at
      Two fixes came out of it. The recipient page fetches the page's ids first, then those rows, instead of offsetting a join. And an import runs `ANALYZE` when it finishes: without statistics, page 1 took 0.6 s instead of 16 ms right after a big import.
 
      Sending speed is Meta's, not ours. Meta's default throughput is 80 messages a second per number, so 6M take at least 21 hours. `BROADCAST_CONCURRENCY=10` only reaches about 50 a second; 16 would reach Meta's 80. And Meta's daily messaging limit (unique people per 24 hours, by account tier) has to allow 6M at all.
-   - Live on the test number: the callback data is checked live (above). The full path (upload, import job, broadcast job, webhooks, dashboard) ran up to the send, which Meta refused because the WhatsApp token stored in the app had expired; nothing was sent. **To redo after reconnecting WhatsApp.**
+   - Live on the test number. **Done, 20 October 2026:** a one-row upload with 91 7735322819 was imported by the API's import job, broadcast 399 (`hello_world`) was sent by the API's broadcast job (`COMPLETED`, nothing left in flight), and Meta's `delivered` webhook came back with its callback data and landed on contact 88: the dashboard read `DELIVERED 1` with the message ID. (An earlier try stopped before sending because the stored WhatsApp token had expired; nothing was sent.)
 
 ## Review
 
