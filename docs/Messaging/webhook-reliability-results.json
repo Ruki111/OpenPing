@@ -1,0 +1,102 @@
+{
+  "tested_at_utc": "2026-10-18T20:37:11.778392+00:00",
+  "suite": "test_webhook_reliability.py",
+  "database": "isolated PostgreSQL",
+  "provider_calls": "mocked; unexpected Graph requests blocked",
+  "passed": 23,
+  "failed": 0,
+  "checks": [
+    {
+      "name": "GET verification echoes the exact challenge",
+      "passed": true
+    },
+    {
+      "name": "GET verification rejects an invalid token",
+      "passed": true
+    },
+    {
+      "name": "GET verification rejects a missing challenge",
+      "passed": true
+    },
+    {
+      "name": "missing signature is rejected without mutating delivery",
+      "passed": true
+    },
+    {
+      "name": "incorrect signature is rejected without mutating delivery",
+      "passed": true
+    },
+    {
+      "name": "wrong signature prefix is rejected without mutating delivery",
+      "passed": true
+    },
+    {
+      "name": "body changed after signing is rejected without mutating delivery",
+      "passed": true
+    },
+    {
+      "name": "production without an app secret fails closed",
+      "passed": true
+    },
+    {
+      "name": "duplicates within and across callbacks keep one delivered recipient",
+      "passed": true
+    },
+    {
+      "name": "out-of-order SENT and FAILED do not regress READ",
+      "passed": true
+    },
+    {
+      "name": "concurrent duplicate/reordered callbacks preserve READ",
+      "passed": true
+    },
+    {
+      "name": "signed Unicode bytes retain the failure explanation",
+      "passed": true
+    },
+    {
+      "name": "temporary processing failure returns non-200 and stores no receipt",
+      "passed": true
+    },
+    {
+      "name": "redelivery after temporary failure persists the receipt",
+      "passed": true
+    },
+    {
+      "name": "commit integrity failure rolls back and requests provider retry",
+      "passed": true
+    },
+    {
+      "name": "redelivery after failed commit persists exactly one receipt",
+      "passed": true
+    },
+    {
+      "name": "lost acknowledgment can follow a committed receipt",
+      "passed": true
+    },
+    {
+      "name": "retry after lost acknowledgment is idempotent",
+      "passed": true
+    },
+    {
+      "name": "a missed callback stays awaiting delivery rather than inventing success",
+      "passed": true
+    },
+    {
+      "name": "ordinary resume does not resend a message with a missed callback",
+      "passed": true
+    },
+    {
+      "name": "late callback reconciles a completed campaign durably",
+      "passed": true
+    },
+    {
+      "name": "receipt survives reconnection and a stale replay",
+      "passed": true
+    },
+    {
+      "name": "callback replay never creates extra recipients",
+      "passed": true
+    }
+  ]
+}

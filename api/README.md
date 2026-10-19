@@ -283,8 +283,11 @@ column left rows in states nothing else recognised.
 
 The endpoint is public — it authenticates with the `X-Hub-Signature-256`
 HMAC rather than the session cookie, so `META_APP_SECRET` must be set for
-anything other than local development. It always answers `200`: a non-2xx
-makes Meta retry and eventually disable the subscription.
+anything other than local development. Successful event handling returns `200`.
+Invalid signatures are rejected, and database commit integrity failures roll
+back and return `503` so Meta can retry. Verification requires a non-empty
+challenge. See the [listener walkthrough](../docs/Messaging/openping-webhook-listener.md)
+for the complete response matrix.
 
 Delivery needs all three of these, and silently delivers nothing if any is
 missing:
@@ -519,6 +522,7 @@ PYTHONPATH=. .venv/bin/python test_webhook_logging.py   # keeps handshake tokens
 PYTHONPATH=. .venv/bin/python test_broadcasts_api.py   # skips without a database
 # Requires DATABASE_URL pointing to an isolated openping_tests database:
 PYTHONPATH=. .venv/bin/python test_broadcast_edge_cases.py
+PYTHONPATH=. .venv/bin/python test_webhook_reliability.py --report /tmp/webhook-reliability.json
 ```
 
 The edge-case suite includes early delivery/failure callbacks, reordered and
