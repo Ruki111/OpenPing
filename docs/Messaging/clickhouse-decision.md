@@ -1,6 +1,6 @@
 # Decision record: ClickHouse for message history
 
-Decision date: **19 October 2026**. Status: **accepted**. Implementation: **not started**.
+Decision date: **19 October 2026**. Status: **accepted**. Implementation: **in progress**, steps 1–2 of the [implementation steps](#implementation-steps) done.
 
 ## Decision
 

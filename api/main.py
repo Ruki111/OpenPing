@@ -6,6 +6,7 @@ import uvicorn
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from modules.analytics.clickhouse import init_clickhouse
 from modules.auth.route import router as auth_router
 from modules.broadcasts import consumer as broadcast_consumer
 from modules.broadcasts import queue as broadcast_queue
@@ -29,6 +30,7 @@ logging.getLogger("uvicorn.access").addFilter(RedactQuerySecrets())
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await init_db()
+    await init_clickhouse()
     async with AsyncSession(engine) as session:
         await load_whatsapp_connection(session, validate_environment=True)
         await backfill_sender_numbers(session)
