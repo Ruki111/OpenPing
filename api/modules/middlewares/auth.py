@@ -14,6 +14,8 @@ from modules.user_roles.model import Role
 
 _PUBLIC_PATHS = {
     "/health",
+    # Not routed by the production Caddyfile; reachable only on the server.
+    "/health/analytics",
     "/auth/login",
     "/auth/admin-signup",
     "/auth/verify-email",

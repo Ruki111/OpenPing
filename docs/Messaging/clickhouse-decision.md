@@ -1,6 +1,6 @@
 # Decision record: ClickHouse for message history
 
-Decision date: **19 October 2026**. Status: **accepted**. Implementation: **in progress**, steps 1–3 of the [implementation steps](#implementation-steps) done.
+Decision date: **19 October 2026**. Status: **accepted**. Implementation: **in progress**, steps 1–4 of the [implementation steps](#implementation-steps) done.
 
 ## Decision
 
@@ -141,7 +141,7 @@ CREATE INDEX ON analytics_outbox (message_id) WHERE recipient_id IS NULL;
 
 **Unresolvable rows.** A webhook for a message OpenPing did not send (another tool on the same WABA), or a late webhook for a recipient already pruned, never resolves. The relay deletes unresolved rows older than 7 days and logs how many.
 
-**Monitoring.** `/health` reports the outbox row count and the age of the oldest row. Alert when the oldest row is older than 5 minutes. A ClickHouse outage then shows up as a growing outbox, not as silent loss.
+**Monitoring.** `/health/analytics` reports the outbox row count (capped at 100,001), seconds since the relay's last successful pass, the age of the oldest row waiting to be relayed, and the last error. Unresolved rows are not counted in that age, so they don't trigger alerts. It is kept off `/health`, which Caddy makes public, and always returns 200 so that a ClickHouse outage never gets the API restarted. Alert when `last_success_seconds` or `oldest_pending_seconds` exceeds 300. A ClickHouse outage then shows up as a growing outbox, not as silent loss.
 
 ## Duplicate handling
 
@@ -181,7 +181,7 @@ Reclaiming disk: PostgreSQL reuses the deleted space for new rows but does not r
 1. Compose: a ClickHouse service, pinned, loopback-only ports, persistent volume, health check.
 2. ClickHouse table creation at API startup, next to the existing PostgreSQL table creation.
 3. `analytics_outbox` table and outbox writes in `_persist_outcomes` and `_handle_status`.
-4. Relay loop in the API lifespan, plus outbox depth in `/health`.
+4. Relay loop in the API lifespan, plus outbox depth in `/health/analytics`.
 5. Campaign report endpoint reading ClickHouse.
 6. Close-out and prune job.
 7. Tests: duplicate webhooks, relay crash between insert and delete, ClickHouse down, early webhook, close-out reconciliation mismatch.

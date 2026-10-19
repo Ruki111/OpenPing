@@ -214,7 +214,9 @@ retries arrive rather than assuming they transfer automatically.
   hard kill is recovered after the 60-second lease.
 - Message history goes to ClickHouse ([decision record](../docs/Messaging/clickhouse-decision.md)).
   Preserve the `clickhouse_data` volume: history for broadcasts already
-  closed out exists only there.
+  closed out exists only there. Watch the relay on the server with
+  `curl -s 127.0.0.1:8000/health/analytics` (not routed by Caddy); alert when
+  `last_success_seconds` or `oldest_pending_seconds` exceeds 300.
 
 The application still lacks a general durable raw-webhook inbox. A completely
 missed event that Meta no longer retries cannot be reconstructed from the

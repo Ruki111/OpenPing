@@ -12,6 +12,9 @@ SENDER_EVENTS = {"SENT": "ACCEPTED", "FAILED": "FAILED", "SKIPPED": "SKIPPED"}
 # Meta statuses kept in message_events, including `played`, which the
 # PostgreSQL recipient status ignores.
 WEBHOOK_EVENTS = {"sent": "SENT", "delivered": "DELIVERED", "read": "READ", "played": "PLAYED", "failed": "FAILED"}
+# message_events.status_rank: the same order as broadcasts/delivery.py, so
+# ClickHouse and PostgreSQL agree on a recipient's status. Anything else is 0.
+RANKS = {"ACCEPTED": 1, "SENT": 1, "FAILED": 2, "DELIVERED": 3, "READ": 4, "PLAYED": 4}
 
 
 class AnalyticsOutbox(SQLModel, table=True):
