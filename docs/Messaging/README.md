@@ -14,7 +14,7 @@ Start with the [messaging system overview](messaging-system-overview.md), then u
 | --- | --- | --- |
 | 1. Webhooks | Six existing messaging guides, plus existing deployment instructions | Preserved; existing verification evidence remains separately documented. |
 | 2. Message lifecycle | Five guides | Study/design documentation prepared; implementation checklist remains open. |
-| 3. Databases | Six guides plus the [decision record](clickhouse-decision.md) | ClickHouse selected for message history; design accepted, implementation not started. |
+| 3. Databases | Six guides plus the [decision record](clickhouse-decision.md) | ClickHouse selected for message history and implemented; live-tested locally, not yet deployed. |
 | 4. Queue system | Six guides plus the [decision record](queue-decision.md) | RabbitMQ selected and implemented; production configuration prepared, not yet deployed. |
 | 5. Sender scheduling and locking | Four guides | Design options and future verification plan prepared; implementation remains pending. |
 | 6. Large audiences | Seven guides | Design options and future capacity plan prepared; seven-million-contact support remains unverified. |
@@ -84,7 +84,7 @@ Completed study documentation:
 - [x] Design the ClickHouse schema: Cover message events, status transitions, delivery latency, failure rates, and campaign analytics. See [`message_events`](clickhouse-decision.md#clickhouse-schema).
 - [x] Plan PostgreSQL-to-ClickHouse ingestion: Decide how events are reliably transferred, retried, deduplicated, and reconciled. See [event-loss recovery](clickhouse-decision.md#event-loss-recovery) and [duplicate handling](clickhouse-decision.md#duplicate-handling).
 - [x] Define retention policies: Decide how long to keep detailed message records and analytical events. ClickHouse 13 months; PostgreSQL recipient rows until close-out, at least 30 days after a broadcast finishes.
-- [ ] Implement ClickHouse ingestion, reporting, and close-out: Follow the [implementation steps](clickhouse-decision.md#implementation-steps).
+- [x] Implement ClickHouse ingestion, reporting, and close-out: Follow the [implementation steps](clickhouse-decision.md#implementation-steps).
 
 ## 4. Queue system — Study and choose
 

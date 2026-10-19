@@ -1,6 +1,6 @@
 # Decision record: ClickHouse for message history
 
-Decision date: **19 October 2026**. Status: **accepted**. Implementation: **in progress**, steps 1–7 of the [implementation steps](#implementation-steps) done.
+Decision date: **19 October 2026**. Status: **accepted**. Implementation: **done**. All [implementation steps](#implementation-steps) complete; live-tested on 19 October 2026 (broadcast 397: accepted, sent, delivered and read events in ClickHouse, report equal to PostgreSQL).
 
 ## Decision
 
