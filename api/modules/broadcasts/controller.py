@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 import httpx
 from fastapi import HTTPException, Request, Response, UploadFile, status
 from sqlalchemy import func, update
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -288,10 +289,33 @@ async def _opted_out(session: AsyncSession, waba_id: str | None, phones) -> set[
     )
 
 
+async def _created_by(session: AsyncSession, owner_id: int, key: str) -> dict | None:
+    """The broadcast an earlier request with this Idempotency-Key created."""
+    broadcast = (
+        await session.exec(
+            select(Broadcast).where(Broadcast.owner_id == owner_id, Broadcast.request_key == key)
+        )
+    ).first()
+    if broadcast is None:
+        return None
+    # ponytail: no request fingerprint. A reused key with a different body
+    # still gets the first broadcast; compare the body if clients ever reuse keys.
+    return {
+        "message": f"Already created: '{broadcast.name}' to {broadcast.total} contacts",
+        "broadcast": broadcast.model_dump(),
+        "skipped": 0,
+    }
+
+
 async def create_broadcast(
     request: Request, body: BroadcastCreate, session: AsyncSession
 ) -> dict:
     owner_id = current_user_id(request)
+    key = request.headers.get("Idempotency-Key") or None
+    if key and len(key) > 200:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Idempotency-Key is too long")
+    if key and (earlier := await _created_by(session, owner_id, key)):
+        return earlier
     waba_id = _active_waba_id()
     _require_sending_configured()
 
@@ -345,9 +369,17 @@ async def create_broadcast(
         status="QUEUED",
         run_after=body.scheduled_at or utcnow(),
         total=len(recipients),
+        request_key=key,
     )
     session.add(broadcast)
-    await session.flush()
+    try:
+        await session.flush()
+    except IntegrityError:
+        # The same key raced in from a second request and won.
+        await session.rollback()
+        if key and (earlier := await _created_by(session, owner_id, key)):
+            return earlier
+        raise
 
     session.add_all(
         [

@@ -73,6 +73,10 @@ class Broadcast(SQLModel, table=True):
     )
     total: int = Field(default=0)
     error: Optional[str] = None
+    # The client's Idempotency-Key for the create request. Unique per owner,
+    # so a double-click or a retried POST returns this broadcast instead of
+    # queueing a second send to everyone.
+    request_key: Optional[str] = None
 
     created_at: datetime = Field(
         default_factory=utcnow, sa_column=Column(DateTime(timezone=True), nullable=False)
