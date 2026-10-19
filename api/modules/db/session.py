@@ -144,6 +144,7 @@ async def init_db() -> None:
     from modules.broadcasts import model as broadcasts_model  # noqa: F401
     from modules.contacts import model as contacts_model  # noqa: F401
     from modules.templates import model as templates_model  # noqa: F401
+    from modules.uploads import model as uploads_model  # noqa: F401
     from modules.user import model  # noqa: F401
     from modules.user_roles import model as user_roles_model  # noqa: F401
     from modules.whatsapp import model as whatsapp_model  # noqa: F401

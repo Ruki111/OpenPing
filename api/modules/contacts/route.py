@@ -1,6 +1,6 @@
 from typing import Optional
 
-from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from modules.contacts import controller
@@ -44,17 +44,6 @@ async def parse_contact_headers(
     file: UploadFile = File(...),
 ):
     return await controller.parse_contact_headers(file)
-
-
-@router.post("/upload")
-@require_permissions(RolePermission.CREATE_CONTACT)
-async def upload_contacts(
-    request: Request,
-    file: UploadFile = File(...),
-    mapping: Optional[str] = Form(None),
-    session: AsyncSession = Depends(get_session),
-):
-    return await controller.upload_contacts(request, file, session, mapping)
 
 
 @router.put("/{contact_id}/opt-out")

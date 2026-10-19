@@ -1,7 +1,7 @@
 """Contacts are one per phone number, shared by every user.
 
-Checks the phone rules, the merge of numbers stored twice, and that adding or
-importing a number that exists leaves the stored contact unchanged.
+Checks the phone rules, the merge of numbers stored twice, and that adding a
+number that exists leaves the stored contact unchanged. Imports: test_uploads.py.
 
     DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/openping_tests \
         .venv/bin/python test_contacts_shared.py
@@ -19,10 +19,9 @@ from modules.contacts.parser import normalize_phone
 from modules.environment_variable_settings import settings
 from modules.user.model import User
 from modules.user_roles.service import get_or_create_admin_role
-from test_broadcasts_api import PASSWORD, RUN, USER, cleanup, seed, skip_rabbitmq
+from test_broadcasts_api import PASSWORD, USER, cleanup, seed, skip_rabbitmq
 
 ADA = "919876543210"  # seeded by test_broadcasts_api.seed()
-NEW = "918888" + str(int(RUN, 16) % 1_000_000).zfill(6)  # unique per run
 
 
 def check_phone_rules(check) -> None:
@@ -109,21 +108,9 @@ async def run() -> int:
             response = await client.post("/contacts", json={"name": "Bad", "phone": {"country_code": "", "number": "123"}})
             check("an unusable number is refused with 400", response.status_code == 400, response.text)
 
-            # 3. An upload: one existing number, one new one twice, one invalid.
-            csv = (f"name,phone_number\nAda Renamed,+{ADA}\nNew Person,{NEW[2:]}\n"
-                   f"New Again,+{NEW}\nNo Number,12\n").encode()
-            response = await client.post("/contacts/upload", files={"file": ("people.csv", csv, "text/csv")})
-            body = response.json()
-            check("upload without a country code column is accepted", response.status_code == 200, body)
-            check("upload counts: 3 valid rows, 1 new, 2 existing",
-                  (body.get("count"), body.get("created"), body.get("existing")) == (3, 1, 2), body)
-            names = dict((await sql("SELECT phone_digits, name FROM contacts WHERE phone_digits IN (:a, :n)",
-                                    a=ADA, n=NEW)).all())
-            check("upload left the existing contact's name alone, and kept the first row of a repeat",
-                  names == {ADA: "Ada Lovelace", NEW: "New Person"}, names)
             check("the database refuses a number twice", await _refused(sql, owner_id))
 
-        # 4. Another user sees the same contacts.
+        # 3. Another user sees the same contacts.
         async with AsyncSession(engine) as session:
             role = await get_or_create_admin_role(session)
             session.add(User(**{**USER, "email": other_email}, password=hash_password(PASSWORD), role_id=role.id))

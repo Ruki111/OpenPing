@@ -3,6 +3,7 @@ import io
 import re
 import zipfile
 from collections.abc import Iterator
+from contextlib import suppress
 from pathlib import Path
 from typing import BinaryIO
 
@@ -135,8 +136,15 @@ def _iter_csv_rows(file: BinaryIO) -> Iterator[list[str]]:
     # TextIOWrapper reads from the stream incrementally, and csv.reader yields
     # one full record at a time (handling quoted newlines correctly).
     text_file = io.TextIOWrapper(file, encoding="utf-8-sig", newline="")
-    for row in csv.reader(text_file):
-        yield [_cell_value(cell) for cell in row]
+    try:
+        for row in csv.reader(text_file):
+            yield [_cell_value(cell) for cell in row]
+    finally:
+        # Otherwise the wrapper closes the caller's file when it's collected,
+        # and an upload can't be saved after its headers are checked. The
+        # caller may have closed it already.
+        with suppress(ValueError):
+            text_file.detach()
 
 
 def _iter_xlsx_rows(file: BinaryIO) -> Iterator[list[str]]:
@@ -185,10 +193,15 @@ def _iter_raw_rows(file: BinaryIO, filename: str) -> Iterator[list[str]]:
         ) from error
 
 
-def iter_contact_rows(
+def iter_rows(
     file: BinaryIO, filename: str, mapping: dict[str, str] | None = None
-) -> Iterator[dict]:
-    """Stream contact rows from a file without loading all rows into memory.
+) -> Iterator[dict | None]:
+    """Stream a file's rows without loading them all into memory.
+
+    One item per non-blank data row, in file order: the contact, with the
+    row's own values as `fields`, or None if the row has no usable name or
+    number. The order and count are stable, so an import can resume by
+    skipping the rows it has done.
 
     When ``mapping`` (our-field -> sheet-header) is given, columns are resolved
     from it instead of the built-in header aliases.
@@ -199,10 +212,34 @@ def iter_contact_rows(
         return
 
     field_indices = _map_headers(headers, mapping)
+    keys = [_normalize_header(header) for header in headers]
+    phone_columns = {
+        field_indices[field]
+        for field in ("phone_country_code", "phone_number")
+        if field in field_indices
+    }
     for row in rows:
-        contact_data = _row_to_contact_data(row, field_indices)
-        if contact_data is not None:
-            yield contact_data
+        if not any(row):
+            continue
+        contact = _row_to_contact_data(row, field_indices)
+        if contact is not None:
+            # Every column but the phone, by header, for template variables.
+            contact["fields"] = {
+                key: value
+                for index, (key, value) in enumerate(zip(keys, row))
+                if key and value and index not in phone_columns
+            } | {"name": contact["name"]}
+        yield contact
+
+
+def check_headers(
+    file: BinaryIO, filename: str, mapping: dict[str, str] | None = None
+) -> None:
+    """Raise ValueError now, at upload, if the file can't be imported."""
+    headers = next(_iter_raw_rows(file, filename), None)
+    if headers is None:
+        raise ValueError("The file is empty")
+    _map_headers(headers, mapping)
 
 
 def parse_headers(file: BinaryIO, filename: str) -> list[str]:

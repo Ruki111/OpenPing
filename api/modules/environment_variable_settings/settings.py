@@ -58,6 +58,9 @@ class Settings(BaseSettings):
     # Country code for imported numbers that come without one. Only added to
     # a bare 10-digit number; see contacts/parser.py normalize_phone.
     default_country_code: str = "91"
+    # Uploaded contact files wait here until imported. Must be shared by
+    # every API process (one machine, or a shared volume).
+    upload_dir: str = "data/uploads"
 
     @model_validator(mode="after")
     def validate_cookie_settings(self) -> "Settings":

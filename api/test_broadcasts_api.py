@@ -188,6 +188,9 @@ def skip_rabbitmq() -> None:
     from modules.broadcasts import controller
 
     controller.publish_broadcast = AsyncMock(return_value=False)
+    from modules.uploads import importer
+
+    importer.publish = AsyncMock(return_value=False)
 
 
 async def use_clickhouse(database: str) -> None:
@@ -920,6 +923,14 @@ async def cleanup(user_id: int) -> None:
         await conn.execute(
             sql_text("DELETE FROM opt_outs WHERE waba_id = :waba"), {"waba": settings.meta_waba_id}
         )
+        await conn.execute(
+            sql_text(
+                "DELETE FROM upload_contacts WHERE upload_id IN (SELECT id FROM uploads WHERE uploaded_by = :id) "
+                "OR contact_id IN (SELECT id FROM contacts WHERE created_by = :id)"
+            ),
+            {"id": user_id},
+        )
+        await conn.execute(sql_text("DELETE FROM uploads WHERE uploaded_by = :id"), {"id": user_id})
         await conn.execute(sql_text("DELETE FROM contacts WHERE created_by = :id"), {"id": user_id})
         await conn.execute(sql_text("DELETE FROM templates WHERE owner_id = :id"), {"id": user_id})
         await conn.execute(sql_text("DELETE FROM users WHERE id = :id"), {"id": user_id})

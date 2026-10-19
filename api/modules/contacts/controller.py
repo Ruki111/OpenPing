@@ -1,9 +1,8 @@
 import json
-from itertools import islice
 from pathlib import Path
 
 from fastapi import HTTPException, Request, UploadFile, status
-from sqlalchemy import delete, func, or_
+from sqlalchemy import delete, func, or_, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -15,7 +14,6 @@ from modules.contacts.model import Contact
 from modules.contacts.parser import (
     SUPPORTED_EXTENSIONS,
     UNSUPPORTED_MESSAGE,
-    iter_contact_rows,
     normalize_phone,
     parse_headers,
 )
@@ -24,11 +22,10 @@ from modules.middlewares import current_user_id
 from modules.templates.controller import _active_waba_id
 from modules.templates.model import utcnow
 
-_BATCH_SIZE = 5000
 _SORTABLE = {"id": Contact.id, "name": Contact.name}
 
 
-def _require_supported(filename: str | None) -> None:
+def require_supported(filename: str | None) -> None:
     if Path(filename or "").suffix.lower() not in SUPPORTED_EXTENSIONS:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -36,7 +33,7 @@ def _require_supported(filename: str | None) -> None:
         )
 
 
-def _column_mapping(mapping: str | None) -> dict[str, str] | None:
+def column_mapping(mapping: str | None) -> dict[str, str] | None:
     if not mapping:
         return None
 
@@ -150,7 +147,7 @@ async def set_opt_out(
     return {"message": "Opted out" if opted_out else "Opted back in", "opted_out": opted_out}
 
 
-async def _insert_new(session: AsyncSession, rows: list[dict], created_by: int) -> list[int]:
+async def insert_new(session: AsyncSession, rows: list[dict], created_by: int) -> list[int]:
     """Insert contacts whose number isn't stored yet; existing ones are left
     exactly as they are. Returns the new ids.
 
@@ -162,7 +159,9 @@ async def _insert_new(session: AsyncSession, rows: list[dict], created_by: int) 
         insert(Contact)
         .values([{**row, "created_by": created_by} for row in rows])
         .on_conflict_do_nothing(
-            index_elements=["phone_digits"], index_where=Contact.phone_digits != ""
+            # A literal, not a bound parameter: PostgreSQL's generic plan
+            # (from the 6th run on) can't match a parameter to the index.
+            index_elements=["phone_digits"], index_where=text("phone_digits <> ''")
         )
         .returning(Contact.id)
     )
@@ -177,7 +176,7 @@ async def create_contact(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="This isn't a usable phone number"
         )
-    created = await _insert_new(
+    created = await insert_new(
         session, [{**body.model_dump(), "phone": phone}], current_user_id(request)
     )
     await session.commit()
@@ -191,63 +190,8 @@ async def create_contact(
     }
 
 
-async def upload_contacts(
-    request: Request,
-    file: UploadFile,
-    session: AsyncSession,
-    mapping: str | None = None,
-) -> dict:
-    _require_supported(file.filename)
-    owner_id = current_user_id(request)
-    column_mapping = _column_mapping(mapping)
-
-    await file.seek(0)
-    rows = iter_contact_rows(file.file, file.filename or "", column_mapping)
-    count = created = 0
-
-    # One transaction for the whole file. Committing per batch meant a bad row
-    # two thirds of the way through returned 400 with the first two thirds
-    # already saved, and nothing to stop the obvious retry duplicating them.
-    while True:
-        try:
-            # csv/openpyxl/xlrd are synchronous and CPU-bound; parsed on the
-            # event loop, a large upload freezes every other request. Pulled a
-            # batch at a time so memory stays bounded either way.
-            batch = await run_in_threadpool(lambda: list(islice(rows, _BATCH_SIZE)))
-        except ValueError as error:
-            await session.rollback()
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=str(error),
-            ) from error
-
-        if not batch:
-            break
-
-        created += len(await _insert_new(session, batch, owner_id))
-        count += len(batch)
-
-    if count == 0:
-        await session.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="No valid contacts found in file",
-        )
-
-    await session.commit()
-
-    return {
-        "message": "Contacts created",
-        "filename": file.filename,
-        "count": count,
-        "created": created,
-        # Numbers already stored, or repeated in this file.
-        "existing": count - created,
-    }
-
-
 async def parse_contact_headers(file: UploadFile) -> dict:
-    _require_supported(file.filename)
+    require_supported(file.filename)
 
     await file.seek(0)
     try:

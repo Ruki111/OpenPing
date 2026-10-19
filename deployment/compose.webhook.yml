@@ -40,6 +40,10 @@ services:
       retries: 3
       start_period: 30s
     stop_grace_period: 45s
+    volumes:
+      # Uploaded contact files wait here until imported; a redeploy mid-import
+      # must not lose them.
+      - upload_data:/app/data/uploads
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -110,6 +114,7 @@ services:
         condition: service_healthy
 
 volumes:
+  upload_data:
   rabbitmq_data:
   clickhouse_data:
   caddy_data:

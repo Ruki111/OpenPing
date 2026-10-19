@@ -27,9 +27,11 @@ There is no send list: no table with a row per person per broadcast.
 | --- | --- |
 | `id` | The upload ID |
 | `file_name`, `uploaded_by`, `created_at` | |
-| `status` | `IMPORTING`, `DONE` or `FAILED` |
-| `rows_total`, `rows_done` | `rows_done` is where an import resumes after a crash |
-| `invalid_rows`, `new_contacts`, `contacts` | For the summary shown to the user |
+| `column_mapping` | Which file column is the name, phone and country code, as chosen at upload |
+| `status`, `error` | `IMPORTING`, then `DONE` or `FAILED` with the reason |
+| `rows_done` | Non-blank rows read so far: where an import resumes after a crash, and the row total once it's `DONE` |
+| `invalid_rows`, `new_contacts`, `contacts` | For the summary. `contacts` counts each number once, even if the file repeats it. |
+| `updated_at` | Moved by every chunk. An `IMPORTING` upload that hasn't moved for 5 minutes lost its job and is queued again. |
 
 **`upload_contacts`:** which contacts are in which file, and what that file said about them.
 
@@ -91,7 +93,7 @@ Ada is one contact, in two files and two broadcasts. Broadcast 502 greets her as
 
 ## 1. Upload
 
-1. The user uploads a CSV. It is saved to disk and gets an upload ID, say `77`, and an `import` job is queued. The user gets an answer straight away.
+1. The user uploads a CSV (`POST /uploads`). If its headers have no phone or name column it's refused straight away. Otherwise it is saved to `UPLOAD_DIR`, gets an upload ID, say `77`, and an `import` job is queued. The user gets an answer straight away and the page polls `GET /uploads/77` for progress.
 2. One worker reads the file from `rows_done` onward, 5,000 rows at a time. For each chunk, in one transaction:
    1. **Clean the numbers** (`normalize_phone`): digits only, with a country code. Rows without a usable number are counted as invalid. The rules:
       - A number written with `+` or `00` has its own code and is kept as written, whatever the country code column says.
@@ -100,9 +102,11 @@ Ada is one contact, in two files and two broadcasts. Broadcast 502 greets her as
       - Fewer than 10 digits, or more than 15 in total: invalid.
    2. **Create the missing contacts**, sorted by phone: `INSERT … ON CONFLICT (phone) DO NOTHING RETURNING id`. New numbers get a contact; existing ones are left exactly as they are. The returned rows are the new-contact count.
    3. **Link every number in the chunk, new or existing,** with the row's other columns as `fields`: `INSERT INTO upload_contacts … ON CONFLICT DO NOTHING`. A number twice in one file keeps its first row.
-   4. Add to `rows_done` and the counts.
-3. If the worker crashes, the job is redelivered and carries on from `rows_done`. Running a chunk twice changes nothing.
-4. At the end of the file the upload is `DONE`, and the user sees, for example: **5,000,000 rows: 2,000,000 new contacts, 3,000,000 already existed.**
+   4. Add to `rows_done` and the counts, **only if `rows_done` still has the value this worker read**. Otherwise another worker has this upload: roll back and stop.
+3. If the worker crashes, the job is redelivered (or requeued once the upload goes stale) and carries on from `rows_done`. Two workers on one upload can't both import a chunk.
+4. At the end of the file the upload is `DONE` and the file is deleted, and the user sees, for example: **5,000,000 rows: 2,000,000 new contacts, 3,000,000 already saved, 12 without a usable number.** No valid rows at all is `FAILED`.
+
+Measured on the dev machine: 100,000 rows in about 12 seconds, new or existing, so **6M rows take about 12 minutes**. If that's too slow, loading each chunk with `COPY` is the next step.
 
 A broadcast can only use a `DONE` upload, and an upload with broadcasts can't be deleted.
 
@@ -191,7 +195,7 @@ Counting reads every row of the broadcast. No extra table is built for speed: bu
 ## Build steps
 
 1. Contacts: unique phone, shared by all users; merge existing duplicates. **Done:** `test_contacts_shared.py`.
-2. Uploads: file upload, import job with `fields`, summary.
+2. Uploads: file upload, import job with `fields`, summary. **Done:** `test_uploads.py`.
 3. Sending: broadcasts by upload with `taken_through` / `sent_through`, crash recovery, callback data, values from `fields`, results to ClickHouse, pause on account-wide errors.
 4. Webhooks: write the row from the callback data; `async_insert`.
 5. Dashboard, export and Resend unknown, from `message_events`.
@@ -214,7 +218,7 @@ Problems found in the first version of this plan, and what replaced them.
 | 4 | Before each batch, the sender asked ClickHouse who already had a result. ClickHouse decided whether someone got a second message. | Contacts are taken in PostgreSQL, with a compare-and-set update, before sending. A contact is taken once. |
 | 5 | A crash meant up to 500 people marked unknown and never sent, even if the batch crashed before sending anything. | `taken_through` / `sent_through` show exactly which chunk was hit. Its contacts are `UNKNOWN` until Meta's webhooks settle them; what's left can be resent by a person. |
 | 6 | One `sent_through` moved before sending would silently drop a crashed chunk; moved after, it would resend it. And a stalled worker's heartbeat keeps its lease alive after another worker takes over. | Two columns, both moved by compare-and-set: whichever worker is behind can't take or record anything. |
-| 7 | Upload chunks imported in parallel insert overlapping numbers in different orders, which deadlocks in PostgreSQL, and nothing said how "all chunks done" was known. | One import job per upload, chunks in order with `rows_done`; numbers sorted per chunk. 6M rows take minutes. |
+| 7 | Upload chunks imported in parallel insert overlapping numbers in different orders, which deadlocks in PostgreSQL, and nothing said how "all chunks done" was known. | One import job per upload, chunks in order with `rows_done`; numbers sorted per chunk. 6M rows take about 12 minutes. |
 | 8 | Existing contacts keep their first name, so `{{name}}` greeted people with whatever the first uploader typed. | Each file's row is kept in `upload_contacts.fields`, and the template reads from it. The contact itself still never changes. |
 | 9 | A token that expired or a paused template would have written 6M failures. | Account-wide errors pause the broadcast with the reason. |
 | 10 | Millions of one-row webhook inserts make too many small parts in ClickHouse. | `async_insert`. |

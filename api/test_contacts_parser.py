@@ -13,7 +13,16 @@ import sys
 
 from openpyxl import Workbook
 
-from modules.contacts.parser import iter_contact_rows, parse_headers
+from modules.contacts.parser import iter_rows, parse_headers
+
+
+def iter_contact_rows(file, filename, mapping=None):
+    """The usable contacts, without the per-file fields (checked separately)."""
+    return [
+        {k: v for k, v in row.items() if k != "fields"}
+        for row in iter_rows(file, filename, mapping)
+        if row
+    ]
 
 ROWS = [
     ["Name", "Country Code", "Phone Number", "Instagram", "Facebook"],
@@ -89,6 +98,13 @@ def main() -> int:
             parse_headers(build(ROWS), filename),
             ROWS[0],
         )
+
+    # One item per non-blank row, unusable ones as None, so an import can
+    # resume by count. Fields are the row's other columns, by header.
+    rows = list(iter_rows(as_csv(ROWS), "contacts.csv"))
+    check(failures, "unusable rows kept in place as None", [r and r["name"] for r in rows], ["Ada", "Grace", None])
+    check(failures, "fields: every column but the phone",
+          rows[0]["fields"], {"name": "Ada", "instagram": "ada", "facebook": "fb-1"})
 
     # An explicit mapping overrides the aliases, including odd column names.
     odd = [["Full name", "cc", "msisdn"], ["Ada", "+44", "7700900001"]]
