@@ -1,0 +1,43 @@
+from datetime import datetime
+from typing import Optional
+
+from sqlalchemy import BigInteger, Column, DateTime
+from sqlmodel import Field, SQLModel
+
+from modules.templates.model import utcnow
+
+# What the sender's own outcomes are called in message_events. PENDING and
+# IN_FLIGHT are not outcomes; close-out records whatever is left of them.
+SENDER_EVENTS = {"SENT": "ACCEPTED", "FAILED": "FAILED", "SKIPPED": "SKIPPED"}
+# Meta statuses kept in message_events, including `played`, which the
+# PostgreSQL recipient status ignores.
+WEBHOOK_EVENTS = {"sent": "SENT", "delivered": "DELIVERED", "read": "READ", "played": "PLAYED", "failed": "FAILED"}
+
+
+class AnalyticsOutbox(SQLModel, table=True):
+    """One message event waiting to be copied into ClickHouse.
+
+    Written in the same transaction as the PostgreSQL change it describes,
+    so a crash can't keep one and lose the other. The relay deletes each row
+    once ClickHouse has it. See docs/Messaging/clickhouse-decision.md.
+    """
+
+    __tablename__ = "analytics_outbox"
+
+    id: Optional[int] = Field(
+        default=None, sa_column=Column(BigInteger, primary_key=True, autoincrement=True)
+    )
+    # Set by the sender. Webhooks only know the wamid; the relay resolves it.
+    recipient_id: Optional[int] = Field(default=None, sa_column=Column(BigInteger))
+    message_id: Optional[str] = None
+    waba_id: str
+    status: str
+    source: str  # 'api' or 'webhook'
+    # Meta's timestamp for webhooks; the sender's clock otherwise.
+    event_ts: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False))
+    received_ts: datetime = Field(
+        default_factory=utcnow, sa_column=Column(DateTime(timezone=True), nullable=False)
+    )
+    error_code: Optional[int] = None
+    error: Optional[str] = None
+    pricing_category: Optional[str] = None

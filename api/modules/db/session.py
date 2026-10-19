@@ -38,6 +38,8 @@ _COLUMN_ADDITIONS = (
     "ALTER TABLE broadcasts ADD COLUMN IF NOT EXISTS published_at TIMESTAMPTZ",
     "ALTER TABLE broadcasts ADD COLUMN IF NOT EXISTS sender_hold BOOLEAN NOT NULL DEFAULT FALSE",
     "CREATE INDEX IF NOT EXISTS ix_broadcasts_phone_number_id_status ON broadcasts (phone_number_id, status)",
+    # The analytics relay resolves webhook events to recipients by wamid.
+    "CREATE INDEX IF NOT EXISTS ix_analytics_outbox_unresolved ON analytics_outbox (message_id) WHERE recipient_id IS NULL",
     # Templates imported from Meta have no local creator, and visibility is
     # scoped by waba_id rather than by owner. Naturally idempotent.
     "ALTER TABLE templates ALTER COLUMN owner_id DROP NOT NULL",
@@ -85,6 +87,7 @@ _COLUMN_ADDITIONS = (
 
 async def init_db() -> None:
     # Import models so they register with SQLModel.metadata before create_all.
+    from modules.analytics import model as analytics_model  # noqa: F401
     from modules.aws_credentials import model as aws_credentials_model  # noqa: F401
     from modules.broadcasts import model as broadcasts_model  # noqa: F401
     from modules.contacts import model as contacts_model  # noqa: F401

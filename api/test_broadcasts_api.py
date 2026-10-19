@@ -883,6 +883,11 @@ async def cleanup(user_id: int) -> None:
             sql_text("DELETE FROM delivery_receipts WHERE waba_id = :waba"), {"waba": settings.meta_waba_id}
         )
         await conn.execute(
+            # By wamid too: cross-WABA webhook tests write under another WABA.
+            sql_text("DELETE FROM analytics_outbox WHERE waba_id = :waba OR message_id LIKE :wamids"),
+            {"waba": settings.meta_waba_id, "wamids": f"wamid.{RUN}.%"},
+        )
+        await conn.execute(
             sql_text(
                 "DELETE FROM broadcast_recipients WHERE broadcast_id IN "
                 "(SELECT id FROM broadcasts WHERE owner_id = :id)"

@@ -20,6 +20,7 @@ from sqlalchemy.orm import aliased
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
+from modules.analytics.model import SENDER_EVENTS, AnalyticsOutbox
 from modules.broadcasts.model import Broadcast, BroadcastRecipient, OptOut
 from modules.broadcasts.delivery import record_status
 from modules.broadcasts.payload import MissingValue, build_components
@@ -241,12 +242,21 @@ async def _persist_outcomes(
             if receipt is None:
                 raise ValueError("Provider message ID belongs to a different WABA")
             values.update(status=receipt["status"], error=receipt["error"], error_code=receipt["error_code"])
-        await session.execute(
+        updated = await session.execute(
             update(BroadcastRecipient)
             .where(BroadcastRecipient.id == recipient.id, BroadcastRecipient.status == "IN_FLIGHT")
             .values(**values)
+            .returning(BroadcastRecipient.id)
             .execution_options(synchronize_session=False)
         )
+        # Only what PostgreSQL kept, so close-out's reconcile can match.
+        event = SENDER_EVENTS.get(recipient.status)
+        if event and updated.first():
+            session.add(AnalyticsOutbox(
+                recipient_id=recipient.id, message_id=recipient.message_id, waba_id=waba_id,
+                status=event, source="api", event_ts=recipient.updated_at,
+                error_code=recipient.error_code, error=recipient.error,
+            ))
 
 
 async def _heartbeat(broadcast_id: int) -> None:
