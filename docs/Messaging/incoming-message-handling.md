@@ -2,6 +2,8 @@
 
 Research date: **19 October 2026**. Group 2 study guide. Inbox storage and routing below are proposed, not implemented.
 
+The decided design and build plan is in [inbox.md](inbox.md).
+
 ## What an incoming event represents
 
 An inbound message belongs to a receiving business number and a customer identity. It is not inherently a broadcast recipient: a person can reply outside a campaign or appear in multiple contact lists. Treat campaign attribution as a separate, optional relationship.
