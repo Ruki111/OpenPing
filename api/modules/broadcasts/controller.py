@@ -499,27 +499,21 @@ async def get_broadcast(
     }
 
 
-# message_events statuses in the recipient vocabulary of GET /broadcasts/{id},
-# so the two endpoints' counts compare key for key.
-_REPORT_STATUS = {"ACCEPTED": "SENT", "PLAYED": "READ", "UNKNOWN": "IN_FLIGHT"}
-
+# FINAL folds recipients whose rows haven't merged yet, so counts are right
+# before and after background merges; once merged it costs almost nothing.
 _REPORT = """
-    SELECT status, count()
-    FROM (
-        SELECT recipient_id, argMax(status, status_rank) AS status
-        FROM message_events
-        WHERE owner_id = {owner:UInt64} AND broadcast_id = {broadcast:UInt64}
-        GROUP BY recipient_id
-    )
-    GROUP BY status
+    SELECT state, count()
+    FROM recipient_state FINAL
+    WHERE owner_id = {owner:UInt64} AND broadcast_id = {broadcast:UInt64}
+    GROUP BY state
 """
 
 
 async def broadcast_report(request: Request, broadcast_id: int, session: AsyncSession) -> dict:
-    """Recipient counts from ClickHouse, one status per recipient.
+    """Recipient counts from ClickHouse's recipient_state, one row per recipient.
 
     Each recipient counts once, at its highest-ranked event, so duplicate and
-    late webhooks can't inflate anything. Recipients with no event yet (not
+    late webhooks can't inflate anything. Keys match GET /broadcasts/{id}. Recipients with no event yet (not
     sent, outcome unknown, or still in the relay) count as PENDING.
     """
     owner_id = current_user_id(request)
@@ -537,8 +531,8 @@ async def broadcast_report(request: Request, broadcast_id: int, session: AsyncSe
 
     counts: dict[str, int] = {}
     for line in rows.splitlines():
-        name, count = line.split("\t")
-        key = _REPORT_STATUS.get(name, name)
+        state, count = line.split("\t")
+        key = clickhouse.STATES[int(state)]
         counts[key] = counts.get(key, 0) + int(count)
     unrecorded = broadcast.total - sum(counts.values())
     if unrecorded > 0:

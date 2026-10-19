@@ -1,6 +1,6 @@
 # Decision record: ClickHouse for message history
 
-Decision date: **19 October 2026**. Status: **accepted**. Implementation: **in progress**, steps 1–5 of the [implementation steps](#implementation-steps) done.
+Decision date: **19 October 2026**. Status: **accepted**. Implementation: **in progress**, steps 1–6 of the [implementation steps](#implementation-steps) done.
 
 ## Decision
 
@@ -81,20 +81,44 @@ TTL toDateTime(event_ts) + INTERVAL 13 MONTH;
 - **The sort key is the event's identity.** The same event written twice has the same key and lands in the same partition (the key contains `event_ts`), so a merge removes the copy.
 - **Phone numbers are stored.** Recipient-level history and exports must still work after PostgreSQL is pruned. They expire with the 13-month TTL.
 
-Campaign report:
+### Per-recipient summary: `recipient_state`
 
 ```sql
-SELECT status, count() AS recipients
-FROM (
-  SELECT recipient_id, argMax(status, status_rank) AS status
-  FROM message_events
-  WHERE owner_id = {owner:UInt64} AND broadcast_id = {broadcast:UInt64}
-  GROUP BY recipient_id
-)
-GROUP BY status;
+CREATE TABLE recipient_state (
+  owner_id      UInt64,
+  broadcast_id  UInt64,
+  recipient_id  UInt64,
+  state         SimpleAggregateFunction(max, UInt8),
+  last_event_ts SimpleAggregateFunction(max, DateTime64(3, 'UTC'))
+) ENGINE = AggregatingMergeTree
+ORDER BY (owner_id, broadcast_id, recipient_id)
+TTL toDateTime(last_event_ts) + INTERVAL 13 MONTH;
 ```
 
-`ACCEPTED` and `SENT` share rank 1 and are both reported as `SENT`, matching the PostgreSQL recipient status. While a broadcast is active, recipients not yet attempted have no event. They are `broadcasts.total` minus the recipients counted above.
+- **Filled by a materialized view** (`recipient_state_mv`) on every insert into `message_events`. Background merges fold each recipient to one row. At startup, if the table is empty but `message_events` is not, it is filled from the existing events once.
+- **`state` is a number whose maximum is the recipient's status:** `status_rank × 4` keeps the order from `delivery.py`, and the rank-0 statuses get their own values:
+
+  | state | 0 | 1 | 2 | 4 | 8 | 12 | 16 |
+  | --- | --- | --- | --- | --- | --- | --- | --- |
+  | Reported as | `PENDING` | `IN_FLIGHT` | `SKIPPED` | `SENT` | `FAILED` | `DELIVERED` | `READ` |
+  | From events | `PENDING` | `UNKNOWN` | `SKIPPED` | `ACCEPTED`, `SENT` | `FAILED` | `DELIVERED` | `READ`, `PLAYED` |
+
+- **The maximum ignores order and duplicates,** so late, reordered and repeated events can never move a recipient backwards. This is why it is safe even though merges happen whenever ClickHouse chooses.
+
+Campaign report (`GET /broadcasts/{id}/report`):
+
+```sql
+SELECT state, count()
+FROM recipient_state FINAL
+WHERE owner_id = {owner:UInt64} AND broadcast_id = {broadcast:UInt64}
+GROUP BY state;
+```
+
+`FINAL` folds rows that haven't merged yet, so the counts are right before and after merges. While a broadcast is active, recipients not yet attempted have no event. They are `broadcasts.total` minus the recipients counted, reported as `PENDING`.
+
+### Backfill of older broadcasts
+
+Broadcasts created before the outbox existed have `broadcasts.history_backfilled = FALSE` (the column's default when it is added). The relay loop takes one per pass and, in one PostgreSQL transaction, writes one `source='backfill'` outbox row per recipient with its current status (`IN_FLIGHT` as `UNKNOWN`, `event_ts` = the recipient's `updated_at`), then sets the flag. The rows then go through the normal relay. New broadcasts are created with the flag `TRUE`, because their events already flow through the outbox.
 
 ### Report performance
 
@@ -102,18 +126,17 @@ Measured on 19 October 2026 on the development machine (12 cores, 15 GB RAM, Cli
 
 | Query | Time |
 | --- | ---: |
-| ClickHouse, `GET /broadcasts/{id}/report` query (`argMax` per recipient over all events) | 0.54–0.62 s |
-| ClickHouse, `max(status_rank)` per recipient over all events | 0.32–0.35 s |
+| **`GET /broadcasts/{id}/report`: `recipient_state FINAL`, merged** | **0.011–0.022 s** |
+| The same, merges stopped, 30 unmerged parts (worst case) | 0.47–0.59 s |
 | PostgreSQL, current `GROUP BY status` over one row per recipient | 0.34–0.37 s |
-| ClickHouse, per-recipient summary table (`AggregatingMergeTree`), merged, with `FINAL` | 0.013–0.021 s |
-| The same summary table before background merges | 0.22–0.27 s |
+| ClickHouse, reducing raw events per recipient (`argMax`, the first report query) | 0.54–0.62 s |
 
 | Storage | Size |
 | --- | ---: |
 | ClickHouse `message_events`, 2.13 crore events with full history | 151 MiB |
 | PostgreSQL `broadcast_recipients`, 60 lakh rows with latest status only, with indexes | 888 MB |
 
-The report endpoint reduces raw events per recipient on every read, so it does more work than PostgreSQL's pre-reduced rows. It is correct and acceptable at this size. Reaching tens of milliseconds needs the per-recipient summary table, fed by a materialized view from `message_events`. That is not built yet.
+Reducing raw events on every read was slower than PostgreSQL, so the report reads `recipient_state` instead. Normally merges run continuously and keep the parts per broadcast few, so the merged figure is the usual case. The worst case, with merges stopped, is no slower than reducing raw events.
 
 ## Ingestion: transactional outbox and relay
 
@@ -166,9 +189,9 @@ CREATE INDEX ON analytics_outbox (message_id) WHERE recipient_id IS NULL;
 
 Duplicates come from Meta (the same webhook delivered twice) and from the relay (a batch re-inserted after a crash). Three layers handle them:
 
-1. **Every query reduces per recipient** with `argMax(status, status_rank) … GROUP BY recipient_id`. Extra copies of an event cannot change a recipient's highest rank, so counts are correct even before ClickHouse merges anything. This is the rule that guarantees correctness: no report may count raw event rows.
+1. **Every report reduces per recipient,** through `recipient_state FINAL` or `argMax(status, status_rank) … GROUP BY recipient_id`. Extra copies of an event cannot change a recipient's maximum, so counts are correct even before ClickHouse merges anything. This is the rule that guarantees correctness: no report may count raw event rows.
 2. **The sort key collapses identical events** during background merges (same recipient, status and timestamp), so duplicates do not accumulate on disk. Merges are not guaranteed to have run, which is why rule 1 exists.
-3. **Close-out rows are idempotent.** Their `event_ts` is the broadcast's `completed_at`, so running close-out twice writes rows with the same key.
+3. **Backfill and close-out rows are idempotent.** Their `event_ts` is fixed (the recipient's `updated_at`, the broadcast's `completed_at`), so running either twice writes rows with the same key.
 
 Not duplicates: two `FAILED` events with different timestamps or errors, and a `delivered` followed by `read`. Both are kept as separate observations.
 
@@ -202,9 +225,10 @@ Reclaiming disk: PostgreSQL reuses the deleted space for new rows but does not r
 3. `analytics_outbox` table and outbox writes in `_persist_outcomes` and `_handle_status`.
 4. Relay loop in the API lifespan, plus outbox depth in `/health/analytics`.
 5. Campaign report endpoint reading ClickHouse: `GET /broadcasts/{id}/report`, with the same count keys as `GET /broadcasts/{id}`.
-6. Close-out and prune job.
-7. Tests: duplicate webhooks, relay crash between insert and delete, ClickHouse down, early webhook, close-out reconciliation mismatch.
-8. Live test on the test number.
+6. `recipient_state` summary table for the report, and the one-time backfill of broadcasts that predate the outbox.
+7. Close-out and prune job.
+8. Tests: duplicate webhooks, relay crash between insert and delete, ClickHouse down, early webhook, close-out reconciliation mismatch.
+9. Live test on the test number.
 
 ## Sources
 

@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 import httpx
 from sqlalchemy import text
 
-from modules.analytics import clickhouse
+from modules.analytics import backfill, clickhouse
 from modules.analytics.model import RANKS
 from modules.db.session import engine
 from modules.templates.model import utcnow
@@ -126,11 +126,13 @@ async def run_forever() -> None:
             if utcnow() >= next_purge:
                 await purge_unresolved()
                 next_purge = utcnow() + PURGE_EVERY
+            # One old broadcast per pass, so a large one can't stall live events.
+            backfilled = await backfill.backfill_once()
             moved = await relay_once()
             state["last_success"] = utcnow()
             state["last_error"] = None
             backoff = IDLE
-            if moved == BATCH:
+            if moved == BATCH or backfilled:
                 continue  # more waiting; don't sleep
         except asyncio.CancelledError:
             raise
