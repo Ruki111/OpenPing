@@ -33,7 +33,7 @@ PURGE_EVERY = timedelta(minutes=10)
 _CLAIM = text("""
     SELECT o.id, o.status, o.source, o.message_id, o.event_ts, o.received_ts,
            o.error_code, o.error, o.pricing_category,
-           r.id AS recipient_id, r.phone,
+           r.id AS recipient_id, r.phone, r.name,
            b.id AS broadcast_id, b.owner_id, b.phone_number_id, b.template_name
     FROM analytics_outbox o
     JOIN broadcast_recipients r
@@ -72,6 +72,7 @@ def _event(row: dict) -> dict:
         "phone_number_id": row["phone_number_id"] or "",
         "template_name": row["template_name"],
         "phone": row["phone"],
+        "name": row["name"] or "",
         "message_id": row["message_id"],
         "status": row["status"],
         "status_rank": RANKS.get(row["status"], 0),
@@ -80,7 +81,7 @@ def _event(row: dict) -> dict:
         "received_ts": _timestamp(row["received_ts"]),
         "error_code": row["error_code"],
         "error": row["error"],
-        "pricing_category": row["pricing_category"],
+        "pricing_category": row.get("pricing_category"),
     }
 
 

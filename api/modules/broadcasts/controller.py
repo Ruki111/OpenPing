@@ -1,6 +1,7 @@
 import csv
 import io
 import logging
+from contextlib import asynccontextmanager
 
 import httpx
 from fastapi import HTTPException, Request, Response, UploadFile, status
@@ -8,7 +9,7 @@ from sqlalchemy import func, update
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from modules.analytics import clickhouse
+from modules.analytics import reports
 from modules.broadcasts.model import Broadcast, BroadcastRecipient, OptOut
 from modules.broadcasts.payload import (
     MissingValue,
@@ -53,8 +54,9 @@ ERROR_LABELS = {
 }
 
 
-def error_label(recipient: BroadcastRecipient) -> str | None:
-    return ERROR_LABELS.get(recipient.error_code) or recipient.error
+def error_label(recipient: dict) -> str | None:
+    """`recipient` is a row dict, from PostgreSQL or from ClickHouse after close-out."""
+    return ERROR_LABELS.get(recipient["error_code"]) or recipient["error"]
 
 
 def _require_sending_configured() -> None:
@@ -455,6 +457,16 @@ async def list_broadcasts(
         ).all():
             counts.setdefault(broadcast_id, {})[row_status] = count
 
+    closed = [row for row in rows if row.closed_out_at]
+    if closed:
+        try:
+            found = await reports.counts(owner_id, [row.id for row in closed])
+            for row in closed:
+                counts[row.id] = reports.with_pending(found.get(row.id, {}), row.total)
+        except (httpx.HTTPError, RuntimeError) as error:
+            # The list still loads; only archived rows lose their counts.
+            logger.warning("Archived broadcast counts unavailable: %s", error)
+
     return {
         "broadcasts": [
             {
@@ -478,65 +490,62 @@ async def get_broadcast(
     owner_id = current_user_id(request)
     broadcast = await _owned_broadcast(session, broadcast_id, owner_id)
 
-    recipients = (
-        await session.exec(
-            select(BroadcastRecipient)
-            .where(BroadcastRecipient.broadcast_id == broadcast_id)
-            .order_by(BroadcastRecipient.id)
-            .offset(offset)
-            .limit(limit)
-        )
-    ).all()
-
-    counts = await _status_counts(session, broadcast_id)
+    if broadcast.closed_out_at:
+        # Its recipient rows now live only in ClickHouse.
+        async with _clickhouse_or_503(broadcast_id):
+            counts = await _clickhouse_counts(broadcast)
+            recipients = await reports.recipients(owner_id, broadcast_id, limit=limit, offset=offset)
+    else:
+        recipients = [
+            row.model_dump()
+            for row in (
+                await session.exec(
+                    select(BroadcastRecipient)
+                    .where(BroadcastRecipient.broadcast_id == broadcast_id)
+                    .order_by(BroadcastRecipient.id)
+                    .offset(offset)
+                    .limit(limit)
+                )
+            ).all()
+        ]
+        counts = await _status_counts(session, broadcast_id)
     return {
         "broadcast": broadcast.model_dump(),
         "counts": counts,
         "delivery_outcome": delivery_outcome(counts),
-        "recipients": [
-            {**row.model_dump(), "error_label": error_label(row)} for row in recipients
-        ],
+        "recipients": [{**row, "error_label": error_label(row)} for row in recipients],
     }
 
 
-# FINAL folds recipients whose rows haven't merged yet, so counts are right
-# before and after background merges; once merged it costs almost nothing.
-_REPORT = """
-    SELECT state, count()
-    FROM recipient_state FINAL
-    WHERE owner_id = {owner:UInt64} AND broadcast_id = {broadcast:UInt64}
-    GROUP BY state
-"""
+@asynccontextmanager
+async def _clickhouse_or_503(broadcast_id: int):
+    try:
+        yield
+    except (httpx.HTTPError, RuntimeError) as error:
+        logger.warning("ClickHouse read for broadcast %s failed: %s", broadcast_id, error)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="This broadcast's report is temporarily unavailable; try again shortly",
+        ) from error
+
+
+async def _clickhouse_counts(broadcast: Broadcast) -> dict[str, int]:
+    found = await reports.counts(broadcast.owner_id, [broadcast.id])
+    return reports.with_pending(found.get(broadcast.id, {}), broadcast.total)
 
 
 async def broadcast_report(request: Request, broadcast_id: int, session: AsyncSession) -> dict:
     """Recipient counts from ClickHouse's recipient_state, one row per recipient.
 
     Each recipient counts once, at its highest-ranked event, so duplicate and
-    late webhooks can't inflate anything. Keys match GET /broadcasts/{id}. Recipients with no event yet (not
-    sent, outcome unknown, or still in the relay) count as PENDING.
+    late webhooks can't inflate anything. Keys match GET /broadcasts/{id}.
+    Recipients with no event yet (not sent, outcome unknown, or still in the
+    relay) count as PENDING.
     """
     owner_id = current_user_id(request)
     broadcast = await _owned_broadcast(session, broadcast_id, owner_id)
-    try:
-        rows = await clickhouse.execute(
-            _REPORT, params={"owner": owner_id, "broadcast": broadcast_id}
-        )
-    except (httpx.HTTPError, RuntimeError) as error:
-        logger.warning("Report for broadcast %s unavailable: %s", broadcast_id, error)
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="The report is temporarily unavailable; try again shortly",
-        ) from error
-
-    counts: dict[str, int] = {}
-    for line in rows.splitlines():
-        state, count = line.split("\t")
-        key = clickhouse.STATES[int(state)]
-        counts[key] = counts.get(key, 0) + int(count)
-    unrecorded = broadcast.total - sum(counts.values())
-    if unrecorded > 0:
-        counts["PENDING"] = counts.get("PENDING", 0) + unrecorded
+    async with _clickhouse_or_503(broadcast_id):
+        counts = await _clickhouse_counts(broadcast)
     return {
         "broadcast_id": broadcast_id,
         "total": broadcast.total,
@@ -558,13 +567,20 @@ async def export_broadcast(
     """
     owner_id = current_user_id(request)
     broadcast = await _owned_broadcast(session, broadcast_id, owner_id)
-    rows = (
-        await session.exec(
-            select(BroadcastRecipient)
-            .where(BroadcastRecipient.broadcast_id == broadcast_id)
-            .order_by(BroadcastRecipient.id)
-        )
-    ).all()
+    if broadcast.closed_out_at:
+        async with _clickhouse_or_503(broadcast_id):
+            rows = await reports.recipients(owner_id, broadcast_id, limit=broadcast.total or 1)
+    else:
+        rows = [
+            row.model_dump()
+            for row in (
+                await session.exec(
+                    select(BroadcastRecipient)
+                    .where(BroadcastRecipient.broadcast_id == broadcast_id)
+                    .order_by(BroadcastRecipient.id)
+                )
+            ).all()
+        ]
 
     buffer = io.StringIO()
     writer = csv.writer(buffer)
@@ -572,20 +588,21 @@ async def export_broadcast(
         ["phone", "name", "status", "reason", "message_id", "error_code", "error", "updated_at"]
     )
     for row in rows:
+        updated_at = row["updated_at"]
         writer.writerow(
             [
-                row.phone,
-                row.name or "",
+                row["phone"],
+                row["name"] or "",
                 # IN_FLIGHT on a broadcast that is not sending is a fan-out
                 # that died mid-call: Meta may or may not have the message.
                 "UNKNOWN"
-                if row.status == "IN_FLIGHT" and broadcast.status != "SENDING"
-                else row.status,
+                if row["status"] == "IN_FLIGHT" and broadcast.status != "SENDING"
+                else row["status"],
                 error_label(row) or "",
-                row.message_id or "",
-                row.error_code if row.error_code is not None else "",
-                row.error or "",
-                row.updated_at.isoformat(),
+                row["message_id"] or "",
+                row["error_code"] if row["error_code"] is not None else "",
+                row["error"] or "",
+                updated_at if isinstance(updated_at, str) else updated_at.isoformat(),
             ]
         )
 
@@ -682,6 +699,11 @@ async def retry_broadcast(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="A cancelled broadcast cannot be resumed",
+        )
+    if broadcast.closed_out_at:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This broadcast has been archived and cannot be resumed",
         )
 
     released = 0

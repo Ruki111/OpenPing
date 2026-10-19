@@ -6,6 +6,7 @@ import uvicorn
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from modules.analytics import closeout as analytics_closeout
 from modules.analytics import relay as analytics_relay
 from modules.analytics.clickhouse import init_clickhouse
 from modules.auth.route import router as auth_router
@@ -41,8 +42,9 @@ async def lifespan(app: FastAPI):
         await backfill_sender_numbers(session)
     worker = asyncio.create_task(broadcast_consumer.run_forever())
     relay = asyncio.create_task(analytics_relay.run_forever())
+    closeout = asyncio.create_task(analytics_closeout.run_forever())
     yield
-    for task in (worker, relay):
+    for task in (worker, relay, closeout):
         task.cancel()
         with suppress(asyncio.CancelledError):
             await task

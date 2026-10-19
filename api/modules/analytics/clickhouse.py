@@ -39,6 +39,9 @@ _SCHEMA = (
     ORDER BY (owner_id, broadcast_id, recipient_id, status, event_ts)
     TTL toDateTime(event_ts) + INTERVAL 13 MONTH
     """,
+    # The recipient's name as the broadcast recorded it, so lists and exports
+    # still read correctly once close-out deletes the PostgreSQL rows.
+    "ALTER TABLE message_events ADD COLUMN IF NOT EXISTS name String DEFAULT '' AFTER phone",
     # One row per recipient after merges, so a campaign's counts read
     # thousands of times fewer rows than reducing message_events. `state` is
     # max()-able: rank * 4 keeps delivery.py's order, and the rank-0 statuses

@@ -1,6 +1,6 @@
 # Decision record: ClickHouse for message history
 
-Decision date: **19 October 2026**. Status: **accepted**. Implementation: **in progress**, steps 1–6 of the [implementation steps](#implementation-steps) done.
+Decision date: **19 October 2026**. Status: **accepted**. Implementation: **in progress**, steps 1–7 of the [implementation steps](#implementation-steps) done.
 
 ## Decision
 
@@ -199,14 +199,19 @@ For an exact count of events, as opposed to recipients, query with `FINAL`.
 
 ## Close-out and PostgreSQL pruning
 
-A daily job closes out broadcasts that finished (`COMPLETED`, `FAILED` or `CANCELLED`) more than 30 days ago:
+[`closeout.py`](../../api/modules/analytics/closeout.py) runs at API startup and then hourly, under a PostgreSQL advisory lock so only one instance runs it. It closes out broadcasts that finished (`COMPLETED`, `FAILED` or `CANCELLED`) more than 30 days ago, were backfilled, and have a WABA:
 
-1. **Drain:** skip the broadcast if any outbox row still refers to its recipients.
-2. **Snapshot:** insert one `source='closeout'` row per recipient with its final PostgreSQL status. `IN_FLIGHT` is written as `UNKNOWN`. This also covers recipients that never produced an event, such as the remaining recipients of a cancelled broadcast.
-3. **Reconcile:** compare per-status recipient counts in ClickHouse (the report query above) with PostgreSQL. If they differ, keep the PostgreSQL rows and log the broadcast for investigation.
-4. **Prune:** delete the broadcast's recipient rows and their `delivery_receipts`, and set `broadcasts.closed_out_at`.
+1. **Drain:** skip the broadcast while any outbox row still refers to its recipients.
+2. **Snapshot:** insert one `source='closeout'` row per recipient into ClickHouse, in batches of 50,000, with its final PostgreSQL status, name and error. `IN_FLIGHT` is written as `UNKNOWN`. This also covers recipients that never produced an event, such as those of a cancelled broadcast.
+3. **Reconcile:** compare per-status recipient counts in `recipient_state` with PostgreSQL. On any difference, log a warning, keep the PostgreSQL rows, and retry next hour.
+4. **Mark:** set `broadcasts.closed_out_at`, only if the broadcast is still finished and still unmarked. From here every read of it goes to ClickHouse.
+5. **Prune:** delete recipient rows and their `delivery_receipts` in batches of 10,000. A recipient with an event still in the outbox is skipped until the relay has moved it, so a webhook arriving between marking and pruning still reaches the report.
 
-After close-out, the broadcast's report is read from ClickHouse.
+**Reads after close-out** ([`reports.py`](../../api/modules/analytics/reports.py)):
+- `GET /broadcasts/{id}` takes its counts from `recipient_state` and its recipient page from `message_events`: one row per recipient with its name, phone, final status, latest wamid, and the error and time of the event that set that status.
+- The CSV export reads the same.
+- The broadcast list takes counts for archived rows from ClickHouse. If ClickHouse is down, the list still loads with empty counts for those rows; the detail page returns 503.
+- Resume returns 409. `contact_id` is not kept and reads as `null`.
 
 Reclaiming disk: PostgreSQL reuses the deleted space for new rows but does not return it to the operating system. Run `pg_repack` once after the first large prune if the disk must shrink.
 

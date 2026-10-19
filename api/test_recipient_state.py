@@ -10,9 +10,8 @@ import asyncio
 import json
 import random
 
-from modules.analytics import clickhouse
+from modules.analytics import clickhouse, reports
 from modules.analytics.model import RANKS
-from modules.broadcasts.controller import _REPORT
 
 CH_DB = "openping_tests_state"
 OWNER, BROADCAST, RECIPIENTS = 7, 70, 3000
@@ -53,9 +52,8 @@ async def main() -> None:
         )
 
     async def report() -> dict:
-        """The endpoint's exact query."""
-        out = await q(_REPORT, owner=OWNER, broadcast=BROADCAST)
-        return {clickhouse.STATES[int(s)]: int(c) for s, c in (line.split("\t") for line in out.splitlines())}
+        """What the endpoints use."""
+        return (await reports.counts(OWNER, [BROADCAST])).get(BROADCAST, {})
 
     async def from_events() -> dict:
         """Independent answer: reduce the raw events, as step 5's report did."""

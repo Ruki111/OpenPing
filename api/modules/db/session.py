@@ -41,6 +41,7 @@ _COLUMN_ADDITIONS = (
     # Existing broadcasts get FALSE: they predate the outbox and are backfilled
     # into ClickHouse once. The model writes TRUE for new ones.
     "ALTER TABLE broadcasts ADD COLUMN IF NOT EXISTS history_backfilled BOOLEAN NOT NULL DEFAULT FALSE",
+    "ALTER TABLE broadcasts ADD COLUMN IF NOT EXISTS closed_out_at TIMESTAMPTZ",
     # The analytics relay resolves webhook events to recipients by wamid.
     "CREATE INDEX IF NOT EXISTS ix_analytics_outbox_unresolved ON analytics_outbox (message_id) WHERE recipient_id IS NULL",
     # Templates imported from Meta have no local creator, and visibility is
