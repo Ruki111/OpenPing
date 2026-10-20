@@ -2,7 +2,7 @@
 
 Status: **implementation inventory and remaining work**, checked against the repository on **20 October 2026**. This is the detailed inbox companion to [How broadcasts work](broadcast.md).
 
-The inbox is implemented, but implementation, rollout and live-provider verification are different things. Receiving/viewing is available when the application and workers run. Reply and media switches default to off. Outgoing reactions require separate version/account verification. The retained automated results use mocked or blocked Meta calls; they do not certify a live WhatsApp exchange or the full proposed production capacity.
+The inbox is implemented, but implementation, rollout and live-provider verification are different things. Receiving/viewing is available when the application and workers run. Reply and media switches default to off. Outgoing reactions require separate version/account verification. The retained automated results use mocked or blocked Meta calls. A first live exchange on Meta's test number (inbound text/image, image download, quoted text reply, delivery and read acknowledgement) is recorded in [22.4](#224-live-account-exchange-20-october-2026); it does not certify templates, outgoing media, reactions or production capacity.
 
 This document describes **what the code currently does**, including its limits. The [earlier product specification](Messaging/inbox.md) describes the intended complete product; statements in that specification must not be mistaken for implemented behavior. The shorter [implementation and rollout note](Messaging/inbox-implementation.md) and [verification artifacts](Messaging/verification/inbox-validation-2026-10-20.json) provide supporting detail.
 
@@ -1232,6 +1232,8 @@ On 20 October 2026 the local five-service Compose stack was started successfully
 
 That startup also reported **Meta error 190: invalid/expired access token** for the environment-selected credentials. Therefore that check establishes local service availability, not a working live provider exchange. Repair/revalidate the intended account credentials before live verification. This dated observation may change after configuration is corrected; no credential values are recorded here.
 
+Later the same day the token was replaced (another short-lived user token, not a System User token) and the API recreated: startup validation passed and the live exchange in [22.4](#224-live-account-exchange-20-october-2026) followed. A temporary token expires within hours; production needs a non-expiring System User token.
+
 ## 22. What has actually been tested
 
 ### 22.1 Retained automated evidence
@@ -1290,6 +1292,30 @@ DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/openping_test
 
 See [test_inbox.py](../api/test_inbox.py) and [benchmark_inbox.py](../api/benchmark_inbox.py) for isolation, dependency setup and report behavior. Increase dataset size only with measured resource budgets and preserve machine/service configuration with results. The checks above were run for the implementation; this documentation update does not claim a new runtime test run.
 
+### 22.4 Live account exchange (20 October 2026)
+
+Run against the development Compose stack with `META_CREDENTIALS_SOURCE=environment`, Graph `v25.0`, Meta's test business number (`+1 555-629-5575`) and one consenting tester phone. The public callback was ngrok → [dev_webhook_relay.py](../api/dev_webhook_relay.py) → API, which exposes only `/webhooks/whatsapp`.
+
+| Check | Result |
+| --- | --- |
+| Verify handshake through the public URL | 200 with the configured token; 403 with a wrong token |
+| Unsigned/badly signed POST | 401 |
+| Same signed bytes posted twice | Two receipts, one conversation, one bubble, unread 1 |
+| Real inbound: 5 texts (4 within ~5 s) and 1 JPEG | Six receipts `COMPLETE`, sequences 1–6 in arrival order, no quarantine |
+| Contact association | Linked to the existing shared contact; no duplicate contact |
+| Shared read | Watermark advanced to 6, unread 0; provider read acknowledgement jobs `DONE` on first attempt |
+| Image while `INBOX_MEDIA_ENABLED=false` | Message visible, asset `PENDING` ("Attachment: pending" in the UI) |
+| Enable media + recreate API | Pending asset downloaded on first attempt: `READY`, 211,629 bytes, valid 1280×720 JPEG; `media` revision published so the open thread re-renders the image |
+| Download | 401 without login; 200 `image/jpeg` directly and through the frontend `/api` proxy |
+| Enable replies; quoted text reply to the image | 202 `QUEUED` → `IN_FLIGHT` → `ACCEPTED` → `DELIVERED` within ~6 s; payload carried `context.message_id` of the quoted wamid |
+| Same `Idempotency-Key` resubmitted / key omitted | Same `message_id`, still one send attempt / 422 |
+
+A read job for a synthetic (never-existing) wamid failed permanently with a Meta error once the token was valid; that is the expected definite-rejection path, not a defect.
+
+Not exercised live: outside-window template fallback, outgoing attachments, reactions, UNKNOWN recovery, restart during a send, and any capacity target.
+
+Fixed during this pass: a broadcast paused mid-chunk recorded contacts stopped by the pre-dispatch lease fence as `UNKNOWN`, so Resume skipped them although nothing was sent; they are now requeued for retry. `test_inbox.py` and `test_broadcast_consumer.py` now pin the database credential source so a developer `api/.env` in environment mode cannot change their scope. All 17 regression suites and 52 inbox checks pass after the fix.
+
 ## 23. Where the code is
 
 | Responsibility | Source |
@@ -1330,9 +1356,9 @@ The code covers the three milestone areas, but the following work prevents calli
 
 ### 24.1 First: make the intended account work and prove the live flow
 
-- [ ] Correct the invalid/expired environment credential observed at the last local startup, or select the intended database connection, then validate WABA/number/permissions.
-- [ ] Perform a **separately authorized** live inbound/reply exchange on the intended account and Graph version. Verify signature/subscription, text, outside-window approved template, exact callback fields/order, quotes, shared local read and provider read acknowledgement.
-- [ ] Verify incoming/outgoing supported media, private download after restart, caption/codec/size behavior and static stickers using that account.
+- [x] Correct the invalid/expired environment credential observed at the last local startup, or select the intended database connection, then validate WABA/number/permissions. *(Done on Meta's test number with a short-lived token; a System User token is still needed for anything durable.)*
+- [ ] Perform a **separately authorized** live inbound/reply exchange on the intended account and Graph version. Verify signature/subscription, text, outside-window approved template, exact callback fields/order, quotes, shared local read and provider read acknowledgement. *(Partly done on the test number, see [22.4](#224-live-account-exchange-20-october-2026): signature/subscription, text, quoted reply, delivery, shared read and provider read acknowledgement. Outside-window template remains.)*
+- [ ] Verify incoming/outgoing supported media, private download after restart, caption/codec/size behavior and static stickers using that account. *(Incoming JPEG retrieval and authenticated download verified; outgoing media, other formats and stickers remain.)*
 - [ ] Keep reactions disabled until their version-specific contract is verified and target/model gaps below are fixed.
 - [ ] Enable rollout flags in receive → reply → media → reaction order with retained evidence and a rollback procedure. A healthy dashboard must not be treated as successful provider validation.
 
