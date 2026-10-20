@@ -182,6 +182,14 @@ async def run():
                     from modules.contacts.model import Contact
                     contact = await session.get(Contact, c.contact_id)
                     check("new contact is created with connection actor provenance", contact.created_by == actor and contact.phone_digits == future_phone)
+                    contact_id = contact.id
+                    c.contact_id = None  # as if first seen before contact linking was configured
+                    session.add(c)
+                    await session.commit()
+                await process(payload(message("wamid.future-again", phone=future_phone)))
+                async with AsyncSession(engine) as session:
+                    relinked = (await session.exec(select(Conversation).where(Conversation.phone == future_phone))).one()
+                    check("an unlinked conversation links its contact on the next inbound", relinked.contact_id == contact_id)
                 foreign = await process(payload(message("wamid.foreign"), waba="foreign-waba"))
                 async with AsyncSession(engine) as session:
                     check("foreign WABA payload is quarantined", (await session.get(Receipt, foreign["id"])).state == "QUARANTINED")
@@ -210,6 +218,12 @@ async def run():
                     session.add(c); await session.commit()
                 response = await client.post(f"/inbox/conversations/{cid}/messages", json=body, headers={"Idempotency-Key": str(uuid4())})
                 check("closed service window rejects text", response.status_code == 409)
+                response = await client.post(f"/inbox/conversations/{cid}/messages", json={"type": "template", "template_id": template_id,
+                    "variables": {"body": {"1": "Ada"}}}, headers={"Idempotency-Key": str(uuid4())})
+                async with AsyncSession(engine) as session:
+                    stuck = (await session.exec(select(SendIntent).join(MessageKey, MessageKey.id == SendIntent.message_id).where(
+                        MessageKey.conversation_id == cid, SendIntent.state == "STAGING"))).all()
+                check("template with missing values is 422 and leaves no STAGING reservation", response.status_code == 422 and not stuck)
                 response = await client.post(f"/inbox/conversations/{cid}/messages", json={"type": "template", "template_id": template_id,
                     "variables": {"body": {"1": "Ada", "2": "50%"}, "buttons": {"0": "SAVE50"}}}, headers={"Idempotency-Key": str(uuid4())})
                 check("approved template can be queued outside service window", response.status_code == 202)

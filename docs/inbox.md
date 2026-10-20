@@ -490,6 +490,7 @@ For a valid phone:
 3. Reuse the contact without replacing its existing name with a webhook profile name.
 4. If missing, create it using the connected account's actor for provenance. In environment mode this requires `INBOX_CONTACT_ACTOR_ID` to identify an existing user.
 5. If no actor is available, keep the conversation's phone and message; leave `contact_id` empty rather than dropping the message.
+6. A later inbound from a phone whose conversation is still unlinked repeats steps 2–4, so senders first seen before an actor was configured are linked on their next message.
 
 An opaque sender can have an identity alias and conversation without a phone/contact. Its raw sender value is preserved. Sending to that conversation is rejected until a usable destination exists. Verified linking of phone and alternate opaque identities, alias merging and identity-change reconciliation are future work.
 
@@ -680,9 +681,9 @@ sequenceDiagram
     end
 ```
 
-Staging first commits the intent, key and repair job. The content snapshot then goes to ClickHouse before the bubble is projected/queued. A media asset is linked to the message and its retention timestamp refreshed in the normal completion path.
+Before anything is reserved, the request is validated and its dispatch prepared, so missing template values or other request errors return 422/409 without writing rows. Staging then commits the intent, key and repair job. The content snapshot then goes to ClickHouse before the bubble is projected/queued. A media asset is linked to the message and its retention timestamp refreshed in the normal completion path.
 
-If the HTTP request fails mid-stage, the caller must retry the same body/key. The repair worker can finish when the content exists. If the content never arrived, it cannot invent the missing request; the intent can remain STAGING until a client retry. There is no abandoned-stage cancellation UI yet. The repair path also does not currently repeat the normal media-link/retention update, a gap that needs fixing.
+If the HTTP request fails mid-stage, the caller must retry the same body/key. The repair worker can finish when the content exists. If validation fails after the reservation (for example the template stops being approved in between), the intent is marked `FAILED` before the error is returned: nothing was staged or sent, and a STAGING row would otherwise block the conversation's FIFO indefinitely. If the content never arrived because of a crash, repair cannot invent the missing request; the intent can remain STAGING until a client retry, and its repair job retries every 100 ms meanwhile. There is no abandoned-stage cancellation UI yet. The repair path also does not currently repeat the normal media-link/retention update, a gap that needs fixing.
 
 For templates, the staged dispatch includes the prepared template components and the visible text after variable filling. The sender compares this against a freshly prepared template at dispatch and fails locally if the approved content has changed. The final wire request later adds the callback token and provider media ID, so the stored prepared dispatch is not a separate byte-for-byte final HTTP request archive.
 
@@ -1153,7 +1154,7 @@ See [the API environment example](../api/.env.example) and [settings](../api/mod
 | `META_APP_SECRET` | Secret | Signed webhook verification |
 | `META_WEBHOOK_VERIFY_TOKEN` | Secret | Subscription handshake |
 | `META_GRAPH_VERSION` | `v21.0` | Implemented Graph version; validate before changing |
-| `INBOX_CONTACT_ACTOR_ID` | Unset | Existing user to attribute auto-created contacts in environment mode |
+| `INBOX_CONTACT_ACTOR_ID` | Unset | Existing user to attribute auto-created contacts in environment mode; without it, environment-mode senders are not linked to contacts |
 | `INBOX_REPLIES_ENABLED` | `false` | Enable accepting/dispatching inbox reply work |
 | `INBOX_MEDIA_ENABLED` | `false` | Enable new upload and incoming media-worker processing |
 | `INBOX_REACTIONS_ENABLED` | `false` | Additional outgoing-reaction gate |
@@ -1313,10 +1314,18 @@ Run against the development Compose stack with `META_CREDENTIALS_SOURCE=environm
 | Outgoing image: 16-bit RGB PNG (before fix) | Upload 201, Meta `ACCEPTED`, then failure callback `131053 Media upload error` ("supported are … 8 bit/channels"); bubble `FAILED` |
 | Outgoing image: same 16-bit PNG (after fix) | 422 "PNG images must be 8-bit RGB or RGBA for WhatsApp" before any provider call |
 | Outgoing image: 8-bit RGB PNG with caption | 201 upload → `QUEUED` → `IN_FLIGHT` → `ACCEPTED` → `DELIVERED` within ~6 s |
+| `INBOX_CONTACT_ACTOR_ID=41` + recreate; signed inbound from a sender first seen without an actor | Existing unlinked conversation linked to a new contact created by user 41 |
+| Closed window (local `last_inbound_at` set 25 h back, restored afterwards) | Conversation `can_reply=false`; free text 409 "The 24-hour reply window is closed. Choose an approved template." |
+| Template with missing header/button values (before fix) | 422, but a `STAGING` intent and spinning stage job remained and blocked every later reply in the conversation |
+| Same request (after fix) | 422 with no reservation; zero `STAGING` intents |
+| Approved utility template `openping_test_order_update` with header, body and URL-button values | `ACCEPTED` → `DELIVERED`; rendered bubble text shows filled variables |
+| Stage job orphaned by an API hot reload | Reclaimed after its five-minute claim expired and finished `DONE` |
+
+The closed window was simulated locally because the tester's real window was open; this exercises OpenPing's gate and the template path, not Meta's own outside-window rejection of free text (error 131047), which needs a number with no inbound for 24 hours.
 
 A read job for a synthetic (never-existing) wamid failed permanently with a Meta error once the token was valid; that is the expected definite-rejection path, not a defect.
 
-Not exercised live: outside-window template fallback, outgoing audio/video/document/sticker, reactions, UNKNOWN recovery, restart during a send, and any capacity target.
+Not exercised live: Meta's own outside-window enforcement, outgoing audio/video/document/sticker, reactions, UNKNOWN recovery, restart during a send, and any capacity target.
 
 Fixed during this pass: a broadcast paused mid-chunk recorded contacts stopped by the pre-dispatch lease fence as `UNKNOWN`, so Resume skipped them although nothing was sent; they are now requeued for retry. `test_inbox.py` and `test_broadcast_consumer.py` now pin the database credential source so a developer `api/.env` in environment mode cannot change their scope. Outgoing PNG uploads are now rejected unless they are 8-bit RGB/RGBA (Meta's stated image rule), instead of failing only after a provider send; incoming media is not subject to this rule. Outgoing JPEG uploads are checked the same way: the marker segments are walked to the frame header, which must declare 8-bit precision and 3 components, so CMYK, grayscale and 12-bit JPEGs get a 422 before any send. Real baseline, progressive, large-APP-segment and phone-camera JPEGs were accepted by the running API; CMYK and grayscale were rejected. Grayscale is rejected because Meta's stated rule lists only RGB/RGBA. All 17 regression suites and 54 inbox checks pass after these fixes.
 
@@ -1361,7 +1370,7 @@ The code covers the three milestone areas, but the following work prevents calli
 ### 24.1 First: make the intended account work and prove the live flow
 
 - [x] Correct the invalid/expired environment credential observed at the last local startup, or select the intended database connection, then validate WABA/number/permissions. *(Done on Meta's test number with a short-lived token; a System User token is still needed for anything durable.)*
-- [ ] Perform a **separately authorized** live inbound/reply exchange on the intended account and Graph version. Verify signature/subscription, text, outside-window approved template, exact callback fields/order, quotes, shared local read and provider read acknowledgement. *(Partly done on the test number, see [22.4](#224-live-account-exchange-20-october-2026): signature/subscription, text, quoted reply, delivery, shared read and provider read acknowledgement. Outside-window template remains.)*
+- [ ] Perform a **separately authorized** live inbound/reply exchange on the intended account and Graph version. Verify signature/subscription, text, outside-window approved template, exact callback fields/order, quotes, shared local read and provider read acknowledgement. *(Done on the test number, see [22.4](#224-live-account-exchange-20-october-2026): signature/subscription, text, quoted reply, approved template under a locally closed window, delivery, shared read and provider read acknowledgement. Meta's own 131047 rejection with a genuinely closed window and the intended production account remain.)*
 - [ ] Verify incoming/outgoing supported media, private download after restart, caption/codec/size behavior and static stickers using that account. *(Incoming JPEG retrieval, authenticated download and outgoing PNG image with caption verified; other formats, restart persistence and stickers remain.)*
 - [ ] Keep reactions disabled until their version-specific contract is verified and target/model gaps below are fixed.
 - [ ] Enable rollout flags in receive → reply → media → reaction order with retained evidence and a rollback procedure. A healthy dashboard must not be treated as successful provider validation.
@@ -1370,7 +1379,7 @@ The code covers the three milestone areas, but the following work prevents calli
 
 ### 24.2 Finish staging, coordination and ambiguous-outcome recovery
 
-- [ ] Provide an auditable resolution/cancellation path for STAGING intents whose content never arrived. Prevent abandoned stages indefinitely blocking conversation FIFO while preserving same-key safety.
+- [ ] Provide an auditable resolution/cancellation path for STAGING intents whose content never arrived. *(Request validation failures no longer leave STAGING rows; crash-orphaned stages still need this.)* Prevent abandoned stages indefinitely blocking conversation FIFO while preserving same-key safety.
 - [ ] Make stage repair perform the same asset ownership/retention bookkeeping as normal staging, and test expiry against incomplete/reused attachment references.
 - [ ] Persist pending client request keys/bodies and complete drafts through reload/reconnect, or provide a server-backed recovery flow that lets users recover an uncertain submission safely.
 - [ ] Test process kills and multiple API processes across every commit boundary, long pacing waits, broker confirmation uncertainty, file/metadata handoffs and five-minute job expiry. Add lease renewal/fencing where the evidence shows it is needed.

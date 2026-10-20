@@ -106,6 +106,7 @@ async def stage(session, cid, actor, request_key, body):
         if not settings.inbox_replies_enabled:
             raise HTTPException(409, "Replies are not enabled for this deployment")
         await validate(session, conversation, body)
+        await build_dispatch(session, conversation, body)  # reject bad template values before reserving
         if body.get("resend_of"):
             previous = await session.get(MessageKey, body["resend_of"])
             intent = (await session.exec(select(SendIntent).where(SendIntent.message_id == body["resend_of"]))).first()
@@ -123,8 +124,16 @@ async def stage(session, cid, actor, request_key, body):
     await session.refresh(existing)
     if existing.state != "STAGING":
         return key, existing
-    await validate(session, conversation, body)
-    dispatch = await build_dispatch(session, conversation, body)
+    try:
+        await validate(session, conversation, body)
+        dispatch = await build_dispatch(session, conversation, body)
+    except HTTPException:
+        # Definite rejection before content or send: a STAGING row here would block
+        # the conversation FIFO forever, since stage repair cannot invent content.
+        existing.state = "FAILED"
+        session.add(existing)
+        await session.commit()
+        raise
     display_text = body.get("text", "")
     if body["type"] == "template":
         template = await session.get(Template, body["template_id"])

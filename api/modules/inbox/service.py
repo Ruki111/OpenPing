@@ -63,6 +63,21 @@ async def active_scope(session):
     return settings.meta_waba_id, settings.meta_phone_number_id, connection
 
 
+async def contact_for(session, connection, phone, profile_name):
+    contact = (await session.exec(select(Contact).where(Contact.phone_digits == phone))).first()
+    actor = connection.connected_by if connection else None
+    if uses_environment():
+        actor = settings.inbox_contact_actor_id
+    if contact is None and actor:
+        # Generated phone_digits is the unique identity across ALL contacts.
+        await session.execute(insert(Contact).values(
+            name=profile_name or phone, phone={"country_code": "", "number": phone},
+            created_by=actor,
+        ).on_conflict_do_nothing())
+        contact = (await session.exec(select(Contact).where(Contact.phone_digits == phone))).first()
+    return contact.id if contact else None
+
+
 async def conversation_for(session, waba, number, identity, profile_name="", *, phone=None):
     kind = "phone" if phone else "opaque"
     value = phone or identity
@@ -72,23 +87,14 @@ async def conversation_for(session, waba, number, identity, profile_name="", *, 
     alias = (await session.exec(select(IdentityAlias).where(
         IdentityAlias.waba_id == waba, IdentityAlias.phone_number_id == number,
         IdentityAlias.kind == kind, IdentityAlias.value == value))).first()
-    if alias:
-        return await session.get(Conversation, alias.conversation_id)
     connection = await get_connection(session)
-    contact_id = None
-    if phone:
-        contact = (await session.exec(select(Contact).where(Contact.phone_digits == phone))).first()
-        actor = connection.connected_by if connection else None
-        if uses_environment():
-            actor = settings.inbox_contact_actor_id
-        if contact is None and actor:
-            # Generated phone_digits is the unique identity across ALL contacts.
-            await session.execute(insert(Contact).values(
-                name=profile_name or phone, phone={"country_code": "", "number": phone},
-                created_by=actor,
-            ).on_conflict_do_nothing())
-            contact = (await session.exec(select(Contact).where(Contact.phone_digits == phone))).first()
-        contact_id = contact.id if contact else None
+    if alias:
+        conversation = await session.get(Conversation, alias.conversation_id)
+        if phone and conversation.contact_id is None:
+            # First seen while linking was unavailable (e.g. no actor configured).
+            conversation.contact_id = await contact_for(session, connection, phone, profile_name)
+        return conversation
+    contact_id = await contact_for(session, connection, phone, profile_name) if phone else None
     conversation = Conversation(id=stable("conversation", waba, number, kind, value), waba_id=waba, phone_number_id=number, contact_id=contact_id,
                                 phone=phone, profile_name=profile_name[:256],
                                 connection_id=connection.id if connection else None)

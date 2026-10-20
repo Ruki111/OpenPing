@@ -181,15 +181,17 @@ Detailed reference: [How the shared WhatsApp inbox works](../inbox.md). Live evi
 - [x] Incoming media retrieval and authenticated download. Live: pending JPEG downloaded once media was enabled; 401 without login.
 - [x] Outgoing image upload and send. Live: 8-bit PNG with caption delivered.
 - [x] Reject outgoing images Meta would fail after accepting (16-bit/non-RGB PNG; CMYK, grayscale, 12-bit JPEG) at upload.
+- [x] Contact linking: `INBOX_CONTACT_ACTOR_ID` configured; new senders get a contact, and senders first seen while linking was unavailable are linked on their next message. Live-verified.
+- [x] Approved-template reply outside the 24-hour window: OpenPing blocks free text (409) and delivers an approved template with header/body/button values. Live-verified with a locally closed window.
+- [x] Invalid template requests (missing values) return 422 without leaving a `STAGING` reservation that would block the conversation.
 - [x] Operator receipt inspection and replay screen.
-- [x] Regression: 54 inbox checks and 17 suites pass; broadcast pause/resume no longer skips contacts stopped before dispatch.
+- [x] Regression: 56 inbox checks and 17 suites pass; broadcast pause/resume no longer skips contacts stopped before dispatch.
 
 ### Left
 
 - [ ] Replace the short-lived user token with a non-expiring System User token, and use the intended production account rather than Meta's test number.
 - [ ] Stable public HTTPS webhook instead of the ngrok tunnel (Group 1).
-- [ ] Set `INBOX_CONTACT_ACTOR_ID` so new senders become contacts in environment-credential mode.
-- [ ] Live-test the approved-template reply outside the 24-hour window.
+- [ ] Confirm Meta's own outside-window rejection (131047) with a number that has not messaged for 24 hours.
 - [ ] Live-test outgoing audio, video, document and sticker; incoming formats other than JPEG; download after restart.
 - [ ] Reactions: verify the version-specific contract, fix target eligibility and model reactions per actor before enabling `INBOX_REACTIONS_ENABLED`.
 - [ ] Recovery for STAGING intents whose content never arrived, and UNKNOWN-send recovery tested live.
