@@ -111,9 +111,10 @@ def configure() -> None:
     clickhouse.DATABASE = CH_DB
     # Small chunks, so these broadcasts cross chunk boundaries.
     sender._CHUNK = 50
-    # Meta isn't asked for the throughput; ten sends at a time, as these
+    # Meta isn't asked for the number's limits; ten sends at a time, as these
     # timings assume.
-    whatsapp.get_throughput_level = AsyncMock(return_value="HIGH")
+    whatsapp.get_sending_limits = AsyncMock(return_value={
+        "throughput": "STANDARD", "is_on_biz_app": False, "messaging_limit": "TIER_UNLIMITED"})
     settings.broadcast_concurrency = 10
 
 

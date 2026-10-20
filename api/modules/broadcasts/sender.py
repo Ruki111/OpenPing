@@ -28,14 +28,14 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 import httpx
-from sqlalchemy import and_, exists, or_, text, update
+from sqlalchemy import and_, exists, func, or_, text, update
 from sqlalchemy.orm import aliased
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from modules.analytics import clickhouse, reports
 from modules.analytics.model import RANKS
-from modules.broadcasts import pacing
+from modules.broadcasts import allowance, pacing
 from modules.broadcasts.model import Broadcast, OptOut
 from modules.broadcasts.payload import MissingValue, build_components, phone_digits
 from modules.contacts.model import Contact
@@ -73,6 +73,9 @@ CLICKHOUSE_BACKOFF = timedelta(minutes=1)
 CLICKHOUSE_RETRY = timedelta(minutes=5)
 # A single send is one small POST; the 30s default is for template CRUD.
 _SEND_TIMEOUT = httpx.Timeout(15.0)
+
+# How often a broadcast waiting for Meta's daily limit checks again.
+ALLOWANCE_RECHECK = timedelta(hours=1)
 
 # Explicit throttles are retried. Timeouts/5xx may already be accepted by
 # Meta, so they are UNKNOWN rather than risk a double bill.
@@ -571,11 +574,35 @@ async def _run_claimed(session: AsyncSession, broadcast_id: int) -> None:
         )
         return
 
+    # Meta's daily messaging limit, checked before anything is sent: a
+    # broadcast that can't fit at all is paused; one that fits the limit but
+    # not what's left of it today waits and checks again.
+    remaining = len(broadcast.retry) + (
+        await session.exec(
+            select(func.count())
+            .select_from(UploadContact)
+            .where(UploadContact.upload_id == broadcast.upload_id, UploadContact.contact_id > broadcast.taken_through)
+        )
+    ).one()
+    room = await allowance.check(phone_number_id, remaining)
+    if room.status == "over":
+        await _finish(session, broadcast_id, status="PAUSED", error=room.message)
+        return
+    if room.status == "wait":
+        retry_at = utcnow() + ALLOWANCE_RECHECK
+        await _finish(
+            session, broadcast_id, status="QUEUED", run_after=retry_at,
+            error=f"Waiting for Meta's daily limit. {room.message} Checking again at {retry_at:%H:%M} UTC.",
+        )
+        return
+    if room.status == "unknown":
+        logger.warning("Broadcast %s: %s Sending anyway.", broadcast_id, room.message)
+
     # Meta's limit for this number, asked now, decides the speed.
     speed = await pacing.pace(phone_number_id)
     logger.info(
-        "Broadcast %s: number %s throughput %s; sending %.0f a second, %d at a time",
-        broadcast_id, phone_number_id, speed.level or "unknown", speed.rate, speed.concurrency,
+        "Broadcast %s: number %s %s; sending %.0f a second, %d at a time",
+        broadcast_id, phone_number_id, speed.limits or "limits unknown", speed.rate, speed.concurrency,
     )
     run = _Run(
         broadcast=broadcast,

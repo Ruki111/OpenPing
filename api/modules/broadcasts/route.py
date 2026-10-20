@@ -19,6 +19,12 @@ async def list_sendable_templates(
     return await controller.list_sendable_templates(request, session)
 
 
+@router.get("/allowance")
+async def daily_allowance():
+    """Meta's daily messaging limit and what is left of it."""
+    return await controller.daily_allowance()
+
+
 @router.get("")
 async def list_broadcasts(
     request: Request,

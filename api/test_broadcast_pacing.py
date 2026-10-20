@@ -1,9 +1,10 @@
-"""Broadcast speed follows Meta's limit for the number, and results are kept
-as they come back.
+"""Broadcast speed and size follow Meta's limits for the number, and results
+are kept as they come back.
 
 Checks that Meta is asked for the number's throughput before sending, that the
 rate limiter holds the send rate under it (and under BROADCAST_RATE_LIMIT),
-that an unknown level is treated as the slowest, and that a worker dying
+that only documented levels are trusted, that Meta's daily messaging limit
+refuses or holds back a broadcast that doesn't fit, and that a worker dying
 mid-chunk leaves UNKNOWN only the results it hadn't recorded yet.
 
     DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/openping_tests \
@@ -12,6 +13,7 @@ mid-chunk leaves UNKNOWN only the results it hadn't recorded yet.
 
 import asyncio
 import time
+from datetime import timedelta
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -21,6 +23,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from modules.broadcasts import pacing, sender
 from modules.contacts.model import Contact
 from modules.environment_variable_settings import settings
+from modules.templates.model import utcnow
 from modules.whatsapp import client as whatsapp
 from test_broadcasts_api import (
     PASSWORD, RUN, USER, VARIABLES, SendStub, cleanup, drain, drop_clickhouse, seed,
@@ -69,38 +72,150 @@ async def run() -> int:
                     assert response.status_code == 200, response.text
                     return response.json()["broadcast"]["id"]
 
-                async def timed_send(level, *, rate_limit=0.0) -> float:
-                    pacing._levels.clear()
-                    asked = AsyncMock(return_value=level)
+                def limits(throughput="STANDARD", *, biz_app=False, daily="TIER_UNLIMITED"):
+                    return {"throughput": throughput, "is_on_biz_app": biz_app, "messaging_limit": daily}
+
+                async def timed_send(label, answer, *, rate_limit=0.0) -> float:
+                    pacing._limits.clear()
+                    asked = AsyncMock(return_value=answer) if not isinstance(answer, Exception) else AsyncMock(side_effect=answer)
                     settings.broadcast_rate_limit = rate_limit
-                    with patch.object(whatsapp, "get_throughput_level", asked):
+                    with patch.object(whatsapp, "get_sending_limits", asked):
                         bid = await broadcast()
                         start = time.monotonic()
                         await drain()
                         elapsed = time.monotonic() - start
                     settings.broadcast_rate_limit = 0
                     detail = (await client.get(f"/broadcasts/{bid}")).json()
-                    check(f"[{level}, cap {rate_limit or 'none'}] Meta asked for this number's throughput first",
+                    check(f"[{label}] Meta asked for this number's limits first",
                           asked.await_args_list[0].args == (settings.meta_phone_number_id,), asked.await_args_list)
-                    check(f"[{level}, cap {rate_limit or 'none'}] everyone sent", detail["counts"] == {"SENT": N}, detail["counts"])
+                    check(f"[{label}] everyone sent", detail["counts"] == {"SENT": N}, detail["counts"])
                     return elapsed
 
                 # N sends are N-1 gaps of 1/rate.
-                elapsed = await timed_send("STANDARD")
+                elapsed = await timed_send("STANDARD", limits())
                 check(f"STANDARD (80/s, sent at 72/s): {N} sends take at least {(N - 1) / 72:.2f}s",
                       elapsed >= (N - 1) / 72 * 0.95, round(elapsed, 2))
-                elapsed = await timed_send("HIGH")
-                check("HIGH (1,000/s): the same sends take a fraction of that", elapsed < (N - 1) / 72 / 2, round(elapsed, 2))
-                elapsed = await timed_send("HIGH", rate_limit=50)
-                check("BROADCAST_RATE_LIMIT=50 caps even an upgraded number",
-                      elapsed >= (N - 1) / 50 * 0.95, round(elapsed, 2))
-                elapsed = await timed_send(None)
-                check("Meta not answering: the slowest level (20/s, sent at 18/s)",
+                elapsed = await timed_send("unrecognised level", limits("SOMETHING_NEW"))
+                check("an undocumented level is never sent faster than STANDARD",
+                      elapsed >= (N - 1) / 72 * 0.95, round(elapsed, 2))
+                elapsed = await timed_send("Business app", limits(biz_app=True))
+                check("a number shared with the WhatsApp Business app: 20/s, sent at 18/s",
                       elapsed >= (N - 1) / 18 * 0.95, round(elapsed, 2))
+                elapsed = await timed_send("cap 50", limits(), rate_limit=50)
+                check("BROADCAST_RATE_LIMIT=50 lowers it", elapsed >= (N - 1) / 50 * 0.95, round(elapsed, 2))
+                elapsed = await timed_send("no answer", whatsapp.MetaApiError(500, {"error": {"message": "down"}}))
+                check("Meta not answering: the lowest documented throughput (20/s, sent at 18/s)",
+                      elapsed >= (N - 1) / 18 * 0.95, round(elapsed, 2))
+
+                # --- Meta's daily messaging limit ---------------------------
+                async def answer(daily):
+                    pacing._limits.clear()
+                    return patch.object(whatsapp, "get_sending_limits", AsyncMock(return_value=limits(daily=daily)))
+
+                with await answer("TIER_2K"):
+                    shown = (await client.get("/broadcasts/allowance")).json()
+                check("GET /broadcasts/allowance shows the limit and what's left",
+                      (shown["known"], shown["limit"], shown["available"]) == (True, 2000, 2000 - shown["used"]), shown)
+
+                # Fewer people allowed per day than the broadcast has: refused.
+                before = (await client.get("/broadcasts")).json()["total"]
+                with await answer("TIER_30"):
+                    response = await client.post("/broadcasts", json={
+                        "name": "Too big", "template_id": template_id, "contact_ids": ids, "variables": VARIABLES})
+                check("more people than the daily limit allows: refused with a clear reason",
+                      response.status_code == 409 and "allows this WhatsApp account 30 different people" in response.text,
+                      response.text[:300])
+                check("and nothing was created", (await client.get("/broadcasts")).json()["total"] == before)
+
+                # Used = different people in a rolling 24 hours: 230 people,
+                # some messaged twice (another broadcast, a repeated row), plus
+                # 50 messaged 25 hours ago, which no longer count.
+                from modules.analytics import clickhouse
+                from modules.broadcasts import allowance
+
+                def accepted(broadcast_id, contact_id, when):
+                    return {"broadcast_id": broadcast_id, "contact_id": contact_id,
+                            "message_id": f"wamid.used.{broadcast_id}.{contact_id}", "status": "ACCEPTED",
+                            "status_rank": 1, "source": "api", "phone_number_id": "", "event_ts": when,
+                            "received_ts": when, "error_code": None, "error": None, "pricing_category": None}
+
+                used_before = await allowance.used_last_24h()
+                now, yesterday = utcnow(), utcnow() - timedelta(hours=25)
+                await clickhouse.insert("message_events",
+                    [accepted(999_999_999, 10**9 + i, now) for i in range(230)]
+                    + [accepted(999_999_998, 10**9 + i, now) for i in range(100)]
+                    + [accepted(999_999_999, 10**9 + i, now) for i in range(30)]
+                    + [accepted(999_999_997, 2 * 10**9 + i, yesterday) for i in range(50)])
+                used = await allowance.used_last_24h()
+                check("used counts each person once, only within the last 24 hours",
+                      used - used_before == 230, used - used_before)
+
+                # The limit fits, but today's is mostly used: it waits.
+                calls = len(stub.calls)
+                with await answer("TIER_250"):
+                    response = await client.post("/broadcasts", json={
+                        "name": "Later", "template_id": template_id, "contact_ids": ids, "variables": VARIABLES})
+                    waiting = response.json()["broadcast"]["id"]
+                    check("fits the limit but not what's left today: created, with a warning",
+                          response.status_code == 200 and "wait for Meta's daily limit" in response.json()["message"],
+                          response.text[:300])
+                    await drain()
+                    detail = (await client.get(f"/broadcasts/{waiting}")).json()
+                    check("and it waits instead of sending, saying why and when it checks again",
+                          len(stub.calls) == calls and detail["broadcast"]["status"] == "QUEUED"
+                          and "Waiting for Meta's daily limit" in (detail["broadcast"]["error"] or "")
+                          and "are left and this broadcast needs 40" in detail["broadcast"]["error"], detail["broadcast"])
+                    # Each recheck while there's still no room: waits again, sends nothing.
+                    for _ in range(3):
+                        async with engine.begin() as conn:
+                            await conn.execute(text("UPDATE broadcasts SET run_after = now() WHERE id = :b"), {"b": waiting})
+                        await drain()
+                    detail = (await client.get(f"/broadcasts/{waiting}")).json()
+                    check("rechecked three times without room: still waiting, nothing sent",
+                          len(stub.calls) == calls and detail["broadcast"]["status"] == "QUEUED", detail["broadcast"])
+                with await answer("TIER_UNLIMITED"):
+                    async with engine.begin() as conn:
+                        await conn.execute(text("UPDATE broadcasts SET run_after = now() WHERE id = :b"), {"b": waiting})
+                    await drain()
+                    await drain()  # a later pass finds nothing left to send
+                detail = (await client.get(f"/broadcasts/{waiting}")).json()
+                check("once there's room it sends, everyone exactly once, and the wait note is cleared",
+                      detail["counts"] == {"SENT": N} and len(stub.calls) - calls == N
+                      and detail["broadcast"]["status"] == "COMPLETED" and not detail["broadcast"]["error"],
+                      (detail["counts"], len(stub.calls) - calls, detail["broadcast"]["status"], detail["broadcast"]["error"]))
+
+                # The limit dropped between create and send: paused, not sent.
+                later = (utcnow() + timedelta(hours=1)).isoformat()
+                with await answer("TIER_UNLIMITED"):
+                    response = await client.post("/broadcasts", json={
+                        "name": "Scheduled", "template_id": template_id, "contact_ids": ids, "variables": VARIABLES,
+                        "scheduled_at": later})
+                scheduled = response.json()["broadcast"]["id"]
+                calls = len(stub.calls)
+                with await answer("TIER_30"):
+                    async with engine.begin() as conn:
+                        await conn.execute(text("UPDATE broadcasts SET run_after = now() WHERE id = :b"), {"b": scheduled})
+                    await drain()
+                detail = (await client.get(f"/broadcasts/{scheduled}")).json()
+                check("checked again when it starts: over the limit now, so PAUSED with the reason",
+                      len(stub.calls) == calls and detail["broadcast"]["status"] == "PAUSED"
+                      and "Split it" in (detail["broadcast"]["error"] or ""), detail["broadcast"])
+
+                # Meta's limit unreadable: sent anyway, and the response says so.
+                pacing._limits.clear()
+                with patch.object(whatsapp, "get_sending_limits", AsyncMock(side_effect=RuntimeError("down"))):
+                    response = await client.post("/broadcasts", json={
+                        "name": "Unknown", "template_id": template_id, "contact_ids": ids, "variables": VARIABLES})
+                    check("daily limit unreadable: created, with a note that it wasn't checked",
+                          response.status_code == 200 and "couldn't be checked" in response.json()["message"], response.text[:300])
+                    await drain()
+                detail = (await client.get(f"/broadcasts/{response.json()['broadcast']['id']}")).json()
+                check("and sent anyway, at the lowest documented speed", detail["counts"] == {"SENT": N}, detail["counts"])
+                pacing._limits.clear()
 
                 # A worker dies mid-chunk after some results were recorded:
                 # only the rest become UNKNOWN, and nobody is sent twice.
-                pacing._levels.clear()
+                pacing._limits.clear()
                 gate = asyncio.Event()
                 sent_before = len(stub.calls)
 

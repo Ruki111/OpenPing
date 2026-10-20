@@ -71,6 +71,9 @@ VARIABLES = {
 }
 
 
+# Meta's answer for a STANDARD number with no daily limit.
+UNLIMITED = {"throughput": "STANDARD", "is_on_biz_app": False, "messaging_limit": "TIER_UNLIMITED"}
+
 # wamid -> the callback data its send carried. webhook_statuses() adds it to a
 # status for that wamid, as Meta does.
 CALLBACKS: dict[str, str] = {}
@@ -204,9 +207,9 @@ def skip_rabbitmq() -> None:
     from modules.broadcasts import controller
 
     controller.publish_broadcast = AsyncMock(return_value=False)
-    # No real Meta to ask for the number's throughput: say it's upgraded, so
-    # tests aren't paced (test_broadcast_pacing.py covers the pacing).
-    whatsapp.get_throughput_level = AsyncMock(return_value="HIGH")
+    # No real Meta to ask for the number's limits: the documented default
+    # speed and no daily limit (test_broadcast_pacing.py covers both).
+    whatsapp.get_sending_limits = AsyncMock(return_value=UNLIMITED)
     from modules.uploads import importer
 
     importer.publish = AsyncMock(return_value=False)
