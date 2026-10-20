@@ -265,6 +265,15 @@ async def run():
                 deep = await client.post("/inbox/media?kind=image", files={"file": ("deep.png", png(16, 2), "image/png")})
                 rgb = await client.post("/inbox/media?kind=image", files={"file": ("rgb.png", png(8, 2), "image/png")})
                 check("16-bit PNG Meta would fail is rejected at upload; 8-bit RGB accepted", deep.status_code == 422 and rgb.status_code == 201)
+                def jpeg(precision, components, sof=0xC0):  # SOI, padded APP1, fill byte, DHT, then the frame header
+                    app = b"\xff\xe1" + (2 + 70000 % 65000).to_bytes(2, "big") + b"x" * (70000 % 65000)
+                    frame = bytes([0xFF, sof]) + (8 + 3 * components).to_bytes(2, "big") + bytes([precision, 0, 1, 0, 1, components]) + b"\x11\x11\x00" * components
+                    return b"\xff\xd8" + app + b"\xff\xff\xc4\x00\x02" + frame + b"\xff\xda\x00\x02\xff\xd9"
+                uploads = {name: (await client.post("/inbox/media?kind=image", files={"file": (f"{name}.jpg", body, "image/jpeg")})).status_code
+                    for name, body in {"rgb": jpeg(8, 3), "progressive": jpeg(8, 3, 0xC2), "cmyk": jpeg(8, 4), "gray": jpeg(8, 1),
+                                       "12-bit": jpeg(12, 3), "no-frame": b"\xff\xd8\xff\xda\x00\x02\xff\xd9"}.items()}
+                check("JPEG upload accepts 8-bit RGB only (CMYK, gray, 12-bit, frameless rejected)",
+                      uploads == {"rgb": 201, "progressive": 201, "cmyk": 422, "gray": 422, "12-bit": 422, "no-frame": 422})
                 outgoing_attachment = await client.post(f"/inbox/conversations/{cid}/messages", json={"type": "document", "asset_id": aid, "text": "Here is the file"}, headers={"Idempotency-Key": str(uuid4())})
                 with patch.object(whatsapp, "_request", new_callable=AsyncMock, return_value={"id": "uploaded-document"}):
                     await dispatch(outgoing_attachment.json()["message_id"])

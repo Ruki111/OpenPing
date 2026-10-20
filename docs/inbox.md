@@ -813,7 +813,7 @@ These are the current application's limits, not a substitute for verifying the i
 
 | Kind | Maximum bytes | Allowed MIME/container and additional checks |
 | --- | --- | --- |
-| Image | 5 MiB | JPEG or PNG; header signature |
+| Image | 5 MiB | JPEG or PNG; header signature. Outgoing uploads must also be 8-bit RGB/RGBA: PNG IHDR bit depth 8 with colour type RGB/RGBA; JPEG frame header 8-bit precision with 3 components (CMYK, grayscale, 12-bit and frameless files are rejected). Incoming media is not held to this rule |
 | Audio | 16 MiB | AAC, AMR, MPEG audio, MP4 audio, Ogg; no video; AAC/AMR-NB/AMR-WB/MP3/Opus codecs; Ogg requires Opus header |
 | Video | 16 MiB | MP4 or 3GPP; exactly one H.264 video stream and at most one AAC audio stream |
 | Document | 100 MiB | Plain text, PDF, legacy Word/Excel/PowerPoint, OpenXML Word/Excel/PowerPoint; corresponding signature checks |
@@ -1318,7 +1318,7 @@ A read job for a synthetic (never-existing) wamid failed permanently with a Meta
 
 Not exercised live: outside-window template fallback, outgoing audio/video/document/sticker, reactions, UNKNOWN recovery, restart during a send, and any capacity target.
 
-Fixed during this pass: a broadcast paused mid-chunk recorded contacts stopped by the pre-dispatch lease fence as `UNKNOWN`, so Resume skipped them although nothing was sent; they are now requeued for retry. `test_inbox.py` and `test_broadcast_consumer.py` now pin the database credential source so a developer `api/.env` in environment mode cannot change their scope. Outgoing PNG uploads are now rejected unless they are 8-bit RGB/RGBA (Meta's stated image rule), instead of failing only after a provider send; incoming media is not subject to this rule. JPEG colour model/precision is still not inspected. All 17 regression suites and 53 inbox checks pass after these fixes.
+Fixed during this pass: a broadcast paused mid-chunk recorded contacts stopped by the pre-dispatch lease fence as `UNKNOWN`, so Resume skipped them although nothing was sent; they are now requeued for retry. `test_inbox.py` and `test_broadcast_consumer.py` now pin the database credential source so a developer `api/.env` in environment mode cannot change their scope. Outgoing PNG uploads are now rejected unless they are 8-bit RGB/RGBA (Meta's stated image rule), instead of failing only after a provider send; incoming media is not subject to this rule. Outgoing JPEG uploads are checked the same way: the marker segments are walked to the frame header, which must declare 8-bit precision and 3 components, so CMYK, grayscale and 12-bit JPEGs get a 422 before any send. Real baseline, progressive, large-APP-segment and phone-camera JPEGs were accepted by the running API; CMYK and grayscale were rejected. Grayscale is rejected because Meta's stated rule lists only RGB/RGBA. All 17 regression suites and 54 inbox checks pass after these fixes.
 
 ## 23. Where the code is
 

@@ -76,13 +76,37 @@ def validate_type(path, mime, kind, size):
         raise ValueError("File bytes do not match a supported attachment format")
 
 
-def validate_outgoing_png(path):
-    # Meta fails (131053, after accepting the send) anything but 8-bit RGB/RGBA PNG.
-    # ponytail: PNG only; JPEG CMYK/12-bit needs a SOF scan if it shows up.
+def validate_outgoing_image(path, mime):
+    # Meta accepts the send, then fails it (131053) unless the image is 8-bit RGB/RGBA.
     with open(path, "rb") as file:
-        head = file.read(26)
-    if head[12:16] != b"IHDR" or head[24] != 8 or head[25] not in (2, 6):
-        raise ValueError("PNG images must be 8-bit RGB or RGBA for WhatsApp")
+        data = file.read()  # bounded by the 5 MiB image limit
+    if mime == "image/png":
+        if data[12:16] != b"IHDR" or data[24] != 8 or data[25] not in (2, 6):
+            raise ValueError("PNG images must be 8-bit RGB or RGBA for WhatsApp")
+    elif mime == "image/jpeg" and jpeg_frame(data) != (8, 3):
+        raise ValueError("JPEG images must be 8-bit RGB (not CMYK, grayscale or 12-bit) for WhatsApp")
+
+
+def jpeg_frame(data):
+    """(precision, components) from the first SOF header, or None if unreadable."""
+    i = 2
+    while i + 4 <= len(data):
+        if data[i] != 0xFF:
+            return None
+        marker = data[i + 1]
+        if marker == 0xFF:  # fill byte
+            i += 1
+            continue
+        if marker in (0x01, *range(0xD0, 0xD8)):  # no length field
+            i += 2
+            continue
+        if marker in (0xD9, 0xDA):  # EOI/SOS before any frame header
+            return None
+        length = int.from_bytes(data[i + 2:i + 4], "big")
+        if 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):
+            return (data[i + 4], data[i + 9]) if i + 10 <= len(data) else None
+        i += 2 + length
+    return None
 
 
 async def validate_codecs(path, kind):
@@ -138,8 +162,8 @@ async def upload(file: UploadFile = File(), kind: str = Query(), session: AsyncS
             output.flush()
             os.fsync(output.fileno())
         validate_type(temporary, mime, kind, size)
-        if mime == "image/png":
-            validate_outgoing_png(temporary)
+        if kind == "image":
+            validate_outgoing_image(temporary, mime)
         await validate_codecs(temporary, kind)
         objects.commit(temporary, asset_id)
         asset = MediaAsset(id=asset_id, waba_id=waba, phone_number_id=number,
