@@ -55,8 +55,7 @@ const SAMPLE_ACCEPT: Record<string, string> = {
   DOCUMENT: "application/pdf",
 };
 
-// Meta needs an uploaded handle for the sample asset; this does the upload so
-// nobody has to call the Resumable Upload API by hand.
+// Upload the sample asset to obtain the handle Meta requires for template review.
 function SampleUpload({
   format,
   onHandle,
@@ -1018,8 +1017,6 @@ const MEDIA_ICONS: Record<string, typeof ImageIcon> = {
   PRODUCT: ShoppingBagIcon,
 };
 
-// WhatsApp shows an image/video/document header as a media block at the top of
-// the bubble; text headers render as bold text above the body.
 function MediaHeader({ format, height = "h-32" }: { format: string; height?: string }) {
   const Icon = MEDIA_ICONS[format] ?? ImageIcon;
   if (format === "DOCUMENT") {
@@ -1081,7 +1078,6 @@ function TemplatePreview() {
     <div className="flex flex-col gap-3">
       <p className="text-sm font-medium">Preview</p>
 
-      {/* Phone frame — WhatsApp dark mode, to match the dashboard theme. */}
       <div className="mx-auto w-full max-w-[300px] rounded-[2.2rem] border-[6px] border-neutral-800 bg-neutral-800 shadow-xl">
         <div className="overflow-hidden rounded-[1.7rem]">
           <div className="flex items-center gap-2 bg-[#202c33] px-3 py-2.5 text-[#e9edef]">

@@ -11,8 +11,7 @@ export type MeUser = {
   role_type?: string
 }
 
-// The session is an HTTP-only cookie the browser can't read, so ask the API
-// who we are. Any failure (401, network) counts as signed out.
+// Resolve the HTTP-only session through the API; failures count as signed out.
 export async function fetchMe(): Promise<MeUser | null> {
   try {
     const res = await fetch(`${API}/auth/me`, { credentials: "include" })
@@ -22,15 +21,13 @@ export async function fetchMe(): Promise<MeUser | null> {
   }
 }
 
-// beforeLoad guard for the app: send signed-out users to login, remembering
-// where they were headed. Returns the user as route context.
+// Require login, preserving the destination; expose the user as route context.
 export async function requireUser({ location }: { location: { href: string } }) {
   const user = await fetchMe()
   if (!user) throw redirect({ to: "/login", search: { from: location.href } })
   return { user }
 }
 
-// beforeLoad guard for the auth pages: already signed in → into the app.
 export async function redirectIfSignedIn() {
   if (await fetchMe()) throw redirect({ to: "/dashboard" })
 }

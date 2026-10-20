@@ -1,7 +1,6 @@
 import Papa from "papaparse";
 
-// Reads a CSV or Excel file in the browser, so only its rows are sent to the
-// API, never the file. Every cell is a string; blank rows are left out.
+// Parse files in the browser; send string rows to the API and skip blank rows.
 
 const isCsv = (file: File) => file.name.toLowerCase().endsWith(".csv");
 
@@ -25,8 +24,7 @@ export async function* readRows(file: File, size: number): AsyncGenerator<string
     for (let i = 0; i < rows.length; i += size) yield rows.slice(i, i + size);
     return;
   }
-  // CSV is streamed: Papa pauses after each piece of the file until its rows
-  // are sent, so a big file never sits in memory whole.
+  // Pause CSV streaming until each batch is sent to bound browser memory.
   let parser: Papa.Parser | undefined;
   let piece!: Promise<{ rows: string[][]; done: boolean }>;
   let deliver!: (value: { rows: string[][]; done: boolean }) => void;
@@ -62,9 +60,8 @@ export async function* readRows(file: File, size: number): AsyncGenerator<string
   if (pending.length) yield pending;
 }
 
-// ponytail: SheetJS reads a workbook whole, so a very big Excel file needs a
-// lot of browser memory; CSV is streamed. Kept for the file the user picked,
-// so the headers and then the rows don't parse it twice.
+// SheetJS holds the whole workbook in memory; cache it to avoid parsing twice for headers and
+// rows.
 let excel: { file: File; rows: Promise<string[][]> } | null = null;
 
 function excelRows(file: File): Promise<string[][]> {
@@ -73,13 +70,12 @@ function excelRows(file: File): Promise<string[][]> {
 }
 
 async function parseExcel(file: File): Promise<string[][]> {
-  // Loaded only when an Excel file is picked: it's the biggest library here.
+  // Lazy-load SheetJS only for Excel files.
   const XLSX = await import("xlsx");
   const workbook = XLSX.read(await file.arrayBuffer(), { dense: true });
   const sheet = workbook.Sheets[workbook.SheetNames[0]];
   if (!sheet) return [];
-  // raw: a number stays a number, so a phone stored as one isn't shown as
-  // 9.19877E+11; whole numbers lose their ".0", as the API's reader did.
+  // Keep numeric phone cells out of scientific notation and omit integer .0 suffixes.
   const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, raw: true, defval: "", blankrows: false });
   return rows.map((row) => row.map((cell) => String(cell ?? "").trim()));
 }

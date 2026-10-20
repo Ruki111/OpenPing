@@ -28,9 +28,7 @@ export const Route = createFileRoute("/dashboard/broadcasts/new")({
   component: NewBroadcastPage,
 });
 
-// Everything the form has to collect comes from the API, not from parsing
-// {{...}} again here: the placeholder rules already live in the backend and a
-// second copy in TypeScript would drift the first time Meta changes one.
+// Use API-declared variables so placeholder rules stay in the backend.
 type RequiredVariables = {
   parameter_format: "POSITIONAL" | "NAMED";
   header: { format: string | null; tokens: string[]; media: boolean; location: boolean };
@@ -58,12 +56,10 @@ type Upload = {
   contacts: number;
   rows_done: number;
   rows_total: number | null;
-  // The file's columns, which variables can be filled from.
   columns: string[];
 };
 
-// Meta's daily messaging limit (GET /broadcasts/allowance): different people
-// per 24 hours, and how much of it was used in the last 24 hours.
+// Rolling 24-hour unique-recipient limit and current usage from GET /broadcasts/allowance.
 type Allowance = {
   known: boolean;
   unlimited: boolean;
@@ -79,9 +75,7 @@ type Contact = {
   opted_out: boolean;
 };
 
-// Above this, warn: Meta's daily messaging limit and its portfolio pacing can
-// hold back part of a big send. The real limit is per account and changes, so
-// this is a nudge, not a calculation.
+// Advisory large-send warning; actual Meta limits vary by account.
 const LARGE_SEND = 1000;
 
 const CUSTOM = "__custom__"; // Radix Select has no empty-string value.
@@ -93,11 +87,7 @@ const CONTACT_FIELD_LABELS: Record<string, string> = {
   facebook_user_id: "Facebook user ID",
 };
 
-/**
- * One variable: either a literal every recipient gets, or a contact field
- * resolved per recipient. The stored value is the whole distinction —
- * "contact.name" is a reference, anything else is text.
- */
+/* contact.<field> resolves per recipient; all other values are shared literal text. */
 function VariableInput({
   label,
   hint,
@@ -169,9 +159,8 @@ function NewBroadcastPage() {
   const [header, setHeader] = useState<Record<string, string>>({});
   const [uploadingMedia, setUploadingMedia] = useState(false);
   const mediaUploadVersion = useRef(0);
-  // One per visit to this page: a second click, or a retry after the
-  // response was lost, returns the broadcast already created instead of
-  // sending to everyone twice.
+  // Reuse one create key per page visit so double-clicks and lost-response retries cannot create
+  // duplicate sends.
   const requestKey = useRef(`${Date.now()}-${Math.random().toString(36).slice(2)}`);
   const [body, setBody] = useState<Record<string, string>>({});
   const [buttons, setButtons] = useState<Record<string, string>>({});
@@ -207,7 +196,6 @@ function NewBroadcastPage() {
       .catch(() => undefined);
   }, []);
 
-  // Only finished imports can be sent to.
   useEffect(() => {
     fetch(`${API}/uploads?limit=200`, { credentials: "include" })
       .then(async (r) => {
@@ -217,7 +205,7 @@ function NewBroadcastPage() {
       .catch(() => undefined);
   }, []);
 
-  // Contacts load either way: the test send picks from them too.
+  // Test sends also need contacts when the audience comes from an upload.
   useEffect(() => {
     const params = new URLSearchParams({ limit: "200" });
     if (search) params.set("q", search);
@@ -238,8 +226,7 @@ function NewBroadcastPage() {
     mediaUploadVersion.current += 1;
     setUploadingMedia(false);
     setTemplateId(next);
-    // Variables belong to the template that declared them; carrying values
-    // across a switch produces a mapping for tokens that no longer exist.
+    // Clear variable mappings on template changes so obsolete tokens cannot carry over.
     setHeader({});
     setBody({});
     const picked = templates.find((t) => String(t.id) === next);
@@ -255,7 +242,6 @@ function NewBroadcastPage() {
   const required = template?.variables;
   const upload = uploads.find((u) => String(u.id) === uploadId) ?? null;
   const recipientCount = audience === "upload" ? (upload?.contacts ?? 0) : selected.size;
-  // A variable can read the contact, or any column of the chosen file.
   const fields = [
     ...new Set([
       ...(required?.contact_fields ?? []),
@@ -279,8 +265,7 @@ function NewBroadcastPage() {
           missing.push(`location ${key}`);
   }
 
-  // More people than Meta allows in 24 hours can never go out: blocked here
-  // and refused by the API. More than is left today: it waits for room.
+  // Block audiences exceeding the full daily limit; sends exceeding only today's allowance wait.
   const overDailyLimit =
     !!allowance?.known && allowance.limit != null && recipientCount > allowance.limit;
   const waitsForLimit =

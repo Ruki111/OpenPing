@@ -43,8 +43,7 @@ type Template = {
   components: { type?: TemplateType } | null;
 };
 
-// Meta only accepts edits in these states, so offering the action anywhere
-// else just trades a local click for a Graph API rejection.
+// Only these Meta states permit edits.
 const EDITABLE = new Set(["APPROVED", "REJECTED", "PAUSED", "DRAFT"]);
 
 const QUALITY_STYLES: Record<string, string> = {
@@ -53,7 +52,6 @@ const QUALITY_STYLES: Record<string, string> = {
   RED: "border-transparent bg-red-100 text-red-800",
 };
 
-// Meta review states, plus DRAFT for templates never submitted.
 const STATUS_STYLES: Record<string, string> = {
   APPROVED: "border-transparent bg-emerald-100 text-emerald-800",
   PENDING: "border-transparent bg-amber-100 text-amber-800",
@@ -88,9 +86,6 @@ function TemplatesPage() {
   useEffect(() => {
     setLoading(true);
     setLoadError("");
-    // Report failures rather than rendering an empty table: "no templates" and
-    // "could not load templates" look identical otherwise, and that hides real
-    // outages behind a plausible-looking empty state.
     fetch(`${API}/templates?limit=100`, { credentials: "include" })
       .then(async (r) => {
         const d = await r.json().catch(() => ({}));
@@ -122,8 +117,7 @@ function TemplatesPage() {
     }
   }
 
-  // Reconciles against Meta: updates anything that changed and imports
-  // templates created outside OpenPing (e.g. in WhatsApp Manager).
+  // Reconcile changes and import templates created outside OpenPing.
   async function onSync() {
     setSyncing(true);
     try {
@@ -134,8 +128,7 @@ function TemplatesPage() {
       const data = await res.json().catch(() => ({}));
 
       if (!res.ok) {
-        // Don't refresh on failure — the list is still valid, and blanking it
-        // would make a transient Meta outage look like data loss.
+        // Preserve the current list if Meta sync fails.
         toast.error(formatError(data.detail, "Could not sync with Meta"));
         return;
       }

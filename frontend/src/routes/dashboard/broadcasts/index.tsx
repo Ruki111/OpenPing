@@ -45,9 +45,7 @@ type Broadcast = {
   counts: Counts;
 };
 
-// A broadcast that is still fanning out changes under the page. Polling is
-// how the list stays honest without a websocket for a thing that finishes in
-// seconds; it stops the moment nothing is in flight.
+// Poll while broadcasts are active; stop when none are in flight.
 const POLL_MS = 4000;
 const IN_FLIGHT = new Set(["QUEUED", "SENDING"]);
 
@@ -73,8 +71,6 @@ function BroadcastsPage() {
         setLoadError("");
       } catch (e) {
         if (!cancelled) {
-          // Reporting the failure rather than rendering an empty table: "no
-          // broadcasts" and "could not load" look identical otherwise.
           setLoadError(e instanceof Error ? e.message : "Could not load broadcasts");
         }
       } finally {

@@ -1,12 +1,4 @@
-/**
- * Shared vocabulary for a broadcast's delivery state.
- *
- * The recipient statuses mirror the WhatsApp Cloud API's own message status
- * webhook — sent / delivered / read / failed — because that is what actually
- * moves a row. SENT means Meta accepted the message, not that a phone got it;
- * only the webhook can say the latter, which is why the two are separate
- * columns and not one "sent" number.
- */
+/* SENT means Meta accepted the message; only delivery/read webhooks confirm receipt. */
 
 export type Counts = Record<string, number>;
 
@@ -20,9 +12,8 @@ export const RECIPIENT_STATUS_ORDER = [
   "SKIPPED",
 ] as const;
 
-// IN_FLIGHT is the one state a user has to make a decision about: a fan-out
-// claimed the recipient and died before recording what happened, and without a
-// wamid there is no way to find out from Meta. Resume deliberately skips them.
+// IN_FLIGHT has an uncertain outcome after a worker crash; Resume skips it to prevent duplicate
+// sends.
 export const RECIPIENT_STATUS_LABELS: Record<string, string> = {
   IN_FLIGHT: "UNKNOWN",
 };
@@ -46,8 +37,7 @@ export const BROADCAST_STATUS_STYLES: Record<string, string> = {
   CANCELLED: "border-transparent bg-zinc-100 text-zinc-500",
 };
 
-// QUEUED covers three situations the API keeps in one status: due now, a
-// schedule in the future, and a rate-limit backoff (which sets `error`).
+// QUEUED includes due jobs, future schedules, and rate-limit backoff (with error set).
 export function broadcastStatusLabel(b: {
   status: string;
   run_after: string;
@@ -71,8 +61,7 @@ const BAR_COLORS: Record<string, string> = {
 };
 
 export function DeliveryBar({ counts, total }: { counts: Counts; total: number }) {
-  // Falls back to the sum rather than dividing by a zero `total`: a broadcast
-  // row written before its recipients were is the one moment they disagree.
+  // Counts can precede total persistence; fall back to their sum to avoid dividing by zero.
   const sum = Object.values(counts ?? {}).reduce((a, b) => a + b, 0);
   const denominator = total || sum;
   if (!denominator) return <span className="text-muted-foreground">—</span>;

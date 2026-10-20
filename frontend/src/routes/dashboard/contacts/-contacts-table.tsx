@@ -32,11 +32,7 @@ type Contact = {
   opted_out: boolean;
 };
 
-/**
- * Broadcast opt-out, by hand. A STOP reply on WhatsApp sets the same flag;
- * either way it is stored against the number, so it covers every list the
- * person is in.
- */
+/* Manual opt-out uses the same phone-wide flag as STOP replies, covering every list. */
 function OptOutToggle({ contact }: { contact: Contact }) {
   const [optedOut, setOptedOut] = useState(contact.opted_out);
   const [busy, setBusy] = useState(false);
@@ -124,13 +120,11 @@ export function ContactsTable({ refreshKey }: { refreshKey?: number }) {
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
 
-  // Debounce the search box so we don't fire a request per keystroke.
   useEffect(() => {
     const t = setTimeout(() => setDebouncedSearch(search), 300);
     return () => clearTimeout(t);
   }, [search]);
 
-  // Fetch a page from the API whenever paging / sorting / search / refresh changes.
   useEffect(() => {
     setLoading(true);
     const params = new URLSearchParams({

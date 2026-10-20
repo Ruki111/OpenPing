@@ -27,8 +27,7 @@ function EditTemplatePage() {
   const { buildPayload, hydrate } = useTemplateBuilder();
 
   useEffect(() => {
-    // No GET /templates/{id} exists; the list is the only read path, and it is
-    // capped low enough that one extra page fetch is cheaper than a new route.
+    // Templates have no detail GET endpoint; read this template from the list.
     fetch(`${API}/templates?limit=200`, { credentials: "include" })
       .then(async (r) => {
         const data = await r.json().catch(() => ({}));

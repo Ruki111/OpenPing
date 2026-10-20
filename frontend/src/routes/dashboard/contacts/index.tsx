@@ -26,7 +26,6 @@ export const Route = createFileRoute("/dashboard/contacts/")({
   component: ContactsPage,
 });
 
-// Our DB fields; the user maps each to one of their sheet's headers.
 const FIELDS = [
   { key: "name", label: "Name", required: true },
   { key: "phone_country_code", label: "Phone country code", required: false },
@@ -39,7 +38,6 @@ const NONE = "__none__"; // Radix Select can't use an empty-string value.
 
 const normalize = (s: string) => s.trim().toLowerCase().replace(/\s+/g, "_");
 
-// Best-effort auto-match: field key (and a few aliases) vs each header.
 const ALIASES: Record<string, string[]> = {
   name: ["name"],
   phone_country_code: ["phone_country_code", "country_code", "cc"],
@@ -61,8 +59,7 @@ class HttpError extends Error {
 }
 
 async function post(path: string, body?: unknown) {
-  // A lost connection or a server error is tried again: the API skips rows
-  // it already has, so sending a batch twice is safe.
+  // Retry transient failures; the API makes repeated batches idempotent.
   for (let attempt = 1; ; attempt++) {
     try {
       const res = await fetch(`${API}${path}`, {
@@ -148,8 +145,6 @@ function ContactsPage() {
     setResult("");
     setLoading(true);
     try {
-      // The browser reads the file; only its rows go to the API, which
-      // queues them for the import worker and answers at once.
       const { upload: created } = await post("/uploads", { file_name: file.name.slice(0, 255), headers, mapping });
       let sent = 0;
       let batch = 0;
@@ -159,7 +154,6 @@ function ContactsPage() {
         setResult(`Sending ${file.name}… ${sent.toLocaleString()} rows. Keep this page open until it's sent.`);
       }
       let { upload } = await post(`/uploads/${created.id}/finish`, { rows_total: sent });
-      // Every row is sent; the worker saves them in the background.
       while (upload.status === "IMPORTING") {
         setResult(
           `Importing ${file.name} in the background: ${upload.rows_done.toLocaleString()} of ` +

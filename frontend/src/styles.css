@@ -10,9 +10,7 @@
   --font-geist-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
   --font-geist-mono: "Geist Mono Variable", ui-monospace, monospace;
 
-  /* Dark "black + blue" theme (matching the landing accent) for the app —
-     dashboard, login, contacts. The marketing landing scopes its own retro
-     palette via .retro-theme below. */
+  /* App palette; .retro-theme scopes the marketing palette separately. */
   --background: #0c0c0c;
   --foreground: #f0f0f0;
   --card: #121212;
@@ -115,7 +113,6 @@ body {
   color: #ffffff;
 }
 
-/* Native OS scrollbars ignore the app palette by default — theme them. */
 * {
   scrollbar-width: thin;
   scrollbar-color: var(--border) var(--background);
@@ -139,9 +136,7 @@ body {
   background: var(--muted-foreground);
 }
 
-/* Scoped dark palette for the marketing landing page. shadcn owns the light
-   tokens at :root (dashboard/login); this restores the original retro look
-   only for the subtree that opts in via the .retro-theme class. */
+/* Scoped marketing palette for .retro-theme. */
 .retro-theme {
   --background: #0c0c0c;
   --foreground: #f0f0f0;

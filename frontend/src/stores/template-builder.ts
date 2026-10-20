@@ -19,9 +19,7 @@ export type ButtonType =
   | "VOICE_CALL";
 export type OtpType = "COPY_CODE" | "ONE_TAP" | "ZERO_TAP";
 
-// Meta has no `type` field on a template — the shape is implied by which
-// components are present. Naming it is what lets one builder render eight
-// different forms, and lets the list say what a row actually is.
+// Meta infers type from components; local names select the builder form and list label.
 export type TemplateType =
   | "STANDARD"
   | "AUTHENTICATION"
@@ -43,8 +41,7 @@ export interface TemplateButton {
   navigate_screen?: string | null;
 }
 
-// Meta wants quick replies grouped; keep them together after the other
-// buttons whatever order they were added in.
+// Meta requires quick replies grouped after other buttons.
 const groupQuickReplies = (buttons: TemplateButton[]) => [
   ...buttons.filter((b) => b.type !== "QUICK_REPLY"),
   ...buttons.filter((b) => b.type === "QUICK_REPLY"),
@@ -63,7 +60,6 @@ export interface CarouselCard {
   buttons: TemplateButton[];
 }
 
-// Per-type caps from the WhatsApp template spec.
 export const BUTTON_TYPE_LIMITS: Record<ButtonType, number> = {
   QUICK_REPLY: 10,
   URL: 2,
@@ -95,8 +91,7 @@ export const TEMPLATE_TYPE_HINTS: Record<TemplateType, string> = {
   CALL_PERMISSION_REQUEST: "Asks permission to call. No other buttons allowed.",
 };
 
-// Which pieces each type accepts. Everything here is enforced again on the
-// API — this only keeps the form from offering a field Meta would reject.
+// Limit form fields to each type's components; the API enforces these rules too.
 export const TYPE_RULES: Record<
   TemplateType,
   {
@@ -425,7 +420,6 @@ function stateFor(template: StoredTemplate) {
     category: template.category,
     language: template.language,
     templateType: type,
-    // A named-parameter template gives itself away: its placeholders are words.
     parameterFormat: variableTokens(components.body?.text ?? "").some((token) =>
       /^\d+$/.test(token),
     )
@@ -478,8 +472,7 @@ export const useTemplateBuilder = create<TemplateBuilderState>((set, get) => ({
       const rules = TYPE_RULES[templateType];
       return {
         templateType,
-        // Snap category and header to something this type actually allows,
-        // rather than leaving a combination the API will refuse.
+        // Reset category/header to valid defaults for the selected type.
         category: rules.categories.includes(state.category)
           ? state.category
           : rules.categories[0],
@@ -559,7 +552,6 @@ export const useTemplateBuilder = create<TemplateBuilderState>((set, get) => ({
       state.cards.length >= 10
         ? state
         : // Meta requires every card to carry the same components, so a new
-          // card copies the shape of the first one rather than starting blank.
           {
             cards: [
               ...state.cards,

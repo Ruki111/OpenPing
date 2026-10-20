@@ -51,7 +51,6 @@ function OnboardingPage() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
-  // Someone who is already connected lands on the webhook step, not the intro.
   useEffect(() => {
     fetch(`${API}/whatsapp/connection`, { credentials: "include" })
       .then((res) => (res.ok ? res.json() : null))
@@ -84,7 +83,6 @@ function OnboardingPage() {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        // FastAPI validation errors arrive as a list of {msg, loc}.
         setError(
           typeof data.detail === "string"
             ? data.detail

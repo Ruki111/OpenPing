@@ -25,7 +25,6 @@ import { EllipsisVerticalIcon, CircleUserRoundIcon, CreditCardIcon, BellIcon, Lo
 export function NavUser() {
   const { isMobile } = useSidebar()
   const navigate = useNavigate()
-  // Resolved by the /dashboard route's auth guard.
   const { user } = useRouteContext({ from: "/dashboard" })
 
   async function logout() {

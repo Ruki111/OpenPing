@@ -72,15 +72,14 @@ function SignupPage() {
         return;
       }
 
-      // In production the account must confirm its email first: no session
-      // exists until the magic link is opened.
+      // Production signup creates no session until the email magic link is opened.
       const signup = await signupRes.json().catch(() => ({}));
       if (signup.verification_required) {
         setVerifyEmail(true);
         return;
       }
 
-      // admin-signup doesn't set a cookie — log in to establish the session.
+      // Signup sets no cookie; log in to establish the session.
       const loginRes = await fetch(`${API}/auth/login`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -177,8 +176,7 @@ function Field({
   type?: string;
 }) {
   return (
-    // h-full + mt-auto keep the inputs on one line in a grid row even if a
-    // label wraps to two lines.
+    // Align inputs across grid rows even when labels wrap.
     <div className="flex h-full flex-col gap-2">
       <Label htmlFor={id} className="leading-tight">
         {label}

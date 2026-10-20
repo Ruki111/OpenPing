@@ -1,11 +1,4 @@
-/**
- * Turn a FastAPI `detail` into something worth showing a user.
- *
- * The API returns three shapes:
- *   - string                      HTTPException(detail="...")
- *   - [{ msg, loc, ... }]         pydantic 422 validation errors
- *   - { message, title, code }    MetaApiError.detail, on 400/502 from Graph
- */
+/* Normalize FastAPI detail strings, Pydantic error lists, and Meta {message, title, code} errors. */
 export function formatError(detail: unknown, fallback = "Something went wrong"): string {
   if (typeof detail === "string") return detail;
 

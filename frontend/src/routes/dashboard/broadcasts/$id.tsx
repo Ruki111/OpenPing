@@ -60,13 +60,9 @@ type Recipient = {
 };
 
 const POLL_MS = 4000;
-// Statuses still move after the fan-out finishes: delivered and read arrive by
-// webhook minutes later, so polling follows the recipients, not the broadcast.
+// Poll recipient states after fan-out ends because delivery/read webhooks can arrive later.
 const SETTLED = new Set(["COMPLETED", "FAILED", "CANCELLED"]);
-// A hard stop as well as the settled check. SENT only advances when a delivery
-// webhook arrives, so one recipient with their phone off — or a deployment not
-// subscribed to the `messages` field at all — would otherwise keep a forgotten
-// tab polling every four seconds forever. Reload to resume.
+// Bound polling when delivery webhooks never arrive; reload to resume.
 const MAX_POLLS = 150; // ~10 minutes
 
 function BroadcastPage() {
@@ -94,7 +90,6 @@ function BroadcastPage() {
         setCounts(data.counts ?? {});
         setRecipients(data.recipients ?? []);
         setLoadError("");
-        // Stop once the send has settled and nothing is still in flight.
         stop =
           SETTLED.has(data.broadcast?.status) &&
           !(data.counts?.PENDING ?? 0) &&

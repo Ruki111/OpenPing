@@ -35,8 +35,7 @@ function NewTemplatePage() {
 
   const { buildPayload, reset } = useTemplateBuilder();
 
-  // The builder store is global, so a previous edit would otherwise still be
-  // sitting in the form.
+  // Clear the global builder store so a previous edit cannot leak into a new template.
   useEffect(() => reset(), [reset]);
 
   async function onSave() {

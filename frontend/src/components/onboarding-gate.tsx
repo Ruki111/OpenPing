@@ -3,8 +3,7 @@ import { useEffect, useState } from "react"
 
 import { API } from "@/lib/api"
 
-// Sends a signed-in user who has not connected WhatsApp to onboarding.
-// Renders nothing until the answer is in, so the dashboard never flashes.
+// Redirect unconnected users to onboarding; wait for status to avoid flashing the dashboard.
 export function OnboardingGate({ children }: { children: React.ReactNode }) {
   const navigate = useNavigate()
   const [ready, setReady] = useState(false)
