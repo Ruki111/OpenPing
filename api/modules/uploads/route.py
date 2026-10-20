@@ -6,7 +6,7 @@ from modules.middlewares import require_permissions
 from modules.uploads import controller
 from modules.user_roles.enums import RolePermission
 
-router = APIRouter(prefix="/uploads", tags=["uploads"])
+router = APIRouter(prefix="/contacts/uploads", tags=["contacts"])
 
 
 # The file is the raw request body (not multipart), read as it arrives.

@@ -199,7 +199,7 @@ function NewBroadcastPage() {
   }, []);
 
   useEffect(() => {
-    fetch(`${API}/uploads?limit=200`, { credentials: "include" })
+    fetch(`${API}/contacts/uploads?limit=200`, { credentials: "include" })
       .then(async (r) => {
         const d = await r.json().catch(() => ({}));
         if (r.ok) setUploads((d.uploads ?? []).filter((u: Upload) => u.status === "DONE" || u.status === "IMPORTING"));

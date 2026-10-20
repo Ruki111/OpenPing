@@ -112,7 +112,7 @@ function ContactsPage() {
     try {
       // A CSV's header row is in its first megabyte; an .xlsx is a zip, so it goes whole.
       const head = /\.csv$/i.test(selected.name) ? selected.slice(0, 1024 * 1024) : selected;
-      const { headers: found } = await sendFile("/uploads/headers", head, { file_name: selected.name });
+      const { headers: found } = await sendFile("/contacts/uploads/headers", head, { file_name: selected.name });
       setHeaders(found);
       setMapping(autoGuess(found));
     } catch (error) {
@@ -137,7 +137,7 @@ function ContactsPage() {
     setLoading(true);
     try {
       setResult(`Uploading ${file.name}… Keep this page open until it's sent.`);
-      let { upload } = await sendFile("/uploads", file, {
+      let { upload } = await sendFile("/contacts/uploads", file, {
         file_name: file.name.slice(0, 255),
         mapping: JSON.stringify(mapping),
       });
@@ -147,7 +147,7 @@ function ContactsPage() {
             `${upload.rows_total.toLocaleString()} rows saved. You can leave this page.`,
         );
         await new Promise((resolve) => setTimeout(resolve, 2000));
-        const poll = await fetch(`${API}/uploads/${upload.id}`, { credentials: "include" });
+        const poll = await fetch(`${API}/contacts/uploads/${upload.id}`, { credentials: "include" });
         if (poll.ok) upload = (await poll.json()).upload;
       }
       if (upload.status === "FAILED") {
