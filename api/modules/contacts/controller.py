@@ -1,62 +1,19 @@
-import json
-from pathlib import Path
-
-from fastapi import HTTPException, Request, UploadFile, status
+from fastapi import HTTPException, Request, status
 from sqlalchemy import delete, func, or_, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
-from starlette.concurrency import run_in_threadpool
 
 from modules.broadcasts.model import OptOut
 from modules.broadcasts.payload import phone_digits
 from modules.contacts.model import Contact
-from modules.contacts.parser import (
-    SUPPORTED_EXTENSIONS,
-    UNSUPPORTED_MESSAGE,
-    normalize_phone,
-    parse_headers,
-)
+from modules.contacts.parser import normalize_phone
 from modules.contacts.schemas import ContactCreate
 from modules.middlewares import current_user_id
 from modules.templates.controller import _active_waba_id
 from modules.templates.model import utcnow
 
 _SORTABLE = {"id": Contact.id, "name": Contact.name}
-
-
-def require_supported(filename: str | None) -> None:
-    if Path(filename or "").suffix.lower() not in SUPPORTED_EXTENSIONS:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=UNSUPPORTED_MESSAGE,
-        )
-
-
-def column_mapping(mapping: str | None) -> dict[str, str] | None:
-    if not mapping:
-        return None
-
-    try:
-        parsed = json.loads(mapping)
-    except json.JSONDecodeError as error:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid mapping",
-        ) from error
-
-    # Valid JSON is not enough: a list, or an object with non-string values,
-    # parses fine and then dies deep in the parser with an AttributeError.
-    if not isinstance(parsed, dict) or not all(
-        isinstance(field, str) and (header is None or isinstance(header, str))
-        for field, header in parsed.items()
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Mapping must be an object of field names to column headers",
-        )
-
-    return parsed
 
 
 async def list_contacts(
@@ -189,19 +146,3 @@ async def create_contact(
         "contact": contact.model_dump(),
     }
 
-
-async def parse_contact_headers(file: UploadFile) -> dict:
-    require_supported(file.filename)
-
-    await file.seek(0)
-    try:
-        headers = await run_in_threadpool(
-            parse_headers, file.file, file.filename or ""
-        )
-    except ValueError as error:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(error),
-        ) from error
-
-    return {"filename": file.filename, "headers": headers}

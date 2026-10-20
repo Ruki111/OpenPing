@@ -241,9 +241,21 @@ def skip_rabbitmq() -> None:
     # No real Meta to ask for the number's limits: the documented default
     # speed and no daily limit (test_broadcast_pacing.py covers both).
     whatsapp.get_sending_limits = AsyncMock(return_value=UNLIMITED)
-    from modules.uploads import importer
 
-    importer.publish = AsyncMock(return_value=False)
+
+async def send_sheet(client, name: str, sheet: list[list[str]], mapping=None, batch: int = 5000) -> dict:
+    """What the contacts page does: start an upload from the header row, then
+    send the rows in batches. Not finished; POST /uploads/{id}/finish does that."""
+    response = await client.post("/uploads", json={"file_name": name, "headers": sheet[0], "mapping": mapping})
+    assert response.status_code == 200, response.text
+    upload = response.json()["upload"]
+    rows = sheet[1:]
+    for start in range(0, len(rows), batch):
+        response = await client.post(f"/uploads/{upload['id']}/rows",
+                                     json={"start": start, "rows": rows[start:start + batch]})
+        assert response.status_code == 200, response.text
+        upload = response.json()["upload"]
+    return upload
 
 
 async def use_clickhouse(database: str) -> None:
@@ -689,14 +701,8 @@ async def broadcast_flow(client, stub, template_id, contact_ids, fail) -> None:
 
 async def upload_flow(client, stub, template_id, fail) -> None:
     """Send to an upload: values come from the file's own row."""
-    import tempfile
-
-    from modules.uploads import importer
-
-    settings.upload_dir = tempfile.mkdtemp(prefix="openping-uploads-")
-    sheet = b"Name,Phone,Coupon\nAda From File,+919876543210,ADA20\nGrace,+919000000001,GR30\n"
-    response = await client.post("/uploads", files={"file": ("sale.csv", sheet, "text/csv")})
-    upload = response.json()["upload"]
+    sheet = [["Name", "Phone", "Coupon"], ["Ada From File", "+919876543210", "ADA20"], ["Grace", "+919000000001", "GR30"]]
+    upload = await send_sheet(client, "sale.csv", sheet)
     if upload["columns"] != ["name", "coupon"]:
         fail(f"upload columns: {upload['columns']}")
 
@@ -705,7 +711,7 @@ async def upload_flow(client, stub, template_id, fail) -> None:
     response = await client.post("/broadcasts", json=body)
     if response.status_code != 409:
         fail(f"an upload still importing should be refused with 409: {response.status_code}")
-    await importer.run_import(upload["id"])
+    await client.post(f"/uploads/{upload['id']}/finish")
 
     response = await client.post("/broadcasts", json={**body, "variables": {
         **VARIABLES, "body": {"1": "contact.name", "2": "contact.nope"}}})

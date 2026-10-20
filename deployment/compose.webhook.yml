@@ -42,9 +42,6 @@ services:
       start_period: 30s
     stop_grace_period: 45s
     volumes:
-      # Uploaded contact files wait here until imported; a redeploy mid-import
-      # must not lose them.
-      - upload_data:/app/data/uploads
       - inbox_media:/private-media
     depends_on:
       rabbitmq:
@@ -116,7 +113,6 @@ services:
         condition: service_healthy
 
 volumes:
-  upload_data:
   inbox_media:
   rabbitmq_data:
   clickhouse_data:
