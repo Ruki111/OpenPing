@@ -57,7 +57,7 @@ async def get_channel() -> aio_pika.abc.AbstractChannel:
     if _channel is None or _channel.is_closed:
         # Publisher confirms (aio-pika's default) make publish() wait until
         # the broker has the message, so "published" means stored.
-        _channel = await _connection.channel()
+        _channel = await _connection.channel(publisher_confirms=True, on_return_raises=True)
     return _channel
 
 

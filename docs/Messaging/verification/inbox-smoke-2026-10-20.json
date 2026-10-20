@@ -1,0 +1,32 @@
+{
+  "fixture": "single local host, mocked 10ms provider; isolated services",
+  "campaign_contacts": 1000,
+  "campaign_calls": 1000,
+  "duplicate_campaign_calls": 0,
+  "elapsed_seconds": 18.11,
+  "interactive_dispatch": {
+    "count": 8,
+    "p50_ms": 819.95,
+    "p95_ms": 1318.74,
+    "max_ms": 1318.74
+  },
+  "list_and_thread_queries": {
+    "count": 16,
+    "p50_ms": 30.77,
+    "p95_ms": 54.48,
+    "max_ms": 54.48
+  },
+  "broker_confirm": {
+    "count": 20,
+    "p50_ms": 1.46,
+    "p95_ms": 17.94,
+    "max_ms": 17.94
+  },
+  "max_sampled_webhook_backlog": 20,
+  "remaining_send_jobs": 0,
+  "process_max_rss_mib": 123.54,
+  "prefetch": 4,
+  "media_workers": 2,
+  "broadcast_slice_messages": 72,
+  "capacity_targets_validated": false
+}

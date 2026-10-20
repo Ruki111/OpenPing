@@ -66,6 +66,7 @@ services:
       DATABASE_URL: postgresql+asyncpg://postgres:postgres@db:5432/openping
       RABBITMQ_URL: amqp://openping:openping@rabbitmq:5672/
       CLICKHOUSE_URL: http://openping:openping@clickhouse:8123/
+      INBOX_MEDIA_DIR: /private-media
     ports:
       - "8000:8000"
     volumes:
@@ -76,6 +77,7 @@ services:
       # pyproject.toml/uv.lock on restart, so changing deps needs no rebuild.
       - ./api:/app
       - /app/.venv
+      - inbox_media:/private-media
     depends_on:
       db:
         condition: service_healthy
@@ -116,3 +118,4 @@ volumes:
   postgres_data:
   rabbitmq_data:
   clickhouse_data:
+  inbox_media:

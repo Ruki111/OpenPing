@@ -477,14 +477,21 @@ async def send_test(request: Request, body: BroadcastTest, session: AsyncSession
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error)
         ) from error
 
+    from modules.inbox.coordinator import sender_turn
+    from modules.broadcasts.pacing import pace
     try:
-        response = await whatsapp.send_template_message(
-            to=to,
-            name=template.name,
-            language=template.language,
-            components=components,
-            marketing=template.category == "MARKETING",
-        )
+        async with sender_turn(settings.meta_phone_number_id) as held:
+            if not held:
+                raise HTTPException(429, "The sender is busy. Try the test again shortly.")
+            speed = await pace(settings.meta_phone_number_id)
+            await speed.limiter.acquire()
+            response = await whatsapp.send_template_message(
+                to=to,
+                name=template.name,
+                language=template.language,
+                components=components,
+                marketing=template.category == "MARKETING",
+            )
     except whatsapp.MetaApiError as error:
         label = ERROR_LABELS.get(error.code)
         raise HTTPException(

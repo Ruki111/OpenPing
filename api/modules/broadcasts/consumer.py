@@ -42,7 +42,7 @@ from modules.templates.model import utcnow
 
 logger = logging.getLogger(__name__)
 
-SCHEDULER_SECONDS = 15
+SCHEDULER_SECONDS = 1
 # Last-resort safety net for a job that was published but never ran and
 # could not even be marked for republishing: a job lost by the broker, or a
 # consumer that failed while the database was down. Republishing is harmless
@@ -81,7 +81,7 @@ async def _on_message(message: aio_pika.abc.AbstractIncomingMessage) -> None:
     task = asyncio.current_task()
     _running.add(task)
     try:
-        if not await run_broadcast(broadcast_id):
+        if not await run_broadcast(broadcast_id, sliced=True):
             # Not claimed. If it is still due, its number was busy (another
             # broadcast sending or in a rate-limit hold): try again shortly.
             await _republish_soon(broadcast_id)

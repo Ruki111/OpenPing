@@ -65,6 +65,7 @@ class Broadcast(SQLModel, table=True):
     # Set while QUEUED in a rate-limit backoff: the number stays this
     # broadcast's, so nothing queued behind it starts first. Cleared on claim.
     sender_hold: bool = Field(default=False)
+    lease_generation: int = Field(default=0)
     total: int = Field(default=0)
 
     # Progress, in place of a send list. Moved only by compare-and-set, so two

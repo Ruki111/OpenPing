@@ -159,6 +159,7 @@ class _Run:
     limiter: pacing.RateLimiter
     # Contacts whose request reached the network: Meta may have them.
     started: set[int] = field(default_factory=set)
+    generation: int = 0
 
 
 def _is_transient(error: "whatsapp.MetaApiError") -> bool:
@@ -203,6 +204,17 @@ async def _send_one(run: _Run, target: _Target) -> None:
 
     async with run.semaphore:
         await run.limiter.acquire()
+        # Fence a worker that lost its lease before allowing another network call.
+        async with AsyncSession(engine) as check_session:
+            current = (await check_session.exec(select(Broadcast.status, Broadcast.lease_generation)
+                .where(Broadcast.id == broadcast.id))).first()
+            suppressed = (await check_session.exec(select(OptOut.id).where(OptOut.waba_id == broadcast.waba_id, OptOut.phone == target.phone))).first()
+            if suppressed:
+                target.row = _event(broadcast, contact_id, "SKIPPED", error="Opted out before dispatch")
+                return
+            if current != ("SENDING", run.generation):
+                target.row = _event(broadcast, contact_id, "UNKNOWN", error="Sender lease changed before dispatch; check before resending")
+                return
         # From here Meta may have it; before here, nothing left this process.
         run.started.add(contact_id)
         try:
@@ -250,7 +262,8 @@ async def _finish(session: AsyncSession, broadcast_id: int, **values) -> None:
     """
     await session.execute(
         update(Broadcast)
-        .where(Broadcast.id == broadcast_id, Broadcast.status == "SENDING")
+        .where(Broadcast.id == broadcast_id, Broadcast.status == "SENDING",
+               Broadcast.lease_generation == session.info.get("broadcast_generation", Broadcast.lease_generation))
         .values(updated_at=utcnow(), **values)
     )
     await session.commit()
@@ -267,6 +280,21 @@ async def _record(rows: list[dict], *, patience: timedelta | None = None) -> boo
     while True:
         try:
             await clickhouse.insert("message_events", rows)
+            from modules.inbox.model import ProviderRoute
+            from modules.inbox.service import stable
+            from sqlalchemy.dialects.postgresql import insert
+            routed = [r for r in rows if r.get("message_id") and r.get("broadcast_id")]
+            if routed:
+                async with AsyncSession(engine) as session:
+                    owners = dict((await session.exec(select(Broadcast.id, Broadcast.waba_id).where(
+                        Broadcast.id.in_({r["broadcast_id"] for r in routed})))).all())
+                    values = [{"id": stable("route", owners[r["broadcast_id"]], r["phone_number_id"], r["message_id"]),
+                        "waba_id": owners[r["broadcast_id"]] or "", "phone_number_id": r["phone_number_id"],
+                        "wamid": r["message_id"], "broadcast_id": r["broadcast_id"], "contact_id": r["contact_id"],
+                        "created_at": r["received_ts"]} for r in routed if r["broadcast_id"] in owners]
+                    if values:
+                        await session.execute(insert(ProviderRoute).values(values).on_conflict_do_nothing())
+                        await session.commit()
             return True
         except (httpx.HTTPError, RuntimeError) as error:
             if utcnow() + timedelta(seconds=delay) > deadline:
@@ -277,7 +305,7 @@ async def _record(rows: list[dict], *, patience: timedelta | None = None) -> boo
             delay = min(delay * 2, 60)
 
 
-async def _heartbeat(broadcast_id: int) -> None:
+async def _heartbeat(broadcast_id: int, generation: int) -> None:
     """Keep the lease fresh while a broadcast is ours, even mid-chunk."""
     while True:
         await asyncio.sleep(HEARTBEAT.total_seconds())
@@ -285,7 +313,7 @@ async def _heartbeat(broadcast_id: int) -> None:
             async with AsyncSession(engine) as session:
                 await session.execute(
                     update(Broadcast)
-                    .where(Broadcast.id == broadcast_id, Broadcast.status == "SENDING")
+                    .where(Broadcast.id == broadcast_id, Broadcast.status == "SENDING", Broadcast.lease_generation == generation)
                     .values(updated_at=utcnow())
                 )
                 await session.commit()
@@ -297,6 +325,9 @@ async def _heartbeat(broadcast_id: int) -> None:
 async def _cas(session: AsyncSession, sql: str, **params) -> bool:
     """One compare-and-set on the broadcast row. False if it didn't match."""
     params = {k: json.dumps(v) if isinstance(v, list) else v for k, v in params.items()}
+    if "broadcast_generation" in session.info:
+        sql += " AND lease_generation = :generation"
+        params["generation"] = session.info["broadcast_generation"]
     result = await session.execute(text(sql), params)
     await session.commit()
     return bool(result.rowcount)
@@ -318,7 +349,7 @@ _RECORDED = """
 """
 
 
-async def _load(session: AsyncSession, upload_id: int, *, after: int = 0, ids: list[int] | None = None):
+async def _load(session: AsyncSession, upload_id: int, *, after: int = 0, ids: list[int] | None = None, limit: int = _CHUNK):
     """Contacts of the upload with their fields: the next _CHUNK after
     `after`, or exactly `ids`."""
     query = (
@@ -328,7 +359,7 @@ async def _load(session: AsyncSession, upload_id: int, *, after: int = 0, ids: l
         .order_by(UploadContact.contact_id)
     )
     if ids is None:
-        query = query.where(UploadContact.contact_id > after).limit(_CHUNK)
+        query = query.where(UploadContact.contact_id > after).limit(limit)
     else:
         query = query.where(UploadContact.contact_id.in_(ids))
     return [
@@ -419,13 +450,14 @@ async def _hand_back(broadcast: Broadcast, targets: list[_Target], ids: list[int
             rows.append(_event(broadcast, target.contact.id, "UNKNOWN",
                                error="The send was interrupted; Meta may or may not have this message."))
     async with AsyncSession(engine) as session:
+        session.info["broadcast_generation"] = broadcast.lease_generation
         # One quick try: shutdown can't wait. If it fails, in_flight stays set
         # and the next run recovers the chunk as a crash.
         if ids and await _record(rows, patience=timedelta(0)):
             await _cas(session, _RECORDED, id=broadcast.id, ids=ids, again=again)
         await session.execute(
             update(Broadcast)
-            .where(Broadcast.id == broadcast.id, Broadcast.status == "SENDING")
+            .where(Broadcast.id == broadcast.id, Broadcast.status == "SENDING", Broadcast.lease_generation == broadcast.lease_generation)
             .values(status="QUEUED", run_after=utcnow(), updated_at=utcnow())
         )
         await session.commit()
@@ -451,7 +483,23 @@ async def backfill_sender_numbers(session: AsyncSession) -> None:
     await session.commit()
 
 
-async def run_broadcast(broadcast_id: int) -> bool:
+async def run_broadcast(broadcast_id: int, *, sliced: bool = False) -> bool:
+    from modules.inbox.coordinator import sender_turn
+    async with AsyncSession(engine) as session:
+        broadcast = await session.get(Broadcast, broadcast_id)
+        if broadcast is None:
+            return False
+        number = broadcast.phone_number_id or settings.meta_phone_number_id
+    async with sender_turn(number) as held:
+        if not held:
+            return False
+        if sliced:
+            from modules.inbox.sender import service_interactive
+            await service_interactive(number)
+        return await _run_broadcast(broadcast_id, sliced=sliced)
+
+
+async def _run_broadcast(broadcast_id: int, *, sliced: bool = False) -> bool:
     """Send to everyone in a broadcast's upload not yet taken.
 
     A re-run after a crash picks up where it stopped: taken contacts are
@@ -484,23 +532,26 @@ async def run_broadcast(broadcast_id: int) -> bool:
         claimed = await session.execute(
             update(Broadcast)
             .where(Broadcast.id == broadcast_id, claimable(now), sender_free(now))
-            .values(status="SENDING", error=None, sender_hold=False, updated_at=utcnow())
+            .values(status="SENDING", error=None, sender_hold=False, updated_at=utcnow(), lease_generation=Broadcast.lease_generation + 1)
+            .returning(Broadcast.lease_generation)
         )
+        generation = claimed.scalar_one_or_none()
         await session.commit()
-        if not claimed.rowcount:
+        if generation is None:
             logger.info("Broadcast %s is not due, already held, or its number is busy", broadcast_id)
             return False
 
-        heartbeat = asyncio.create_task(_heartbeat(broadcast_id))
+        session.info["broadcast_generation"] = generation
+        heartbeat = asyncio.create_task(_heartbeat(broadcast_id, generation))
         try:
-            await _run_claimed(session, broadcast_id)
+            await _run_claimed(session, broadcast_id, sliced=sliced)
         finally:
             heartbeat.cancel()
         return True
 
 
 
-async def _run_claimed(session: AsyncSession, broadcast_id: int) -> None:
+async def _run_claimed(session: AsyncSession, broadcast_id: int, *, sliced: bool = False) -> None:
     """The send itself, once run_broadcast holds the broadcast."""
     broadcast = await session.get(Broadcast, broadcast_id)
     template = await session.get(Template, broadcast.template_id)
@@ -510,6 +561,10 @@ async def _run_claimed(session: AsyncSession, broadcast_id: int) -> None:
             error="This broadcast is from before uploads and can't be resumed; create a new one.",
         )
         return
+    from modules.whatsapp.connection import get_connection, load_into_settings, uses_environment
+    current_connection = await get_connection(session)
+    if current_connection is not None or uses_environment() or settings.app_env == "production":
+        await load_into_settings(session)
     # Checked when the send starts, not only at create: a scheduled
     # broadcast can outlive its template's approval or the connection.
     if template is None or template.status != "APPROVED":
@@ -611,6 +666,7 @@ async def _run_claimed(session: AsyncSession, broadcast_id: int) -> None:
         client=None,
         semaphore=asyncio.Semaphore(speed.concurrency),
         limiter=speed.limiter,
+        generation=broadcast.lease_generation,
     )
     # The chunk in flight, as stored in in_flight, for _hand_back.
     targets: list[_Target] = []
@@ -620,7 +676,7 @@ async def _run_claimed(session: AsyncSession, broadcast_id: int) -> None:
             run.client = client
             while True:
                 await session.refresh(broadcast)
-                if broadcast.status != "SENDING":
+                if broadcast.status != "SENDING" or broadcast.lease_generation != session.info.get("broadcast_generation") :
                     logger.info("Broadcast %s stopped by an operator", broadcast_id)
                     return
                 if broadcast.in_flight:
@@ -641,7 +697,8 @@ async def _run_claimed(session: AsyncSession, broadcast_id: int) -> None:
                     taken = await _cas(session, _TAKE_RETRY, id=broadcast_id, ids=ids)
                     targets = await _load(session, broadcast.upload_id, ids=ids) if taken else []
                 else:
-                    targets = await _load(session, broadcast.upload_id, after=broadcast.taken_through)
+                    targets = await _load(session, broadcast.upload_id, after=broadcast.taken_through,
+                                          limit=min(_CHUNK, max(1, int(speed.rate * settings.inbox_broadcast_slice_seconds))) if sliced else _CHUNK)
                     if not targets:
                         await _finish(session, broadcast_id, status="COMPLETED", completed_at=utcnow(), error=None)
                         return
@@ -680,9 +737,8 @@ async def _run_claimed(session: AsyncSession, broadcast_id: int) -> None:
                     return
                 again = [t.contact.id for t in targets if t.retry]
                 await _cas(session, _RECORDED, id=broadcast_id, ids=ids, again=again)
-                targets, ids = [], []
-
                 account = next((t for t in targets if t.retry == "account"), None)
+                targets, ids = [], []
                 if account:
                     await _finish(
                         session, broadcast_id, status="PAUSED",
@@ -700,6 +756,10 @@ async def _run_claimed(session: AsyncSession, broadcast_id: int) -> None:
                             f"automatically at {retry_at:%H:%M} UTC."
                         ),
                     )
+                    return
+                if sliced:
+                    # Keep this campaign's place, release the number for interactive work.
+                    await _finish(session, broadcast_id, status="QUEUED", run_after=utcnow(), sender_hold=True, published_at=None)
                     return
     except asyncio.CancelledError:
         # Shutdown, not a failure: hand the broadcast to the next worker

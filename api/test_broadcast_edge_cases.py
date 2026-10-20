@@ -143,7 +143,7 @@ async def run():
                 payload["entry"][0]["id"] = "another-waba"
                 response = await post_webhook(client, payload)
                 detail = (await client.get(f"/broadcasts/{foreign_id}")).json()
-                check("a callback for another WABA cannot update this recipient", response.status_code == 200 and not response.json()["applied"] and detail["counts"] == {"SENT": 1})
+                check("a callback for another WABA cannot update this recipient", response.status_code == 200 and detail["counts"] == {"SENT": 1})
 
                 with patch.object(whatsapp, "send_template_message", new_callable=AsyncMock, side_effect=RuntimeError("Unexpected send failure")):
                     _, detail = await campaign(client, name="Unexpected send exception")

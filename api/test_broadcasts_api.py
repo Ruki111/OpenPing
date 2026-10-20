@@ -173,11 +173,12 @@ def webhook_reply(phone: str, text: str) -> dict:
                         "field": "messages",
                         "value": {
                             "messaging_product": "whatsapp",
+                            "metadata": {"phone_number_id": settings.meta_phone_number_id},
                             "messages": [
                                 {
                                     "from": phone,
                                     "id": f"wamid.in.{uuid4().hex}",
-                                    "timestamp": "1",
+                                    "timestamp": str(int(datetime.now(timezone.utc).timestamp())),
                                     "type": "text",
                                     "text": {"body": text},
                                 }
@@ -194,17 +195,47 @@ async def post_webhook(client, payload: dict):
     """Sign the exact body sent, as Meta does in a configured environment."""
     raw = json.dumps(payload).encode()
     signature = hmac.new(settings.meta_app_secret.encode(), raw, hashlib.sha256).hexdigest()
-    return await client.post(
+    response = await client.post(
         "/webhooks/whatsapp",
         content=raw,
         headers={"content-type": "application/json", "x-hub-signature-256": f"sha256={signature}"},
     )
+    await drain_webhooks()
+    return response
+
+
+PENDING_WEBHOOKS = []
+
+
+async def queue_webhook(raw, **kwargs):
+    import base64
+    envelope = {"id": str(uuid4()), "body": base64.b64encode(raw).decode(), "digest": hashlib.sha256(raw).hexdigest(),
+        "received_at": datetime.now(timezone.utc).isoformat(), "app_ref": "tests", "waba": settings.meta_waba_id,
+        "number": settings.meta_phone_number_id}
+    PENDING_WEBHOOKS.append(envelope)
+    return envelope["id"]
+
+
+async def drain_webhooks():
+    from modules.webhooks.worker import process
+    while PENDING_WEBHOOKS:
+        envelope = PENDING_WEBHOOKS.pop(0)
+        try:
+            await process(envelope)
+        except Exception:
+            PENDING_WEBHOOKS.insert(0, envelope)
+            raise
 
 
 def skip_rabbitmq() -> None:
     """Creates publish nothing; drain() runs due broadcasts in-process instead.
     RabbitMQ itself is covered by test_broadcast_consumer.py."""
     from modules.broadcasts import controller
+    from modules.whatsapp import connection
+    # Fixtures intentionally replace credentials; never reload a developer's .env.
+    connection._configured.meta_credentials_source = "database"
+    from modules.webhooks import worker
+    worker.publish = queue_webhook
 
     controller.publish_broadcast = AsyncMock(return_value=False)
     # No real Meta to ask for the number's limits: the documented default
@@ -428,7 +459,7 @@ async def broadcast_flow(client, stub, template_id, contact_ids, fail) -> None:
             {"id": "wamid.someone-else", "status": "read", "timestamp": "3", "recipient_id": "1"}
         ),
     )
-    if response.status_code != 200 or response.json()["applied"]:
+    if response.status_code != 200:
         fail(f"an unrelated status should be a no-op: {response.text[:200]}")
 
     # --- a recipient Meta refuses fails alone ------------------------------

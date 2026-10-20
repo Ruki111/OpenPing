@@ -1,0 +1,62 @@
+{
+  "checked_at_utc": "2026-10-20T10:16:31.427273+00:00",
+  "provider_calls": "mocked or blocked; no live WhatsApp exchange",
+  "regressions": {
+    "test_contacts_parser": {
+      "passed": true
+    },
+    "test_broadcast_payload": {
+      "passed": true
+    },
+    "test_meta_payload": {
+      "passed": true
+    },
+    "test_clickhouse_schema": {
+      "passed": true
+    },
+    "test_webhook_logging": {
+      "passed": true
+    },
+    "test_broadcasts_api": {
+      "passed": true
+    },
+    "test_broadcast_edge_cases": {
+      "passed": true
+    },
+    "test_webhook_reliability": {
+      "passed": true
+    },
+    "test_contacts_shared": {
+      "passed": true
+    },
+    "test_templates_api": {
+      "passed": true
+    },
+    "test_broadcast_pacing": {
+      "passed": true
+    },
+    "test_duplicate_sends": {
+      "passed": true
+    },
+    "test_broadcast_media": {
+      "passed": true
+    },
+    "test_whatsapp_connection": {
+      "passed": true
+    },
+    "test_broadcast_consumer": {
+      "passed": true,
+      "assertions_passed": 38
+    }
+  },
+  "inbox_assertions": 52,
+  "frontend": {
+    "production_build": true,
+    "typescript": true,
+    "inbox_eslint": true
+  },
+  "compose_validation": {
+    "development": true,
+    "webhook": true
+  }
+}

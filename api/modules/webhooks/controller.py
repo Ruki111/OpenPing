@@ -1,24 +1,8 @@
-"""Receiver for WhatsApp Business Account webhooks.
+"""Signed HTTP intake; durable processing lives in webhooks.worker.
 
-Two families of event arrive on this one endpoint.
-
-`messages` carries per-message delivery status — sent / delivered / read /
-failed. Each is written to ClickHouse's message_events against the broadcast
-and contact in its biz_opaque_callback_data, which the sender set: no lookup,
-and the order statuses arrive in doesn't matter. The Graph response says Meta
-accepted the message, not that a handset received it. Customer replies on the
-same field drive STOP / START opt-outs.
-
-The rest push template lifecycle events instead of making us poll:
-
-  message_template_status_update      APPROVED / REJECTED / PAUSED / DISABLED
-  message_template_quality_update     GREEN / YELLOW / RED after real sends
-  template_category_update            Meta re-classified the template
-  message_template_components_update  someone edited it in WhatsApp Manager
-
-Delivery requires three things to line up: the callback URL verified below,
-the WABA subscribed to the app (POST /{waba-id}/subscribed_apps), and the
-app subscribed to these webhook fields in the App Dashboard.
+These parsing helpers are also used by the worker for legacy broadcast delivery
+reports and template lifecycle events. HTTP acceptance never calls Meta or writes
+transcripts: it waits for a positive RabbitMQ publisher confirmation.
 """
 
 import hashlib
@@ -26,18 +10,13 @@ import hmac
 import logging
 from datetime import datetime, timezone
 
-import httpx
-
 from fastapi import HTTPException, Request, Response, status
-from sqlalchemy import delete
-from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.exc import IntegrityError
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from modules.analytics import clickhouse
 from modules.analytics.model import RANKS, WEBHOOK_EVENTS
-from modules.broadcasts.model import Broadcast, OptOut
+from modules.broadcasts.model import Broadcast
 from modules.environment_variable_settings import settings
 from modules.templates.controller import apply_meta_state
 from modules.templates.meta_payload import from_meta_components, merge_media_handles
@@ -139,19 +118,14 @@ def verify_subscription(mode: str | None, token: str | None, challenge: str | No
     return Response(content=challenge, media_type="text/plain")
 
 
-def verify_signature(raw_body: bytes, signature_header: str | None) -> None:
+def verify_signature(raw_body: bytes, signature_header: str | None, *, app_secret: str | None = None) -> None:
     """Confirm the payload really came from Meta.
 
     The endpoint is unauthenticated by necessity, so the HMAC is the only
     thing standing between the internet and our template table.
     """
-    if not settings.meta_app_secret:
-        if settings.app_env == "development":
-            logger.warning(
-                "WhatsApp app secret unset — accepting webhook without signature "
-                "verification. Do not run this in production."
-            )
-            return
+    app_secret = settings.meta_app_secret if app_secret is None else app_secret
+    if not app_secret:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="WhatsApp is not connected",
@@ -164,7 +138,7 @@ def verify_signature(raw_body: bytes, signature_header: str | None) -> None:
         )
 
     expected = hmac.new(
-        settings.meta_app_secret.encode(), raw_body, hashlib.sha256
+        app_secret.encode(), raw_body, hashlib.sha256
     ).hexdigest()
 
     if not hmac.compare_digest(
@@ -274,45 +248,18 @@ async def _own_broadcasts(session: AsyncSession, rows: list[dict]) -> list[dict]
     WABA. The callback data is ours, but another WABA on the same app could
     send one that looks the same; those are stored under broadcast 0."""
     ids = {row["broadcast_id"] for row in rows if row["broadcast_id"]}
-    owners = dict(
-        (await session.exec(select(Broadcast.id, Broadcast.waba_id).where(Broadcast.id.in_(ids)))).all()
-    ) if ids else {}
+    owners = {bid: (waba, number) for bid, waba, number in
+        (await session.exec(select(Broadcast.id, Broadcast.waba_id, Broadcast.phone_number_id).where(Broadcast.id.in_(ids)))).all()
+    } if ids else {}
     checked = []
     for row in rows:
         waba = row.pop("_waba")
-        if row["broadcast_id"] and owners.get(row["broadcast_id"]) != (waba or settings.meta_waba_id):
+        owner = owners.get(row["broadcast_id"])
+        if row["broadcast_id"] and (not owner or owner[0] != (waba or settings.meta_waba_id)
+                                    or (owner[1] and owner[1] != row["phone_number_id"])):
             row = {**row, "broadcast_id": 0, "contact_id": 0}
         checked.append(row)
     return checked
-
-
-async def _handle_inbound(
-    session: AsyncSession, waba_id: str | None, value: dict
-) -> list[dict]:
-    """Record STOP / START replies against the WABA they were sent to.
-
-    Upsert and delete are both idempotent, which is what an at-least-once
-    webhook needs.
-    """
-    applied = []
-    for message in value.get("messages") or []:
-        if not isinstance(message, dict) or not message.get("from"):
-            continue
-        phone = "".join(ch for ch in str(message["from"]) if ch.isdigit())
-        words = _reply_text(message)
-        if words in _OPT_OUT_WORDS:
-            await session.execute(
-                insert(OptOut)
-                .values(waba_id=waba_id, phone=phone, source="keyword", created_at=utcnow())
-                .on_conflict_do_nothing(index_elements=["waba_id", "phone"])
-            )
-            applied.append({"phone": phone, "opted_out": True, "field": "messages"})
-        elif words in _OPT_IN_WORDS:
-            await session.execute(
-                delete(OptOut).where(OptOut.waba_id == waba_id, OptOut.phone == phone)
-            )
-            applied.append({"phone": phone, "opted_out": False, "field": "messages"})
-    return applied
 
 
 async def _handle_change(
@@ -342,12 +289,11 @@ async def _handle_change(
         )
     elif field == "message_template_components_update":
         if budget[0] <= 0:
-            logger.warning("Component refetch budget exhausted; leaving %s to sync", meta_template_id)
-            return None
+            raise RuntimeError("Template component fetch budget exhausted; retry this element")
         budget[0] -= 1
         components = await _fetch_components(str(meta_template_id))
         if components is None:
-            return None
+            raise RuntimeError("Template components could not be fetched; retry this element")
         changed = apply_meta_state(
             template,
             components=merge_media_handles(components, template.components),
@@ -369,74 +315,23 @@ async def _handle_change(
 
 
 async def receive_event(request: Request, session: AsyncSession) -> dict:
-    raw_body = await request.body()
-    verify_signature(raw_body, request.headers.get("x-hub-signature-256"))
-
+    from modules.webhooks.worker import publish
+    raw = bytearray()
+    async for chunk in request.stream():
+        raw.extend(chunk)
+        if len(raw) > settings.webhook_max_bytes:
+            raise HTTPException(413, "Webhook body exceeds configured limit")
+    body = bytes(raw)
+    from modules.inbox.service import active_scope
+    from modules.whatsapp.connection import uses_environment
+    waba, number, connection = await active_scope(session)
+    if not waba or not number:
+        raise HTTPException(503, "WhatsApp is not connected")
+    secret = connection.app_secret if connection and not uses_environment() else settings.meta_app_secret
+    verify_signature(body, request.headers.get("x-hub-signature-256"), app_secret=secret)
     try:
-        payload = await request.json()
-    except ValueError:
-        # Never make Meta retry a payload we will never parse.
-        logger.warning("Webhook body was not JSON")
-        return {"received": True, "applied": []}
-
-    if not isinstance(payload, dict):
-        logger.warning("Webhook body was not a JSON object")
-        return {"received": True, "applied": []}
-
-    if payload.get("object") != "whatsapp_business_account":
-        return {"received": True, "applied": []}
-
-    applied = []
-    budget = [_MAX_COMPONENT_FETCHES]
-    statuses: list[dict] = []
-    for entry in payload.get("entry") or []:
-        if not isinstance(entry, dict):
-            continue
-        for change in entry.get("changes") or []:
-            if not isinstance(change, dict):
-                continue
-            field = change.get("field")
-            value = change.get("value") or {}
-            if not isinstance(value, dict):
-                continue
-
-            if field == "messages":
-                statuses += [{**row, "_waba": entry.get("id")} for row in _status_rows(value)]
-                applied += await _handle_inbound(session, entry.get("id"), value)
-                continue
-
-            if field not in TEMPLATE_FIELDS:
-                continue
-            result = await _handle_change(session, field, value, budget)
-            if result:
-                applied.append(result)
-
-    statuses = await _own_broadcasts(session, statuses)
-    try:
-        await session.commit()
-        if applied:
-            logger.info("Applied %d WhatsApp webhook update(s)", len(applied))
-    except IntegrityError as error:
-        await session.rollback()
-        # Deduplication is handled by conditional upserts. An arbitrary integrity
-        # failure is not evidence of a duplicate: acknowledge only persisted work.
-        logger.exception("Webhook commit failed; requesting redelivery")
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Webhook could not be persisted; retry later",
-        ) from error
-
-    # After the PostgreSQL commit: if this fails, Meta retries the whole POST,
-    # the opt-out and template upserts repeat harmlessly, and statuses that
-    # did land are stored twice, which no read can tell apart.
-    try:
-        await clickhouse.insert("message_events", statuses)
-    except (httpx.HTTPError, RuntimeError) as error:
-        logger.warning("Webhook statuses not stored in ClickHouse; requesting redelivery: %s", error)
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Webhook could not be persisted; retry later",
-        ) from error
-    if statuses:
-        logger.info("Stored %d WhatsApp delivery status(es)", len(statuses))
-    return {"received": True, "applied": applied, "statuses": len(statuses)}
+        receipt_id = await publish(body, waba=waba, number=number)
+    except Exception as error:
+        logger.warning("Webhook not confirmed by broker: %s", type(error).__name__)
+        raise HTTPException(503, "Webhook was not durably confirmed; retry later") from error
+    return {"received": True, "receipt_id": receipt_id}

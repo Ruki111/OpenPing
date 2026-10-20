@@ -26,6 +26,13 @@ from modules.uploads.route import router as uploads_router
 from modules.webhooks.route import router as webhooks_router
 from modules.whatsapp.route import router as whatsapp_router
 
+from modules.inbox.upload_guard import InboxUploadGuard
+from modules.inbox.route import router as inbox_router
+from modules.inbox.media import router as inbox_media_router
+from modules.inbox import worker as inbox_worker
+from modules.webhooks import worker as webhook_worker
+from modules.webhooks.recovery import router as webhook_recovery_router
+
 logger = logging.getLogger(__name__)
 
 logging.getLogger("uvicorn.access").addFilter(RedactQuerySecrets())
@@ -40,8 +47,10 @@ async def lifespan(app: FastAPI):
         await backfill_sender_numbers(session)
     worker = asyncio.create_task(broadcast_consumer.run_forever())
     imports = asyncio.create_task(upload_importer.run_forever())
+    inbox = asyncio.create_task(inbox_worker.run_forever())
+    webhooks = asyncio.create_task(webhook_worker.run_forever())
     yield
-    for task in (worker, imports):
+    for task in (worker, imports, inbox, webhooks):
         task.cancel()
         with suppress(asyncio.CancelledError):
             await task
@@ -49,6 +58,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(lifespan=lifespan)
+app.add_middleware(InboxUploadGuard)
 app.add_middleware(AuthenticationMiddleware)
 
 cors_origins = settings.resolved_cors_origins
@@ -68,6 +78,9 @@ app.include_router(templates_router)
 app.include_router(uploads_router)
 app.include_router(webhooks_router)
 app.include_router(whatsapp_router)
+app.include_router(inbox_router)
+app.include_router(inbox_media_router)
+app.include_router(webhook_recovery_router)
 
 
 @app.get("/health")
@@ -80,7 +93,7 @@ async def analytics_health():
     """Whether ClickHouse answers. Kept off /health, which Caddy makes public.
 
     Always 200, so no orchestrator restarts the API over a ClickHouse outage.
-    While it is down, sending waits and webhooks are refused for Meta to retry:
+    While it is down, sending waits and confirmed webhooks wait in RabbitMQ:
     alert on "clickhouse": "unreachable".
     """
     try:

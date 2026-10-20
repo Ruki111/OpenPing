@@ -65,6 +65,15 @@ class Settings(BaseSettings):
     # Uploaded contact files wait here until imported. Must be shared by
     # every API process (one machine, or a shared volume).
     upload_dir: str = "data/uploads"
+    inbox_media_dir: str = "data/inbox-media"
+    inbox_contact_actor_id: int | None = None
+    inbox_replies_enabled: bool = False
+    inbox_media_enabled: bool = False
+    # Enable only after the pinned version/account contract is verified live.
+    inbox_reactions_enabled: bool = False
+    webhook_max_bytes: int = 4 * 1024 * 1024
+    webhook_queue_max_bytes: int = 1024 * 1024 * 1024
+    inbox_broadcast_slice_seconds: float = 1.0
 
     @model_validator(mode="after")
     def validate_cookie_settings(self) -> "Settings":
