@@ -28,6 +28,8 @@ import time
 from datetime import timedelta
 from uuid import uuid4
 
+from unittest.mock import AsyncMock
+
 import aio_pika
 from sqlalchemy import text as sql_text
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -51,7 +53,7 @@ NUMBER_A = f"pnid-a-{RUN}"
 NUMBER_B = f"pnid-b-{RUN}"
 # Sends take long enough that overlapping broadcasts would be visible.
 SEND_SECONDS = 0.03
-RECIPIENTS = 120  # three chunks of 50
+RECIPIENTS = 120  # three chunks of 50 (sender._CHUNK is set to 50 below)
 
 COMPONENTS = {
     "type": "STANDARD", "header": None,
@@ -107,6 +109,12 @@ def configure() -> None:
     # The sender records outcomes in ClickHouse; never into the dev database.
     # Set here so the crash-test child process writes to it too.
     clickhouse.DATABASE = CH_DB
+    # Small chunks, so these broadcasts cross chunk boundaries.
+    sender._CHUNK = 50
+    # Meta isn't asked for the throughput; ten sends at a time, as these
+    # timings assume.
+    whatsapp.get_throughput_level = AsyncMock(return_value="HIGH")
+    settings.broadcast_concurrency = 10
 
 
 async def seed() -> tuple[int, int]:

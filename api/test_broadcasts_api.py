@@ -204,6 +204,9 @@ def skip_rabbitmq() -> None:
     from modules.broadcasts import controller
 
     controller.publish_broadcast = AsyncMock(return_value=False)
+    # No real Meta to ask for the number's throughput: say it's upgraded, so
+    # tests aren't paced (test_broadcast_pacing.py covers the pacing).
+    whatsapp.get_throughput_level = AsyncMock(return_value="HIGH")
     from modules.uploads import importer
 
     importer.publish = AsyncMock(return_value=False)

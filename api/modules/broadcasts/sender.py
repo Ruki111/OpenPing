@@ -35,6 +35,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from modules.analytics import clickhouse, reports
 from modules.analytics.model import RANKS
+from modules.broadcasts import pacing
 from modules.broadcasts.model import Broadcast, OptOut
 from modules.broadcasts.payload import MissingValue, build_components, phone_digits
 from modules.contacts.model import Contact
@@ -48,9 +49,12 @@ from modules.whatsapp.connection import configuration_error
 
 logger = logging.getLogger(__name__)
 
-# Contacts taken per pass. Also how far a send runs on after Pause or Cancel,
-# and the most a crash can leave UNKNOWN, so kept small.
-_CHUNK = 50
+# Contacts taken per pass: one compare-and-set to take them and one to clear
+# them, so bigger chunks mean less bookkeeping per message (at 1,000 messages
+# a second, chunks of 50 would be 20 round trips a second). Also how far a
+# send runs on after Pause or Cancel (about 6 s at 80 a second), and the most
+# a crash can leave UNKNOWN.
+_CHUNK = 500
 # A SENDING broadcast whose heartbeat is older than this belongs to a process
 # that died. A background task beats every HEARTBEAT however long a chunk
 # takes, so the lease only has to outlast a few missed beats — it is how long
@@ -79,6 +83,7 @@ _TRANSIENT_CODES = {
     80007,   # rate limit issues
     130429,  # Cloud API throughput limit
     131056,  # pair rate limit (too many messages to one recipient)
+    131057,  # the number is being upgraded to higher throughput (up to a minute)
     133016,  # temporary account restriction
 }
 # Errors about the account or template, not the contact: every remaining send
@@ -148,6 +153,7 @@ class _Run:
     phone_number_id: str
     client: httpx.AsyncClient
     semaphore: asyncio.Semaphore
+    limiter: pacing.RateLimiter
     # Contacts whose request reached the network: Meta may have them.
     started: set[int] = field(default_factory=set)
 
@@ -193,6 +199,7 @@ async def _send_one(run: _Run, target: _Target) -> None:
         return
 
     async with run.semaphore:
+        await run.limiter.acquire()
         # From here Meta may have it; before here, nothing left this process.
         run.started.add(contact_id)
         try:
@@ -325,6 +332,48 @@ async def _load(session: AsyncSession, upload_id: int, *, after: int = 0, ids: l
         _Target(contact=contact, fields=fields or {}, phone=phone_digits(contact.phone))
         for fields, contact in (await session.exec(query)).all()
     ]
+
+
+# While a chunk sends, its results go to ClickHouse in batches of this many as
+# they come back, so a crash leaves UNKNOWN only what wasn't recorded yet.
+_FLUSH = 100
+
+
+async def _send_and_record(run: _Run, targets: list[_Target]) -> bool:
+    """Send to every target without a row yet, recording results as they
+    come back. False if some results couldn't be recorded.
+
+    A batch that fails to record is kept and tried again with the next one;
+    whatever is left is retried for CLICKHOUSE_RETRY at the end. Repeats are
+    harmless, so a batch recorded twice changes nothing.
+    """
+    broadcast = run.broadcast
+    unrecorded = [t.row for t in targets if t.row]  # opted out, no number
+
+    async def one(target: _Target) -> _Target:
+        try:
+            await _send_one(run, target)
+        except Exception as error:
+            # A bug, not a rejection: outcome unknown, so never resent.
+            logger.error("Unexpected error sending to contact %s: %r", target.contact.id, error)
+            target.row = _event(broadcast, target.contact.id, "UNKNOWN",
+                                error="The send failed unexpectedly; check before resending")
+        return target
+
+    tasks = [asyncio.ensure_future(one(t)) for t in targets if t.row is None]
+    try:
+        for finished in asyncio.as_completed(tasks):
+            target = await finished
+            if target.row:
+                unrecorded.append(target.row)
+            if len(unrecorded) >= _FLUSH and await _record(unrecorded, patience=timedelta(0)):
+                unrecorded = []
+    finally:
+        # Shutdown cancels this; sends not yet answered are cancelled too, and
+        # _hand_back records them as cut off.
+        for task in tasks:
+            task.cancel()
+    return await _record(unrecorded)
 
 
 async def _recover(session: AsyncSession, broadcast: Broadcast) -> bool:
@@ -522,12 +571,19 @@ async def _run_claimed(session: AsyncSession, broadcast_id: int) -> None:
         )
         return
 
+    # Meta's limit for this number, asked now, decides the speed.
+    speed = await pacing.pace(phone_number_id)
+    logger.info(
+        "Broadcast %s: number %s throughput %s; sending %.0f a second, %d at a time",
+        broadcast_id, phone_number_id, speed.level or "unknown", speed.rate, speed.concurrency,
+    )
     run = _Run(
         broadcast=broadcast,
         template=template,
         phone_number_id=phone_number_id,
         client=None,
-        semaphore=asyncio.Semaphore(max(1, settings.broadcast_concurrency)),
+        semaphore=asyncio.Semaphore(speed.concurrency),
+        limiter=speed.limiter,
     )
     # The chunk in flight, as stored in in_flight, for _hand_back.
     targets: list[_Target] = []
@@ -586,17 +642,7 @@ async def _run_claimed(session: AsyncSession, broadcast_id: int) -> None:
                         target.row = _event(broadcast, target.contact.id, "SKIPPED", error="Opted out of broadcasts")
                     elif not target.phone:
                         target.row = _event(broadcast, target.contact.id, "FAILED", error="No usable phone number")
-                # return_exceptions so one unexpected error can't throw away
-                # the results of sends Meta already accepted.
-                pending = [t for t in targets if t.row is None]
-                outcomes = await asyncio.gather(*(_send_one(run, t) for t in pending), return_exceptions=True)
-                for target, outcome in zip(pending, outcomes):
-                    if isinstance(outcome, BaseException):
-                        logger.error("Unexpected error sending to contact %s: %r", target.contact.id, outcome)
-                        target.row = _event(broadcast, target.contact.id, "UNKNOWN",
-                                            error="The send failed unexpectedly; check before resending")
-
-                if not await _record([t.row for t in targets if t.row]):
+                if not await _send_and_record(run, targets):
                     # in_flight stays set: Resume recovers this chunk, and
                     # Meta's webhooks still record what was sent.
                     await _finish(
@@ -609,7 +655,7 @@ async def _run_claimed(session: AsyncSession, broadcast_id: int) -> None:
                 await _cas(session, _RECORDED, id=broadcast_id, ids=ids, again=again)
                 targets, ids = [], []
 
-                account = next((t for t in pending if t.retry == "account"), None)
+                account = next((t for t in targets if t.retry == "account"), None)
                 if account:
                     await _finish(
                         session, broadcast_id, status="PAUSED",
@@ -617,6 +663,7 @@ async def _run_claimed(session: AsyncSession, broadcast_id: int) -> None:
                     )
                     return
                 if again:
+                    pacing.forget(phone_number_id)  # Meta's level may have changed
                     retry_at = utcnow() + RATE_LIMIT_BACKOFF
                     logger.warning("Broadcast %s backing off: Meta rate-limited the send", broadcast_id)
                     await _finish(

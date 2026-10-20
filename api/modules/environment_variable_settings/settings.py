@@ -51,10 +51,14 @@ class Settings(BaseSettings):
     # instead of /messages. Off by default: the WABA has to be onboarded to it
     # first, and an un-onboarded account gets a 403 on every send.
     meta_use_mm_lite: bool = False
-    # Concurrent Graph calls during a broadcast. Meta's default throughput is
-    # 80 messages/second; ten in flight at roughly 200ms each sits well under
-    # that while still being ~50x faster than sending one at a time.
-    broadcast_concurrency: int = 10
+    # How fast a broadcast sends. By default it follows Meta's throughput for
+    # the sending number, read before each run (modules/broadcasts/pacing.py):
+    # 80 messages a second normally, 1,000 once Meta upgrades the number.
+    # BROADCAST_RATE_LIMIT lowers that (messages per second, 0 = Meta's
+    # limit); BROADCAST_CONCURRENCY caps sends in flight at once (0 = enough
+    # for the rate).
+    broadcast_rate_limit: float = 0
+    broadcast_concurrency: int = 0
     # Country code for imported numbers that come without one. Only added to
     # a bare 10-digit number; see contacts/parser.py normalize_phone.
     default_country_code: str = "91"

@@ -300,6 +300,15 @@ async def send_template_message(
     )
 
 
+async def get_throughput_level(phone_number_id: str) -> str | None:
+    """The number's throughput level, e.g. "STANDARD" (80 messages a second).
+    See modules/broadcasts/pacing.py."""
+    payload = await _request("GET", phone_number_id, params={"fields": "throughput"}, timeout=10)
+    throughput = payload.get("throughput") if isinstance(payload, dict) else None
+    level = throughput.get("level") if isinstance(throughput, dict) else None
+    return str(level) if level else None
+
+
 async def _app_id() -> str:
     """The app the stored token belongs to — Resumable Upload is app-scoped."""
     payload = await _request(
