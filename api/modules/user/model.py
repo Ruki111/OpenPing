@@ -23,9 +23,11 @@ class User(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     first_name: str
     last_name: str
-    phone: PhoneNumber = Field(sa_column=Column(JSONB, nullable=False))
+    # JSON as stored ({country_code, number} and Address's fields): rows load these as dicts, and
+    # the signup schema validates their shape.
+    phone: dict = Field(sa_column=Column(JSONB, nullable=False))
     org_name: str
-    address: Address = Field(sa_column=Column(JSONB, nullable=False))
+    address: dict = Field(sa_column=Column(JSONB, nullable=False))
     org_website: Optional[str] = None
     email: str = Field(unique=True, index=True)
     password: str
