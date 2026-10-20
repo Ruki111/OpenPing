@@ -1,54 +1,92 @@
-"""Imports an upload's rows, sent by the browser 5,000 at a time.
+"""The import worker: saves the rows the browser sends, off the API.
 
-The browser reads the CSV or Excel file itself (frontend contacts page) and
-sends its rows in order, so no file ever reaches the server. Each batch: new
-numbers become contacts in Postgres (existing ones are left as they are),
-every number goes into the upload's audience in Redis with its row's fields
-(audience.py), and rows_done moves on. A batch sent again (a retry after a
-lost answer) is skipped by rows_done; contacts and the audience are both safe
-to write twice, and rows_done only moves if it still has the value its
-request read.
+The browser reads the CSV or Excel file itself (frontend contacts page), so no
+file ever reaches the server. It sends the rows in numbered batches of 5,000;
+the API only checks the upload is theirs and puts each batch on the `import`
+queue, then the browser says how many rows there were in all. This worker,
+its own process (worker.py), takes each batch: new numbers become contacts in
+Postgres (existing ones are left as they are), every number goes into the
+upload's audience in Redis with its row's fields (audience.py), and the
+batch's number goes into batches_done with the counts. Once rows_done reaches
+the total the browser gave, the upload is DONE.
+
+Batches may come in any order and more than once (a retry, a redelivery):
+contacts and the audience are safe to write twice, and a batch already in
+batches_done counts nothing. A batch leaves the queue once it's saved, so no
+copy of the file is kept anywhere.
 
 An upload the browser stopped sending to (tab closed) fails after ABANDONED.
 An upload's audience is deleted from Redis once no broadcast needs it
-(cleanup below); the upload row stays, as EXPIRED. See
-docs/Messaging/upload-based-sending.md.
+(cleanup below); the upload row stays, as EXPIRED. See docs/broadcast.md.
 """
 
 import asyncio
+import json
 import logging
 from datetime import timedelta
 
-from sqlalchemy import text, update
+import aio_pika
+from sqlalchemy import case, func, not_, text, update
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from modules.broadcasts.payload import phone_digits
+from modules.broadcasts.queue import get_channel
 from modules.contacts.controller import insert_new
 from modules.contacts.model import Contact
 from modules.contacts.parser import read_rows
 from modules.db.session import engine
+from modules.environment_variable_settings import settings
 from modules.templates.model import utcnow
 from modules.uploads import audience
 from modules.uploads.model import Upload
 
 logger = logging.getLogger(__name__)
 
+QUEUE = "import"
 CHUNK = 5000
-# An IMPORTING upload with no batch for this long was left by its browser.
+# An IMPORTING upload that hasn't moved for this long was left by its browser.
+# ponytail: also fails one stuck behind an hour of other imports in the queue;
+# key it on rows_total if the queue ever gets that long.
 ABANDONED = timedelta(hours=1)
 CHECK_SECONDS = 60
+# A batch that failed (the database down, say) goes back on the queue after this.
+RETRY_SECONDS = 5
 # An upload no broadcast has used yet keeps its audience this long after
 # its import, to be sent to. One whose broadcasts are done loses it at once.
 KEEP_UNUSED = timedelta(days=7)
 
 
-async def import_rows(upload: Upload, rows: list[list[str]]) -> bool:
-    """The file's rows from upload.rows_done on. False if another request
-    moved rows_done first."""
+async def publish(job: dict) -> None:
+    """Queue a batch ({upload_id, batch, rows}) or the end ({upload_id, rows_total}).
+    Raises if RabbitMQ doesn't have it: the browser sends it again."""
+    channel = await get_channel()
+    await channel.declare_queue(QUEUE, durable=True)
+    await channel.default_exchange.publish(
+        aio_pika.Message(
+            json.dumps(job).encode(), content_type="application/json",
+            delivery_mode=aio_pika.DeliveryMode.PERSISTENT,
+        ),
+        routing_key=QUEUE,
+    )
+
+
+async def handle(job: dict) -> None:
+    """One job from the queue."""
+    if "rows_total" in job:
+        await _set_total(job["upload_id"], job["rows_total"])
+    else:
+        await import_batch(job["upload_id"], job["batch"], job["rows"])
+
+
+async def import_batch(upload_id: int, number: int, rows: list[list[str]]) -> None:
+    async with AsyncSession(engine) as session:
+        upload = await session.get(Upload, upload_id)
+    if upload is None or upload.status != "IMPORTING" or number in upload.batches_done:
+        return
     batch = read_rows(upload.headers, rows, upload.column_mapping)
     valid = [row for row in batch if row]
-    created, size = [], None
+    created, size = [], 0
     if valid:
         # Committed before the audience is written, so Redis never holds the
         # id of a contact that was rolled back.
@@ -65,42 +103,67 @@ async def import_rows(upload: Upload, rows: list[list[str]]) -> bool:
                     select(Contact.phone_digits, Contact.id).where(Contact.phone_digits.in_(set(digits)))
                 )).all()
             )
-        # In file order, so a number repeated in the file keeps its first row.
+        # In file order, so a number repeated in a batch keeps its first row.
+        # ponytail: across batches, the batch saved first wins, which is the
+        # earlier one unless the queue reordered them.
         size = await audience.add(upload.id, [(ids[d], row["fields"]) for d, row in zip(digits, valid)])
     async with AsyncSession(engine) as session:
-        moved = await session.execute(
+        await session.execute(
             update(Upload)
-            .where(Upload.id == upload.id, Upload.status == "IMPORTING", Upload.rows_done == upload.rows_done)
+            .where(Upload.id == upload.id, Upload.status == "IMPORTING", not_(Upload.batches_done.any(number)))
             .values(
-                # Blank rows count as sent, not as invalid.
-                rows_done=upload.rows_done + len(rows),
+                batches_done=func.array_append(Upload.batches_done, number),
+                # Blank rows count as rows, not as invalid ones.
+                rows_done=Upload.rows_done + len(rows),
                 invalid_rows=Upload.invalid_rows + len(batch) - len(valid),
-                # ponytail: a batch replayed after a lost answer finds its new
+                # ponytail: a batch redelivered after a crash finds its new
                 # contacts already there, so this can undercount; display only.
                 new_contacts=Upload.new_contacts + len(created),
-                **({"contacts": size} if size is not None else {}),
+                # The audience only grows; batches saved side by side can
+                # finish in either order.
+                contacts=func.greatest(Upload.contacts, size),
                 updated_at=utcnow(),
             )
         )
         await session.commit()
-        return bool(moved.rowcount)
+    await _finish_if_complete(upload.id)
 
 
-async def finish(upload_id: int) -> None:
-    """The browser sent the last row: DONE, or FAILED if nothing was usable."""
+async def _set_total(upload_id: int, rows_total: int) -> None:
     async with AsyncSession(engine) as session:
-        upload = await session.get(Upload, upload_id)
-        if upload is None or upload.status != "IMPORTING":
-            return
-        error = "No valid contacts found in file" if upload.contacts == 0 else None
-        upload.status, upload.error, upload.updated_at = ("FAILED" if error else "DONE"), error, utcnow()
+        await session.execute(
+            update(Upload)
+            .where(Upload.id == upload_id, Upload.status == "IMPORTING")
+            .values(rows_total=rows_total, updated_at=utcnow())
+        )
         await session.commit()
-        # Fresh statistics now, not whenever autovacuum gets to it: right after
-        # a 6M-row import the planner's guesses made the broadcast page take
-        # 0.6s instead of 16ms (step 7 load test).
-        await session.execute(text("ANALYZE contacts"))
+    await _finish_if_complete(upload_id)
+
+
+async def _finish_if_complete(upload_id: int) -> None:
+    """DONE once every row the browser sent is saved, or FAILED if none was
+    usable. Only one caller can make the change."""
+    empty = Upload.contacts == 0
+    async with AsyncSession(engine) as session:
+        finished = (await session.execute(
+            update(Upload)
+            .where(Upload.id == upload_id, Upload.status == "IMPORTING",
+                   Upload.rows_total.is_not(None), Upload.rows_done >= Upload.rows_total)
+            .values(
+                status=case((empty, "FAILED"), else_="DONE"),
+                error=case((empty, "No valid contacts found in file"), else_=None),
+                updated_at=utcnow(),
+            )
+            .returning(Upload.status)
+        )).scalar_one_or_none()
         await session.commit()
-    if error:
+        if finished == "DONE":
+            # Fresh statistics now, not whenever autovacuum gets to it: right
+            # after a 6M-row import the planner's guesses made the broadcast
+            # page take 0.6s instead of 16ms (step 7 load test).
+            await session.execute(text("ANALYZE contacts"))
+            await session.commit()
+    if finished == "FAILED":
         await audience.drop(upload_id)
 
 
@@ -160,14 +223,59 @@ async def cleanup() -> int:
     return expired
 
 
+async def _on_message(message: aio_pika.abc.AbstractIncomingMessage) -> None:
+    try:
+        job = json.loads(message.body)
+        int(job["upload_id"])
+        # A batch or the end; anything else (an old {"upload_id"} job, say)
+        # would fail forever.
+        if not ("rows_total" in job or ("batch" in job and "rows" in job)):
+            raise KeyError("batch")
+    except (ValueError, KeyError, TypeError):
+        logger.error("Unreadable import job %r; dropping it", message.body[:200])
+        await message.reject()
+        return
+    try:
+        await handle(job)
+    except asyncio.CancelledError:
+        raise  # shutdown: no ack, so RabbitMQ redelivers it
+    except Exception:
+        # The database or Redis down, say. The batch is the only copy of its
+        # rows, so it goes back on the queue rather than being dropped.
+        logger.exception("Import job for upload %s failed; retrying", job["upload_id"])
+        await asyncio.sleep(RETRY_SECONDS)
+        await message.nack(requeue=True)
+        return
+    await message.ack()
+
+
 async def run_forever() -> None:
-    """Fail abandoned uploads and delete audiences no broadcast needs."""
-    while True:
-        try:
-            await fail_abandoned()
-            await cleanup()
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            logger.exception("Upload cleanup failed")
-        await asyncio.sleep(CHECK_SECONDS)
+    """Consume the import queue, fail abandoned uploads, and delete
+    audiences no broadcast needs."""
+    connection = None
+    try:
+        while True:
+            try:
+                if connection is None:
+                    opened = await aio_pika.connect_robust(settings.rabbitmq_url)
+                    try:
+                        channel = await opened.channel()
+                        # One batch at a time per worker process.
+                        await channel.set_qos(prefetch_count=1)
+                        queue = await channel.declare_queue(QUEUE, durable=True)
+                        await queue.consume(_on_message)
+                    except Exception:
+                        await opened.close()
+                        raise
+                    # Robust: reconnects and restores the consumer by itself.
+                    connection = opened
+                await fail_abandoned()
+                await cleanup()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception("Import worker iteration failed")
+            await asyncio.sleep(CHECK_SECONDS)
+    finally:
+        if connection is not None:
+            await connection.close()

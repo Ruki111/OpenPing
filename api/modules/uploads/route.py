@@ -4,7 +4,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from modules.db.session import get_session
 from modules.middlewares import require_permissions
 from modules.uploads import controller
-from modules.uploads.controller import UploadCreate, UploadRows
+from modules.uploads.controller import UploadCreate, UploadFinish, UploadRows
 from modules.user_roles.enums import RolePermission
 
 router = APIRouter(prefix="/uploads", tags=["uploads"])
@@ -26,8 +26,10 @@ async def add_rows(
 
 @router.post("/{upload_id}/finish")
 @require_permissions(RolePermission.CREATE_CONTACT)
-async def finish_upload(request: Request, upload_id: int, session: AsyncSession = Depends(get_session)):
-    return await controller.finish_upload(request, upload_id, session)
+async def finish_upload(
+    request: Request, upload_id: int, body: UploadFinish, session: AsyncSession = Depends(get_session)
+):
+    return await controller.finish_upload(request, upload_id, body, session)
 
 
 @router.get("")

@@ -106,6 +106,29 @@ services:
       redis:
         condition: service_healthy
 
+  # Saves uploaded rows off the API (api/worker.py, api/modules/uploads/importer.py).
+  # No hot reload: `docker compose restart worker` after changing its code.
+  worker:
+    build: ./api
+    command: uv run python worker.py
+    env_file:
+      - ./api/.env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://postgres:postgres@db:5432/openping
+      RABBITMQ_URL: amqp://openping:openping@rabbitmq:5672/
+      CLICKHOUSE_URL: http://openping:openping@clickhouse:8123/
+      REDIS_URL: redis://redis:6379/0
+    volumes:
+      - ./api:/app
+      - /app/.venv
+    depends_on:
+      db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
   frontend:
     build: ./frontend
     # Run Vite directly instead of `pnpm dev`: pnpm's pre-run deps check tries to

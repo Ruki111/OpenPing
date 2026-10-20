@@ -21,7 +21,6 @@ from modules.environment_variable_settings import settings
 from modules.middlewares import AuthenticationMiddleware
 from modules.middlewares.access_logging import RedactQuerySecrets
 from modules.templates.route import router as templates_router
-from modules.uploads import importer as upload_importer
 from modules.uploads.route import router as uploads_router
 from modules.webhooks.route import router as webhooks_router
 from modules.whatsapp.route import router as whatsapp_router
@@ -46,11 +45,11 @@ async def lifespan(app: FastAPI):
         await load_whatsapp_connection(session, validate_environment=True)
         await backfill_sender_numbers(session)
     worker = asyncio.create_task(broadcast_consumer.run_forever())
-    imports = asyncio.create_task(upload_importer.run_forever())
+    # The import worker is its own process: worker.py.
     inbox = asyncio.create_task(inbox_worker.run_forever())
     webhooks = asyncio.create_task(webhook_worker.run_forever())
     yield
-    for task in (worker, imports, inbox, webhooks):
+    for task in (worker, inbox, webhooks):
         task.cancel()
         with suppress(asyncio.CancelledError):
             await task

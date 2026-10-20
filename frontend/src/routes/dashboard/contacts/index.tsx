@@ -72,7 +72,7 @@ async function post(path: string, body?: unknown) {
         body: JSON.stringify(body ?? {}),
       });
       const data = await res.json().catch(() => ({}));
-      if (res.ok) return data.upload;
+      if (res.ok) return data;
       if (res.status < 500 || attempt === 3) throw new HttpError(res.status, data.detail);
     } catch (error) {
       if (error instanceof HttpError || attempt === 3) throw error;
@@ -148,15 +148,27 @@ function ContactsPage() {
     setResult("");
     setLoading(true);
     try {
-      // The browser reads the file; only its rows go to the API.
-      let upload = await post("/uploads", { file_name: file.name.slice(0, 255), headers, mapping });
+      // The browser reads the file; only its rows go to the API, which
+      // queues them for the import worker and answers at once.
+      const { upload: created } = await post("/uploads", { file_name: file.name.slice(0, 255), headers, mapping });
       let sent = 0;
+      let batch = 0;
       for await (const rows of readRows(file, BATCH)) {
-        upload = await post(`/uploads/${upload.id}/rows`, { start: sent, rows });
+        await post(`/uploads/${created.id}/rows`, { batch: batch++, rows });
         sent += rows.length;
-        setResult(`Importing ${file.name}… ${sent.toLocaleString()} rows sent. Keep this page open.`);
+        setResult(`Sending ${file.name}… ${sent.toLocaleString()} rows. Keep this page open until it's sent.`);
       }
-      upload = await post(`/uploads/${upload.id}/finish`);
+      let { upload } = await post(`/uploads/${created.id}/finish`, { rows_total: sent });
+      // Every row is sent; the worker saves them in the background.
+      while (upload.status === "IMPORTING") {
+        setResult(
+          `Importing ${file.name} in the background: ${upload.rows_done.toLocaleString()} of ` +
+            `${sent.toLocaleString()} rows saved. You can leave this page.`,
+        );
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+        const poll = await fetch(`${API}/uploads/${created.id}`, { credentials: "include" });
+        if (poll.ok) upload = (await poll.json()).upload;
+      }
       if (upload.status === "FAILED") {
         setResult("");
         setError(upload.error ?? "The import failed");
@@ -172,7 +184,7 @@ function ContactsPage() {
       setError(
         error instanceof HttpError
           ? errorMessage(error.status, error.message)
-          : "The upload stopped: could not reach the server. Upload the file again.",
+          : "The upload stopped before every row was sent: could not reach the server. Upload the file again.",
       );
     } finally {
       setLoading(false);

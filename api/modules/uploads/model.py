@@ -1,8 +1,8 @@
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import Column, DateTime
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import Column, DateTime, Integer
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlmodel import Field, SQLModel
 
 from modules.templates.model import utcnow
@@ -31,8 +31,15 @@ class Upload(SQLModel, table=True):
     # are deleted from Redis (importer.cleanup): it can't be sent to again.
     status: str = "IMPORTING"
     error: Optional[str] = None
-    # Rows of the file received so far: where the next batch must start.
+    # Rows saved so far, and the numbers of the batches they came in (the
+    # worker skips a batch already here, so a repeat counts nothing).
     rows_done: int = 0
+    batches_done: list = Field(
+        default_factory=list, sa_column=Column(ARRAY(Integer), nullable=False, server_default="{}")
+    )
+    # How many rows the file has, once the browser has sent them all. DONE
+    # when rows_done reaches it.
+    rows_total: Optional[int] = None
     invalid_rows: int = 0
     new_contacts: int = 0
     # Distinct contacts in the upload: a number twice in the file counts once.

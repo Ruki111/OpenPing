@@ -17,9 +17,14 @@ class UploadCreate(BaseModel):
 
 
 class UploadRows(BaseModel):
-    # How many of the file's rows came before these.
-    start: int = Field(ge=0)
+    # The batch's place in the file: 0 for the first 5,000 rows, then 1, ...
+    batch: int = Field(ge=0)
     rows: list[list[str]] = Field(max_length=importer.CHUNK)
+
+
+class UploadFinish(BaseModel):
+    # Every row the browser sent, in all batches.
+    rows_total: int = Field(ge=0)
 
 
 async def create_upload(request: Request, body: UploadCreate, session: AsyncSession) -> dict:
@@ -47,28 +52,30 @@ async def _own_upload(request: Request, upload_id: int, session: AsyncSession) -
     return upload
 
 
+async def _queue(job: dict) -> None:
+    try:
+        await importer.publish(job)
+    except Exception as error:
+        # Not queued: the browser sends it again.
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Could not queue the rows; try again"
+        ) from error
+
+
 async def add_rows(request: Request, upload_id: int, body: UploadRows, session: AsyncSession) -> dict:
-    """The next batch of rows. A batch sent again is skipped, so a retry is safe."""
+    """Queue the next batch for the import worker; nothing is written here."""
     upload = await _own_upload(request, upload_id, session)
     if upload.status != "IMPORTING":
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"This upload is {upload.status.lower()}")
-    skip = upload.rows_done - body.start
-    if skip < 0:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=f"Rows are missing: send from row {upload.rows_done}, not {body.start}",
-        )
-    if skip < len(body.rows):
-        await importer.import_rows(upload, body.rows[skip:])
-    await session.refresh(upload)
-    return {"upload": upload.model_dump()}
+    await _queue({"upload_id": upload.id, "batch": body.batch, "rows": body.rows})
+    return {"queued": len(body.rows)}
 
 
-async def finish_upload(request: Request, upload_id: int, session: AsyncSession) -> dict:
-    """Every row is sent: DONE, or FAILED with a reason."""
+async def finish_upload(request: Request, upload_id: int, body: UploadFinish, session: AsyncSession) -> dict:
+    """Every row is sent. The worker makes the upload DONE once it has saved them."""
     upload = await _own_upload(request, upload_id, session)
-    await importer.finish(upload.id)
-    await session.refresh(upload)
+    if upload.status == "IMPORTING":
+        await _queue({"upload_id": upload.id, "rows_total": body.rows_total})
     return {"upload": upload.model_dump()}
 
 
