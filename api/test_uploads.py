@@ -69,6 +69,11 @@ async def run() -> int:
             async def summary(upload_id: int) -> dict:
                 return (await client.get(f"/uploads/{upload_id}")).json()["upload"]
 
+            async def age(upload_id: int):
+                """As if the upload started, and last moved, two hours ago."""
+                await sql("UPDATE uploads SET created_at = now() - interval '2 hours', "
+                          "updated_at = now() - interval '2 hours' WHERE id = :u", u=upload_id)
+
             def batch(upload_id: int, number: int, rows: list[list[str]]):
                 return client.post(f"/uploads/{upload_id}/rows", json={"batch": number, "rows": rows})
 
@@ -131,12 +136,33 @@ async def run() -> int:
             left = await send_sheet(client, "left.csv", sheet(1, start=300)[:2], MAPPING, finish=False)
             await importer.fail_abandoned()
             check("an upload still being sent is left alone", (await summary(left["id"]))["status"] == "IMPORTING")
-            await sql("UPDATE uploads SET updated_at = now() - interval '2 hours' WHERE id = :u", u=left["id"])
+            await age(left["id"])
             check("an abandoned one fails", await importer.fail_abandoned() >= 1)
             gone = await summary(left["id"])
             check("with a reason, and its list is dropped",
                   gone["status"] == "FAILED" and "upload it again" in gone["error"] and not await audience.exists(left["id"]),
                   gone)
+
+            # 7. The worker down for two hours: batches wait, nothing is
+            # failed or lost. Held here as the queue would hold them.
+            held = []
+            with patch.object(importer, "publish", AsyncMock(side_effect=held.append)):
+                sent = await send_sheet(client, "outage.csv", sheet(3, start=500), MAPPING, batch=2)
+                partial = await send_sheet(client, "outage-left.csv", sheet(3, start=600), MAPPING, batch=2,
+                                           finish=False)
+            await age(sent["id"]), await age(partial["id"])
+            await importer.fail_abandoned()
+            check("worker down 2h: a fully sent upload is not failed",
+                  (await summary(sent["id"]))["status"] == "IMPORTING" and len(held) == 8, len(held))
+            check("but one whose browser stopped partway is",
+                  (await summary(partial["id"]))["status"] == "FAILED")
+            for job in held:
+                await importer.handle(job)
+            check("the worker back: every held batch saved, DONE",
+                  counts(await summary(sent["id"])) == ("DONE", 7, 1, 3, 4), counts(await summary(sent["id"])))
+            check("the stopped one's batches are skipped, nothing saved for it",
+                  counts(await summary(partial["id"])) == ("FAILED", 0, 0, 0, 0)
+                  and not await audience.exists(partial["id"]), counts(await summary(partial["id"])))
 
             # 7. The real queue and worker; the first try at a batch fails.
             importer.publish = real_publish
@@ -152,14 +178,18 @@ async def run() -> int:
 
             with patch.object(importer, "QUEUE", f"import-test-{RUN}"), patch.object(importer, "RETRY_SECONDS", 0.1), \
                     patch.object(importer, "import_batch", flaky):
+                # Sent while no worker runs, then two hours pass: on starting,
+                # the worker checks for abandoned uploads as it starts taking
+                # batches, and must not fail this one.
+                queued = await send_sheet(client, "queued.csv", sheet(2, start=400), MAPPING, batch=3)
+                await age(queued["id"])
                 worker = asyncio.create_task(importer.run_forever())
                 try:
-                    queued = await send_sheet(client, "queued.csv", sheet(2, start=400), MAPPING, batch=3)
                     for _ in range(100):
                         if (queued := await summary(queued["id"]))["status"] != "IMPORTING":
                             break
                         await asyncio.sleep(0.1)
-                    check("through RabbitMQ and the worker, a failed batch retried: DONE",
+                    check("RabbitMQ kept the batches through a 2h outage; a failed one retried: DONE",
                           counts(queued) == ("DONE", 6, 1, 2, 3) and tries == 3, (counts(queued), tries))
                 finally:
                     worker.cancel()

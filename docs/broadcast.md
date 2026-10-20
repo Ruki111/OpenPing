@@ -250,7 +250,7 @@ Size Redis's memory for the uploads waiting to send at once: about 170 MB per mi
 | --- | --- | --- |
 | `send.<phone_number_id>` | broadcast run (`{"broadcast_id": 501}`) | The broadcast worker. Quorum queue, single active consumer: one broadcast sends per number at a time, across every process. |
 | `send.dead` | unreadable send job | Nobody: kept for a person to look at. |
-| `import` | batch of an upload's rows (`{"upload_id": 77, "batch": 3, "rows": [...]}`), or its end (`{"upload_id": 77, "rows_total": 1000000}`) | The import worker, one at a time per process. Durable. The batch is the only copy of its rows until it's saved, so a batch the worker fails on goes back on the queue. |
+| `import` | batch of an upload's rows (`{"upload_id": 77, "batch": 3, "rows": [...]}`) | The import worker, one at a time per process. Durable. The batch is the only copy of its rows until it's saved, so a batch the worker fails on goes back on the queue. |
 
 A job carries only an ID. PostgreSQL decides what actually happens, so a job delivered twice does nothing the second time.
 
@@ -307,14 +307,14 @@ The file never reaches the server. The browser reads it (`frontend/src/lib/sheet
    - Required columns: a name and a phone number. A country code column is optional.
    - Otherwise an `uploads` row is created (`IMPORTING`) and returned.
 2. **Rows** (`POST /uploads/{id}/rows` with the `batch` number, 0 for the first 5,000 rows, and up to 5,000 `rows`, each a list of cell strings). The API checks the upload is the user's and still `IMPORTING`, puts the batch on the `import` queue and answers at once (16 ms in the 1M-row test). It writes nothing. If RabbitMQ doesn't take it, it's a 503 and the browser sends it again (a lost connection or a 5xx is retried up to 3 times).
-3. **End** (`POST /uploads/{id}/finish` with `rows_total`, every row sent). Also queued. The browser then says "Importing … in the background. You can leave this page" and shows progress while it's open.
+3. **End** (`POST /uploads/{id}/finish` with `rows_total`, every row sent). The API writes `rows_total` itself rather than queueing it, so "every row was sent" is recorded even while no worker runs. The browser then says "Importing … in the background. You can leave this page" and shows progress while it's open.
 4. **Save** (the import worker, `python worker.py`, [section 7](#7-workers)). For each batch:
    1. **Skip it** if its number is already in `batches_done`, or the upload isn't `IMPORTING`.
    2. **Clean each row:** a usable number (the rules above) and a name, or the row counts as invalid. Blank rows count as rows, not as invalid ones.
    3. **Create the new contacts**, sorted by number so two batches can't deadlock on numbers they share: `INSERT … ON CONFLICT (phone_digits) DO NOTHING`. Existing numbers are left alone. The rows inserted are the new-contact count.
    4. **Add every number in the batch to the upload's list in Redis**, new or existing, with its row as `fields`. This comes after the contacts are committed, so Redis never holds the ID of a contact that was rolled back. A number twice in one file keeps its first row (strictly: the row from the batch saved first, which is the earlier one unless the queue reordered them).
    5. **Add the batch's number to `batches_done` and add its counts**, in one statement that only runs if the number isn't there yet. Two workers on one batch can't both count it. Both writes before it are safe to repeat.
-5. **Done.** Once `rows_done` reaches `rows_total`, whichever job gets there first (the last batch or the end, in either order):
+5. **Done.** Once `rows_done` reaches `rows_total`. Whichever commits last, the worker's last batch or the API's `rows_total`, sees both and makes the change:
    - The upload is `DONE`. If it had no usable rows at all, it's `FAILED` with "No valid contacts found in file".
    - `ANALYZE` runs on `contacts`, so PostgreSQL plans the contact lookups well straight away.
    - A `FAILED` upload's list is deleted from Redis.
@@ -333,8 +333,10 @@ A broadcast to upload 78 greets her as "Ada L." with coupon NY50; one to upload 
 ### Closed tabs, retries and crashes
 
 - **A batch is sent or delivered twice** (the browser retried after a lost answer, or a worker died before acknowledging it): its number is already in `batches_done`, so it counts nothing.
-- **A worker fails on a batch** (the database or Redis down): the batch goes back on the queue after 5 seconds and is tried again. It isn't dropped: it's the only copy of those rows.
-- **The tab is closed before every row is sent:** the upload stays `IMPORTING` with no `rows_total`. Every minute the import worker marks any upload that hasn't moved for an hour `FAILED` ("The upload stopped before the end of the file; upload it again") and deletes its list. The contacts it created stay; uploading the file again finds them already saved. Closing the tab *after* the rows are sent is fine.
+- **A worker fails on a batch** (the database or Redis down): the batch goes back on the queue after 5 seconds and is tried again. It isn't dropped: it's the only copy of those rows. A batch that fails every time (a bug) is retried forever and holds up the imports behind it in that worker; the log says which upload.
+- **No worker runs for hours:** nothing is lost and nothing fails. The batches wait in RabbitMQ (durable queue, persistent messages, publisher confirms; checked across a RabbitMQ restart), and the upload stays `IMPORTING` until a worker takes them. An upload is never failed for the worker being slow or down.
+- **The tab is closed before every row is sent:** the upload never gets `rows_total`. Every minute the import worker marks any upload still without one an hour after it started `FAILED` ("The upload stopped before the end of the file; upload it again"), deletes its list, and skips its batches still queued: they're only part of a file. The contacts it created stay; uploading the file again finds them already saved. Closing the tab *after* the rows are sent is fine.
+- **RabbitMQ's data itself is lost** (its volume deleted) with batches in it: the upload stays `IMPORTING` for good. Upload the file again.
 - The new-contact count can come out slightly low after a redelivery (a replayed batch finds its new contacts already there); it's only a summary.
 
 ### Picked contacts
@@ -396,7 +398,7 @@ The import worker is its own process, `python worker.py` (the `worker` service i
 
 | Task | Loop | What it does |
 | --- | --- | --- |
-| **Import consumer + upload cleanup** (`uploads/importer.py`) | every 60 s | Consumes `import`, one batch at a time per process. Each tick, fails uploads abandoned for an hour, and deletes the lists no broadcast needs ([Redis](#redis)). |
+| **Import consumer + upload cleanup** (`uploads/importer.py`) | every 60 s | Consumes `import`, one batch at a time per process. Each tick, fails uploads whose browser never sent every row within an hour, and deletes the lists no broadcast needs ([Redis](#redis)). |
 
 Every API process (`uvicorn main:app`) runs the rest next to the web server. They stay there because they read the WhatsApp connection the API keeps in memory, which a separate process wouldn't see change:
 
@@ -695,7 +697,7 @@ In `api/.env` (see `api/.env.example`):
 | `META_USE_MM_LITE` | `false` | Send marketing templates through Meta's Marketing Messages edge. |
 | `META_*` | | The WhatsApp app and number. Normally saved by connecting WhatsApp in the app, which stores them in `whatsapp_connections`. |
 
-Fixed in code: 500 contacts per chunk, results recorded every 100, 60-second lease, 15-second heartbeat and scheduler tick, 2-minute rate-limit wait, 1-minute wait while ClickHouse is down, 5-minute ClickHouse retry, 5,000 rows per upload batch, 5-second wait before a failed batch is retried, 1 hour before an abandoned upload fails, 13-month ClickHouse retention.
+Fixed in code: 500 contacts per chunk, results recorded every 100, 60-second lease, 15-second heartbeat and scheduler tick, 2-minute rate-limit wait, 1-minute wait while ClickHouse is down, 5-minute ClickHouse retry, 5,000 rows per upload batch, 5-second wait before a failed batch is retried, 1 hour for the browser to send every row before an upload counts as abandoned, 13-month ClickHouse retention.
 
 ## 17. Speed and limits
 
@@ -735,7 +737,7 @@ Run from `api/` with the docker-compose services up and `DATABASE_URL=postgresql
 | --- | --- |
 | `test_contacts_parser.py` | Turning the browser's rows into contacts: header matching, mappings, `fields`, blank and unusable rows. |
 | `test_contacts_shared.py` | Phone rules, one contact per number, merging old duplicates, every user sees the same contacts. |
-| `test_uploads.py` | Rows in numbered batches, summary, `fields`, batches out of order or sent twice, one batch saved twice at once, not `DONE` until every row is saved, the 5,000-row limit, RabbitMQ refusing a batch, no valid rows, an abandoned upload, the real queue and worker with a failed batch retried. |
+| `test_uploads.py` | Rows in numbered batches, summary, `fields`, batches out of order or sent twice, one batch saved twice at once, not `DONE` until every row is saved, the 5,000-row limit, RabbitMQ refusing a batch, no valid rows, an abandoned upload, the worker down for two hours (nothing failed or lost), the real queue and worker after an outage with a failed batch retried. |
 | `test_broadcasts_api.py` | The whole flow: create, send, values from a file, webhooks, failures, rate limit and Resume, unknowns and Resend unknown, a faked crash, pause, schedule, cancel, test send, export, opt-outs. |
 | `test_broadcast_edge_cases.py` | Reordered and repeated webhooks, early webhooks, unknown outcomes, bad signatures, another WABA, invalid variables, a 80-contact broadcast with every kind of outcome across two chunks. |
 | `test_broadcast_consumer.py` | RabbitMQ: one broadcast per number at a time, numbers in parallel, duplicate jobs, the scheduler and rate-limit hold, a worker killed with SIGKILL mid-send, a graceful shutdown, dead letters, broker down. |

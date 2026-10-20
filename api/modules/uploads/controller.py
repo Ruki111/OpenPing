@@ -56,7 +56,7 @@ async def _queue(job: dict) -> None:
     try:
         await importer.publish(job)
     except Exception as error:
-        # Not queued: the browser sends it again.
+        # Not queued: the browser sends the batch again.
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Could not queue the rows; try again"
         ) from error
@@ -72,10 +72,11 @@ async def add_rows(request: Request, upload_id: int, body: UploadRows, session: 
 
 
 async def finish_upload(request: Request, upload_id: int, body: UploadFinish, session: AsyncSession) -> dict:
-    """Every row is sent. The worker makes the upload DONE once it has saved them."""
+    """Every row is sent: recorded here, not queued, so it holds however long
+    the worker is down. DONE once the worker has saved them all."""
     upload = await _own_upload(request, upload_id, session)
-    if upload.status == "IMPORTING":
-        await _queue({"upload_id": upload.id, "rows_total": body.rows_total})
+    await importer.set_total(upload.id, body.rows_total)
+    await session.refresh(upload)
     return {"upload": upload.model_dump()}
 
 

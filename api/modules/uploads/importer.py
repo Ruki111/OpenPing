@@ -3,7 +3,8 @@
 The browser reads the CSV or Excel file itself (frontend contacts page), so no
 file ever reaches the server. It sends the rows in numbered batches of 5,000;
 the API only checks the upload is theirs and puts each batch on the `import`
-queue, then the browser says how many rows there were in all. This worker,
+queue, then the browser says how many rows there were in all (rows_total,
+written by the API). This worker,
 its own process (worker.py), takes each batch: new numbers become contacts in
 Postgres (existing ones are left as they are), every number goes into the
 upload's audience in Redis with its row's fields (audience.py), and the
@@ -16,6 +17,8 @@ batches_done counts nothing. A batch leaves the queue once it's saved, so no
 copy of the file is kept anywhere.
 
 An upload the browser stopped sending to (tab closed) fails after ABANDONED.
+One whose rows were all sent never times out, however long the worker is
+down: its batches wait in RabbitMQ, durable, until a worker takes them.
 An upload's audience is deleted from Redis once no broadcast needs it
 (cleanup below); the upload row stays, as EXPIRED. See docs/broadcast.md.
 """
@@ -45,9 +48,9 @@ logger = logging.getLogger(__name__)
 
 QUEUE = "import"
 CHUNK = 5000
-# An IMPORTING upload that hasn't moved for this long was left by its browser.
-# ponytail: also fails one stuck behind an hour of other imports in the queue;
-# key it on rows_total if the queue ever gets that long.
+# An upload whose browser hasn't sent every row this long after starting was
+# left by it (tab closed). Timed from what the browser did, never from the
+# worker: a worker down for a day mustn't fail uploads that were fully sent.
 ABANDONED = timedelta(hours=1)
 CHECK_SECONDS = 60
 # A batch that failed (the database down, say) goes back on the queue after this.
@@ -58,8 +61,8 @@ KEEP_UNUSED = timedelta(days=7)
 
 
 async def publish(job: dict) -> None:
-    """Queue a batch ({upload_id, batch, rows}) or the end ({upload_id, rows_total}).
-    Raises if RabbitMQ doesn't have it: the browser sends it again."""
+    """Queue a batch: {upload_id, batch, rows}. Raises if RabbitMQ doesn't
+    have it: the browser sends it again."""
     channel = await get_channel()
     await channel.declare_queue(QUEUE, durable=True)
     await channel.default_exchange.publish(
@@ -72,11 +75,8 @@ async def publish(job: dict) -> None:
 
 
 async def handle(job: dict) -> None:
-    """One job from the queue."""
-    if "rows_total" in job:
-        await _set_total(job["upload_id"], job["rows_total"])
-    else:
-        await import_batch(job["upload_id"], job["batch"], job["rows"])
+    """One batch from the queue."""
+    await import_batch(job["upload_id"], job["batch"], job["rows"])
 
 
 async def import_batch(upload_id: int, number: int, rows: list[list[str]]) -> None:
@@ -129,11 +129,14 @@ async def import_batch(upload_id: int, number: int, rows: list[list[str]]) -> No
     await _finish_if_complete(upload.id)
 
 
-async def _set_total(upload_id: int, rows_total: int) -> None:
+async def set_total(upload_id: int, rows_total: int) -> None:
+    """The browser sent every row (the API calls this). From now on the upload
+    can't be abandoned, only finished. Whichever commits last, this or the
+    last batch, sees both and finishes it."""
     async with AsyncSession(engine) as session:
         await session.execute(
             update(Upload)
-            .where(Upload.id == upload_id, Upload.status == "IMPORTING")
+            .where(Upload.id == upload_id, Upload.status == "IMPORTING", Upload.rows_total.is_(None))
             .values(rows_total=rows_total, updated_at=utcnow())
         )
         await session.commit()
@@ -168,11 +171,13 @@ async def _finish_if_complete(upload_id: int) -> None:
 
 
 async def fail_abandoned() -> int:
-    """Uploads whose browser stopped sending rows become FAILED."""
+    """Uploads whose browser stopped before sending every row become FAILED.
+    Their batches still queued are then skipped: they're only part of a file."""
     async with AsyncSession(engine) as session:
         ids = (await session.execute(
             update(Upload)
-            .where(Upload.status == "IMPORTING", Upload.updated_at < utcnow() - ABANDONED)
+            .where(Upload.status == "IMPORTING", Upload.rows_total.is_(None),
+                   Upload.created_at < utcnow() - ABANDONED)
             .values(status="FAILED", error="The upload stopped before the end of the file; upload it again",
                     updated_at=utcnow())
             .returning(Upload.id)
@@ -227,9 +232,8 @@ async def _on_message(message: aio_pika.abc.AbstractIncomingMessage) -> None:
     try:
         job = json.loads(message.body)
         int(job["upload_id"])
-        # A batch or the end; anything else (an old {"upload_id"} job, say)
-        # would fail forever.
-        if not ("rows_total" in job or ("batch" in job and "rows" in job)):
+        # Anything but a batch (an old {"upload_id"} job, say) would fail forever.
+        if "batch" not in job or "rows" not in job:
             raise KeyError("batch")
     except (ValueError, KeyError, TypeError):
         logger.error("Unreadable import job %r; dropping it", message.body[:200])
