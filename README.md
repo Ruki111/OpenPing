@@ -9,8 +9,9 @@ signed webhooks.
 
 - **Shared inbox:** view conversations and live message/status updates over
   WebSockets at `/dashboard/inbox`. Replies and media use rollout flags.
-- **Contact imports:** read CSV and Excel files in the browser, map columns,
-  and import rows in background batches with phone-number deduplication.
+- **Contact imports:** upload CSV and Excel (.xlsx) files, read by the API as
+  they arrive, map columns, and import rows in background batches with
+  phone-number deduplication.
 - **Template management:** create templates, submit them for review, and sync
   templates and review states from Meta.
 - **Broadcasts:** send approved standard templates with personalized variables,

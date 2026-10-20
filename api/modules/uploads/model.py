@@ -9,7 +9,7 @@ from modules.templates.model import utcnow
 
 
 class Upload(SQLModel, table=True):
-    """One browser-read file; contacts and per-row values remain in Redis until no broadcast
+    """One uploaded file, read by the API; contacts and per-row values remain in Redis until no broadcast
     needs the audience."""
 
     __tablename__ = "uploads"
@@ -17,7 +17,7 @@ class Upload(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     file_name: str
     uploaded_by: int = Field(foreign_key="users.id")
-    # The file's header row, as the browser read it: what each row's cells are.
+    # The file's header row: what each row's cells are.
     headers: list = Field(default_factory=list, sa_column=Column(JSONB, nullable=False, server_default="[]"))
     # Our field -> the file's header, as chosen at upload; None = aliases.
     column_mapping: Optional[dict] = Field(default=None, sa_column=Column(JSONB))
@@ -34,7 +34,7 @@ class Upload(SQLModel, table=True):
     batches_done: list = Field(
         default_factory=list, sa_column=Column(ARRAY(Integer), nullable=False, server_default="{}")
     )
-    # How many rows the file has, once the browser has sent them all. DONE
+    # How many rows the file has, once the API has queued them all. DONE
     # when rows_done reaches it.
     rows_total: Optional[int] = None
     invalid_rows: int = 0

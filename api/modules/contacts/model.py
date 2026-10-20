@@ -4,8 +4,6 @@ from sqlalchemy import Column, Computed, String
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
 
-from modules.user.model import PhoneNumber
-
 # Generated digits match payload.phone_digits; uq_contacts_phone_digits enforces one shared contact
 # per number.
 PHONE_DIGITS_SQL = (
@@ -19,7 +17,8 @@ class Contact(SQLModel, table=True):
 
     id: Optional[int] = Field(default=None, primary_key=True)
     name: str = Field(index=True)
-    phone: PhoneNumber = Field(sa_column=Column(JSONB, nullable=False))
+    # {country_code, number} as stored: rows load it as a dict; contacts/schemas.py validates input.
+    phone: dict = Field(sa_column=Column(JSONB, nullable=False))
     phone_digits: Optional[str] = Field(
         default=None, sa_column=Column(String, Computed(PHONE_DIGITS_SQL, persisted=True))
     )

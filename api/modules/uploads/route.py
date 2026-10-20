@@ -4,32 +4,27 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from modules.db.session import get_session
 from modules.middlewares import require_permissions
 from modules.uploads import controller
-from modules.uploads.controller import UploadCreate, UploadFinish, UploadRows
 from modules.user_roles.enums import RolePermission
 
 router = APIRouter(prefix="/uploads", tags=["uploads"])
 
 
+# The file is the raw request body (not multipart), read as it arrives.
+@router.post("/headers")
+@require_permissions(RolePermission.CREATE_CONTACT)
+async def read_headers(request: Request, file_name: str = Query(min_length=1, max_length=255)):
+    return await controller.read_headers(request, file_name)
+
+
 @router.post("")
 @require_permissions(RolePermission.CREATE_CONTACT)
-async def create_upload(request: Request, body: UploadCreate, session: AsyncSession = Depends(get_session)):
-    return await controller.create_upload(request, body, session)
-
-
-@router.post("/{upload_id}/rows")
-@require_permissions(RolePermission.CREATE_CONTACT)
-async def add_rows(
-    request: Request, upload_id: int, body: UploadRows, session: AsyncSession = Depends(get_session)
+async def create_upload(
+    request: Request,
+    file_name: str = Query(min_length=1, max_length=255),
+    mapping: str | None = Query(None, max_length=10_000),
+    session: AsyncSession = Depends(get_session),
 ):
-    return await controller.add_rows(request, upload_id, body, session)
-
-
-@router.post("/{upload_id}/finish")
-@require_permissions(RolePermission.CREATE_CONTACT)
-async def finish_upload(
-    request: Request, upload_id: int, body: UploadFinish, session: AsyncSession = Depends(get_session)
-):
-    return await controller.finish_upload(request, upload_id, body, session)
+    return await controller.create_upload(request, file_name, mapping, session)
 
 
 @router.get("")

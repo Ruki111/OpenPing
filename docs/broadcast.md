@@ -8,10 +8,10 @@ to operate or change the flow.
 
 ```mermaid
 flowchart TB
-    subgraph L1["1. UPLOAD A FILE: the browser reads it, so the file never reaches the server"]
+    subgraph L1["1. UPLOAD A FILE: the API reads it as it arrives, never saving it to disk"]
         direction LR
-        U1(["👤 Browser<br/>reads the CSV / Excel"]) -->|"rows,<br/>5,000 at a time"| A1["<b>API</b><br/>only queues"]
-        A1 -->|"each batch"| Q1[/"<b>RabbitMQ</b><br/>queue import"/]
+        U1(["👤 Browser<br/>sends the CSV / Excel"]) -->|"the file"| A1["<b>API</b><br/>reads rows"]
+        A1 -->|"rows,<br/>5,000 at a time"| Q1[/"<b>RabbitMQ</b><br/>queue import"/]
         Q1 -->|"one batch<br/>at a time"| IW[["<b>Import worker</b>"]]
         IW -->|"new numbers<br/>become contacts"| P1[("<b>PostgreSQL</b>")]
         IW -->|"every number +<br/>its row's columns"| R1[("<b>Redis</b><br/>the upload's list")]
@@ -61,11 +61,11 @@ sequenceDiagram
     participant W as Import worker
     participant P as PostgreSQL
     participant R as Redis
-    B->>B: Read CSV / Excel and map columns
-    B->>A: POST /uploads (headers and mapping)
+    B->>A: POST /uploads/headers (the file's start)
+    A-->>B: Header row, to map columns
+    B->>A: POST /uploads?file_name&mapping (the file as the body)
     A->>P: Create IMPORTING upload
-    loop Numbered batches of up to 5,000 rows
-        B->>A: POST /uploads/{id}/rows
+    loop Numbered batches of up to 5,000 rows, read as the file arrives
         A->>Q: Publish batch with confirmation
         Q-->>W: Deliver batch
         W->>P: Insert new contacts; preserve existing ones
@@ -73,15 +73,20 @@ sequenceDiagram
         W->>P: Record batch progress idempotently
         W->>Q: Acknowledge saved batch
     end
-    B->>A: POST /uploads/{id}/finish (rows_total)
-    A->>P: Record submitted total
-    Note over W,P: DONE only when all submitted rows are saved
+    A->>P: Record the file's total rows
+    A-->>B: Upload (the page polls it until DONE)
+    Note over W,P: DONE only when all queued rows are saved
 ```
 
 - Contacts are shared and unique by phone number. An import preserves existing
   contact records; that file's values stay with its Redis audience.
-- Duplicate batches do not count twice. Fully submitted uploads survive worker
-  downtime; closing the tab before submission finishes can abandon an upload.
+- The API parses the file: CSV a piece at a time (up to 500 MB), `.xlsx` held
+  in memory (up to 20 MB) and read row by row; old `.xls` is refused. Nothing
+  is written to disk. Blank rows are skipped.
+- Duplicate batches do not count twice. Fully queued uploads survive worker
+  downtime. A file that turns out unreadable partway, a queue failure, or the
+  browser disconnecting fails the upload; an API restart mid-file fails it
+  after an hour.
 - Redis is the only audience copy: keep append-only persistence and
   `noeviction`. Cleanup expires unused audiences after seven days, or used
   audiences once all their broadcasts complete or cancel.
@@ -271,7 +276,7 @@ Each contact contributes only its strongest event to the counts:
 
 | Concern | Source |
 | --- | --- |
-| Imports and audience cleanup | [uploads](../api/modules/uploads/), [browser file reader](../frontend/src/lib/sheet.ts) |
+| Imports and audience cleanup | [uploads](../api/modules/uploads/), [file reader](../api/modules/uploads/reader.py) |
 | Create, actions, and reports | [broadcast controller](../api/modules/broadcasts/controller.py), [routes](../api/modules/broadcasts/route.py) |
 | Payloads and dispatch | [payload builder](../api/modules/broadcasts/payload.py), [sender](../api/modules/broadcasts/sender.py) |
 | Queues and due work | [queue](../api/modules/broadcasts/queue.py), [consumer](../api/modules/broadcasts/consumer.py) |

@@ -1,4 +1,4 @@
-"""Idempotently save queued browser batches to PostgreSQL contacts and Redis audiences. Completed
+"""Idempotently save queued upload batches to PostgreSQL contacts and Redis audiences. Completed
 submissions survive worker downtime; cleanup expires audiences no broadcast needs."""
 
 import asyncio
@@ -26,7 +26,8 @@ logger = logging.getLogger(__name__)
 
 QUEUE = "import"
 CHUNK = 5000
-# Time abandonment from browser activity; fully submitted uploads must survive any worker downtime.
+# An upload whose request died mid-file (an API restart) fails after this. Fully queued uploads
+# survive any worker downtime.
 ABANDONED = timedelta(hours=1)
 CHECK_SECONDS = 60
 # A batch that failed (the database down, say) goes back on the queue after this.
@@ -38,7 +39,7 @@ KEEP_UNUSED = timedelta(days=7)
 
 async def publish(job: dict) -> None:
     """Queue a batch: {upload_id, batch, rows}. Raises if RabbitMQ doesn't
-    have it: the browser sends it again."""
+    have it: the upload fails and is sent again."""
     channel = await get_channel()
     await channel.declare_queue(QUEUE, durable=True)
     await channel.default_exchange.publish(
@@ -105,7 +106,7 @@ async def import_batch(upload_id: int, number: int, rows: list[list[str]]) -> No
 
 
 async def set_total(upload_id: int, rows_total: int) -> None:
-    """Record browser completion to prevent abandonment; this commit or the final batch completes
+    """Record that every row is queued, preventing abandonment; this commit or the final batch completes
     the upload atomically."""
     async with AsyncSession(engine) as session:
         await session.execute(
@@ -118,7 +119,7 @@ async def set_total(upload_id: int, rows_total: int) -> None:
 
 
 async def _finish_if_complete(upload_id: int) -> None:
-    """DONE once every row the browser sent is saved, or FAILED if none was
+    """DONE once every row of the file is saved, or FAILED if none was
     usable. Only one caller can make the change."""
     empty = Upload.contacts == 0
     async with AsyncSession(engine) as session:
@@ -143,8 +144,20 @@ async def _finish_if_complete(upload_id: int) -> None:
         await audience.drop(upload_id)
 
 
+async def fail(upload_id: int, error: str) -> None:
+    """The file couldn't be read to the end: FAILED, and what was saved of it dropped. Batches
+    still queued are skipped."""
+    async with AsyncSession(engine) as session:
+        await session.execute(
+            update(Upload).where(Upload.id == upload_id, Upload.status == "IMPORTING")
+            .values(status="FAILED", error=error, updated_at=utcnow())
+        )
+        await session.commit()
+    await audience.drop(upload_id)
+
+
 async def fail_abandoned() -> int:
-    """Uploads whose browser stopped before sending every row become FAILED.
+    """Uploads whose request stopped before queueing every row become FAILED.
     Their batches still queued are then skipped: they're only part of a file."""
     async with AsyncSession(engine) as session:
         ids = (await session.execute(
