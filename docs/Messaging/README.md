@@ -58,7 +58,7 @@ Completed study documentation:
 - [x] Prepare documentation: [Campaign reporting definitions](campaign-reporting.md).
 
 - [x] Define outgoing message states: Decide how messages transition through queued, sending, sent, delivered, read, and failed states. See [states and transitions](message-lifecycle-decision.md#allowed-transitions).
-- [x] Define incoming message handling: Shared inbox storage and worker projection are implemented. See the [inbox implementation and staged rollout](inbox-implementation.md); version-specific identity/reaction gates and full capacity validation remain open.
+- [x] Define incoming message handling: Shared inbox storage and worker projection are implemented. See the [detailed inbox architecture and remaining work](../inbox.md) and [staged rollout](inbox-implementation.md); version-specific identity/reaction gates and full capacity validation remain open.
 - [ ] Track every send attempt: Store attempt time, provider message ID (wamid), response, error code, and retry information.
 - [x] Separate worker status from message status: A completed worker job must not automatically mean the message was delivered. Broadcast and recipient states are separate, and `delivery_outcome` reports delivery; see [broadcast states](message-lifecycle-decision.md#broadcast-states).
 - [x] Define delivery-failure handling: Distinguish permanent failures from temporary errors and ambiguous timeouts. See [error categories](message-lifecycle-decision.md#error-categories) and [retry rules](message-lifecycle-decision.md#retry-rules).

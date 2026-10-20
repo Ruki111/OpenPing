@@ -1,5 +1,7 @@
 # Shared inbox implementation and rollout
 
+The complete current implementation inventory, database schema, storage/data-flow diagrams and completion checklist are in [How the shared WhatsApp inbox works](../inbox.md), at the documentation root. This page retains the shorter rollout and verification instructions.
+
 Implemented 20 October 2026. The product requirements remain in [inbox.md](inbox.md).
 The implementation adds `/dashboard/inbox` and `/dashboard/inbox/events`; existing
 broadcast APIs and ClickHouse broadcast history keep their public vocabulary.

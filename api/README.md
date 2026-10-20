@@ -2,7 +2,8 @@
 
 The shared WhatsApp inbox is at `/dashboard/inbox`. Receiving is enabled by
 normal worker startup; replies/media use staged rollout flags. See the
-[inbox implementation, verification and rollout guide](../docs/Messaging/inbox-implementation.md).
+[detailed inbox architecture, storage, data flows and remaining work](../docs/inbox.md)
+and the [short rollout guide](../docs/Messaging/inbox-implementation.md).
 Webhook HTTP intake now confirms durable RabbitMQ publication; processing and
 receipt storage happen asynchronously in workers.
 

@@ -1,5 +1,7 @@
 # Inbox: two-way WhatsApp chat and implementation plan
 
+This is the earlier product specification. For what is implemented now, database/storage details, data-flow diagrams and the remaining completion work, read [How the shared WhatsApp inbox works](../inbox.md). The baseline/status statement below describes the planning revision, not the current implementation inventory.
+
 Updated **20 October 2026**, against repository baseline `ba521ba`. **Product scope approved; inbox not built.** Architecture choices, API shapes and acceptance targets below are proposed implementation requirements, not existing features or measured capacity. This revision replaces the 19 October PostgreSQL message-storage plan and the earlier note that inbox planning was on hold.
 
 Read [how broadcasts work today](../broadcast.md) for the current implementation. The [webhook research](whatsapp-webhooks.md), [event catalog](whatsapp-webhook-event-types.md), [DLR guide](whatsapp-delivery-reports.md) and [incoming-message study](incoming-message-handling.md) provide background; their descriptions of old recipient tables and contact ownership are historical. [Research notes and sources](#research-notes-and-sources) distinguish freshly checked guidance from details still requiring verification.

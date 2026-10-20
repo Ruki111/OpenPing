@@ -4,6 +4,8 @@ Status: **how the system works today**, 20 October 2026. Not a plan: everything 
 
 A broadcast sends one approved WhatsApp template to everyone in one uploaded file of numbers. This document follows a broadcast from the file to the dashboard: what is stored where, which process does what, and what the user sees.
 
+The [shared inbox companion](inbox.md) documents the newer shared sender budget, campaign slices, asynchronous webhook intake and inbox integration. Consult it for those paths; the broadcast walkthrough below predates that integration in places.
+
 ## Contents
 
 1. [The picture](#1-the-picture)
