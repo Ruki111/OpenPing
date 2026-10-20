@@ -1,1 +1,171 @@
-# openping
+# OpenPing
+
+OpenPing is a WhatsApp workspace for managing contacts, building message
+templates, sending broadcasts, and handling conversations in a shared inbox.
+It connects to the WhatsApp Cloud API and tracks message outcomes through
+signed webhooks.
+
+## Features
+
+- **Shared inbox:** view conversations and incoming messages at
+  `/dashboard/inbox`. Replies and media are controlled by rollout flags.
+- **Contact imports:** read CSV and Excel files in the browser, map columns,
+  and import rows in background batches with phone-number deduplication.
+- **Template management:** create templates, submit them for review, and sync
+  templates and review states from Meta.
+- **Broadcasts:** send approved standard templates with personalized variables,
+  shared attachments, scheduling, pause/resume, and delivery reports.
+- **Consent handling:** apply phone-number opt-outs from STOP replies or
+  manual changes in the contact list.
+- **Authentication:** cookie-based sessions, role permissions, and optional
+  email verification, enabled by default in production.
+
+## Stack
+
+| Component | Technology and purpose |
+| --- | --- |
+| Frontend | React, TypeScript, TanStack Start in SPA mode, Vite, Tailwind CSS |
+| API | Python 3.12+, FastAPI, SQLModel, asyncpg |
+| PostgreSQL | Accounts, contacts, templates, broadcast progress, inbox indexes |
+| RabbitMQ | Durable broadcast jobs, import batches, and webhook intake |
+| ClickHouse | Message content, event history, and delivery reports |
+| Redis | Upload audiences and their per-contact field values |
+
+The API process runs broadcast, inbox, and webhook workers. Contact imports
+run in a separate `worker` service. Redis audiences and ClickHouse history
+are persistent application data; keep their volumes alongside PostgreSQL.
+
+## Local setup
+
+Install Docker with Compose, Node.js 22, and the pnpm version pinned in
+`frontend/package.json`. The development frontend mounts host dependencies,
+so install them before starting Compose.
+
+From the repository root:
+
+```bash
+cp api/.env.example api/.env
+pnpm --dir frontend install --frozen-lockfile
+```
+
+Edit `api/.env` and replace `JWT_SECRET_KEY` with a random secret. You can
+generate one with `openssl rand -hex 32`. Leave Meta credentials empty to
+configure the WhatsApp connection through onboarding.
+
+```bash
+docker compose up -d --build
+docker compose ps
+```
+
+| Service | Local address |
+| --- | --- |
+| App | http://localhost:3000 |
+| API health | http://localhost:8000/health |
+| RabbitMQ management | http://localhost:15672 |
+
+The local RabbitMQ management credentials are `openping` / `openping`, as
+defined in `docker-compose.yml`. The Compose file is for development and
+includes example service credentials.
+
+Open the app and create the first administrator account. Public signup is
+bootstrap-only: it closes once an account exists. Development skips email
+verification by default.
+
+## Connect WhatsApp
+
+Use onboarding to enter the access token, WhatsApp Business Account (WABA),
+phone number ID, app secret, and webhook verification token. For local
+onboarding, keep `META_CREDENTIALS_SOURCE=auto` with the Meta environment
+credentials empty, or explicitly select `database`.
+
+To use environment credentials instead, fill the `META_*` values in
+`api/.env` and select `META_CREDENTIALS_SOURCE=environment`. Connection edits
+through onboarding are disabled in that mode.
+
+Delivery and inbound messages require a reachable HTTPS callback at
+`/webhooks/whatsapp`, the relevant webhook fields, and the WABA's app
+subscription. Localhost alone cannot receive Meta callbacks. See the
+[API guide](api/README.md) for local webhook setup and
+[deployment guide](deployment/README.md) for a stable HTTPS callback.
+
+Sync templates from the connected WABA before selecting one for a broadcast.
+A template needs Meta approval before sending. `SENT` means provider
+acceptance; delivery and read confirmation arrive through webhooks.
+
+## Configuration
+
+The full development template is [api/.env.example](api/.env.example).
+
+| Setting | Purpose |
+| --- | --- |
+| `META_CREDENTIALS_SOURCE` | Choose `auto`, `database`, or `environment` credentials |
+| `PUBLIC_API_URL` | Public API origin displayed during webhook onboarding |
+| `FRONTEND_URL` | Frontend origin used in email verification links |
+| `DEFAULT_COUNTRY_CODE` | Prefix for imported local numbers; defaults to `91` |
+| `BROADCAST_RATE_LIMIT` | Lower the sending rate; `0` follows the provider limit |
+| `BROADCAST_CONCURRENCY` | Cap in-flight sends; `0` selects automatically |
+| `INBOX_REPLIES_ENABLED` | Enable outbound inbox replies; defaults to `false` |
+| `INBOX_MEDIA_ENABLED` | Enable inbox media; defaults to `false` |
+| `EMAIL_VERIFICATION_REQUIRED` | Override email verification; requires SMTP when enabled |
+
+Compose supplies container-network URLs for PostgreSQL, RabbitMQ, ClickHouse,
+and Redis. The localhost URLs in the example environment file are for
+processes running directly on the host.
+
+After editing `api/.env`, recreate the backend services to load the values:
+
+```bash
+docker compose up -d --force-recreate api worker
+```
+
+## Development and checks
+
+The API and frontend reload source changes during development. Restart the
+import worker after changing its code:
+
+```bash
+docker compose restart worker
+docker compose logs -f api worker
+```
+
+For frontend development outside Docker, start the backing services and API,
+then run `pnpm --dir frontend dev`. The frontend proxies `/api/*` to
+`http://localhost:8000`; `API_INTERNAL_URL` overrides that target.
+
+```bash
+pnpm --dir frontend build
+pnpm --dir frontend lint
+```
+
+To run offline API checks, install Python 3.12+ and uv, then:
+
+```bash
+cd api
+uv sync --frozen
+uv run python test_meta_payload.py
+uv run python test_broadcast_payload.py
+uv run python test_contacts_parser.py
+```
+
+Integration suites also exercise PostgreSQL, RabbitMQ, Redis, and ClickHouse.
+Use isolated test databases and the instructions in each suite; never point
+them at production data. The [API guide](api/README.md) describes additional
+checks.
+
+## Repository guide
+
+| Path | Contents |
+| --- | --- |
+| [`api/`](api/) | API routes, domain modules, workers, and Python checks |
+| [`frontend/`](frontend/) | App routes, components, stores, and browser utilities |
+| [`docs/broadcast.md`](docs/broadcast.md) | Broadcast behavior and sending flow |
+| [`docs/inbox.md`](docs/inbox.md) | Inbox architecture, storage, and rollout details |
+| [`deployment/`](deployment/) | HTTPS webhook deployment and verification tools |
+| [`docker-compose.yml`](docker-compose.yml) | Local services and persistent volumes |
+
+See the [frontend guide](frontend/README.md) for routing and static-build
+hosting details.
+
+## License
+
+OpenPing is licensed under [Apache License 2.0](LICENSE).
