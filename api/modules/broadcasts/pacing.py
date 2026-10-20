@@ -1,14 +1,24 @@
 """How fast a broadcast sends: Meta's limit for the number, checked before
 sending, and a rate limiter that keeps under it.
 
-Meta allows each business phone number a throughput (messages per second,
-incoming and outgoing together): 80 by default, 1,000 once Meta upgrades the
-number, 20 for a number also used in the WhatsApp Business app. The level is
-read from the Graph API (`{phone-number-id}?fields=throughput`) at the start
-of every run, cached for a few minutes, and the send rate is that minus some
-room for incoming messages, or BROADCAST_RATE_LIMIT if lower. How many sends
-run at once follows from the rate: enough to keep it busy while each call
-waits for Meta's answer. See docs/broadcast.md, "Speed and limits".
+Meta allows each business phone number a throughput, in messages per second,
+incoming and outgoing together. What is documented, and what this relies on
+(https://developers.facebook.com/documentation/business-messaging/whatsapp/throughput,
+checked 20 October 2026, and the connected number's own answer):
+
+- `throughput.level` "STANDARD" is the default, 80 messages a second.
+- A number also used in the WhatsApp Business app (`is_on_biz_app`) is fixed
+  at 20 a second.
+- Meta upgrades busy numbers to 1,000 a second, but doesn't document the level
+  name that reports it. Any level other than STANDARD is therefore paced as
+  STANDARD, never faster, and logged, so it can be added once it's known.
+- No answer at all: 20 a second, the lowest documented throughput.
+
+The number's limits are read from the Graph API in one call
+(`{phone-number-id}?fields=throughput,is_on_biz_app,
+whatsapp_business_manager_messaging_limit`) at the start of every run, and
+kept for a few minutes. The daily messaging limit in the same answer is used
+by allowance.py. See docs/broadcast.md, "How fast it sends".
 """
 
 import asyncio
@@ -22,21 +32,18 @@ from modules.whatsapp import client as whatsapp
 
 logger = logging.getLogger(__name__)
 
-# Meta's throughput levels, in messages per second. STANDARD is documented as
-# 80; HIGH is the 1,000 a/s upgrade. Anything else, or no answer at all, is
-# treated as the lowest documented level, 20 (numbers shared with the
-# WhatsApp Business app): too slow is safe, too fast earns 130429s.
-LEVELS = {"STANDARD": 80, "HIGH": 1000}
-UNKNOWN_LEVEL = 20
+STANDARD = 80
+BUSINESS_APP = 20
+UNKNOWN = 20
 # Throughput counts incoming messages too, so leave room for replies.
 HEADROOM = 0.9
 # A send takes about this long to answer; sends at once = rate × this.
 LATENCY = 0.25
 MAX_CONCURRENCY = 256
-# How long a number's level is trusted before asking Meta again.
+# How long a number's limits are trusted before asking Meta again.
 CACHE_SECONDS = 600
 
-_levels: dict[str, tuple[float, str | None]] = {}
+_limits: dict[str, tuple[float, dict | None]] = {}
 _limiters: dict[str, "RateLimiter"] = {}
 
 
@@ -65,34 +72,49 @@ class RateLimiter:
 
 @dataclass
 class Pace:
-    level: str | None  # what Meta said, None if it couldn't be asked
+    limits: dict | None  # Meta's answer, None if it couldn't be asked
     rate: float  # messages per second this broadcast sends at
     concurrency: int  # sends in flight at once
     limiter: RateLimiter
 
 
-async def meta_level(phone_number_id: str) -> str | None:
-    """The number's throughput level from Meta, cached; None if unknown."""
-    cached = _levels.get(phone_number_id)
+async def meta_limits(phone_number_id: str) -> dict | None:
+    """Meta's answer for the number (see whatsapp.get_sending_limits),
+    cached; None if Meta couldn't be asked."""
+    cached = _limits.get(phone_number_id)
     if cached and time.monotonic() - cached[0] < CACHE_SECONDS:
         return cached[1]
     try:
-        level = await whatsapp.get_throughput_level(phone_number_id)
+        limits = await whatsapp.get_sending_limits(phone_number_id)
     except Exception as error:
-        logger.warning("Could not read Meta's throughput for number %s: %s", phone_number_id, error)
-        level = None
-    _levels[phone_number_id] = (time.monotonic(), level)
-    return level
+        logger.warning("Could not read Meta's limits for number %s: %s", phone_number_id, error)
+        limits = None
+    _limits[phone_number_id] = (time.monotonic(), limits)
+    return limits
 
 
 def forget(phone_number_id: str) -> None:
     """Ask Meta again next time: after a rate limit the level may have changed."""
-    _levels.pop(phone_number_id, None)
+    _limits.pop(phone_number_id, None)
 
 
-def choose(level: str | None, configured_rate: float, configured_concurrency: int) -> tuple[float, int]:
-    """(rate, concurrency) for a number at `level`, within the settings."""
-    meta = LEVELS.get(level or "", UNKNOWN_LEVEL) * HEADROOM
+def throughput(limits: dict | None) -> int:
+    """Meta's messages per second for a number, from what is documented."""
+    if limits is None:
+        return UNKNOWN
+    if limits.get("is_on_biz_app"):
+        return BUSINESS_APP
+    level = limits.get("throughput")
+    if level not in (None, "STANDARD"):
+        # Probably the 1,000 a second upgrade, but Meta doesn't document its
+        # name: stay at the documented default until it's confirmed.
+        logger.warning("Unrecognised throughput level %r: pacing at the documented default", level)
+    return STANDARD
+
+
+def choose(limits: dict | None, configured_rate: float, configured_concurrency: int) -> tuple[float, int]:
+    """(rate, concurrency) for a number, within the settings."""
+    meta = throughput(limits) * HEADROOM
     rate = min(meta, configured_rate) if configured_rate > 0 else meta
     concurrency = min(MAX_CONCURRENCY, max(1, math.ceil(rate * LATENCY)))
     if configured_concurrency > 0:
@@ -102,23 +124,24 @@ def choose(level: str | None, configured_rate: float, configured_concurrency: in
 
 async def pace(phone_number_id: str) -> Pace:
     """Check Meta's limit for the number, then pick the rate and concurrency."""
-    level = await meta_level(phone_number_id)
-    rate, concurrency = choose(level, settings.broadcast_rate_limit, settings.broadcast_concurrency)
+    limits = await meta_limits(phone_number_id)
+    rate, concurrency = choose(limits, settings.broadcast_rate_limit, settings.broadcast_concurrency)
     limiter = _limiters.get(phone_number_id)
     if limiter is None or limiter.rate != rate:
         limiter = _limiters[phone_number_id] = RateLimiter(rate)
-    return Pace(level=level, rate=rate, concurrency=concurrency, limiter=limiter)
+    return Pace(limits=limits, rate=rate, concurrency=concurrency, limiter=limiter)
 
 
 if __name__ == "__main__":
     # Self-check: python -m modules.broadcasts.pacing
-    assert choose("STANDARD", 0, 0) == (72.0, 18)
-    assert choose("HIGH", 0, 0) == (900.0, 225)
+    standard = {"throughput": "STANDARD", "is_on_biz_app": False}
+    assert choose(standard, 0, 0) == (72.0, 18)
+    assert choose({"throughput": "STANDARD", "is_on_biz_app": True}, 0, 0) == (18.0, 5)
+    assert choose({"throughput": "SOMETHING_NEW"}, 0, 0) == (72.0, 18)  # never faster than documented
     assert choose(None, 0, 0) == (18.0, 5)
-    assert choose("SOMETHING_NEW", 0, 0) == (18.0, 5)
-    assert choose("HIGH", 50, 0) == (50, 13)  # the setting caps Meta's limit
-    assert choose("STANDARD", 500, 0) == (72.0, 18)  # never above Meta's
-    assert choose("HIGH", 0, 10) == (900.0, 10)  # concurrency cap
+    assert choose(standard, 50, 0) == (50, 13)  # the setting lowers it
+    assert choose(standard, 500, 0) == (72.0, 18)  # but never above Meta's
+    assert choose(standard, 0, 10) == (72.0, 10)  # concurrency cap
 
     async def spacing():
         limiter = RateLimiter(100)

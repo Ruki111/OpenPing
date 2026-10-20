@@ -356,8 +356,9 @@ If a value is empty for one person, that person is `FAILED` with which variable 
    - `scheduled_at` is in the future and has a timezone.
 3. **Picked contacts** are saved as an upload first ([section 4](#picked-contacts)).
 4. **Opted-out contacts are counted, not removed.** The sender skips them when it reaches them, so a STOP that arrives after this moment counts too. If everyone in the upload has opted out, it's a 400.
-5. **The row:** status `QUEUED`, `run_after` now or the schedule, `total` = contacts in the upload, the sending number and WABA fixed now.
-6. **Queued:** a send-now broadcast is published to `send.<number>` straight away; a scheduled one is published by the scheduler when it's due. The response says, for example, "Sending 'diwali_offer' to 5,000,000 contacts (312 will be skipped: opted out)".
+5. **Meta's daily messaging limit:** more people than it allows in 24 hours is refused with a 409; more than is left of it today is created and waits ([section 8](#how-many-people-it-may-reach-today)).
+6. **The row:** status `QUEUED`, `run_after` now or the schedule, `total` = contacts in the upload, the sending number and WABA fixed now.
+7. **Queued:** a send-now broadcast is published to `send.<number>` straight away; a scheduled one is published by the scheduler when it's due. The response says, for example, "Sending 'diwali_offer' to 5,000,000 contacts (312 will be skipped: opted out)".
 
 Nothing is copied: a 6M broadcast is one new row.
 
@@ -427,15 +428,32 @@ Once claimed, the worker loops until there's nobody left:
 
 A 6M broadcast is 12,000 chunks of 500. Pause and Cancel take effect within one chunk: about 7 seconds at 72 a second, half a second at 900.
 
+### Meta's limits, checked before every run
+
+Before sending anything, each run **asks Meta about the sending number** in one call, kept for 10 minutes:
+
+```
+GET /{phone-number-id}?fields=throughput,is_on_biz_app,whatsapp_business_manager_messaging_limit
+```
+
+The connected number answered, on 20 October 2026:
+
+```json
+{"throughput": {"level": "STANDARD"}, "is_on_biz_app": false, "whatsapp_business_manager_messaging_limit": "TIER_2K"}
+```
+
 ### How fast it sends
 
-Before sending anything, each run **asks Meta for the sending number's throughput** (`GET /{phone-number-id}?fields=throughput`, kept for 10 minutes), then picks its pace (`api/modules/broadcasts/pacing.py`):
+`api/modules/broadcasts/pacing.py` turns the answer into a speed, using only what Meta documents ([throughput](https://developers.facebook.com/documentation/business-messaging/whatsapp/throughput)):
 
 | Meta says | Meta's limit | Sends at (90%, leaving room for incoming messages) | At once |
 | --- | --- | --- | --- |
-| `STANDARD` | 80 a second | 72 a second | 18 |
-| `HIGH` (Meta upgraded the number) | 1,000 a second | 900 a second | 225 |
-| anything else, or Meta didn't answer | taken as 20 a second, the lowest level | 18 a second | 5 |
+| `throughput.level` = `STANDARD` | 80 a second (documented default) | 72 a second | 18 |
+| `is_on_biz_app` = true (also used in the WhatsApp Business app) | 20 a second (documented, fixed) | 18 a second | 5 |
+| any other level | not documented: treated as STANDARD, never faster, and logged | 72 a second | 18 |
+| no answer | taken as 20 a second, the lowest documented | 18 a second | 5 |
+
+Meta does upgrade busy numbers to 1,000 a second, but doesn't document what `level` such a number reports. Until that's seen on a real number, an upgraded number is still paced at 72 a second. Supporting it means adding the level name to `pacing.py` once known.
 
 - **Rate limiter:** every send waits its turn, evenly spaced at that rate, so the run stays under Meta's limit instead of finding it with `130429` errors.
 - **At once** = rate × 0.25 s, the time a send takes to answer: enough sends in flight to keep the rate up.
@@ -443,6 +461,37 @@ Before sending anything, each run **asks Meta for the sending number's throughpu
   - `BROADCAST_RATE_LIMIT` sets a lower rate (it never goes above Meta's);
   - `BROADCAST_CONCURRENCY` caps sends in flight. Both are 0 by default, meaning "follow Meta".
 - **After a rate limit,** Meta is asked again on the next run, in case the number's level changed.
+
+### How many people it may reach today
+
+Meta caps how many **different people** a business portfolio may message, outside a customer service window, in a moving 24 hours ([messaging limits](https://developers.facebook.com/documentation/business-messaging/whatsapp/messaging-limits)): 250 for a new portfolio, then 2,000, 10,000, 100,000 and Unlimited. All numbers in the portfolio share it.
+
+`api/modules/broadcasts/allowance.py` reads it from the same answer:
+
+- **The value** is `TIER_<number>` with an optional `K`: `TIER_250` in Meta's docs, `TIER_2K` from the connected number. `TIER_UNLIMITED` means no limit.
+- **Used** = different people OpenPing's broadcasts were accepted for in the last 24 hours, from `message_events`.
+- **Needed** = everyone the broadcast still has to send to.
+
+What the count gets wrong, both ways:
+
+- **Too strict:** someone in this broadcast who was already messaged today is counted in both Used and Needed, though Meta counts them once.
+- **Too loose:** messages sent outside OpenPing from the same portfolio aren't in `message_events`, so the real number left may be lower. The New broadcast page says so.
+
+Each person is counted once (`uniqExact(contact_id)`), however many broadcasts or duplicate rows they have. The 24 hours roll: a send from 25 hours ago no longer counts.
+
+A waiting broadcast is safe to recheck. The check runs before any contact is taken, so a wait sends nothing and leaves `taken_through`, `retry` and `in_flight` as they were. A chunk left in flight by an earlier crash is recovered on the run that finally sends. Starting a run clears the waiting note.
+
+It doesn't hold the number while it waits, so a smaller broadcast that fits can go first and use what's left.
+
+| Situation | When creating | When a run starts (also scheduled and resumed broadcasts) |
+| --- | --- | --- |
+| Needed is more than the daily limit itself (can never fit in 24 hours) | **Refused**, 409: "This broadcast needs 6,000,000 people, but Meta allows this WhatsApp account 2,000 different people per 24 hours. Split it into smaller uploads, or wait until Meta raises the limit." | **PAUSED** with the same reason. Nothing is sent. |
+| Fits the limit, but not what's left of it today | Created, with a warning in the response | **Waits**: `QUEUED`, checking again every hour ("Waiting for Meta's daily limit. … Checking again at 14:00 UTC."), then sends once there's room. |
+| Fits | Created | Sends. |
+| Unlimited | Created | Sends. |
+| Meta's limit couldn't be read | Created, with "Meta's daily messaging limit couldn't be checked." | Sends anyway, and logs it. |
+
+`GET /broadcasts/allowance` returns the limit, used and available, for the New broadcast page.
 
 ## 9. Errors from Meta
 
@@ -545,6 +594,7 @@ All broadcast endpoints need a login. Creating, testing and media need the `crea
 | Endpoint | Returns |
 | --- | --- |
 | `GET /broadcasts/templates` | Sendable templates and the variables each needs. |
+| `GET /broadcasts/allowance` | Meta's daily messaging limit for the connected number: `known`, `unlimited`, `limit`, `used` (last 24 hours), `available`. |
 | `POST /broadcasts` | Create ([section 6](#6-creating-a-broadcast)). |
 | `POST /broadcasts/preview`, `/test`, `/media` | [Section 5](#5-templates-and-variables). |
 | `GET /broadcasts?limit=&offset=` | Your broadcasts, newest first, each with `counts` and `delivery_outcome`. If ClickHouse is down, they're listed with empty counts. |
@@ -573,7 +623,7 @@ The frontend (TanStack Start, `frontend/`, http://localhost:3000 in development)
    - **Everyone in an uploaded file:** a list of imported files with their contact counts.
    - **Pick contacts:** a searchable list of the first 200, with checkboxes and an "opted out" badge.
 
-   Above 1,000 it warns that Meta's daily limit may hold some back.
+   Below the list it shows Meta's daily limit ("Meta allows 2,000 different people per 24 hours. 1 messaged in the last 24 hours, 1,999 left."). More recipients than the limit **disables Send** with a red explanation; more than what's left today shows an amber note that the broadcast will wait for room.
 4. **Check and send:**
    - **Test send** to one contact.
    - **Send at** (optional, local time).
@@ -632,11 +682,11 @@ Measured on the dev machine, 20 October 2026, with 6,000,000 contacts in one upl
 | Number | Sends at | 6M take |
 | --- | --- | --- |
 | Normal (`STANDARD`, 80/s) | 72/s | **about 23 hours** |
-| Upgraded by Meta (`HIGH`, 1,000/s) | 900/s | **about 2 hours** |
+| Upgraded by Meta (1,000/s) | 72/s until Meta's level name for it is known; 900/s after | about 23 hours; **about 2 hours** after |
 
 Meta upgrades a number automatically once the business has the Unlimited messaging limit, the number has messaged 100,000+ unique people in 24 hours, and its quality is Medium or better ([Meta: throughput](https://developers.facebook.com/documentation/business-messaging/whatsapp/throughput)).
 
-**The daily messaging limit decides whether a big list can go out at all.** Meta caps how many different people a business portfolio can message per 24 hours: 250 for a new portfolio, then 2,000, 10,000, 100,000 and Unlimited, rising one step when you use half your limit in 7 days with good quality ([Meta: messaging limits](https://developers.facebook.com/docs/whatsapp/messaging-limits)). 6M people in a day needs Unlimited.
+**The daily messaging limit decides whether a big list can go out at all.** Meta caps how many different people a business portfolio can message per 24 hours: 250 for a new portfolio, then 2,000, 10,000, 100,000 and Unlimited. It rises one step when you use half your limit in 7 days with good quality ([Meta: messaging limits](https://developers.facebook.com/documentation/business-messaging/whatsapp/messaging-limits)). 6M people in a day needs Unlimited; the connected number is at 2,000 today. A broadcast bigger than the limit is refused ([section 8](#how-many-people-it-may-reach-today)).
 
 Other limits:
 

@@ -12,6 +12,7 @@ from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from modules.analytics import reports
+from modules.broadcasts import allowance
 from modules.broadcasts.model import Broadcast, OptOut
 from modules.broadcasts.payload import (
     MissingValue,
@@ -161,6 +162,19 @@ def delivery_outcome(counts: dict[str, int]) -> str:
     if counts.get("DELIVERED") or counts.get("READ"):
         return "DELIVERED"
     return "SKIPPED" if counts.get("SKIPPED") else "PENDING"
+
+
+async def daily_allowance() -> dict:
+    """Meta's daily messaging limit for the connected number, and how much of
+    it OpenPing used in the last 24 hours, for the New broadcast page."""
+    room = await allowance.check(settings.meta_phone_number_id, 0)
+    return {
+        "known": room.status != "unknown",
+        "unlimited": room.status == "unlimited",
+        "limit": room.limit,
+        "used": room.used,
+        "available": room.available,
+    }
 
 
 async def list_sendable_templates(request: Request, session: AsyncSession) -> dict:
@@ -364,6 +378,14 @@ async def create_broadcast(
         )
     total = upload.contacts
 
+    # Meta's daily messaging limit. More people than it allows in 24 hours
+    # can never go out: refused. More than is left of it today: created, and
+    # the sender waits until there's room (sender.py).
+    phone_number_id = settings.meta_phone_number_id
+    room = await allowance.check(phone_number_id, total - skipped)
+    if room.status == "over":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=room.message)
+
     # Read before the commit below: committing expires every attribute on
     # both rows, and touching template.name afterwards is a lazy load in a
     # context that cannot do IO.
@@ -416,6 +438,10 @@ async def create_broadcast(
     )
     if skipped:
         message += f" ({skipped} will be skipped: opted out)"
+    if room.status == "wait":
+        message += f". It will wait for Meta's daily limit: {room.message}"
+    elif room.status == "unknown":
+        message += f". {room.message}"
     return {
         "message": message,
         "broadcast": broadcast.model_dump(),

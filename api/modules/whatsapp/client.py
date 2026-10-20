@@ -300,13 +300,27 @@ async def send_template_message(
     )
 
 
-async def get_throughput_level(phone_number_id: str) -> str | None:
-    """The number's throughput level, e.g. "STANDARD" (80 messages a second).
-    See modules/broadcasts/pacing.py."""
-    payload = await _request("GET", phone_number_id, params={"fields": "throughput"}, timeout=10)
-    throughput = payload.get("throughput") if isinstance(payload, dict) else None
+async def get_sending_limits(phone_number_id: str) -> dict:
+    """What Meta says limits sending from this number, in one call.
+
+    {"throughput": "STANDARD", "is_on_biz_app": False,
+     "messaging_limit": "TIER_2K"} — values as Meta returns them, None where
+    a field is missing. See modules/broadcasts/pacing.py and allowance.py.
+    """
+    payload = await _request(
+        "GET",
+        phone_number_id,
+        params={"fields": "throughput,is_on_biz_app,whatsapp_business_manager_messaging_limit"},
+        timeout=10,
+    )
+    payload = payload if isinstance(payload, dict) else {}
+    throughput = payload.get("throughput")
     level = throughput.get("level") if isinstance(throughput, dict) else None
-    return str(level) if level else None
+    return {
+        "throughput": str(level) if level else None,
+        "is_on_biz_app": payload.get("is_on_biz_app") is True,
+        "messaging_limit": payload.get("whatsapp_business_manager_messaging_limit"),
+    }
 
 
 async def _app_id() -> str:

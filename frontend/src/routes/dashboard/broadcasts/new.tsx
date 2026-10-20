@@ -60,6 +60,16 @@ type Upload = {
   columns: string[];
 };
 
+// Meta's daily messaging limit (GET /broadcasts/allowance): different people
+// per 24 hours, and how much of it was used in the last 24 hours.
+type Allowance = {
+  known: boolean;
+  unlimited: boolean;
+  limit: number | null;
+  used: number;
+  available: number | null;
+};
+
 type Contact = {
   id: number;
   name: string;
@@ -166,6 +176,7 @@ function NewBroadcastPage() {
 
   const [audience, setAudience] = useState<"upload" | "selected">("upload");
   const [uploads, setUploads] = useState<Upload[]>([]);
+  const [allowance, setAllowance] = useState<Allowance | null>(null);
   const [uploadId, setUploadId] = useState("");
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [selected, setSelected] = useState<Set<number>>(new Set());
@@ -186,6 +197,12 @@ function NewBroadcastPage() {
       .catch((e) =>
         setLoadError(e instanceof Error ? e.message : "Could not load templates"),
       );
+  }, []);
+
+  useEffect(() => {
+    fetch(`${API}/broadcasts/allowance`, { credentials: "include" })
+      .then(async (r) => (r.ok ? setAllowance(await r.json()) : undefined))
+      .catch(() => undefined);
   }, []);
 
   // Only finished imports can be sent to.
@@ -260,6 +277,13 @@ function NewBroadcastPage() {
           missing.push(`location ${key}`);
   }
 
+  // More people than Meta allows in 24 hours can never go out: blocked here
+  // and refused by the API. More than is left today: it waits for room.
+  const overDailyLimit =
+    !!allowance?.known && allowance.limit != null && recipientCount > allowance.limit;
+  const waitsForLimit =
+    !overDailyLimit && allowance?.available != null && recipientCount > allowance.available;
+
   const marketing = template?.category === "MARKETING";
   const scheduledDate = scheduleAt ? new Date(scheduleAt) : null;
   const scheduleInPast = !!scheduledDate && scheduledDate <= new Date();
@@ -271,6 +295,7 @@ function NewBroadcastPage() {
     !template.sendable ||
     !name.trim() ||
     !recipientCount ||
+    overDailyLimit ||
     missing.length > 0 ||
     (marketing && !consent) ||
     scheduleInPast;
@@ -652,6 +677,30 @@ function NewBroadcastPage() {
                 narrow, or upload a file for big lists.
               </p>
             </>
+          ) : null}
+          {allowance ? (
+            <p className="text-xs text-muted-foreground">
+              {!allowance.known
+                ? "Meta's daily messaging limit couldn't be checked."
+                : allowance.unlimited
+                  ? "Meta's daily messaging limit: unlimited."
+                  : `Meta allows ${allowance.limit?.toLocaleString()} different people per 24 hours. ` +
+                    `${allowance.used.toLocaleString()} messaged by OpenPing in the last 24 hours, ` +
+                    `${allowance.available?.toLocaleString()} left. Messages sent outside OpenPing ` +
+                    `from this WhatsApp account aren't counted, so the real number left may be lower.`}
+            </p>
+          ) : null}
+          {overDailyLimit ? (
+            <p className="text-sm text-destructive">
+              {recipientCount.toLocaleString()} contacts is more than Meta&rsquo;s daily limit of{" "}
+              {allowance?.limit?.toLocaleString()} different people. Split the list into smaller
+              uploads, or wait until Meta raises the limit.
+            </p>
+          ) : waitsForLimit ? (
+            <p className="text-xs text-amber-700">
+              Only {allowance?.available?.toLocaleString()} left by OpenPing&rsquo;s count of the last 24 hours. The broadcast
+              will be created and wait, checking every hour, until Meta&rsquo;s limit has room.
+            </p>
           ) : null}
           {recipientCount > LARGE_SEND ? (
             <p className="text-xs text-amber-700">
