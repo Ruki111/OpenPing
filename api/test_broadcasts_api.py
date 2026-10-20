@@ -779,9 +779,12 @@ async def lifecycle_flow(client, stub, template_id, contact_ids, fail) -> None:
     detail = (await client.get(f"/broadcasts/{paused_id}")).json()
     if detail["broadcast"]["status"] != "PAUSED":
         fail(f"the end-of-run write clobbered PAUSED: {detail['broadcast']['status']!r}")
+    # Accepted sends are done; the rate-limited one and any the pause stopped
+    # before dispatch (send order varies) must all be resumed.
+    accepted = sum(c["to"] not in {"919000000001"} for c in stub.calls)
     response = await client.post(f"/broadcasts/{paused_id}/retry")
-    if response.json().get("queued") != 1:
-        fail(f"Resume after pause: {response.text[:200]}")
+    if accepted > 1 or response.json().get("queued") != 2 - accepted:
+        fail(f"Resume after pause: {accepted} accepted, {response.text[:200]}")
     await drain()
 
     # --- scheduling ---------------------------------------------------------

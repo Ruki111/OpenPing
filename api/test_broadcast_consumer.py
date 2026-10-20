@@ -103,6 +103,9 @@ CH_DB = "openping_tests_consumer"
 def configure() -> None:
     if not settings.database_url.endswith(("/openping_tests", "/openping_tests_inbox_consumer")):
         raise RuntimeError("Set DATABASE_URL to the isolated openping_tests database")
+    # Never let the developer .env's environment credentials replace the stubs.
+    from modules.whatsapp import connection as connections
+    connections._configured.meta_credentials_source = "database"
     settings.meta_access_token = "stub-token"
     settings.meta_waba_id = f"waba-{RUN}"
     settings.meta_phone_number_id = NUMBER_A

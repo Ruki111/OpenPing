@@ -213,7 +213,9 @@ async def _send_one(run: _Run, target: _Target) -> None:
                 target.row = _event(broadcast, contact_id, "SKIPPED", error="Opted out before dispatch")
                 return
             if current != ("SENDING", run.generation):
-                target.row = _event(broadcast, contact_id, "UNKNOWN", error="Sender lease changed before dispatch; check before resending")
+                # Paused/cancelled/lease lost before this left the process: nothing
+                # was sent, so Resume must send it. UNKNOWN would skip it forever.
+                target.retry, target.error = "stopped", "Stopped before dispatch"
                 return
         # From here Meta may have it; before here, nothing left this process.
         run.started.add(contact_id)
@@ -738,6 +740,7 @@ async def _run_claimed(session: AsyncSession, broadcast_id: int, *, sliced: bool
                 again = [t.contact.id for t in targets if t.retry]
                 await _cas(session, _RECORDED, id=broadcast_id, ids=ids, again=again)
                 account = next((t for t in targets if t.retry == "account"), None)
+                throttled = [t for t in targets if t.retry == "throttled"]
                 targets, ids = [], []
                 if account:
                     await _finish(
@@ -745,7 +748,7 @@ async def _run_claimed(session: AsyncSession, broadcast_id: int, *, sliced: bool
                         error=f"Meta refused the send: {account.error}. Fix it, then press Resume.",
                     )
                     return
-                if again:
+                if throttled:  # "stopped" ones: the loop's status check returns
                     pacing.forget(phone_number_id)  # Meta's level may have changed
                     retry_at = utcnow() + RATE_LIMIT_BACKOFF
                     logger.warning("Broadcast %s backing off: Meta rate-limited the send", broadcast_id)

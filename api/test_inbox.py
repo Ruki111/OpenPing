@@ -47,6 +47,8 @@ async def run():
     settings.meta_waba_id = "inbox-waba"
     settings.meta_phone_number_id = "inbox-number"
     settings.meta_use_mm_lite = False
+    from modules.whatsapp import connection as connections
+    connections._configured.meta_credentials_source = "database"  # seeded connection row, never the developer .env
     settings.email_verification_required = False
     settings.inbox_replies_enabled = True
     settings.inbox_media_enabled = True
