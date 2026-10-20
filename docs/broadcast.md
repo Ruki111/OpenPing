@@ -59,7 +59,9 @@ flowchart TB
     subgraph L3["3. META REPORTS BACK, AND THE DASHBOARD"]
         direction LR
         M3{{"<b>Meta</b><br/>WhatsApp"}} -->|"delivered · read<br/>· failed"| A3["<b>API</b>"]
-        A3 -->|"one row<br/>per status"| C3[("<b>ClickHouse</b>")]
+        A3 -->|"webhook"| Q3[["<b>RabbitMQ</b><br/>webhook.ingress"]]
+        Q3 -->|"up to 500<br/>at a time"| W3["<b>Webhook worker</b>"]
+        W3 -->|"one insert<br/>per batch"| C3[("<b>ClickHouse</b>")]
         C3 -->|"counts"| A4["<b>API</b>"]
         A4 -->|"READ · DELIVERED<br/>· FAILED"| U3(["👤 Dashboard"])
     end
@@ -179,7 +181,7 @@ Example, one broadcast and two contacts:
 
 - **Engine:** `ReplacingMergeTree`, sorted by `(broadcast_id, contact_id, status, event_ts, message_id)`. An exact repeat (Meta sends some webhooks twice) collapses into one row. The message ID is in the key so different messages under broadcast `0` stay apart.
 - **Partitions and retention:** by month of `received_ts`, kept 13 months. Retention uses our receive time, so a strange Meta timestamp can't expire a row the moment it's written.
-- **Inserts:** `async_insert = 1, wait_for_async_insert = 1`. ClickHouse batches the many small webhook inserts into a few big writes, and each request still waits until its row is stored.
+- **Inserts:** the webhook worker takes up to 500 waiting webhooks from RabbitMQ and stores all their statuses in one insert, in one PostgreSQL transaction, then acknowledges them. A quiet queue gives batches of one, so nothing waits for a batch to fill. If the batch fails, every webhook in it is requeued; if it fails again, they're processed one by one so a single bad webhook can't hold the rest back. A status stored twice after a redelivery collapses like any repeat. Measured: about 475 statuses a second through the real queue, against 12 a second when each status was its own insert (`async_insert` still merges the sender's small inserts).
 
 The table is created on API startup (`init_clickhouse`). If ClickHouse is down at startup, the API still starts; whatever writes to ClickHouse tries to create the table again first.
 
