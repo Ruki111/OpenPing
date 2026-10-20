@@ -370,7 +370,7 @@ One checkpoint row, normally ID `1`: `through_broadcast` fixes the initial upper
 | `opt_outs` | WABA + destination suppression, including existing manual suppression |
 | `broadcasts` | Owner/WABA/number verification for quotes and statuses; slice progress and lease generation |
 | `users`, `roles` | Authentication, sending actor and operator permission |
-| `uploads`, `upload_contacts` | Existing broadcast audience path; inbox does not create a new campaign recipient table |
+| `uploads` (and the upload's list in Redis) | Existing broadcast audience path; inbox does not create a new campaign recipient table |
 
 The inbox adds `broadcasts.lease_generation` for stale-worker fencing. Existing broadcast content/history is not copied into `inbox_content` automatically.
 
