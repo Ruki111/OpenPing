@@ -72,9 +72,9 @@ async def run(count, report):
                         for i in range(offset, min(count, offset + 1000))]
             session.add_all(contacts)
             await session.flush()
-            from modules.uploads.model import UploadContact
-            session.add_all([UploadContact(upload_id=upload_id, contact_id=c.id, fields={}) for c in contacts])
             await session.commit()
+            from modules.uploads import audience
+            await audience.add(upload_id, [(c.id, {}) for c in contacts])
     calls, chat_times, publish_times, reads = 0, [], [], []
     async def broadcast_send(**kwargs):
         nonlocal calls

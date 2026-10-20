@@ -13,6 +13,9 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/openping"
     rabbitmq_url: str = "amqp://openping:openping@localhost:5672/"
     clickhouse_url: str = "http://openping:openping@localhost:8123/"
+    # Holds each upload's contacts until its broadcasts are done; must run
+    # with noeviction and appendonly (see docker-compose.yml).
+    redis_url: str = "redis://localhost:6379/0"
     jwt_secret_key: str = _DEFAULT_JWT_SECRET
     jwt_algorithm: str = "HS256"
     jwt_expire_minutes: int = 60

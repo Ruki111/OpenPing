@@ -7,7 +7,7 @@ ClickHouse's message_events.
 There is no send list. Progress lives on the broadcast row and only moves by
 compare-and-set (see docs/Messaging/upload-based-sending.md):
 
-- taken_through: contacts are taken from the upload in id order, 50 at a
+- taken_through: contacts are taken from the upload in id order, 500 at a
   time, by moving this past them before anything is sent. A contact is taken
   once, so it is sent at most once automatically.
 - in_flight: the contacts taken and not yet recorded. Cleared once their
@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 import httpx
-from sqlalchemy import and_, exists, func, or_, text, update
+from sqlalchemy import and_, exists, or_, text, update
 from sqlalchemy.orm import aliased
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -42,7 +42,7 @@ from modules.contacts.model import Contact
 from modules.db.session import engine
 from modules.environment_variable_settings import settings
 from modules.templates.model import Template, utcnow
-from modules.uploads.model import UploadContact
+from modules.uploads import audience
 from modules.whatsapp import client as whatsapp
 from modules.whatsapp import connection as whatsapp_connection
 from modules.whatsapp.connection import configuration_error
@@ -352,22 +352,16 @@ _RECORDED = """
 
 
 async def _load(session: AsyncSession, upload_id: int, *, after: int = 0, ids: list[int] | None = None, limit: int = _CHUNK):
-    """Contacts of the upload with their fields: the next _CHUNK after
-    `after`, or exactly `ids`."""
-    query = (
-        select(UploadContact.fields, Contact)
-        .join(Contact, Contact.id == UploadContact.contact_id)
-        .where(UploadContact.upload_id == upload_id)
-        .order_by(UploadContact.contact_id)
-    )
+    """Contacts of the upload with their fields: the next `limit` after
+    `after`, or exactly `ids`. The list and fields come from Redis, the
+    contacts from Postgres."""
     if ids is None:
-        query = query.where(UploadContact.contact_id > after).limit(limit)
-    else:
-        query = query.where(UploadContact.contact_id.in_(ids))
-    return [
-        _Target(contact=contact, fields=fields or {}, phone=phone_digits(contact.phone))
-        for fields, contact in (await session.exec(query)).all()
-    ]
+        ids = await audience.page(upload_id, after=after, limit=limit)
+    values = await audience.fields(upload_id, ids)
+    if not ids:
+        return []
+    contacts = (await session.exec(select(Contact).where(Contact.id.in_(ids)).order_by(Contact.id))).all()
+    return [_Target(contact=c, fields=values.get(c.id, {}), phone=phone_digits(c.phone)) for c in contacts]
 
 
 # While a chunk sends, its results go to ClickHouse in batches of this many as
@@ -634,13 +628,28 @@ async def _run_claimed(session: AsyncSession, broadcast_id: int, *, sliced: bool
     # Meta's daily messaging limit, checked before anything is sent: a
     # broadcast that can't fit at all is paused; one that fits the limit but
     # not what's left of it today waits and checks again.
-    remaining = len(broadcast.retry) + (
-        await session.exec(
-            select(func.count())
-            .select_from(UploadContact)
-            .where(UploadContact.upload_id == broadcast.upload_id, UploadContact.contact_id > broadcast.taken_through)
+    # The upload's audience, from Redis. Gone while the upload is DONE means
+    # Redis lost it: never read as "nobody left", which would complete the
+    # broadcast without sending.
+    try:
+        kept = await audience.exists(broadcast.upload_id)
+        remaining = len(broadcast.retry) + (
+            await audience.count_after(broadcast.upload_id, broadcast.taken_through) if kept else 0)
+    except audience.RedisError as error:
+        retry_at = utcnow() + CLICKHOUSE_BACKOFF
+        logger.warning("Broadcast %s: Redis unavailable: %s", broadcast_id, error)
+        await _finish(
+            session, broadcast_id, status="QUEUED", run_after=retry_at, sender_hold=True,
+            error=f"The contact list store (Redis) is unavailable; sending resumes automatically at {retry_at:%H:%M} UTC.",
         )
-    ).one()
+        return
+    if not kept:
+        await _finish(
+            session, broadcast_id, status="FAILED", completed_at=utcnow(),
+            error="This broadcast's contact list is missing (cleared, or lost from Redis). "
+            "Upload the file again and create a new broadcast.",
+        )
+        return
     room = await allowance.check(phone_number_id, remaining)
     if room.status == "over":
         await _finish(session, broadcast_id, status="PAUSED", error=room.message)
@@ -696,8 +705,10 @@ async def _run_claimed(session: AsyncSession, broadcast_id: int, *, sliced: bool
                 if broadcast.retry:
                     # Compared as stored: a JSON array's order matters.
                     ids = list(broadcast.retry)
+                    # Loaded before they're taken: a Redis error here leaves
+                    # nothing in flight.
+                    targets = await _load(session, broadcast.upload_id, ids=ids)
                     taken = await _cas(session, _TAKE_RETRY, id=broadcast_id, ids=ids)
-                    targets = await _load(session, broadcast.upload_id, ids=ids) if taken else []
                 else:
                     targets = await _load(session, broadcast.upload_id, after=broadcast.taken_through,
                                           limit=min(_CHUNK, max(1, int(speed.rate * settings.inbox_broadcast_slice_seconds))) if sliced else _CHUNK)

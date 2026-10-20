@@ -185,7 +185,9 @@ async def run():
                 async with engine.begin() as conn:
                     # The name lives on the contact and on the upload's row for it.
                     await conn.execute(text("UPDATE contacts SET name='' WHERE id=:id"), {"id": missing["contact_id"]})
-                    await conn.execute(text("UPDATE upload_contacts SET fields='{}' WHERE contact_id=:id"), {"id": missing["contact_id"]})
+                    upload_id = (await conn.execute(text("SELECT upload_id FROM broadcasts WHERE id=:b"), {"b": mixed_id})).scalar_one()
+                from modules.uploads import audience
+                await audience._redis().hset(audience._keys(upload_id)[1], missing["contact_id"], "{}")
                 stub.calls.clear()
                 stub.fail_for = {permanent["phone"]}
                 stub.unknown_for = {unknown["phone"]}

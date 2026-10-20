@@ -950,9 +950,6 @@ async def seed() -> tuple[int, int, list[int]]:
     # Numbers are unique: clear these two if an earlier run died before cleanup.
     async with engine.begin() as conn:
         digits = [country + number for _, country, number in CONTACTS]
-        await conn.execute(
-            sql_text("DELETE FROM upload_contacts WHERE contact_id IN "
-                     "(SELECT id FROM contacts WHERE phone_digits = ANY(:d))"), {"d": digits})
         await conn.execute(sql_text("DELETE FROM contacts WHERE phone_digits = ANY(:d)"), {"d": digits})
 
     async with AsyncSession(engine) as session:
@@ -995,20 +992,26 @@ async def seed() -> tuple[int, int, list[int]]:
         return user_id, template.id, [c.id for c in contacts]
 
 
+async def drop_audiences(user_id: int) -> None:
+    """Delete the Redis audiences of every upload this user made."""
+    from modules.db import engine
+    from modules.uploads import audience
+
+    async with engine.connect() as conn:
+        uploads = (await conn.execute(
+            sql_text("SELECT id FROM uploads WHERE uploaded_by = :id"), {"id": user_id})).scalars().all()
+    for upload_id in uploads:
+        await audience.drop(upload_id)
+
+
 async def cleanup(user_id: int) -> None:
     from modules.db import engine
 
+    await drop_audiences(user_id)
     async with engine.begin() as conn:
         await conn.execute(sql_text("DELETE FROM broadcasts WHERE owner_id = :id"), {"id": user_id})
         await conn.execute(
             sql_text("DELETE FROM opt_outs WHERE waba_id = :waba"), {"waba": settings.meta_waba_id}
-        )
-        await conn.execute(
-            sql_text(
-                "DELETE FROM upload_contacts WHERE upload_id IN (SELECT id FROM uploads WHERE uploaded_by = :id) "
-                "OR contact_id IN (SELECT id FROM contacts WHERE created_by = :id)"
-            ),
-            {"id": user_id},
         )
         await conn.execute(sql_text("DELETE FROM uploads WHERE uploaded_by = :id"), {"id": user_id})
         await conn.execute(sql_text("DELETE FROM contacts WHERE created_by = :id"), {"id": user_id})

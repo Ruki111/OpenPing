@@ -100,3 +100,20 @@ async def unknown_contacts(broadcast_id: int, limit: int) -> list[int]:
     died and never confirmed by Meta."""
     rows = await clickhouse.execute(_UNKNOWN, params={"broadcast": broadcast_id, "limit": limit}, timeout=60)
     return [int(line) for line in rows.split()]
+
+
+_CONTACT_IDS = """
+    SELECT DISTINCT contact_id FROM message_events
+    WHERE broadcast_id = {broadcast:UInt64} AND contact_id > {after:UInt64}
+    ORDER BY contact_id
+    LIMIT {offset:UInt64}, {limit:UInt64}
+"""
+
+
+async def contact_ids(broadcast_id: int, *, after: int = 0, offset: int = 0, limit: int) -> list[int]:
+    """A page of the contacts a broadcast has a row for, in id order: its
+    recipients once the upload's audience is gone from Redis."""
+    rows = await clickhouse.execute(
+        _CONTACT_IDS, params={"broadcast": broadcast_id, "after": after, "offset": offset, "limit": limit}, timeout=60
+    )
+    return [int(line) for line in rows.split()]

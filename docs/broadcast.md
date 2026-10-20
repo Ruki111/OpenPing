@@ -40,7 +40,8 @@ flowchart TD
     MQ[/"<b>RabbitMQ</b><br/>queue import · queue send.&lt;number&gt;"/]
     IW[["<b>Import worker</b><br/>5,000 rows per transaction"]]
     BW[["<b>Broadcast worker</b><br/>500 contacts per chunk<br/>paced to the number's Meta limit"]]
-    PG[("<b>PostgreSQL</b> — what we decided<br/>contacts · uploads · upload_contacts<br/>broadcasts · opt_outs")]
+    PG[("<b>PostgreSQL</b> — what we decided<br/>contacts · uploads<br/>broadcasts · opt_outs")]
+    RD[("<b>Redis</b> — who is in each upload<br/>until its broadcasts are done")]
     CH[("<b>ClickHouse</b> — what happened<br/>message_events")]
     META{{"<b>Meta</b><br/>WhatsApp Cloud API"}}
 
@@ -50,8 +51,10 @@ flowchart TD
     MQ -->|import job| IW
     MQ -->|send job| BW
     DISK --> IW
-    IW -->|"new contacts +<br/>who is in the file"| PG
-    BW <-->|"take contacts,<br/>their fields, opt-outs"| PG
+    IW -->|new contacts| PG
+    IW -->|"who is in the file,<br/>with its columns"| RD
+    BW <-->|"progress, contacts,<br/>opt-outs"| PG
+    BW <-->|"the next 500,<br/>their fields"| RD
     BW -->|"3. send template<br/>+ callback 'broadcast:contact'"| META
     BW -->|"4. result per contact"| CH
     META -->|"5. status webhooks<br/>sent · delivered · read · failed"| API
@@ -129,7 +132,6 @@ There is no send list: no table with a row per person per broadcast.
 | --- | --- | --- |
 | `contacts` | phone number | The person. Shared by every user. |
 | `uploads` | uploaded file | The file, its import progress and its summary. |
-| `upload_contacts` | contact in a file | Who is in which file, and what that file said about them. |
 | `broadcasts` | campaign | What to send, to which file, and how far it got. |
 | `opt_outs` | number that replied STOP | Never broadcast to these. |
 | `templates` | WhatsApp template | Synced from Meta; only `APPROVED` ones can be sent. |
@@ -153,17 +155,10 @@ There is no send list: no table with a row per person per broadcast.
 | `id`, `file_name`, `uploaded_by`, `created_at` | |
 | `column_mapping` | Which file column is the name, phone and country code, as chosen in the upload form. Empty means "guess from the headers". |
 | `columns` | The keys every row's `fields` can have: the file's other columns plus `name`. What template variables can be filled from. |
-| `status`, `error` | `IMPORTING`, then `DONE` or `FAILED` with the reason. |
+| `status`, `error` | `IMPORTING`, then `DONE` or `FAILED` with the reason. `DONE` becomes `EXPIRED` once its list is deleted from Redis ([Redis](#redis)): it can't be sent to again. |
 | `rows_done` | Non-blank rows read so far. Where an import resumes after a crash, and the row total once `DONE`. |
 | `invalid_rows`, `new_contacts`, `contacts` | The summary: rows without a usable number, numbers that became new contacts, and distinct contacts in the file. |
 | `updated_at` | Moved by every chunk. An `IMPORTING` upload that hasn't moved for 5 minutes is queued again. |
-
-**`upload_contacts`**
-
-| Column | Notes |
-| --- | --- |
-| `upload_id`, `contact_id` | Primary key: a contact is in a file once. Sorted by `contact_id`, which is the order a broadcast sends in. |
-| `fields` | That file's row for the contact, every column except the phone, by header: `{"name": "Ada", "coupon": "DIWALI20"}`. |
 
 **`broadcasts`**
 
@@ -219,6 +214,36 @@ Example, one broadcast and two contacts:
 
 The table is created on API startup (`init_clickhouse`). If ClickHouse is down at startup, the API still starts; whatever writes to ClickHouse tries to create the table again first.
 
+### Redis
+
+**Who is in each upload, and what the file said about them.** It's only needed until the upload's broadcasts are done, so it's kept out of PostgreSQL. Two keys per upload (`api/modules/uploads/audience.py`):
+
+| Key | Type | What's in it |
+| --- | --- | --- |
+| `<db>:upload:<id>:contacts` | sorted set, score = contact ID | Every contact in the file, once. Read in ID order: "the next 500 after `taken_through`". |
+| `<db>:upload:<id>:fields` | hash, contact ID → JSON | That file's row for the contact, every column except the phone: `{"name": "Ada", "coupon": "DIWALI20"}`. The first row wins. |
+
+`<db>` is the PostgreSQL database name, so the tests (`openping_tests`) and the app never share keys.
+
+- **This is the only copy.** Redis runs with `--maxmemory-policy noeviction` (a full Redis refuses writes rather than silently dropping a list) and `--appendonly yes --appendfsync everysec` (on disk within a second). See `docker-compose.yml`.
+- **Deleted as soon as its campaigns are done.** Every minute the import worker looks for `DONE` uploads whose broadcasts are all `COMPLETED` or `CANCELLED` (`PAUSED` and `FAILED` can still Resume, so they keep it). It deletes their keys and marks them `EXPIRED`. An upload no broadcast has used yet keeps its list for 7 days after its import (`KEEP_UNUSED`). Creating a broadcast locks the upload row, so it can't race this.
+- **So a finished broadcast can't be resumed**, and its UNKNOWNs can't be resent: both need the list. Upload the file again and create a new broadcast.
+- **After that:** the broadcast's recipients page and CSV come from ClickHouse, which has a row for everyone that was taken, with the contact's own name. Sending to the upload again, or resuming the broadcast, says "upload the file again".
+- **Lost anyway** (Redis wiped while the upload is still `DONE`): the broadcast is `FAILED` with "contact list is missing", never `COMPLETED` with nobody sent.
+- **Redis down:** a starting broadcast waits and retries, like ClickHouse; creating a broadcast answers 503; an import stops and is picked up again as stuck.
+
+Measured with 1M contacts, each with a two-column row:
+
+| | |
+| --- | --- |
+| Memory | **167 MB** (77 MB the contact set, 84 MB the fields) |
+| Writing them | 11 s (90,000 a second; the import itself is slower) |
+| One 500-contact chunk | 3.3 ms |
+| "How many left" | 0.3 ms |
+| Recipients page at 900,000 | 0.4 ms |
+
+Size Redis's memory for the uploads waiting to send at once: about 170 MB per million.
+
 ### RabbitMQ
 
 | Queue | One message per | Consumed by |
@@ -237,7 +262,7 @@ A job carries only an ID. PostgreSQL decides what actually happens, so a job del
 
 **One contact per phone number, shared by every user.** If two files have the same number, there's one contact, in both files.
 
-**An existing contact is never changed.** Adding or importing a number that exists leaves the stored contact exactly as it is. A file's own values for that person are kept in `upload_contacts.fields` instead ([section 4](#4-uploads)).
+**An existing contact is never changed.** Adding or importing a number that exists leaves the stored contact exactly as it is. A file's own values for that person are kept with the upload's list in Redis instead ([section 4](#4-uploads)).
 
 ### Phone numbers
 
@@ -287,20 +312,21 @@ An upload is a file of numbers that becomes contacts. A broadcast sends to every
 2. **Import** (the import worker, [section 7](#7-workers)). One worker reads the file in order, from `rows_done`, 5,000 rows per transaction. For each chunk:
    1. **Clean each row:** a usable number (the rules above) and a name, or the row counts as invalid. Blank rows are skipped and don't count.
    2. **Create the new contacts**, sorted by number so two imports can't deadlock on numbers they share: `INSERT … ON CONFLICT (phone_digits) DO NOTHING`. Existing numbers are left alone. The rows inserted are the new-contact count.
-   3. **Link every number in the chunk**, new or existing, to the upload with its row as `fields`. A number twice in one file keeps its first row.
-   4. **Move `rows_done` and the counts**, only if `rows_done` still has the value this worker read. If another worker got there first, this chunk is rolled back and this worker stops.
+   3. **Add every number in the chunk to the upload's list in Redis**, new or existing, with its row as `fields`. This comes after the contacts are committed, so Redis never holds the ID of a contact that was rolled back. A number twice in one file keeps its first row.
+   4. **Move `rows_done` and the counts**, only if `rows_done` still has the value this worker read. If another worker got there first, this worker stops. Both writes before it are safe to repeat.
 3. **Finish.**
    - At the end of the file the upload is `DONE`. If it had no usable rows at all, it's `FAILED` with "No valid contacts found in file".
    - The file is deleted.
-   - `ANALYZE` runs on `upload_contacts` and `contacts`, so PostgreSQL plans the broadcast pages well straight away (without it, page 1 of a 6M upload took 0.6 s instead of 16 ms).
+   - `ANALYZE` runs on `contacts`, so PostgreSQL plans the contact lookups well straight away.
+   - A `FAILED` upload's list is deleted from Redis.
    - The user sees, for example, **"5,000,000 rows, 2,000,000 new contacts, 2,999,988 already saved, 12 without a usable number."**
 
 ### `fields`: each file's own values
 
 ```
-contacts                       upload_contacts
-9001  919876543210  Ada        77  9001  {name: Ada,    coupon: D20}
-                               78  9001  {name: Ada L., coupon: NY50}   ← same contact, file 78's row
+contacts (PostgreSQL)          upload:<id>:fields (Redis)
+9001  919876543210  Ada        upload:77  9001 → {name: Ada,    coupon: D20}
+                               upload:78  9001 → {name: Ada L., coupon: NY50}   ← same contact, file 78's row
 ```
 
 A broadcast to upload 78 greets her as "Ada L." with coupon NY50; one to upload 77 says "Ada" and D20. The contact itself still says "Ada". Keys are the file's headers, lower-cased with spaces as `_` (`Coupon Code` → `coupon_code`), plus `name`.
@@ -309,11 +335,11 @@ A broadcast to upload 78 greets her as "Ada L." with coupon NY50; one to upload 
 
 - **A worker dies:** its job wasn't acknowledged, so RabbitMQ gives it to another worker, which carries on from `rows_done`. Running a chunk twice changes nothing.
 - **A job is lost** (worker died, broker lost it, publish failed): every 60 seconds each API process queues again any upload still `IMPORTING` that hasn't moved for 5 minutes.
-- **Two workers on one upload:** only one can move `rows_done` past each chunk, so nothing is counted twice.
+- **Two workers on one upload:** only one can move `rows_done` past each chunk, so nothing is counted twice. The new-contact count can come out slightly low after a crash or a race (a replayed chunk finds its new contacts already there); it's only a summary.
 
 ### Picked contacts
 
-Contacts picked by hand on the New broadcast page are saved as an upload of their own ("Selected contacts", already `DONE`), with each contact's name as their row. There is one way to send.
+Contacts picked by hand on the New broadcast page are saved as an upload of their own ("Selected contacts", already `DONE`), with each contact's name as their row in Redis. There is one way to send.
 
 ### Endpoints
 

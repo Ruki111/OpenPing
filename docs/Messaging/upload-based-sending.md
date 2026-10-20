@@ -2,6 +2,8 @@
 
 Status: **proposed, 20 October 2026. Not built.** Reviewed the same day; see [Review](#review) for what changed and why.
 
+> **Changed since:** `upload_contacts` below is no longer a PostgreSQL table. Each upload's list, with its `fields`, lives in Redis until its broadcasts are done, then is deleted. See [docs/broadcast.md, Redis](../broadcast.md#redis).
+
 A user uploads a file of numbers. Each number becomes a **contact**: one per phone number, shared by everyone. A **broadcast** sends a template to everyone in an **upload**. The sender walks the upload's contacts in order and remembers how far it got. **ClickHouse** records what happened to every message.
 
 There is no send list: no table with a row per person per broadcast.

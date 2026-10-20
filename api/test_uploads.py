@@ -17,7 +17,8 @@ import httpx
 from sqlalchemy import text
 
 from modules.environment_variable_settings import settings
-from test_broadcasts_api import PASSWORD, RUN, USER, cleanup, seed, skip_rabbitmq
+from modules.uploads import audience
+from test_broadcasts_api import PASSWORD, RUN, USER, cleanup, drop_audiences, seed, skip_rabbitmq
 
 ADA = "919876543210"  # seeded by test_broadcasts_api.seed()
 _BASE = int(RUN, 16) % 900_000 + 100_000  # numbers unique to this run
@@ -94,9 +95,9 @@ async def run() -> int:
             check("the file is deleted once imported", not path.exists())
             ada = (await sql("SELECT name FROM contacts WHERE id = :i", i=ada_id)).scalar_one()
             check("an existing contact is unchanged", ada == "Ada Lovelace", ada)
-            fields = dict((await sql(
-                "SELECT c.phone_digits, uc.fields FROM upload_contacts uc JOIN contacts c ON c.id = uc.contact_id "
-                "WHERE uc.upload_id = :u", u=created["id"])).all())
+            members = await audience.page(created["id"], limit=100)
+            phones = dict((await sql("SELECT id, phone_digits FROM contacts WHERE id = ANY(:i)", i=members)).all())
+            fields = {phones[i]: f for i, f in (await audience.fields(created["id"], members)).items()}
             check("the file's own values are kept for this upload",
                   fields.get(ADA) == {"name": "Ada From File", "full_name": "Ada From File", "coupon": "ADA20"}, fields.get(ADA))
             check("a number twice in the file keeps its first row",
@@ -134,7 +135,7 @@ async def run() -> int:
                 both = (await upload(sheet(9, start=200))).json()["upload"]
                 await asyncio.gather(importer.run_import(both["id"]), importer.run_import(both["id"]))
                 raced = await summary(both["id"])
-                linked = (await sql("SELECT count(*) FROM upload_contacts WHERE upload_id = :u", u=both["id"])).scalar_one()
+                linked = await audience.count_after(both["id"], 0)
                 check("two workers at once: counts match one import",
                       counts(raced) == ("DONE", 12, 1, 9, 10) and linked == 10, (counts(raced), linked))
 
@@ -178,7 +179,7 @@ async def run() -> int:
 
                     await broadcast_queue.close()
     finally:
-        await sql("DELETE FROM upload_contacts WHERE upload_id IN (SELECT id FROM uploads WHERE uploaded_by = :o)", o=owner_id)
+        await drop_audiences(owner_id)
         await sql("DELETE FROM uploads WHERE uploaded_by = :o", o=owner_id)
         await cleanup(owner_id)
 
