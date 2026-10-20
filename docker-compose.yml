@@ -56,16 +56,34 @@ services:
       timeout: 5s
       retries: 10
 
+  # Who is in each upload, until its broadcasts are done (api/modules/uploads/audience.py).
+  # It's the only copy of that list, so nothing may be evicted (noeviction: a
+  # full Redis refuses writes instead of dropping keys) and every write is on
+  # disk within a second (appendonly).
+  redis:
+    image: redis:7.4-alpine
+    command: redis-server --appendonly yes --appendfsync everysec --maxmemory-policy noeviction
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
   api:
     build: ./api
     env_file:
       - ./api/.env
     environment:
-      # Override the .env defaults so the API reaches the db, rabbitmq and
-      # clickhouse services over the compose network instead of localhost.
+      # Override the .env defaults so the API reaches the db, rabbitmq,
+      # clickhouse and redis services over the compose network instead of localhost.
       DATABASE_URL: postgresql+asyncpg://postgres:postgres@db:5432/openping
       RABBITMQ_URL: amqp://openping:openping@rabbitmq:5672/
       CLICKHOUSE_URL: http://openping:openping@clickhouse:8123/
+      REDIS_URL: redis://redis:6379/0
       INBOX_MEDIA_DIR: /private-media
     ports:
       - "8000:8000"
@@ -84,6 +102,8 @@ services:
       rabbitmq:
         condition: service_healthy
       clickhouse:
+        condition: service_healthy
+      redis:
         condition: service_healthy
 
   frontend:
@@ -118,4 +138,5 @@ volumes:
   postgres_data:
   rabbitmq_data:
   clickhouse_data:
+  redis_data:
   inbox_media:

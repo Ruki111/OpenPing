@@ -29,7 +29,8 @@ from modules.environment_variable_settings import settings
 from modules.middlewares import current_user_id
 from modules.templates.controller import _active_waba_id, _scoped_template, _waba_scope
 from modules.templates.model import Template, utcnow
-from modules.uploads.model import Upload, UploadContact
+from modules.uploads import audience
+from modules.uploads.model import Upload
 from modules.whatsapp import client as whatsapp
 from modules.whatsapp.connection import configuration_error
 
@@ -308,18 +309,27 @@ async def _created_by(session: AsyncSession, owner_id: int, key: str) -> dict | 
     }
 
 
-_OPTED_OUT = text("""
-    SELECT count(*) FROM upload_contacts uc
-    JOIN contacts c ON c.id = uc.contact_id
-    JOIN opt_outs o ON o.phone = c.phone_digits AND o.waba_id = :waba
-    WHERE uc.upload_id = :upload
+# Contacts opted out of this WABA's broadcasts. ponytail: all of them, then
+# checked against the upload; fine while opt-outs number in the thousands.
+_OPTED_OUT_IDS = text("""
+    SELECT c.id FROM opt_outs o JOIN contacts c ON c.phone_digits = o.phone
+    WHERE o.waba_id = :waba
 """)
 
 
-async def _selection_upload(session: AsyncSession, owner_id: int, contact_ids: list[int]) -> Upload:
+async def _opted_out_count(session: AsyncSession, waba_id: str, upload_id: int | None, contact_ids: list[int]) -> int:
+    """How many of the upload's contacts (or of `contact_ids`) opted out."""
+    opted = (await session.execute(_OPTED_OUT_IDS, {"waba": waba_id})).scalars().all()
+    if upload_id is None:
+        return len(set(opted) & set(contact_ids))
+    return sum([len(await audience.members(upload_id, opted[i:i + 10_000])) for i in range(0, len(opted), 10_000)])
+
+
+async def _selection_upload(session: AsyncSession, owner_id: int, contact_ids: list[int]) -> tuple[Upload, list[Contact]]:
     """Contacts picked by hand, saved as an upload so there is one way to send.
 
-    Each contact's own name is its row, so `contact.name` reads the same."""
+    Each contact's own name is its row, so `contact.name` reads the same. Its
+    audience is written once the broadcast is sure to be created."""
     contacts = (await session.exec(select(Contact).where(Contact.id.in_(contact_ids)))).all()
     contacts = [c for c in contacts if phone_digits(c.phone)]
     if not contacts:
@@ -333,11 +343,7 @@ async def _selection_upload(session: AsyncSession, owner_id: int, contact_ids: l
     )
     session.add(upload)
     await session.flush()
-    session.add_all(
-        [UploadContact(upload_id=upload.id, contact_id=c.id, fields={"name": c.name}) for c in contacts]
-    )
-    await session.flush()
-    return upload
+    return upload, contacts
 
 
 async def create_broadcast(
@@ -352,25 +358,39 @@ async def create_broadcast(
     waba_id = _active_waba_id()
     _require_sending_configured()
 
+    selected: list[Contact] = []
     if body.upload_id is not None:
-        upload = await session.get(Upload, body.upload_id)
+        # Locked until the broadcast is committed, so importer.cleanup can't
+        # delete this upload's audience in between.
+        upload = await session.get(Upload, body.upload_id, with_for_update=True)
         if upload is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Upload not found")
         if upload.status != "DONE":
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail="This upload is still importing" if upload.status == "IMPORTING" else "This upload failed to import",
+                detail={
+                    "IMPORTING": "This upload is still importing",
+                    "EXPIRED": "This upload's contacts were cleared after its broadcasts finished; upload the file again",
+                }.get(upload.status, "This upload failed to import"),
             )
         columns = upload.columns
     else:
         upload, columns = None, ["name"]
     template = await _sendable_template(session, body.template_id, waba_id, body.variables, columns)
     if upload is None:
-        upload = await _selection_upload(session, owner_id, body.contact_ids)
+        upload, selected = await _selection_upload(session, owner_id, body.contact_ids)
 
     # Counted, not removed: the sender skips anyone opted out when it gets to
     # them, so a STOP after this moment counts too.
-    skipped = (await session.execute(_OPTED_OUT, {"upload": upload.id, "waba": waba_id})).scalar_one()
+    try:
+        skipped = await _opted_out_count(
+            session, waba_id, None if selected else upload.id, [c.id for c in selected])
+    except audience.RedisError as error:
+        logger.warning("Redis unavailable creating a broadcast: %s", error)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="The contact list store (Redis) is unavailable; try again shortly",
+        ) from error
     if skipped == upload.contacts:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -416,6 +436,10 @@ async def create_broadcast(
         if key and (earlier := await _created_by(session, owner_id, key)):
             return earlier
         raise
+    if selected:
+        # ponytail: if the commit below fails, these keys stay with no upload
+        # row to clean them up; small (a hand-picked list) and rare.
+        await audience.add(upload.id, [(c.id, {"name": c.name}) for c in selected])
 
     await session.commit()
     await session.refresh(broadcast)
@@ -574,29 +598,22 @@ async def _recipients(
     from ClickHouse. Contacts with no row yet are PENDING."""
     if broadcast.upload_id is None:
         return []
-    # The page's ids first, from the primary key alone, then just those rows.
-    # Offsetting the join threw away every joined row before the page (3.6s
-    # at offset 3M of 6M), and an IN (subquery) was planned badly (1.3s for
-    # page 1); two queries take milliseconds. Measured in the step 7 load test.
-    ids = (
-        await session.exec(
-            select(UploadContact.contact_id)
-            .where(UploadContact.upload_id == broadcast.upload_id, UploadContact.contact_id > after_id)
-            .order_by(UploadContact.contact_id)
-            .offset(offset)
-            .limit(limit)
-        )
-    ).all()
+    # While the upload's audience is kept, everyone is listed, PENDING ones
+    # too; once it's deleted, everyone ClickHouse has a row for (everyone
+    # that was ever taken), with the contact's own name.
+    try:
+        kept = await audience.exists(broadcast.upload_id)
+        if kept:
+            ids = await audience.page(broadcast.upload_id, after=after_id, offset=offset, limit=limit)
+        else:
+            ids = await reports.contact_ids(broadcast.id, after=after_id, offset=offset, limit=limit)
+        fields = await audience.fields(broadcast.upload_id, ids) if kept else {}
+    except audience.RedisError as error:
+        raise RuntimeError(f"Redis: {error}") from error  # a 503, like ClickHouse
     if not ids:
         return []
-    page = (
-        await session.exec(
-            select(UploadContact.fields, Contact)
-            .join(Contact, Contact.id == UploadContact.contact_id)
-            .where(UploadContact.upload_id == broadcast.upload_id, UploadContact.contact_id.in_(ids))
-            .order_by(UploadContact.contact_id)
-        )
-    ).all()
+    contacts = (await session.exec(select(Contact).where(Contact.id.in_(ids)).order_by(Contact.id))).all()
+    page = [(fields.get(c.id), c) for c in contacts]
     found = await reports.states(broadcast.id, [contact.id for _, contact in page])
     pending = {"status": "PENDING", "message_id": None, "error_code": None, "error": None, "updated_at": None}
     return [
@@ -799,16 +816,22 @@ async def retry_broadcast(
             released = len(unknown)
     await session.refresh(broadcast)
 
-    remaining = len(broadcast.retry) + (
-        await session.exec(
-            select(func.count())
-            .select_from(UploadContact)
-            .where(
-                UploadContact.upload_id == broadcast.upload_id,
-                UploadContact.contact_id > broadcast.taken_through,
-            )
+    upload = await session.get(Upload, broadcast.upload_id)
+    if upload is None or upload.status != "DONE":
+        await session.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This broadcast's contact list was cleared after it finished; upload the file again "
+            "and create a new broadcast",
         )
-    ).one()
+    try:
+        remaining = len(broadcast.retry) + await audience.count_after(broadcast.upload_id, broadcast.taken_through)
+    except audience.RedisError as error:
+        await session.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="The contact list store (Redis) is unavailable; try again shortly",
+        ) from error
     if not remaining and not broadcast.in_flight:
         await session.rollback()
         return {"message": "Every recipient has already been sent to", "queued": 0}

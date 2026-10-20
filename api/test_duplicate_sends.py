@@ -8,9 +8,9 @@ import asyncio
 
 import httpx
 from sqlalchemy import text
-from sqlalchemy.exc import IntegrityError
 
 from modules.environment_variable_settings import settings
+from modules.uploads import audience
 from test_broadcasts_api import PASSWORD, RUN, USER, VARIABLES, cleanup, seed, skip_rabbitmq
 
 
@@ -59,8 +59,8 @@ async def run() -> int:
             check("same key twice: one broadcast created", await broadcasts() == before + 1)
             check(
                 "same key twice: its contacts saved once",
-                await scalar("SELECT count(*) FROM upload_contacts uc JOIN broadcasts b ON b.upload_id = uc.upload_id "
-                             "WHERE b.id = :b", b=bid) == first.json()["broadcast"]["total"] == 2,
+                await audience.count_after(first.json()["broadcast"]["upload_id"], 0)
+                == first.json()["broadcast"]["total"] == 2,
             )
 
             racing = await asyncio.gather(*(create(f"race-{RUN}") for _ in range(5)))
@@ -77,18 +77,10 @@ async def run() -> int:
             check("no stray uploads from requests that lost the race",
                   await scalar("SELECT count(*) FROM uploads WHERE uploaded_by = :o", o=owner_id) == await broadcasts())
 
-        try:
-            async with engine.begin() as conn:
-                await conn.execute(
-                    text("INSERT INTO upload_contacts (upload_id, contact_id, fields) "
-                         "SELECT upload_id, contact_id, fields FROM upload_contacts WHERE upload_id = "
-                         "(SELECT upload_id FROM broadcasts WHERE id = :b) LIMIT 1"),
-                    {"b": bid},
-                )
-            duplicate_refused = False
-        except IntegrityError:
-            duplicate_refused = True
-        check("the database refuses a contact twice in one upload", duplicate_refused)
+        upload_id = first.json()["broadcast"]["upload_id"]
+        member = (await audience.page(upload_id, limit=1))[0]
+        check("a contact added twice to one upload is still one recipient",
+              await audience.add(upload_id, [(member, {"name": "again"})]) == 2)
     finally:
         await cleanup(owner_id)
 

@@ -38,6 +38,7 @@ from modules.analytics import clickhouse, reports
 from modules.auth.security import hash_password
 from modules.broadcasts import consumer, queue, sender
 from modules.broadcasts.model import Broadcast
+from modules.uploads import audience
 from modules.uploads.model import Upload
 from modules.environment_variable_settings import settings
 from modules.templates.model import Template, utcnow
@@ -161,15 +162,13 @@ async def make_broadcast(user_id: int, template_id: int, number: str, prefix: st
         session.add(upload)
         await session.flush()
         upload_id = upload.id
-        await session.execute(sql_text("""
-            WITH made AS (
-                INSERT INTO contacts (name, phone, created_by)
-                SELECT 'Person ' || i, jsonb_build_object('country_code', '', 'number', :prefix || lpad(i::text, 4, '0')), :u
-                FROM generate_series(0, :n - 1) i
-                RETURNING id
-            )
-            INSERT INTO upload_contacts (upload_id, contact_id, fields) SELECT :upload, id, '{}' FROM made
-        """), {"prefix": prefix, "u": user_id, "n": count, "upload": upload_id})
+        made = (await session.execute(sql_text("""
+            INSERT INTO contacts (name, phone, created_by)
+            SELECT 'Person ' || i, jsonb_build_object('country_code', '', 'number', :prefix || lpad(i::text, 4, '0')), :u
+            FROM generate_series(0, :n - 1) i
+            RETURNING id
+        """), {"prefix": prefix, "u": user_id, "n": count})).scalars().all()
+        await audience.add(upload_id, [(contact_id, {}) for contact_id in made])
         broadcast = Broadcast(
             owner_id=user_id, waba_id=settings.meta_waba_id, phone_number_id=number,
             name=prefix, template_id=template_id, template_name=f"c{RUN}_sale",
@@ -200,8 +199,7 @@ async def reached(broadcast_id: int) -> set[str]:
 
     broadcast, _ = await state(broadcast_id)
     async with engine.connect() as conn:
-        ids = [r[0] for r in (await conn.execute(sql_text(
-            "SELECT contact_id FROM upload_contacts WHERE upload_id = :u"), {"u": broadcast.upload_id})).all()]
+        ids = await audience.page(broadcast.upload_id, limit=10**6)
         recorded = set(await reports.states(broadcast_id, ids)) | set(broadcast.in_flight)
         return {r[0] for r in (await conn.execute(sql_text(
             "SELECT phone_digits FROM contacts WHERE id = ANY(:ids)"), {"ids": list(recorded)})).all()}
@@ -495,7 +493,12 @@ async def test_dead_letter_and_broker_down() -> None:
 
 async def cleanup(user_id: int) -> None:
     await sql("DELETE FROM broadcasts WHERE owner_id = :u", u=user_id)
-    await sql("DELETE FROM upload_contacts WHERE upload_id IN (SELECT id FROM uploads WHERE uploaded_by = :u)", u=user_id)
+    from modules.db.session import engine
+
+    async with engine.connect() as conn:
+        uploads = (await conn.execute(sql_text("SELECT id FROM uploads WHERE uploaded_by = :u"), {"u": user_id})).scalars().all()
+    for upload_id in uploads:
+        await audience.drop(upload_id)
     await sql("DELETE FROM uploads WHERE uploaded_by = :u", u=user_id)
     await sql("DELETE FROM contacts WHERE created_by = :u", u=user_id)
     await sql("DELETE FROM templates WHERE owner_id = :u", u=user_id)

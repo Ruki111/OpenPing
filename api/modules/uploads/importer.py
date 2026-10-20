@@ -1,11 +1,14 @@
 """Imports uploaded files into contacts, one RabbitMQ job per upload.
 
 A job carries only the upload id. One worker reads the file in order, 5,000
-rows per transaction: new numbers become contacts (existing ones are left as
-they are), every number is linked to the upload with its row's fields, and
-rows_done moves on. A crash or redelivery resumes from rows_done, and a chunk
-is only kept if rows_done still has the value its worker read, so two workers
-on one upload can't both import a chunk. See
+rows per chunk: new numbers become contacts in Postgres (existing ones are left
+as they are), every number goes into the upload's audience in Redis with its
+row's fields (audience.py), and rows_done moves on. A crash or redelivery
+resumes from rows_done; contacts and the audience are both safe to write
+twice, and rows_done only moves if it still has the value its worker read.
+
+An upload's audience is deleted from Redis once no broadcast needs it
+(cleanup below); the upload row stays, as EXPIRED. See
 docs/Messaging/upload-based-sending.md.
 """
 
@@ -19,7 +22,6 @@ from pathlib import Path
 
 import aio_pika
 from sqlalchemy import text, update
-from sqlalchemy.dialects.postgresql import insert
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 from starlette.concurrency import run_in_threadpool
@@ -32,7 +34,8 @@ from modules.contacts.parser import iter_rows
 from modules.db.session import engine
 from modules.environment_variable_settings import settings
 from modules.templates.model import utcnow
-from modules.uploads.model import Upload, UploadContact
+from modules.uploads import audience
+from modules.uploads.model import Upload
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +45,9 @@ CHUNK = 5000
 # (worker died, broker lost it, publish failed): it is queued again.
 STALE = timedelta(minutes=5)
 CHECK_SECONDS = 60
+# An upload's audience is kept this long after it, or the last broadcast
+# using it, last changed: time to Resume a finished broadcast's UNKNOWNs.
+KEEP_AUDIENCE = timedelta(days=7)
 
 
 def file_path(upload_id: int, file_name: str) -> Path:
@@ -68,48 +74,43 @@ async def publish(upload_id: int) -> bool:
 
 
 async def _import_chunk(upload: Upload, rows_done: int, batch: list[dict | None]) -> bool:
-    """One transaction. False if another worker moved rows_done first."""
+    """One chunk. False if another worker moved rows_done first."""
     valid = [row for row in batch if row]
-    async with AsyncSession(engine) as session:
-        created, linked = [], []
-        if valid:
+    created, size = [], None
+    if valid:
+        # Committed before the audience is written, so Redis never holds the
+        # id of a contact that was rolled back.
+        async with AsyncSession(engine) as session:
             created = await insert_new(
                 session,
                 [{k: v for k, v in row.items() if k != "fields"} for row in valid],
                 upload.uploaded_by,
             )
+            await session.commit()
             digits = [phone_digits(row["phone"]) for row in valid]
             ids = dict(
                 (await session.execute(
                     select(Contact.phone_digits, Contact.id).where(Contact.phone_digits.in_(set(digits)))
                 )).all()
             )
-            # In file order, so a number repeated in the file keeps its first row.
-            linked = (await session.execute(
-                insert(UploadContact)
-                .values([
-                    {"upload_id": upload.id, "contact_id": ids[d], "fields": row["fields"]}
-                    for d, row in zip(digits, valid)
-                ])
-                .on_conflict_do_nothing()
-                .returning(UploadContact.contact_id)
-            )).all()
+        # In file order, so a number repeated in the file keeps its first row.
+        size = await audience.add(upload.id, [(ids[d], row["fields"]) for d, row in zip(digits, valid)])
+    async with AsyncSession(engine) as session:
         moved = await session.execute(
             update(Upload)
             .where(Upload.id == upload.id, Upload.status == "IMPORTING", Upload.rows_done == rows_done)
             .values(
                 rows_done=rows_done + len(batch),
                 invalid_rows=Upload.invalid_rows + len(batch) - len(valid),
+                # ponytail: a chunk replayed after a crash finds its new
+                # contacts already there, so this can undercount; display only.
                 new_contacts=Upload.new_contacts + len(created),
-                contacts=Upload.contacts + len(linked),
+                **({"contacts": size} if size is not None else {}),
                 updated_at=utcnow(),
             )
         )
-        if not moved.rowcount:
-            await session.rollback()
-            return False
         await session.commit()
-        return True
+        return bool(moved.rowcount)
 
 
 async def _finish(upload_id: int, error: str | None = None) -> None:
@@ -125,9 +126,10 @@ async def _finish(upload_id: int, error: str | None = None) -> None:
         # Fresh statistics now, not whenever autovacuum gets to it: right after
         # a 6M-row import the planner's guesses made the broadcast page take
         # 0.6s instead of 16ms (step 7 load test).
-        await session.execute(text("ANALYZE upload_contacts"))
         await session.execute(text("ANALYZE contacts"))
         await session.commit()
+    if error:
+        await audience.drop(upload_id)
     # ponytail: the file is only needed to resume; deleted once finished.
     path.unlink(missing_ok=True)
 
@@ -189,8 +191,47 @@ async def requeue_stale() -> int:
     return len(stale)
 
 
+# DONE uploads no broadcast still needs: none of their broadcasts can send
+# again (COMPLETED or CANCELLED; PAUSED and FAILED can Resume), and nothing
+# about them changed for KEEP_AUDIENCE.
+_UNNEEDED = text("""
+    SELECT u.id FROM uploads u
+    WHERE u.status = 'DONE'
+      AND NOT EXISTS (SELECT 1 FROM broadcasts b
+                      WHERE b.upload_id = u.id AND b.status NOT IN ('COMPLETED', 'CANCELLED'))
+      AND greatest(u.updated_at, (SELECT max(b.updated_at) FROM broadcasts b WHERE b.upload_id = u.id))
+          < now() - make_interval(secs => :keep)
+""")
+
+
+async def cleanup() -> int:
+    """Delete the audience of uploads nobody needs; they become EXPIRED."""
+    expired = 0
+    async with AsyncSession(engine) as session:
+        for upload_id in (await session.execute(_UNNEEDED, {"keep": KEEP_AUDIENCE.total_seconds()})).scalars().all():
+            # Locked, then checked again in a new statement: a broadcast being
+            # created on this upload holds the same lock (controller.py), so
+            # it either commits first and is seen here, or waits and then
+            # finds the upload EXPIRED.
+            await session.execute(select(Upload.id).where(Upload.id == upload_id).with_for_update())
+            still = (await session.execute(
+                text(_UNNEEDED.text + " AND u.id = :id"),
+                {"keep": KEEP_AUDIENCE.total_seconds(), "id": upload_id},
+            )).first()
+            if still:
+                await session.execute(
+                    update(Upload).where(Upload.id == upload_id).values(status="EXPIRED", updated_at=utcnow())
+                )
+            await session.commit()
+            if still:
+                await audience.drop(upload_id)
+                expired += 1
+    return expired
+
+
 async def run_forever() -> None:
-    """Consume the import queue, and requeue imports that lost their job."""
+    """Consume the import queue, requeue imports that lost their job, and
+    delete audiences no broadcast needs."""
     connection = None
     try:
         while True:
@@ -209,6 +250,7 @@ async def run_forever() -> None:
                     # Robust: reconnects and restores the consumer by itself.
                     connection = opened
                 await requeue_stale()
+                await cleanup()
             except asyncio.CancelledError:
                 raise
             except Exception:
