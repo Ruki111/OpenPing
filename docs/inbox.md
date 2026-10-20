@@ -32,6 +32,7 @@ This document describes **what the code currently does**, including its limits. 
 22. [What has actually been tested](#22-what-has-actually-been-tested)
 23. [Where the code is](#23-where-the-code-is)
 24. [What remains to complete the inbox](#24-what-remains-to-complete-the-inbox)
+25. [Status summary: not complete yet](#25-status-summary-not-complete-yet)
 
 ## 1. What is implemented today
 
@@ -1445,3 +1446,77 @@ Measure before optimizing. Potential bottlenecks visible in the current design i
 ### 24.7 Later product extensions
 
 Assignment, open/resolved workflows, internal notes, labels, canned replies, bots, groups/calls and coexistence workflows are not implemented by this shared inbox. They are separate product decisions rather than evidence that the existing receive/send paths have been verified. Complete the durability, live-provider, lifecycle and operational gates above before expanding scope.
+
+## 25. Status summary: not complete yet
+
+**The inbox is not complete.** Core receive and reply paths work and were live-tested on 20 October 2026 on Meta's test number ([22.4](#224-live-account-exchange-20-october-2026)), but the items below are still untested, unfinished or unsafe for production. Details for each are in [section 24](#24-what-remains-to-complete-the-inbox).
+
+### 25.1 Working and live-tested
+
+- Signed webhook intake, duplicate delivery handling and per-element processing.
+- Incoming text and image, in order, linked to shared contacts (including late linking).
+- Shared unread/read watermark and provider read acknowledgement.
+- Text replies, quoted replies, approved-template reply under a closed 24-hour window.
+- Incoming image download and authenticated viewing; outgoing image with caption.
+- Upload rejection of images Meta would fail (16-bit/non-RGB PNG; CMYK, grayscale, 12-bit JPEG).
+- Request errors (for example missing template values) no longer leave a blocking `STAGING` reservation.
+
+### 25.2 Needed before production use
+
+- [ ] Replace the short-lived access token with a non-expiring System User token.
+- [ ] Move from Meta's test number to the intended production account and Graph version, then repeat the [22.4](#224-live-account-exchange-20-october-2026) checks there.
+- [ ] Replace the ngrok tunnel with a stable public HTTPS webhook endpoint.
+- [ ] Record which rollout flags are enabled in each environment, with a rollback procedure.
+
+### 25.3 Not yet tested live
+
+- [ ] Meta's own outside-window rejection of free text (error 131047), using a number with no inbound for 24 hours.
+- [ ] Outgoing audio, video, document and sticker messages.
+- [ ] Incoming formats other than JPEG (PNG, audio, voice notes, video, documents, stickers).
+- [ ] Media download after an API restart and after a volume backup/restore.
+- [ ] UNKNOWN send outcome and its operator resend flow.
+- [ ] Exact callback ordering across multiple attempts (early read, late sent, failures after retries).
+- [ ] Reactions (`INBOX_REACTIONS_ENABLED` must stay off until verified).
+
+### 25.4 Unfinished implementation
+
+- [ ] Recovery/cancellation for `STAGING` intents left by a crash between reservation and content write; their repair job retries every 100 ms until a client retry.
+- [ ] Stage repair does not repeat the media-link/retention update of normal staging.
+- [ ] Reactions: target eligibility, per-actor model, removal semantics.
+- [ ] Verified allowlist of inbound types that open the 24-hour window; phone/opaque identity reconciliation.
+- [ ] JPEG/PNG checks cover outgoing images only; documents are signature-checked, with no malware scan or quotas.
+- [ ] Media storage is a local volume (one host only); no object storage.
+- [ ] No lease heartbeat for inbox jobs longer than five minutes.
+
+### 25.5 Not yet tested for failures
+
+- [ ] Process kills at every commit boundary, and multiple API processes competing for the same jobs and sender.
+- [ ] RabbitMQ, ClickHouse, PostgreSQL and private-volume outages during receive and send.
+- [ ] Disk-full, concurrent cleanup/download/upload races, and connection changes during a pacing wait.
+
+### 25.6 Frontend gaps
+
+- [ ] Drafts, pending submissions, quotes and attachment selections are lost on reload.
+- [ ] Contact picker shows only the first 100 contacts, template picker the first 200; fetch errors can be silent.
+- [ ] Change-feed `has_more` pages are not drained immediately; no forced reset when the client falls behind expired changes.
+- [ ] Thread history grows in memory without a cap or virtualization.
+- [ ] No real-browser, mobile, keyboard or screen-reader testing.
+- [ ] Polling only; no push transport.
+
+### 25.7 Operations, retention and audit
+
+- [ ] Job/attempt recovery console, queue-age and failure alerts, per-number latency/throttle visibility.
+- [ ] Append-only operator audit for replay and other raw-data access (only the latest `replayed_by` is kept).
+- [ ] Erasure, backup-retention and compaction policy for keys, attempts, receipts and consent records.
+- [ ] Review policy for old unresolved/quarantined raw data.
+- [ ] Orphan-file scan continuation cursor; expiry changes are not pushed to open threads.
+
+### 25.8 Capacity not measured
+
+- [ ] 10 million retained messages and 100,000 conversations.
+- [ ] Webhook ingestion at 300 events/s (baseline) and 3,300 events/s (stretch), with bursts and backlog drain.
+- [ ] 50, then 500, active agents with list/thread p95 ≤ 500 ms.
+- [ ] Interactive reply p95 ≤ 2 s during a six-million-contact campaign.
+- [ ] Memory, CPU, disk and WAL budgets for PostgreSQL, ClickHouse, RabbitMQ and the browser.
+
+Only the 1,000-contact mocked smoke run in [22.2](#222-the-measured-smoke-workload) exists today; it is not a capacity claim.
