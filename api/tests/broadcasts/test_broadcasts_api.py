@@ -13,13 +13,15 @@ removed at the end.
 """
 
 import asyncio
+import csv
 import hashlib
+import io
 import hmac
 import json
 import secrets
 import sys
 from datetime import datetime, timedelta, timezone
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 import httpx
@@ -253,22 +255,23 @@ def skip_rabbitmq() -> None:
     importer.publish = AsyncMock(side_effect=importer.handle)
 
 
-async def send_sheet(client, name: str, sheet: list[list[str]], mapping=None, batch: int = 5000,
-                     finish: bool = True) -> dict:
-    """What the contacts page does: start an upload from the header row, send
-    the rows in numbered batches, then the total."""
-    response = await client.post("/uploads", json={"file_name": name, "headers": sheet[0], "mapping": mapping})
+def csv_bytes(sheet: list[list[str]]) -> bytes:
+    out = io.StringIO()
+    csv.writer(out).writerows(sheet)
+    return out.getvalue().encode()
+
+
+async def post_file(client, name: str, content: bytes, mapping=None):
+    """What the contacts page does: the file itself as the request body."""
+    params = {"file_name": name} | ({"mapping": json.dumps(mapping)} if mapping else {})
+    return await client.post("/uploads", params=params, content=content)
+
+
+async def send_sheet(client, name: str, sheet: list[list[str]], mapping=None) -> dict:
+    """Upload a sheet as a CSV file; the upload as it stands once every row is queued."""
+    response = await post_file(client, name, csv_bytes(sheet), mapping)
     assert response.status_code == 200, response.text
-    upload_id = response.json()["upload"]["id"]
-    rows = sheet[1:]
-    for number, start in enumerate(range(0, len(rows), batch)):
-        response = await client.post(f"/uploads/{upload_id}/rows",
-                                     json={"batch": number, "rows": rows[start:start + batch]})
-        assert response.status_code == 200, response.text
-    if finish:
-        response = await client.post(f"/uploads/{upload_id}/finish", json={"rows_total": len(rows)})
-        assert response.status_code == 200, response.text
-    return (await client.get(f"/uploads/{upload_id}")).json()["upload"]
+    return (await client.get(f"/uploads/{response.json()['upload']['id']}")).json()["upload"]
 
 
 async def use_clickhouse(database: str) -> None:
@@ -708,7 +711,11 @@ async def broadcast_flow(client, stub, template_id, contact_ids, fail) -> None:
 async def upload_flow(client, stub, template_id, fail) -> None:
     """Send to an upload: values come from the file's own row."""
     sheet = [["Name", "Phone", "Coupon"], ["Ada From File", "+919876543210", "ADA20"], ["Grace", "+919000000001", "GR30"]]
-    upload = await send_sheet(client, "sale.csv", sheet, finish=False)
+    from modules.uploads import importer
+
+    held = []
+    with patch.object(importer, "publish", AsyncMock(side_effect=held.append)):
+        upload = await send_sheet(client, "sale.csv", sheet)
     if upload["columns"] != ["name", "coupon"]:
         fail(f"upload columns: {upload['columns']}")
 
@@ -717,7 +724,8 @@ async def upload_flow(client, stub, template_id, fail) -> None:
     response = await client.post("/broadcasts", json=body)
     if response.status_code != 409:
         fail(f"an upload still importing should be refused with 409: {response.status_code}")
-    await client.post(f"/uploads/{upload['id']}/finish", json={"rows_total": 2})
+    for job in held:
+        await importer.handle(job)
 
     response = await client.post("/broadcasts", json={**body, "variables": {
         **VARIABLES, "body": {"1": "contact.name", "2": "contact.nope"}}})

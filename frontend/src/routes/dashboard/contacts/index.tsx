@@ -3,7 +3,6 @@ import { useState } from "react";
 
 import { API } from "@/lib/api";
 import { formatError } from "@/lib/api-error";
-import { readHeaders, readRows } from "@/lib/sheet";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -46,9 +45,6 @@ const ALIASES: Record<string, string[]> = {
   facebook_user_id: ["facebook_user_id", "facebook", "fb"],
 };
 
-// The most rows the API takes in one request (api/modules/uploads/importer.py CHUNK).
-const BATCH = 5000;
-
 class HttpError extends Error {
   constructor(
     readonly status: number,
@@ -58,24 +54,17 @@ class HttpError extends Error {
   }
 }
 
-async function post(path: string, body?: unknown) {
-  // Retry transient failures; the API makes repeated batches idempotent.
-  for (let attempt = 1; ; attempt++) {
-    try {
-      const res = await fetch(`${API}${path}`, {
-        method: "POST",
-        credentials: "include",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body ?? {}),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok) return data;
-      if (res.status < 500 || attempt === 3) throw new HttpError(res.status, data.detail);
-    } catch (error) {
-      if (error instanceof HttpError || attempt === 3) throw error;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 2000 * attempt));
-  }
+// The file itself is the request body; the API reads it (api/modules/uploads/reader.py).
+async function sendFile(path: string, file: Blob, params: Record<string, string>) {
+  const res = await fetch(`${API}${path}?${new URLSearchParams(params)}`, {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/octet-stream" },
+    body: file,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new HttpError(res.status, data.detail);
+  return data;
 }
 
 function autoGuess(headers: string[]): Record<string, string> {
@@ -114,22 +103,24 @@ function ContactsPage() {
     setFile(selected);
     reset();
     if (!selected) return;
-    if (!/\.(csv|xlsx|xls)$/i.test(selected.name)) {
-      setError("Only CSV and Excel files are allowed");
+    if (!/\.(csv|xlsx)$/i.test(selected.name)) {
+      setError("Only CSV and Excel (.xlsx) files are allowed");
       return;
     }
 
     setLoading(true);
     try {
-      const found = await readHeaders(selected);
-      if (!found.some(Boolean)) {
-        setError("The file is empty");
-        return;
-      }
+      // A CSV's header row is in its first megabyte; an .xlsx is a zip, so it goes whole.
+      const head = /\.csv$/i.test(selected.name) ? selected.slice(0, 1024 * 1024) : selected;
+      const { headers: found } = await sendFile("/uploads/headers", head, { file_name: selected.name });
       setHeaders(found);
       setMapping(autoGuess(found));
-    } catch {
-      setError("This file could not be read. Check that it is a CSV or Excel file.");
+    } catch (error) {
+      setError(
+        error instanceof HttpError
+          ? errorMessage(error.status, error.message)
+          : "This file could not be read: could not reach the server.",
+      );
     } finally {
       setLoading(false);
     }
@@ -145,22 +136,18 @@ function ContactsPage() {
     setResult("");
     setLoading(true);
     try {
-      const { upload: created } = await post("/uploads", { file_name: file.name.slice(0, 255), headers, mapping });
-      let sent = 0;
-      let batch = 0;
-      for await (const rows of readRows(file, BATCH)) {
-        await post(`/uploads/${created.id}/rows`, { batch: batch++, rows });
-        sent += rows.length;
-        setResult(`Sending ${file.name}… ${sent.toLocaleString()} rows. Keep this page open until it's sent.`);
-      }
-      let { upload } = await post(`/uploads/${created.id}/finish`, { rows_total: sent });
+      setResult(`Uploading ${file.name}… Keep this page open until it's sent.`);
+      let { upload } = await sendFile("/uploads", file, {
+        file_name: file.name.slice(0, 255),
+        mapping: JSON.stringify(mapping),
+      });
       while (upload.status === "IMPORTING") {
         setResult(
           `Importing ${file.name} in the background: ${upload.rows_done.toLocaleString()} of ` +
-            `${sent.toLocaleString()} rows saved. You can leave this page.`,
+            `${upload.rows_total.toLocaleString()} rows saved. You can leave this page.`,
         );
         await new Promise((resolve) => setTimeout(resolve, 2000));
-        const poll = await fetch(`${API}/uploads/${created.id}`, { credentials: "include" });
+        const poll = await fetch(`${API}/uploads/${upload.id}`, { credentials: "include" });
         if (poll.ok) upload = (await poll.json()).upload;
       }
       if (upload.status === "FAILED") {
@@ -178,7 +165,7 @@ function ContactsPage() {
       setError(
         error instanceof HttpError
           ? errorMessage(error.status, error.message)
-          : "The upload stopped before every row was sent: could not reach the server. Upload the file again.",
+          : "The upload stopped before the whole file was sent: could not reach the server. Upload the file again.",
       );
     } finally {
       setLoading(false);
@@ -197,11 +184,11 @@ function ContactsPage() {
         </CardHeader>
         <CardContent className="flex flex-col gap-6">
           <div className="flex flex-col gap-2">
-            <Label htmlFor="file">File (.csv, .xlsx, .xls)</Label>
+            <Label htmlFor="file">File (.csv, .xlsx)</Label>
             <input
               id="file"
               type="file"
-              accept=".csv,.xlsx,.xls"
+              accept=".csv,.xlsx"
               onChange={onFileChange}
               className="text-sm file:mr-4 file:rounded-md file:border file:border-input file:bg-transparent file:px-3 file:py-1.5 file:text-sm"
             />
