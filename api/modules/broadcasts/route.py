@@ -42,11 +42,8 @@ async def create_broadcast(
     body: BroadcastCreate,
     session: AsyncSession = Depends(get_session),
 ):
-    """Queue a template send to every selected contact, now or at scheduled_at.
-
-    Returns as soon as the recipients are recorded; the worker does the
-    fan-out. Poll GET /broadcasts/{id} for progress.
-    """
+    """Queue a template broadcast now or at scheduled_at; poll GET /broadcasts/{id} for worker
+    progress."""
     return await controller.create_broadcast(request, body, session)
 
 
@@ -95,11 +92,8 @@ async def get_broadcast(
 async def broadcast_report(
     request: Request, broadcast_id: int, session: AsyncSession = Depends(get_session)
 ):
-    """Recipient counts by status, read from ClickHouse.
-
-    Same count keys as GET /broadcasts/{id}. Lags webhooks by about a second;
-    503 while ClickHouse is unreachable.
-    """
+    """ClickHouse recipient counts matching GET /broadcasts/{id}; briefly delayed after webhooks,
+    503 if unavailable."""
     return await controller.broadcast_report(request, broadcast_id, session)
 
 

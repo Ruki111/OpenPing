@@ -89,12 +89,8 @@ def health_check():
 
 @app.get("/health/analytics")
 async def analytics_health():
-    """Whether ClickHouse answers. Kept off /health, which Caddy makes public.
-
-    Always 200, so no orchestrator restarts the API over a ClickHouse outage.
-    While it is down, sending waits and confirmed webhooks wait in RabbitMQ:
-    alert on "clickhouse": "unreachable".
-    """
+    """Internal ClickHouse probe; always returns 200 to avoid restart loops. Alert on
+    "clickhouse": "unreachable"."""
     try:
         await clickhouse.execute("SELECT 1", timeout=3)
     except Exception as error:

@@ -178,9 +178,8 @@ async def run() -> int:
 
             with patch.object(importer, "QUEUE", f"import-test-{RUN}"), patch.object(importer, "RETRY_SECONDS", 0.1), \
                     patch.object(importer, "import_batch", flaky):
-                # Sent while no worker runs, then two hours pass: on starting,
-                # the worker checks for abandoned uploads as it starts taking
-                # batches, and must not fail this one.
+                # Queue while the worker is down; startup cleanup must preserve fully submitted
+                # uploads even after two hours.
                 queued = await send_sheet(client, "queued.csv", sheet(2, start=400), MAPPING, batch=3)
                 await age(queued["id"])
                 worker = asyncio.create_task(importer.run_forever())

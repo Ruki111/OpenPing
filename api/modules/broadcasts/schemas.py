@@ -4,10 +4,8 @@ from typing import Optional
 from pydantic import field_validator, model_validator
 from sqlmodel import Field, SQLModel
 
-# Deliberately no per-recipient cap here. Meta's messaging limit (1K / 10K /
-# 100K unique customers per rolling 24 hours, by tier) is the real ceiling, it
-# is per-WABA rather than per-request, and it changes as an account warms up —
-# a number hard-coded here would be wrong for most accounts most of the time.
+# Audience size is governed by Meta's account messaging limit, checked separately from request
+# validation.
 
 
 class BroadcastVariables(SQLModel):
@@ -64,11 +62,8 @@ class BroadcastPreview(BroadcastVariables):
 
 
 class BroadcastTest(BroadcastVariables):
-    """Send the real message to one of your own contacts before the blast.
-
-    A contact rather than a bare number, so `contact.*` variables resolve
-    exactly as they will for everyone else.
-    """
+    """Send a real test message to a contact so contact.* variables resolve as they do in the
+    broadcast."""
 
     template_id: int
     contact_id: int

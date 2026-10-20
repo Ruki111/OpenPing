@@ -1,12 +1,5 @@
-"""Hands broadcasts to RabbitMQ. See docs/Messaging/queue-decision.md.
-
-One durable queue per sending number, `send.<phone_number_id>`, with single
-active consumer: however many workers run, only one sends for a number at a
-time. Different numbers have different queues, so they run side by side.
-
-A job carries only the broadcast id. PostgreSQL stays the record of what was
-sent, so a job delivered twice re-runs an idempotent send, not a double bill.
-"""
+"""Durable single-active-consumer queue per sending number. Jobs carry IDs; PostgreSQL progress
+makes duplicate delivery safe. See docs/Messaging/queue-decision.md."""
 
 import json
 import logging
@@ -62,18 +55,13 @@ async def get_channel() -> aio_pika.abc.AbstractChannel:
 
 
 async def publish_broadcast(broadcast_id: int, phone_number_id: str | None) -> bool:
-    """Queue a broadcast to send now. Call only after its rows are committed.
-
-    Never raises: the broadcast is already saved as QUEUED, so a broker that
-    is down must not turn a successful create into a 500. Anything not
-    confirmed here is republished by the scheduler (consumer.py).
-    """
+    """Publish only after commit; never raise on broker failure, since the scheduler republishes
+    unconfirmed jobs."""
     if not phone_number_id:
         logger.warning("Broadcast %s not published: no sending number", broadcast_id)
         return False
-    # Taken before publishing: a consumer may finish and re-queue the
-    # broadcast before the UPDATE below, and that later run_after must still
-    # read as "due again since the last publish".
+    # Capture publish time before a consumer can requeue; later run_after values must remain
+    # eligible for republishing.
     published_at = utcnow()
     try:
         channel = await get_channel()

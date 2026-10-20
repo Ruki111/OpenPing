@@ -74,11 +74,7 @@ async def list_contacts(
 async def set_opt_out(
     request: Request, contact_id: int, opted_out: bool, session: AsyncSession
 ) -> dict:
-    """Opt a contact's number out of (or back into) broadcasts by hand.
-
-    Stored against the number, like a STOP reply, so it covers every list
-    the same person appears in.
-    """
+    """Set WABA-wide phone suppression manually, applying to every list like a STOP reply."""
     contact = await session.get(Contact, contact_id)
     if contact is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Contact not found")
@@ -105,12 +101,8 @@ async def set_opt_out(
 
 
 async def insert_new(session: AsyncSession, rows: list[dict], created_by: int) -> list[int]:
-    """Insert contacts whose number isn't stored yet; existing ones are left
-    exactly as they are. Returns the new ids.
-
-    Sorted by number so concurrent imports lock in the same order and can't
-    deadlock on numbers they share.
-    """
+    """Return IDs of newly inserted numbers; preserve existing contacts and sort inserts to
+    prevent concurrent deadlocks."""
     rows = sorted(rows, key=lambda row: phone_digits(row["phone"]))
     result = await session.execute(
         insert(Contact)

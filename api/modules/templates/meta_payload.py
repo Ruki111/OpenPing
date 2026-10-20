@@ -1,23 +1,12 @@
-"""Translate the stored template shape into Meta's `components` array.
-
-Our schema keeps header/body/footer/buttons as named fields because that is
-how the builder UI thinks about them; Meta wants a flat, typed list with
-example values nested per component.
-
-Meta has no template `type` field — a carousel template is simply one that
-carries a CAROUSEL component. We carry the name anyway, in the stored blob,
-because the builder has to know which form to reopen and the list has to know
-what to label a row.
-"""
+"""Translate stored header/body/footer/buttons to Meta's typed components. Local type names
+select builder forms; Meta infers types from component shape."""
 
 from modules.templates.schemas import TemplateCreate, variable_tokens
 
 _MEDIA_FORMATS = {"IMAGE", "VIDEO", "DOCUMENT"}
 
-# Buttons Meta labels itself. They are implied by the template type, so the
-# builder never offers them and the stored blob never lists them — carrying
-# them in `buttons` as well as in `type` would be the same fact twice, and the
-# two copies would drift.
+# Meta-generated buttons are implied by template type; omit them from stored buttons to avoid
+# duplicate state.
 _FIXED_BUTTONS = {
     "CATALOG": {"type": "CATALOG", "text": "View catalog"},
     "MPM": {"type": "MPM", "text": "View items"},
@@ -122,12 +111,8 @@ def _otp_button(otp_type: str, authentication) -> dict:
 
 
 def _authentication_components(authentication) -> list[dict]:
-    """Authentication templates have no author-written copy.
-
-    The body is a flag, the footer is a number, and the OTP button is the
-    whole message. Sending an ordinary text body under the AUTHENTICATION
-    category is rejected every time.
-    """
+    """Meta generates authentication copy from body flags, footer expiry, and the OTP button;
+    authored text is invalid."""
     components: list[dict] = [
         {
             "type": "BODY",
@@ -142,10 +127,7 @@ def _authentication_components(authentication) -> list[dict]:
             }
         )
 
-    # One OTP button, whatever the type. Zero-tap's copy-code fallback is
-    # WhatsApp's own doing on non-Android devices, not a second button we
-    # send: Meta's payload examples carry exactly one, and its buttons array
-    # is what the template is reviewed against.
+    # Send exactly one OTP button; WhatsApp supplies zero-tap's copy-code fallback itself.
     components.append(
         {
             "type": "BUTTONS",
@@ -162,9 +144,8 @@ def _card_components(card, parameter_format: str) -> dict:
 
     buttons = [_button_component(button) for button in card.buttons]
     if not buttons and card.header.format == "PRODUCT":
-        # A product card must carry exactly one button: either an author's URL
-        # button, or the in-app "View" that opens the cart. Without one the
-        # card has nothing to tap and Meta rejects the template.
+        # Product cards require exactly one URL or in-app View button; Meta rejects cards without
+        # one.
         buttons = [dict(_FIXED_BUTTONS["SPM"])]
     if buttons:
         components.append({"type": "BUTTONS", "buttons": buttons})
@@ -242,15 +223,8 @@ def to_stored_components(body: TemplateCreate) -> dict:
     }
 
 
-# --- Meta -> stored ---------------------------------------------------------
-#
-# The inverse of to_meta_components, used when sync pulls down a template that
-# was created or edited outside OpenPing.
-#
-# The key sets below must match what to_stored_components produces EXACTLY.
-# Sync detects drift by comparing this output against the stored blob, so a
-# single extra or missing key would make every locally created template report
-# drift on every sync, forever. `test_meta_payload.py` asserts the round trip.
+# Keep inverse mapping keys identical to to_stored_components to avoid phantom sync drift;
+# test_meta_payload.py checks the round trip.
 
 _KNOWN_HEADER_FORMATS = {"TEXT", "IMAGE", "VIDEO", "DOCUMENT", "LOCATION", "PRODUCT"}
 
@@ -348,10 +322,8 @@ def _button_from_meta(button: dict) -> dict | None:
     if btype == "VOICE_CALL":
         return {"type": btype, "text": button.get("text")}
 
-    # OTP / CATALOG / MPM / SPM. These must never reach the
-    # stored buttons list — the builder does BUTTON_ICONS[button.type] and an
-    # unknown type renders undefined, which blanks the whole page. The ones
-    # that identify a template type are picked up by _detect_type instead.
+    # Exclude OTP/catalog/product buttons from the builder's list; _detect_type handles them, and
+    # unknown buttons break rendering.
     return None
 
 
@@ -428,13 +400,8 @@ def _is_upload_handle(value) -> bool:
 
 
 def merge_media_handles(mapped: dict, stored: dict | None) -> dict:
-    """Keep our upload handles when Meta hands back CDN URLs.
-
-    A GET returns a media header's `header_handle` as a link to the hosted
-    asset. That link is not a handle: resubmitting it on the next edit is
-    rejected. So a synced media template would report drift forever and become
-    un-editable — unless the handle we originally uploaded is kept.
-    """
+    """Preserve uploaded handles when Meta returns CDN URLs; those URLs cannot be resubmitted as
+    header handles."""
     if not isinstance(stored, dict):
         return mapped
 
@@ -480,13 +447,8 @@ def _detect_type(components: list[dict]) -> str:
 
 
 def from_meta_components(components: list[dict]) -> dict:
-    """Convert Meta's components array into our stored shape.
-
-    Anything we cannot model is collected under "unsupported" rather than
-    dropped or half-mapped, so one exotic template cannot break a whole sync.
-    That key is omitted when empty so locally created rows never gain a key
-    they did not have.
-    """
+    """Convert Meta components to stored shape, collecting unmodeled input under unsupported;
+    omit that key when empty."""
     template_type = _detect_type(components)
 
     stored: dict = {
@@ -521,9 +483,8 @@ def from_meta_components(components: list[dict]) -> dict:
                 unsupported.append(component)
             else:
                 seen.add(ctype)
-                # An SPM's PRODUCT header is implied by the type, exactly as
-                # to_meta_components synthesises it. Storing it too would be
-                # the same fact twice, and the copies would drift.
+                # SPM's PRODUCT header is implied by type; storing it separately would cause sync
+                # drift.
                 if not (template_type == "SPM" and mapped["format"] == "PRODUCT"):
                     stored["header"] = mapped
 

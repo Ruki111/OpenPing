@@ -1,25 +1,5 @@
-"""How fast a broadcast sends: Meta's limit for the number, checked before
-sending, and a rate limiter that keeps under it.
-
-Meta allows each business phone number a throughput, in messages per second,
-incoming and outgoing together. What is documented, and what this relies on
-(https://developers.facebook.com/documentation/business-messaging/whatsapp/throughput,
-checked 20 October 2026, and the connected number's own answer):
-
-- `throughput.level` "STANDARD" is the default, 80 messages a second.
-- A number also used in the WhatsApp Business app (`is_on_biz_app`) is fixed
-  at 20 a second.
-- Meta upgrades busy numbers to 1,000 a second, but doesn't document the level
-  name that reports it. Any level other than STANDARD is therefore paced as
-  STANDARD, never faster, and logged, so it can be added once it's known.
-- No answer at all: 20 a second, the lowest documented throughput.
-
-The number's limits are read from the Graph API in one call
-(`{phone-number-id}?fields=throughput,is_on_biz_app,
-whatsapp_business_manager_messaging_limit`) at the start of every run, and
-kept for a few minutes. The daily messaging limit in the same answer is used
-by allowance.py. See docs/broadcast.md, "How fast it sends".
-"""
+"""Pace against Meta's per-number throughput: STANDARD 80/s, coexistence/unknown response 20/s.
+Unknown levels stay at STANDARD; see docs/broadcast.md."""
 
 import asyncio
 import logging
@@ -48,10 +28,8 @@ _limiters: dict[str, "RateLimiter"] = {}
 
 
 class RateLimiter:
-    """Evenly spaced acquisitions; numbered senders share a PostgreSQL budget.
-
-    A number-less instance is a local limiter for standalone callers/tests.
-    """
+    """Evenly spaced sends share a PostgreSQL budget per number; number-less instances use a
+    local limiter."""
 
     def __init__(self, rate: float, number: str | None = None) -> None:
         self.rate = rate

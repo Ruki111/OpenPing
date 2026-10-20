@@ -118,12 +118,7 @@ async def upload_media(file: UploadFile) -> dict:
 async def _owned_broadcast(
     session: AsyncSession, broadcast_id: int, owner_id: int
 ) -> Broadcast:
-    """Broadcasts are per-user, unlike templates.
-
-    A template is an asset of the WABA and shared; a broadcast is a record of
-    who *this* account messaged, built from their own contact list, so another
-    user's broadcast is indistinguishable from one that does not exist.
-    """
+    """Fetch a user-owned broadcast; another user's broadcast returns 404."""
     broadcast = await session.get(Broadcast, broadcast_id)
     if broadcast is None or broadcast.owner_id != owner_id:
         raise HTTPException(
@@ -133,12 +128,8 @@ async def _owned_broadcast(
 
 
 async def _dashboard_counts(owner_id: int, broadcasts: list[Broadcast]) -> dict[int, dict]:
-    """Recipient counts per broadcast, from ClickHouse only.
-
-    Derived on read, never stored: webhooks arrive out of order and more than
-    once. Empty if ClickHouse is unreachable; the list still shows the
-    broadcasts, and the detail page answers 503.
-    """
+    """Derive recipient counts from strongest ClickHouse events; return empty counts during an
+    outage."""
     if not broadcasts:
         return {}
     try:
@@ -179,12 +170,8 @@ async def daily_allowance() -> dict:
 
 
 async def list_sendable_templates(request: Request, session: AsyncSession) -> dict:
-    """Approved templates that can actually be broadcast, each with the
-    variables the form has to collect.
-
-    Derived here so the placeholder rules stay in one place — the builder,
-    the sender and this list all read the same stored components.
-    """
+    """List approved sendable templates with required variables derived from their stored
+    components."""
     rows = (
         await session.exec(
             select(Template).where(
@@ -250,11 +237,7 @@ async def preview_broadcast(
 async def _sendable_template(
     session: AsyncSession, template_id: int, waba_id: str | None, variables: dict, columns=()
 ) -> Template:
-    """The template, if it can be sent with these variables; 4xx otherwise.
-
-    Shared by the real send and the test send, so a test that passes means
-    the broadcast will not be refused for the same reason.
-    """
+    """Validate sendability and variables for both real and test sends; raise 4xx on rejection."""
     template = await _scoped_template(session, template_id, waba_id)
 
     if template.status != _SENDABLE_STATUS:
@@ -326,10 +309,8 @@ async def _opted_out_count(session: AsyncSession, waba_id: str, upload_id: int |
 
 
 async def _selection_upload(session: AsyncSession, owner_id: int, contact_ids: list[int]) -> tuple[Upload, list[Contact]]:
-    """Contacts picked by hand, saved as an upload so there is one way to send.
-
-    Each contact's own name is its row, so `contact.name` reads the same. Its
-    audience is written once the broadcast is sure to be created."""
+    """Represent hand-picked contacts as an upload, preserving contact.name; write its audience
+    after creation is assured."""
     contacts = (await session.exec(select(Contact).where(Contact.id.in_(contact_ids)))).all()
     contacts = [c for c in contacts if phone_digits(c.phone)]
     if not contacts:
@@ -398,17 +379,15 @@ async def create_broadcast(
         )
     total = upload.contacts
 
-    # Meta's daily messaging limit. More people than it allows in 24 hours
-    # can never go out: refused. More than is left of it today: created, and
-    # the sender waits until there's room (sender.py).
+    # Reject audiences exceeding the full daily limit; the sender waits if only today's remaining
+    # allowance is insufficient.
     phone_number_id = settings.meta_phone_number_id
     room = await allowance.check(phone_number_id, total - skipped)
     if room.status == "over":
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=room.message)
 
-    # Read before the commit below: committing expires every attribute on
-    # both rows, and touching template.name afterwards is a lazy load in a
-    # context that cannot do IO.
+    # Capture attributes before commit expires them; later lazy loads would fail in this async
+    # context.
     template_name = template.name
 
     broadcast = Broadcast(
@@ -598,9 +577,8 @@ async def _recipients(
     from ClickHouse. Contacts with no row yet are PENDING."""
     if broadcast.upload_id is None:
         return []
-    # While the upload's audience is kept, everyone is listed, PENDING ones
-    # too; once it's deleted, everyone ClickHouse has a row for (everyone
-    # that was ever taken), with the contact's own name.
+    # Use the retained audience to include PENDING contacts; after expiry, list contacts with
+    # ClickHouse events.
     try:
         kept = await audience.exists(broadcast.upload_id)
         if kept:
@@ -646,13 +624,8 @@ async def _clickhouse_counts(broadcast: Broadcast) -> dict[str, int]:
 
 
 async def broadcast_report(request: Request, broadcast_id: int, session: AsyncSession) -> dict:
-    """Recipient counts from ClickHouse, one per recipient.
-
-    Each recipient counts once, at its strongest event (the sender's outcome
-    or Meta's status), so duplicate and late webhooks can't inflate
-    anything. Keys match GET /broadcasts/{id}. Recipients with no event yet
-    (not sent yet) count as PENDING.
-    """
+    """Count each recipient's strongest ClickHouse event using GET /broadcasts/{id} keys; 503 if
+    unavailable."""
     owner_id = current_user_id(request)
     broadcast = await _owned_broadcast(session, broadcast_id, owner_id)
     async with _clickhouse_or_503(broadcast_id):
@@ -671,11 +644,7 @@ async def broadcast_report(request: Request, broadcast_id: int, session: AsyncSe
 async def export_broadcast(
     request: Request, broadcast_id: int, session: AsyncSession
 ) -> Response:
-    """Every recipient as CSV, for support and audit.
-
-    ponytail: built in memory — ~10 MB at 100k recipients. Stream it if
-    broadcasts grow past that.
-    """
+    """Export all recipients as CSV; currently built in memory (~10 MB per 100k recipients)."""
     owner_id = current_user_id(request)
     broadcast = await _owned_broadcast(session, broadcast_id, owner_id)
     async with _clickhouse_or_503(broadcast_id):
@@ -727,12 +696,8 @@ async def _set_status(
     new_status: str,
     allowed: tuple[str, ...],
 ) -> dict:
-    """Pause or cancel, as one conditional UPDATE.
-
-    Conditional so it cannot race the worker's own final write: whichever
-    lands first wins, and the sender's end-state write only applies while the
-    row is still SENDING. A sending broadcast stops after its current chunk.
-    """
+    """Conditionally pause/cancel without racing the worker's final write; sending stops after
+    the current chunk."""
     owner_id = current_user_id(request)
     broadcast = await _owned_broadcast(session, broadcast_id, owner_id)
 
@@ -768,22 +733,8 @@ async def retry_broadcast(
     session: AsyncSession,
     include_unknown: bool = False,
 ) -> dict:
-    """Resume: carry on sending to the contacts not yet taken, retries first.
-
-    Nobody already taken is sent to again, so anyone SENT stays sent rather
-    than being charged for again, and FAILED stays failed: a frequency cap or
-    an invalid number does not become deliverable by asking again.
-
-    `include_unknown` also resends to contacts still UNKNOWN: taken by a send
-    that was cut off, and never confirmed by a Meta webhook since. Meta may or
-    may not have those, so resending risks a duplicate. It is opt-in for
-    exactly that reason, and never the default.
-
-    Nothing is sent from here: the broadcast goes back to QUEUED, due now,
-    and the worker's atomic claim decides who runs it — so two resumes pressed
-    at once still produce one fan-out. Also how a rate-limited broadcast is
-    pushed to retry immediately instead of waiting out its backoff.
-    """
+    """Resume retries and untaken contacts; only include_unknown explicitly permits resending
+    uncertain outcomes."""
     owner_id = current_user_id(request)
     broadcast = await _owned_broadcast(session, broadcast_id, owner_id)
     _require_sending_configured()

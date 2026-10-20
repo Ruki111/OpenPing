@@ -163,9 +163,7 @@ async def run():
                     count_after = (await client.get("/broadcasts")).json()["total"]
                     check("invalid variable requests create no campaign rows", count_before == count_after)
 
-                # One campaign spans two chunks and contains accepted,
-                # locally invalid, permanently refused, throttled and unknown
-                # recipients. Everything here is fake and fully mocked.
+                # Cover mixed outcomes across two chunks with all provider sends mocked.
                 async with AsyncSession(engine) as session:
                     contacts = [Contact(name=f"Edge person {i}", phone={"country_code": "91", "number": f"7{int(RUN, 16) % 10**5:05d}{i:04d}"}, created_by=owner_id) for i in range(80)]
                     session.add_all(contacts)

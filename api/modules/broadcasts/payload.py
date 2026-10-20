@@ -1,30 +1,12 @@
-"""Turn a stored template plus a variable mapping into a send-time payload.
-
-Two different `components` arrays exist in this codebase and they are not the
-same thing:
-
-  modules/templates/meta_payload.py  builds the array that *defines* a template
-                                     — text with {{1}} in it, plus examples.
-  this module                        builds the array that *fills* one in when
-                                     it is sent — the actual values, in Meta's
-                                     header/body/button parameter shape.
-
-Nothing here stores anything new. Whether a template uses positional or named
-parameters is decided by looking at its own placeholders, because that is the
-only thing `parameter_name` depends on.
-"""
+"""Build send-time values for a stored template; templates/meta_payload.py builds its definition.
+Placeholder names determine parameter_name."""
 
 import re
 
 from modules.templates.schemas import variable_tokens
 
-# Only STANDARD templates can be broadcast today. The rest each need send-time
-# parameters this has no way to collect: a carousel needs per-card media and
-# body values, a limited-time offer needs an expiration timestamp, and the
-# catalog/product types need a catalog id and product retailer ids.
-# ponytail: one shape, because a marketing broadcast is a standard template in
-# practice. Add a type here together with the UI that collects its parameters —
-# accepting it without that just moves the failure to Meta.
+# Only STANDARD has supported send-time inputs. Add other types only alongside the UI that collects
+# their required parameters.
 SUPPORTED_TYPES = {"STANDARD"}
 
 # Header format -> the parameter type Meta wants for it.
@@ -34,10 +16,8 @@ MEDIA_FORMATS = {"IMAGE": "image", "VIDEO": "video", "DOCUMENT": "document"}
 CONTACT_FIELDS = ("name", "phone", "instagram_username", "facebook_user_id")
 _CONTACT_PREFIX = "contact."
 
-# Meta rejects a text parameter containing a newline, a tab, or more than four
-# consecutive spaces. A contact name pasted out of a spreadsheet carries all
-# three, and one bad name would otherwise fail that recipient for no reason a
-# user could act on.
+# Meta rejects newlines, tabs, and runs of more than four spaces in text parameters; normalize sheet
+# values.
 _WHITESPACE = re.compile(r"\s+")
 
 
@@ -46,19 +26,8 @@ class MissingValue(Exception):
 
 
 def phone_digits(phone: dict | None) -> str:
-    """Contact.phone ({country_code, number}) as Meta's `to` field wants it.
-
-    Digits only, country code first. Meta accepts a leading +, but stripping
-    everything is also what makes two spellings of the same number dedupe.
-
-    Deliberately a plain concatenation. This used to drop the country code
-    whenever the national number happened to begin with the same digits, to
-    repair a sheet that had doubled it up — but Italian mobiles start 39x
-    under country code 39, and Kazakh ones 7xx under 7, so it silently
-    rewrote correct numbers into different, real ones. A doubled country code
-    fails loudly at Meta as one visible per-recipient error; a rewritten one
-    messages a stranger and bills for it.
-    """
+    """Join country code and national digits without stripping overlapping prefixes. Italian 39x
+    and Kazakh 7xx numbers would otherwise be rewritten to other recipients."""
     if not isinstance(phone, dict):
         return ""
     country = re.sub(r"\D", "", str(phone.get("country_code") or ""))
@@ -67,12 +36,8 @@ def phone_digits(phone: dict | None) -> str:
 
 
 def is_named(tokens: list[str]) -> bool:
-    """Named unless the placeholders are numbers.
-
-    `parameter_format` is not stored on the template — it does not need to be.
-    A template's own placeholders say which it is, and schemas.py already
-    refuses to let the two styles be mixed.
-    """
+    """Infer named parameters from nonnumeric placeholders; schema validation forbids mixed
+    styles."""
     return bool(tokens) and not tokens[0].isdigit()
 
 
@@ -88,12 +53,8 @@ def _text_param(token: str, value: str) -> dict:
 
 
 def _resolve(spec, contact, label: str, fields: dict | None = None) -> str:
-    """A mapping entry resolved for one recipient.
-
-    `contact.<field>` reads the recipient: the upload's row for them first
-    (`fields`, what this file said), then the contact itself. Anything else is
-    a literal that every recipient gets.
-    """
+    """Resolve contact.<field> from upload fields first, then the contact; all other values are
+    literals."""
     spec = "" if spec is None else str(spec)
     if spec.startswith(_CONTACT_PREFIX):
         field = spec[len(_CONTACT_PREFIX) :]
@@ -140,11 +101,7 @@ def unsupported_reason(stored: dict | None) -> str | None:
 
 
 def required_variables(stored: dict | None) -> dict:
-    """Every value the sender will need, in a shape the form can render.
-
-    Derived here rather than in the frontend so the placeholder rules live in
-    exactly one place — the frontend asks the API what to collect.
-    """
+    """Derive required send-time inputs for the form so placeholder rules stay in the API."""
     stored = stored or {}
     header = stored.get("header") or {}
     header_format = header.get("format")
@@ -197,10 +154,8 @@ def required_variables(stored: dict | None) -> dict:
 def missing_variables(
     stored: dict | None, variables: dict | None, columns: list[str] | tuple = ()
 ) -> list[str]:
-    """What the mapping does not cover. Checked once at create time, before a
-    single message goes out — the alternative is discovering it ten thousand
-    identical Graph rejections later. `columns` are the upload's own columns,
-    which `contact.<column>` may also name."""
+    """Find missing mapping values before sending; contact.<column> may reference the upload's
+    columns."""
     required = required_variables(stored)
     variables = variables or {}
     missing: list[str] = []
@@ -249,12 +204,8 @@ def missing_variables(
 def build_components(
     stored: dict | None, variables: dict | None, contact=None, fields: dict | None = None
 ) -> list[dict]:
-    """The `components` array for one recipient.
-
-    Only components that carry a value appear. A template whose body has no
-    placeholders sends with no components at all, which is exactly what Meta
-    expects — an empty parameters array is an error, not a no-op.
-    """
+    """Build one recipient's components, omitting components with no values; Meta rejects empty
+    parameter arrays."""
     stored = stored or {}
     variables = variables or {}
     components: list[dict] = []
@@ -330,9 +281,8 @@ def build_components(
         key = str(index)
 
         if btype == "URL" and variable_tokens(button.get("url") or ""):
-            # A URL button's variable is always the tail of the URL and always
-            # a plain text parameter — it never takes parameter_name, whatever
-            # format the rest of the template uses.
+            # URL variables are plain-text suffixes and never take parameter_name, even in named
+            # templates.
             value = _resolve(button_vars.get(key), contact, f"button {index + 1}", fields)
             components.append(
                 {

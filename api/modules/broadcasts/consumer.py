@@ -1,27 +1,5 @@
-"""RabbitMQ consumers for the sending number, plus the scheduler that feeds them.
-
-Each number's queue has single active consumer and this consumes with
-prefetch 1, so one number sends one broadcast at a time across every process,
-and different numbers send in parallel. sender_free() enforces the same rule
-in PostgreSQL, which stays the source of truth.
-
-Acks: a job is acked once run_broadcast returns, whatever happened, because
-run_broadcast records every outcome in PostgreSQL itself. A job for a
-broadcast that is done, paused or held by a live lease is a no-op. A job
-that was due but could not run (its number busy, or an error before the
-claim) is acked and marked for the scheduler to republish on its next tick.
-Redelivery is never a resend: run_broadcast only sends PENDING recipients.
-
-Crashes and shutdowns: a graceful shutdown cancels the running job, which
-hands its broadcast back as QUEUED at once (sender._hand_back). A worker that
-dies outright never acks; RabbitMQ redelivers, the redelivery finds the lease
-still held and no-ops, and the scheduler republishes once the lease (60s)
-expires.
-
-The scheduler is the only time-based part: RabbitMQ cannot hold a job for
-days, so scheduled broadcasts and rate-limit backoffs wait in PostgreSQL as
-QUEUED with a future run_after, and get published once due.
-"""
+"""Consume one broadcast per number using single-active-consumer queues and prefetch 1.
+PostgreSQL leases/progress make redelivery safe; the scheduler republishes due work."""
 
 import asyncio
 import json
@@ -43,10 +21,7 @@ from modules.templates.model import utcnow
 logger = logging.getLogger(__name__)
 
 SCHEDULER_SECONDS = 1
-# Last-resort safety net for a job that was published but never ran and
-# could not even be marked for republishing: a job lost by the broker, or a
-# consumer that failed while the database was down. Republishing is harmless
-# (a duplicate job is a no-op), so this only bounds how long one can sit.
+# Republish stale jobs to recover broker loss or pre-claim failures; duplicate jobs are idempotent.
 REPUBLISH_AFTER = timedelta(minutes=15)
 # Per tick. Anything beyond waits for the next tick.
 _SCHEDULER_BATCH = 500
@@ -90,9 +65,7 @@ async def _on_message(message: aio_pika.abc.AbstractIncomingMessage) -> None:
         # RabbitMQ gives the job to the next consumer straight away.
         raise
     except Exception:
-        # run_broadcast records its own failures; reaching here means it broke
-        # before or around the claim (database down, say). Nothing unrecorded
-        # was sent.
+        # Failure before/around the claim: no unrecorded send occurred, so allow republishing.
         logger.exception("Broadcast job %s failed", broadcast_id)
         await _republish_soon(broadcast_id)
     finally:
@@ -129,9 +102,7 @@ async def publish_due() -> int:
                     claimable(now),
                     or_(
                         Broadcast.published_at.is_(None),
-                        # Due again since the last publish: a schedule or
-                        # backoff that has passed, a resume, or a lease that
-                        # stopped heartbeating after the job was taken.
+                        # Republish newly due schedules, backoffs, resumes, and expired leases.
                         Broadcast.published_at
                         < func.greatest(Broadcast.run_after, Broadcast.updated_at),
                         Broadcast.published_at < now - REPUBLISH_AFTER,
@@ -171,11 +142,7 @@ async def _numbers_to_consume() -> set[str]:
 
 
 async def run_forever() -> None:
-    """Consume every active number's queue and run the scheduler.
-
-    ponytail: consumers are only ever added, for the life of the process.
-    A WABA has a handful of numbers, so an idle consumer costs nothing.
-    """
+    """Consume active numbers and run the scheduler; consumers remain until process exit."""
     connection = None
     consuming: set[str] = set()
     try:

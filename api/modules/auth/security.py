@@ -6,9 +6,8 @@ from jwt import InvalidTokenError
 
 from modules.environment_variable_settings import settings
 
-# bcrypt 5.x raises instead of silently truncating past this, so it is a real
-# limit on what a password may be, not an implementation detail. 72 *bytes*,
-# not characters: 25 CJK characters already exceed it.
+# bcrypt rejects passwords over 72 bytes, including multibyte characters; enforce this before
+# hashing.
 PASSWORD_MAX_BYTES = 72
 
 

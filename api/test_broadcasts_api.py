@@ -551,10 +551,8 @@ async def broadcast_flow(client, stub, template_id, contact_ids, fail) -> None:
     if stub.calls or detail["broadcast"]["status"] != "FAILED":
         fail("A campaign was sent through a different WABA")
 
-    # Two fan-outs racing over one broadcast must not both send. The
-    # controller's status check cannot stop this — background tasks start
-    # after the response is flushed — so the claim inside run_broadcast is
-    # what has to hold.
+    # The worker's claim must prevent racing fan-outs; a request-time status check cannot serialize
+    # background tasks.
     from modules.broadcasts.sender import run_broadcast
 
     stub.calls.clear()
@@ -586,10 +584,7 @@ async def broadcast_flow(client, stub, template_id, contact_ids, fail) -> None:
             f"expected {sends_from_create}"
         )
 
-    # --- a crash mid-chunk must not become a duplicate send ----------------
-    #
-    # Taking is what closes this: contacts handed to Meta but never recorded
-    # are in_flight, and the next run writes them UNKNOWN instead of sending.
+    # Recover unrecorded in-flight contacts as UNKNOWN after a crash; never resend automatically.
     stub.calls.clear()
     later = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()
     crashed = await create(client, template_id=template_id, scheduled_at=later)

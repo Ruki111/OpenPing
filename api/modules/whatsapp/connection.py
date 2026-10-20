@@ -1,7 +1,5 @@
-"""Resolve the WhatsApp connection (env or DB, never mixed) into `settings.meta_*`.
-
-The mirror is per process; `GET /whatsapp/connection` re-applies it.
-"""
+"""Resolve env or DB credentials without mixing; mirror per process into settings.meta_*,
+refreshed by connection GET."""
 
 import logging
 import secrets
@@ -105,12 +103,8 @@ async def load_into_settings(
 async def validate_credentials(
     *, access_token: str, waba_id: str, phone_number_id: str
 ) -> dict:
-    """Prove the token reaches the WABA and that the number belongs to it.
-
-    Returns the phone number's Graph record. Raises MetaApiError, whose
-    message is Meta's own — "invalid OAuth access token" is more useful to the
-    user than anything we could paraphrase.
-    """
+    """Verify token access and number ownership; return the number's Graph record or raise
+    MetaApiError."""
     numbers = await whatsapp._request(
         "GET",
         f"{waba_id}/phone_numbers",

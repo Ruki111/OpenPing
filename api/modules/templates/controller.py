@@ -33,35 +33,21 @@ _GONE_STATUSES = ("DELETED", "PENDING_DELETION")
 
 
 def _active_waba_id() -> str | None:
-    """The WABA the current request operates on.
-
-    Deployment-wide: the WABA entered during onboarding, mirrored into
-    `settings` by modules/whatsapp/connection.py. If connections ever become
-    per-tenant, this becomes a per-tenant lookup and every query below
-    follows automatically.
-    """
+    """The deployment-wide onboarding WABA, mirrored into settings by whatsapp/connection.py."""
     return settings.meta_waba_id or None
 
 
 def _waba_scope(waba_id: str | None):
-    """Rows visible for the active WABA.
-
-    Templates are WABA-scoped, not per-user: a template is an asset of the
-    WhatsApp Business Account, its name is unique within that account, and
-    anyone sending on it can use it. Rows with a NULL waba_id stay visible —
-    those are DRAFTs saved before credentials were configured.
-    """
+    """Templates are shared within the active WABA; NULL WABA drafts remain visible until
+    credentials are configured."""
     if waba_id is None:
         return Template.waba_id.is_(None)
     return or_(Template.waba_id == waba_id, Template.waba_id.is_(None))
 
 
 def _meta_http_error(error: "whatsapp.MetaApiError") -> HTTPException:
-    """Meta refused (400) vs. we could not ask it (502).
-
-    `code` is absent only when the Graph API was never reached, which is the
-    one case worth retrying unchanged.
-    """
+    """Map Meta rejection to 400, transport failure to 502; missing code means Graph was never
+    reached."""
     return HTTPException(
         status_code=(
             status.HTTP_400_BAD_REQUEST
@@ -73,13 +59,8 @@ def _meta_http_error(error: "whatsapp.MetaApiError") -> HTTPException:
 
 
 def _require_meta_configured() -> None:
-    """Guard for a row Meta already knows about.
-
-    `settings.meta_configured` says whether we can talk to Meta, not whether a
-    template is local — reading it as the latter meant that with the token
-    unset, deleting a live template quietly tombstoned it here while it kept
-    sending, and an edit was saved locally for the next sync to discard.
-    """
+    """Require credentials before changing Meta-backed rows, even if the current connection is
+    unconfigured."""
     if not settings.meta_configured:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -93,11 +74,7 @@ def _require_meta_configured() -> None:
 async def _scoped_template(
     session: AsyncSession, template_id: int, waba_id: str | None
 ) -> Template:
-    """Fetch a template visible to the active WABA, or 404.
-
-    Scoped by WABA, not by owner: a template belonging to another account is
-    indistinguishable from one that does not exist.
-    """
+    """Fetch an active-WABA template or 404, hiding templates belonging to other WABAs."""
     template = await session.get(Template, template_id)
     if (
         template is None
@@ -149,11 +126,7 @@ def apply_meta_state(
     category: str | None = None,
     components: dict | None = None,
 ) -> bool:
-    """Fold a Meta-reported state onto a row. Returns True if anything moved.
-
-    Shared by the webhook receiver and the polling sync so both paths converge
-    on identical rows regardless of which one observes the change first.
-    """
+    """Apply Meta state consistently for webhooks and sync; return whether the row changed."""
     changed = False
 
     if new_status and new_status != template.status:
@@ -292,10 +265,8 @@ async def create_template(
             # error.code is absent only when the Graph API was never
             # reached; a timeout is not evidence of a name conflict.
             if error.code and await _recently_deleted(session, body.name, waba_id):
-                # Added to Meta's reason, never in place of it: the name
-                # lockout is the likeliest cause here but not the only one,
-                # and overwriting a real rejection would send the user hunting
-                # for the wrong problem.
+                # Append the possible name-lockout explanation; preserve Meta's reason because other
+                # rejection causes exist.
                 detail = dict(error.detail)
                 detail["message"] = (
                     f"{error.message} Note that '{body.name}' was deleted "
@@ -354,10 +325,8 @@ async def create_template(
 
 
 def _map_components(item: dict) -> dict | None:
-    """Map one Meta template's components, or None if it cannot be mapped.
-
-    One exotic template must not take down the whole sync.
-    """
+    """Map one template's components; return None on unsupported input without failing the whole
+    sync."""
     try:
         return from_meta_components(item.get("components") or [])
     except Exception:
@@ -370,11 +339,8 @@ def _map_components(item: dict) -> dict | None:
 
 
 async def _fetch_remote_templates() -> tuple[dict[str, dict], bool]:
-    """Page Meta's template list. Returns (by_meta_id, walk_completed_cleanly).
-
-    The completion flag gates the DELETED sweep: a truncated walk would
-    otherwise mass-mark every local row as deleted upstream.
-    """
+    """Return (by_meta_id, walk_completed_cleanly); only a complete walk permits the DELETED
+    sweep."""
     remote: dict[str, dict] = {}
     after: str | None = None
     complete = False
@@ -391,9 +357,7 @@ async def _fetch_remote_templates() -> tuple[dict[str, dict], bool]:
         for item in data:
             remote[str(item["id"])] = item
 
-        # `next` is the only reliable "there is more" signal: Graph returns
-        # cursors.after on the final page as well, and following it yields an
-        # empty page that used to abort the walk and skip the DELETED sweep.
+        # Only next reliably signals another page; cursors.after also appears on the last page.
         paging = page.get("paging") or {}
         if not paging.get("next"):
             complete = True
@@ -414,12 +378,8 @@ async def _fetch_remote_templates() -> tuple[dict[str, dict], bool]:
 
 
 async def sync_templates(request: Request, session: AsyncSession) -> dict:
-    """Reconcile local rows against Meta, importing anything we do not have.
-
-    The webhook is the primary signal for templates we created; this is the
-    repair path for events missed while the service was down, and the only way
-    templates created in WhatsApp Manager ever reach us.
-    """
+    """Reconcile with Meta, repairing missed webhooks and importing templates created outside
+    OpenPing."""
     if not settings.meta_configured:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -428,11 +388,8 @@ async def sync_templates(request: Request, session: AsyncSession) -> dict:
 
     waba_id = _active_waba_id()
 
-    # Meta first, deliberately. A query opens the transaction and checks a
-    # connection out of the pool, and this walk is up to 50 sequential Graph
-    # calls at 30s each — holding a connection across it lets a Meta slowdown
-    # drain the pool and stall every other request, including the auth
-    # middleware's own lookup.
+    # Fetch Meta pages before opening a DB transaction so slow Graph calls cannot exhaust the
+    # connection pool.
     remote, walk_complete = await _fetch_remote_templates()
 
     rows = (
@@ -444,9 +401,8 @@ async def sync_templates(request: Request, session: AsyncSession) -> dict:
         )
     ).all()
     by_meta_id = {row.meta_template_id: row for row in rows if row.meta_template_id}
-    # DRAFTs that were later created in Business Manager: adopt rather than
-    # insert a duplicate. Tombstones are excluded — adopting one would
-    # resurrect a deleted template instead of importing the live one.
+    # Adopt matching drafts created in Business Manager; exclude tombstones to avoid resurrecting
+    # deleted templates.
     by_name_language = {
         (row.name, row.language): row
         for row in rows
@@ -506,9 +462,8 @@ async def sync_templates(request: Request, session: AsyncSession) -> dict:
         session.add(imported)
         imported_rows.append(imported)
 
-    # Only sweep when the walk is trustworthy. An empty `remote` is far more
-    # likely to be a transient Meta response than a genuinely empty WABA, and
-    # the failure mode — mass false DELETED — is destructive.
+    # Sweep only after a trustworthy, nonempty walk; a transient empty response must not mass-delete
+    # local templates.
     if walk_complete and remote:
         for template in rows:
             if template.meta_template_id and template.meta_template_id not in remote:
@@ -527,9 +482,8 @@ async def sync_templates(request: Request, session: AsyncSession) -> dict:
                 detail="Another sync is already running; try again",
             ) from None
 
-        # commit() expires every attribute, and model_dump() on a SQLModel
-        # table row reads straight off __dict__ — without this the response
-        # would carry empty objects. The two lists are disjoint.
+        # Refresh expired attributes after commit; SQLModel model_dump otherwise returns empty
+        # objects.
         for row in (*updated_rows, *imported_rows):
             await session.refresh(row)
 
@@ -565,18 +519,14 @@ async def delete_template(
         )
     except whatsapp.MetaApiError as error:
         if error.code != _META_INVALID_PARAMETER:
-            # Meta is the source of truth. Clearing the row while the template
-            # is still live upstream hides a billable template from the only
-            # UI that can see it, and no later sync brings it back — the row
-            # outlives our uncertainty, not the reverse.
+            # Keep the local row until Meta confirms deletion; hiding a live upstream template would
+            # lose its UI visibility.
             logger.warning(
                 "Refusing to delete %s locally: Meta said %s", template.name, error
             )
             raise _meta_http_error(error) from error
 
-        # 100 is Graph's catch-all invalid-parameter code, which covers both
-        # "no such template" and a request Meta simply disliked. Confirm it is
-        # really gone rather than tombstoning a template that still exists.
+        # Graph code 100 covers many invalid requests; confirm absence with GET before tombstoning.
         try:
             await whatsapp.get_message_template(template.meta_template_id)
         except whatsapp.MetaApiError:
@@ -588,10 +538,8 @@ async def delete_template(
             )
             raise _meta_http_error(error) from error
 
-    # A tombstone, not a removal. Meta reserves a deleted approved template's
-    # name for 30 days, and this row is what lets us explain that rejection
-    # instead of passing through a generic Graph error. Sync corrects it to
-    # PENDING_DELETION if Meta is still draining in-flight messages.
+    # Keep a tombstone to explain Meta's 30-day name lockout; sync may correct it to
+    # PENDING_DELETION.
     apply_meta_state(template, new_status="DELETED")
     session.add(template)
     await session.commit()
@@ -601,13 +549,7 @@ async def delete_template(
 async def update_template(
     request: Request, template_id: int, body: TemplateCreate, session: AsyncSession
 ) -> dict:
-    """Resubmit a template with new components.
-
-    Meta replaces the whole `components` array rather than patching it, so the
-    payload is built from the full TemplateCreate the builder sends back — the
-    same shape as creation, which is also why a name or language change has to
-    be refused here rather than silently ignored.
-    """
+    """Resubmit the full component replacement; name and language are immutable."""
     waba_id = _active_waba_id()
     template = await _scoped_template(session, template_id, waba_id)
 
@@ -631,11 +573,8 @@ async def update_template(
         )
 
     if (template.components or {}).get("unsupported"):
-        # Meta replaces the whole components array on an edit, and this
-        # payload is rebuilt from the shapes the builder understands. Anything
-        # parked under "unsupported" — a Flow or voice-call button, say — is
-        # not in it, so saving would delete those buttons from the live
-        # template. Refuse rather than quietly destroy them.
+        # Meta replaces all components on edit; refuse unsupported components to avoid deleting live
+        # buttons the builder cannot rebuild.
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=(

@@ -31,11 +31,8 @@ def verification_link(user_id: int, email: str) -> str:
 
 
 async def send_verification_email(user_id: int, email: str, first_name: str) -> bool:
-    """True if the message was handed to the SMTP server.
-
-    Never raises: a mail outage must not turn signup into a 500 after the user
-    row exists. The caller can offer a resend.
-    """
+    """Return SMTP acceptance; never raise after signup has persisted the user, so callers can
+    offer a resend."""
     link = verification_link(user_id, email)
 
     message = EmailMessage()

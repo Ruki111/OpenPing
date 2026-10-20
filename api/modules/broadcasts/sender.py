@@ -1,25 +1,5 @@
-"""Fan one broadcast out to everyone in its upload.
-
-Meta has no bulk send, so this is the loop that makes a broadcast a broadcast:
-one Graph call per contact, bounded concurrency, and every outcome written to
-ClickHouse's message_events.
-
-There is no send list. Progress lives on the broadcast row and only moves by
-compare-and-set (see docs/Messaging/upload-based-sending.md):
-
-- taken_through: contacts are taken from the upload in id order, 500 at a
-  time, by moving this past them before anything is sent. A contact is taken
-  once, so it is sent at most once automatically.
-- in_flight: the contacts taken and not yet recorded. Cleared once their
-  results are in ClickHouse. Non-empty when a run starts means the last
-  worker died mid-send: those with no row are written UNKNOWN, never resent.
-- retry: contacts Meta refused with a rate limit or an account-wide error.
-  Not sent, so sent again first on the next run.
-
-Nothing calls this from a request. A RabbitMQ consumer (consumer.py) runs a
-broadcast that is due, and the lease below means a broadcast whose process
-died mid-send is picked up again rather than left SENDING forever.
-"""
+"""Send an upload with bounded concurrency and ClickHouse outcomes. Compare-and-set progress and
+leases prevent duplicate sends; see docs/Messaging/upload-based-sending.md."""
 
 import asyncio
 import json
@@ -49,26 +29,17 @@ from modules.whatsapp.connection import configuration_error
 
 logger = logging.getLogger(__name__)
 
-# Contacts taken per pass: one compare-and-set to take them and one to clear
-# them, so bigger chunks mean less bookkeeping per message (at 1,000 messages
-# a second, chunks of 50 would be 20 round trips a second). Also how far a
-# send runs on after Pause or Cancel (about 6 s at 80 a second), and the most
-# a crash can leave UNKNOWN.
+# Chunk size balances bookkeeping against pause latency and the number of UNKNOWN outcomes a crash
+# can leave.
 _CHUNK = 500
-# A SENDING broadcast whose heartbeat is older than this belongs to a process
-# that died. A background task beats every HEARTBEAT however long a chunk
-# takes, so the lease only has to outlast a few missed beats — it is how long
-# a crashed worker's broadcast waits before another worker takes it over.
+# Reclaim SENDING broadcasts after missed heartbeats; the lease outlasts several beats, including
+# mid-chunk.
 LEASE = timedelta(seconds=60)
 HEARTBEAT = timedelta(seconds=15)
-# ponytail: fixed backoff. Against a 24h messaging cap this retries every two
-# minutes for hours — each attempt a few unbilled refusals. Make it
-# exponential if that noise starts to matter.
+# Fixed backoff also applies to daily caps, so these may retry for hours.
 RATE_LIMIT_BACKOFF = timedelta(minutes=2)
-# ClickHouse is where every send outcome is recorded, so nothing is sent
-# while it is down: a run that finds it unreachable waits this long. Outcomes
-# of a chunk already sent are retried for up to CLICKHOUSE_RETRY before the
-# broadcast stops.
+# Wait while ClickHouse is unavailable; retry outcomes already sent for up to CLICKHOUSE_RETRY
+# before stopping.
 CLICKHOUSE_BACKOFF = timedelta(minutes=1)
 CLICKHOUSE_RETRY = timedelta(minutes=5)
 # A single send is one small POST; the 30s default is for template CRUD.
@@ -89,9 +60,7 @@ _TRANSIENT_CODES = {
     131057,  # the number is being upgraded to higher throughput (up to a minute)
     133016,  # temporary account restriction
 }
-# Errors about the account or template, not the contact: every remaining send
-# would fail the same way, so the broadcast pauses instead of writing
-# millions of failures. The contact wasn't sent; it is retried on Resume.
+# Account/template errors pause the broadcast; unsent contacts can retry on Resume.
 _ACCOUNT_CODES = {
     10,      # permission denied
     190,     # access token expired or invalid
@@ -113,24 +82,16 @@ def claimable(now: datetime):
 
 
 def sender_free(now: datetime):
-    """No other broadcast on this one's number is sending under a live lease,
-    or holding the number through a rate-limit backoff.
-
-    RabbitMQ's single active consumer already serializes a number, but this is
-    the rule itself, in the source of truth: it also holds for a reconnecting
-    consumer whose old send is still running, or a job
-    that reached the wrong process. NULL numbers (pre-snapshot rows) never
-    match, so those are not serialized.
-    """
+    """Enforce per-number exclusion in PostgreSQL, including rate-limit holds; legacy NULL
+    numbers do not match."""
     other = aliased(Broadcast)
     return ~exists().where(
         other.phone_number_id == Broadcast.phone_number_id,
         other.id != Broadcast.id,
         or_(
             and_(other.status == "SENDING", other.updated_at >= now - LEASE),
-            # Backing off from a rate limit keeps the number: the limit is the
-            # number's, and the throttled broadcast resumes before anything
-            # queued behind it starts.
+            # Rate-limit backoff retains the number so this broadcast resumes before queued
+            # campaigns.
             and_(other.status == "QUEUED", other.sender_hold),
         ),
     )
@@ -257,11 +218,8 @@ async def _send_one(run: _Run, target: _Target) -> None:
 
 
 async def _finish(session: AsyncSession, broadcast_id: int, **values) -> None:
-    """Write the end state — but only if we still hold the broadcast.
-
-    Conditional on SENDING so an operator's Pause or Cancel, pressed while the
-    last chunk was in flight, is not overwritten with COMPLETED.
-    """
+    """Write the end state only while held and SENDING, preserving concurrent operator
+    Pause/Cancel actions."""
     await session.execute(
         update(Broadcast)
         .where(Broadcast.id == broadcast_id, Broadcast.status == "SENDING",
@@ -272,11 +230,8 @@ async def _finish(session: AsyncSession, broadcast_id: int, **values) -> None:
 
 
 async def _record(rows: list[dict], *, patience: timedelta | None = None) -> bool:
-    """Insert into ClickHouse, retrying with backoff for up to `patience`
-    (CLICKHOUSE_RETRY by default, read at call time).
-
-    Repeats are harmless: a duplicate event never changes a status.
-    """
+    """Idempotently insert events with backoff up to patience (defaults to CLICKHOUSE_RETRY at
+    call time)."""
     deadline = utcnow() + (CLICKHOUSE_RETRY if patience is None else patience)
     delay = 1.0
     while True:
@@ -352,9 +307,8 @@ _RECORDED = """
 
 
 async def _load(session: AsyncSession, upload_id: int, *, after: int = 0, ids: list[int] | None = None, limit: int = _CHUNK):
-    """Contacts of the upload with their fields: the next `limit` after
-    `after`, or exactly `ids`. The list and fields come from Redis, the
-    contacts from Postgres."""
+    """Load the next limit contacts after after, or exact ids, joining Redis upload fields with
+    PostgreSQL contacts."""
     if ids is None:
         ids = await audience.page(upload_id, after=after, limit=limit)
     values = await audience.fields(upload_id, ids)
@@ -370,13 +324,8 @@ _FLUSH = 100
 
 
 async def _send_and_record(run: _Run, targets: list[_Target]) -> bool:
-    """Send to every target without a row yet, recording results as they
-    come back. False if some results couldn't be recorded.
-
-    A batch that fails to record is kept and tried again with the next one;
-    whatever is left is retried for CLICKHOUSE_RETRY at the end. Repeats are
-    harmless, so a batch recorded twice changes nothing.
-    """
+    """Send unrecorded targets and retry failed event batches through CLICKHOUSE_RETRY; False if
+    recording fails."""
     broadcast = run.broadcast
     unrecorded = [t.row for t in targets if t.row]  # opted out, no number
 
@@ -407,10 +356,8 @@ async def _send_and_record(run: _Run, targets: list[_Target]) -> bool:
 
 
 async def _recover(session: AsyncSession, broadcast: Broadcast) -> bool:
-    """A worker died with contacts in flight: record UNKNOWN for each that has
-    no row yet, and clear them. Any that reached Meta get a `sent` webhook
-    carrying their callback data, which outranks UNKNOWN. False if ClickHouse
-    couldn't be read or written."""
+    """Recover in-flight contacts without events as UNKNOWN; later provider receipts outrank it.
+    False if ClickHouse fails."""
     ids = list(broadcast.in_flight)
     try:
         recorded = await reports.states(broadcast.id, ids)
@@ -430,12 +377,8 @@ async def _recover(session: AsyncSession, broadcast: Broadcast) -> bool:
 
 
 async def _hand_back(broadcast: Broadcast, targets: list[_Target], ids: list[int], started: set[int]) -> None:
-    """On shutdown, record what the interrupted chunk did and requeue now.
-
-    Sends that came back keep their result, sends that never started go to
-    retry, and only sends cut off mid-request are UNKNOWN, because Meta may
-    have them.
-    """
+    """Requeue on shutdown: retain known results, retry unstarted sends, and mark interrupted
+    requests UNKNOWN."""
     rows, again = [], []
     for target in targets:
         if target.row:
@@ -460,11 +403,8 @@ async def _hand_back(broadcast: Broadcast, targets: list[_Target], ids: list[int
 
 
 async def backfill_sender_numbers(session: AsyncSession) -> None:
-    """Give unfinished pre-snapshot broadcasts the connected number.
-
-    Without a number they are not serialized (sender_free never matches
-    NULL) and have no queue of their own. Called at startup.
-    """
+    """Assign the connected number to unfinished legacy broadcasts at startup so exclusion and
+    queue routing apply."""
     if not settings.meta_phone_number_id:
         return
     await session.execute(
@@ -496,27 +436,13 @@ async def run_broadcast(broadcast_id: int, *, sliced: bool = False) -> bool:
 
 
 async def _run_broadcast(broadcast_id: int, *, sliced: bool = False) -> bool:
-    """Send to everyone in a broadcast's upload not yet taken.
-
-    A re-run after a crash picks up where it stopped: taken contacts are
-    never taken again.
-    Returns False when the broadcast could not be claimed: not due, held by
-    another worker, or its number busy.
-    """
-    # expire_on_commit=False because this function commits once per chunk and
-    # keeps using the same Broadcast and Template rows afterwards. With the
-    # default, every commit expires them and the next attribute read is a lazy
-    # load — which raises MissingGreenlet on asyncpg rather than reloading.
+    """Send retries and untaken contacts without repeating taken ones; False if due/lease/number
+    checks prevent a claim."""
+    # Retain loaded rows across per-chunk commits; expired attributes would trigger async lazy loads
+    # and MissingGreenlet.
     async with AsyncSession(engine, expire_on_commit=False) as session:
-        # Claim the broadcast before doing anything else, as one conditional
-        # UPDATE: two workers polling at once, or a reclaim racing a slow
-        # heartbeat, both resolve here. Losing this race is normal, not an
-        # error.
-        # The number's advisory lock makes "is anyone else sending on this
-        # number?" and "then I am" one step: without it, two broadcasts on
-        # one number could each see the other still QUEUED and both claim.
-        # Held until the commit below. hashtext collisions only make two
-        # numbers' claims wait on each other for a moment.
+        # Claim with a conditional UPDATE under the number's transaction advisory lock. This
+        # serializes the free-number check and claim across competing broadcasts/workers.
         await session.execute(
             text(
                 "SELECT pg_advisory_xact_lock(hashtext('broadcast-sender:' || phone_number_id)) "
@@ -596,10 +522,8 @@ async def _run_claimed(session: AsyncSession, broadcast_id: int, *, sliced: bool
         )
         return
 
-    # Sent from the number it was queued for, never whichever number is
-    # connected now. The connected one is known good; any other must
-    # still belong to the WABA, checked once here rather than letting
-    # every recipient fail on it.
+    # Use the snapshotted number; verify it still belongs to the WABA if it differs from the
+    # connected number.
     phone_number_id = broadcast.phone_number_id or settings.meta_phone_number_id
     if phone_number_id != settings.meta_phone_number_id:
         try:
@@ -625,12 +549,8 @@ async def _run_claimed(session: AsyncSession, broadcast_id: int, *, sliced: bool
         )
         return
 
-    # Meta's daily messaging limit, checked before anything is sent: a
-    # broadcast that can't fit at all is paused; one that fits the limit but
-    # not what's left of it today waits and checks again.
-    # The upload's audience, from Redis. Gone while the upload is DONE means
-    # Redis lost it: never read as "nobody left", which would complete the
-    # broadcast without sending.
+    # Pause if the full daily limit is exceeded; wait if today's allowance is exhausted. A missing
+    # DONE audience is data loss, never an empty successful send.
     try:
         kept = await audience.exists(broadcast.upload_id)
         remaining = len(broadcast.retry) + (

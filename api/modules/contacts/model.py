@@ -6,9 +6,8 @@ from sqlmodel import Field, SQLModel
 
 from modules.user.model import PhoneNumber
 
-# Same digits as payload.phone_digits, computed by PostgreSQL so every writer
-# gets them. Unique (uq_contacts_phone_digits in db/session.py): one contact
-# per number, shared by every user.
+# Generated digits match payload.phone_digits; uq_contacts_phone_digits enforces one shared contact
+# per number.
 PHONE_DIGITS_SQL = (
     "regexp_replace(coalesce(phone->>'country_code', ''), '\\D', '', 'g')"
     " || regexp_replace(coalesce(phone->>'number', ''), '\\D', '', 'g')"

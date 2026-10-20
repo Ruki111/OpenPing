@@ -65,9 +65,8 @@ class AuthenticationMiddleware(BaseHTTPMiddleware):
                 status_code=401, content={"detail": "Not authenticated"}
             )
 
-        # Objects, not headers: ASGI headers are latin-1, so stringifying a
-        # user here made any non-Latin-1 name a 500 on every request. See
-        # modules/middlewares/context.py.
+        # Keep identity as objects on request.state; ASGI's Latin-1 headers cannot carry arbitrary
+        # user names.
         request.state.user, request.state.role = row
 
         return await call_next(request)

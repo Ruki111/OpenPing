@@ -13,13 +13,8 @@ logger = logging.getLogger(__name__)
 # Created by the container's CLICKHOUSE_DB; see docker-compose.yml.
 DATABASE = "openping"
 
-# Append-only: rows are never updated. One row per thing that happened to a
-# message: the sender's outcome or a Meta status. A contact's status in a
-# broadcast is its strongest row (STATE below), so repeated and late rows
-# can't move it backwards. The sort key is the event's identity, so a row
-# written twice collapses on merge; message_id is in it so two messages that
-# share broadcast 0 (no callback data) stay two rows. IF NOT EXISTS keeps this safe on every
-# start. See docs/Messaging/upload-based-sending.md.
+# Append-only events deduplicate by event identity, including message_id. STATE picks the strongest
+# status so late or repeated events cannot regress delivery.
 _SCHEMA = (
     """
     CREATE TABLE IF NOT EXISTS message_events (
@@ -42,9 +37,7 @@ _SCHEMA = (
     """,
 )
 
-# Tables of the send-list design: recipient_state was a pre-counted copy for
-# speed, message_statuses Meta's statuses before they were matched to a
-# recipient. Neither is needed once every row carries its contact.
+# Retired send-list tables; message_events now carries each contact.
 _RETIRED = ("recipient_state_mv", "recipient_state", "message_statuses")
 
 # A row's strength, max()-able: rank * 4 keeps SENT < FAILED < DELIVERED <
@@ -58,11 +51,7 @@ STATES = {0: "PENDING", 1: "IN_FLIGHT", 2: "SKIPPED", 4: "SENT", 8: "FAILED", 12
 async def execute(
     sql: str, *, content: str | None = None, timeout: float = 10, params: dict | None = None
 ) -> str:
-    """Run one statement. `content`, if given, is sent after it (INSERT data).
-
-    `params` fill typed placeholders such as {owner:UInt64}; values never
-    go into the SQL text.
-    """
+    """Run SQL with typed bound params; optional content supplies INSERT data."""
     params = {"database": DATABASE, **{f"param_{k}": v for k, v in (params or {}).items()}}
     if content is None:
         body = sql
@@ -82,11 +71,7 @@ def timestamp(value: datetime) -> str:
 
 
 async def insert(table: str, rows: list[dict], *, timeout: float = 10) -> None:
-    """Append rows. Safe to repeat: a duplicate never changes a status.
-
-    async_insert lets ClickHouse merge many small inserts (the sender's) into
-    few parts; wait_for_async_insert keeps "returned" meaning "stored".
-    """
+    """Append idempotent events, batching inserts server-side and waiting until stored."""
     if rows:
         await execute(
             f"INSERT INTO {table} SETTINGS async_insert = 1, wait_for_async_insert = 1 FORMAT JSONEachRow",
@@ -96,11 +81,8 @@ async def insert(table: str, rows: list[dict], *, timeout: float = 10) -> None:
 
 
 async def init_clickhouse() -> bool:
-    """Create missing tables. False if ClickHouse is unreachable.
-
-    Not fatal: sending must not depend on analytics. Whatever writes to
-    ClickHouse calls this again before its first insert.
-    """
+    """Create missing tables; return False if unreachable. Writers retry initialization before
+    inserting."""
     try:
         # The send-list message_events was keyed by recipient. Kept aside as
         # message_events_v1 rather than dropped; nothing reads it.

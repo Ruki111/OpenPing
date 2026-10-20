@@ -127,9 +127,8 @@ async def run() -> int:
                       response.text[:300])
                 check("and nothing was created", (await client.get("/broadcasts")).json()["total"] == before)
 
-                # Used = different people in a rolling 24 hours: 230 people,
-                # some messaged twice (another broadcast, a repeated row), plus
-                # 50 messaged 25 hours ago, which no longer count.
+                # 230 distinct recipients in the rolling window; duplicate events count once and 50
+                # older recipients are excluded.
                 from modules.analytics import clickhouse
                 from modules.broadcasts import allowance
 

@@ -1,9 +1,5 @@
-"""The import worker, in its own process so saving uploads doesn't load the
-API: python worker.py. Run as many as you like; each takes one batch at a time.
-
-The other workers (broadcasts, inbox, webhooks) still run inside the API
-process: they read the WhatsApp connection the API keeps in memory.
-"""
+"""Run upload imports separately: python worker.py. Broadcast/inbox/webhook workers stay in the
+API process to share its connection state."""
 
 import asyncio
 import logging

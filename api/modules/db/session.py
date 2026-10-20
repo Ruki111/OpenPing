@@ -10,9 +10,7 @@ from modules.environment_variable_settings import settings
 
 engine = create_async_engine(settings.database_url, echo=False)
 
-# create_all only creates missing tables, never missing columns, so columns
-# added to an existing model need a nudge. Kept idempotent and additive —
-# swap this for Alembic once migrations need to do more than ADD COLUMN.
+# create_all omits new columns on existing tables; apply idempotent additive migrations here.
 _COLUMN_ADDITIONS = (
     "ALTER TABLE broadcasts ADD COLUMN IF NOT EXISTS lease_generation INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE inbox_jobs ADD COLUMN IF NOT EXISTS generation INTEGER NOT NULL DEFAULT 0",
@@ -99,12 +97,8 @@ _COLUMN_ADDITIONS = (
     # Templates imported from Meta have no local creator, and visibility is
     # scoped by waba_id rather than by owner. Naturally idempotent.
     "ALTER TABLE templates ALTER COLUMN owner_id DROP NOT NULL",
-    # Makes import idempotent: two concurrent syncs cannot both insert the same
-    # Meta template. Wrapped in a subtransaction because every statement here
-    # runs inside one engine.begin() — a bare CREATE UNIQUE INDEX tripping over
-    # pre-existing duplicates would abort the whole transaction and the app
-    # would fail to boot. NULLs are unlimited in a unique index, so DRAFT rows
-    # (no meta_template_id) are unaffected.
+    # A unique Meta ID makes concurrent syncs idempotent; NULL drafts are unaffected. Use a
+    # subtransaction so existing duplicates cannot abort startup's entire transaction.
     """
     DO $$
     BEGIN

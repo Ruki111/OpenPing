@@ -1,13 +1,5 @@
-"""Who is making this request.
-
-The authentication middleware resolves the user and role once and parks the
-ORM objects on ``request.state``; everything downstream reads them from here.
-
-Identity used to travel as ``x-user-*`` request headers, which meant every
-consumer re-parsed strings and — because ASGI headers are latin-1 — a name
-like 李明 raised UnicodeEncodeError inside the middleware and 500'd every
-authenticated request for that account.
-"""
+"""Read validated user/role objects from request.state, avoiding repeated lookups and Latin-1
+header encoding."""
 
 from fastapi import HTTPException, Request, status
 

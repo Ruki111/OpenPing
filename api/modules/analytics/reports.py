@@ -1,9 +1,4 @@
-"""Broadcast reads served from ClickHouse's message_events.
-
-A contact's status in a broadcast is its strongest row (clickhouse.STATE),
-counted straight from the table: no pre-counted copy until a measurement says
-it's needed. See docs/Messaging/upload-based-sending.md.
-"""
+"""Broadcast reports use each contact's strongest message_events status (clickhouse.STATE)."""
 
 import json
 
@@ -47,10 +42,7 @@ def _ids(values) -> str:
 
 
 async def counts(broadcast_ids: list[int]) -> dict[int, dict[str, int]]:
-    """Contacts per status, per broadcast, keyed like GET /broadcasts/{id}.
-
-    Contacts with no row yet are not included; see with_pending().
-    """
+    """Counts per broadcast/status, excluding contacts with no event; see with_pending()."""
     if not broadcast_ids:
         return {}
     rows = await clickhouse.execute(_COUNTS, params={"ids": _ids(broadcast_ids)}, timeout=60)
@@ -72,10 +64,7 @@ def with_pending(counts_: dict[str, int], total: int) -> dict[str, int]:
 
 
 async def states(broadcast_id: int, contact_ids: list[int]) -> dict[int, dict]:
-    """Each contact's status in a broadcast, for a page of contacts.
-
-    Pages of at most a few thousand: the ids travel in the request URL.
-    """
+    """Read statuses for a page of contacts; keep pages small because IDs travel in the URL."""
     if not contact_ids:
         return {}
     rows = await clickhouse.execute(

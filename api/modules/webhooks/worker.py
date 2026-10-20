@@ -126,12 +126,8 @@ async def process(envelope):
 
 
 async def process_batch(envelopes):
-    """Store a batch of webhooks with one archive insert, one status insert
-    and one transaction. Returns the ids of receipts to retry.
-
-    Anything raised leaves the batch to be redelivered whole; ClickHouse is
-    written before the commit, and a row stored twice collapses there.
-    """
+    """Archive/status writes precede one transaction; return retry receipt IDs. Exceptions
+    redeliver the whole batch safely through idempotent ClickHouse writes."""
     from modules.webhooks import controller
     from modules.inbox.sender import apply_status, index_broadcast_status
     work, retry = {}, []

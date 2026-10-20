@@ -102,14 +102,8 @@ def _row_to_contact_data(row: list[str], field_indices: dict[str, int]) -> dict 
 def read_rows(
     headers: list[str], rows: list[list[str]], mapping: dict[str, str] | None = None
 ) -> list[dict | None]:
-    """Rows the browser read from a sheet, as contacts.
-
-    One item per non-blank row, in order: the contact, with the row's own
-    values as `fields`, or None if the row has no usable name or number.
-
-    When ``mapping`` (our-field -> sheet-header) is given, columns are resolved
-    from it instead of the built-in header aliases.
-    """
+    """Yield contact/fields or None per nonblank row; explicit field-to-header mapping overrides
+    built-in aliases."""
     field_indices = _map_headers(headers, mapping)
     keys = set(_field_keys(headers, field_indices))
     names = [_normalize_header(header) for header in headers]

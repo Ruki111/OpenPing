@@ -26,12 +26,8 @@ from modules.user_roles.service import get_or_create_admin_role
 
 
 async def admin_signup(request: SignupRequest, session: AsyncSession) -> dict:
-    # Bootstrap only. This endpoint has to be public — there is nobody to
-    # authenticate as before the first account exists — and it mints a role
-    # holding every permission. Templates are scoped to the WhatsApp Business
-    # Account rather than to a user, so a second admin created by a stranger
-    # could read, edit and delete the organisation's live templates through
-    # the server's own Meta token. Further accounts belong behind an invite.
+    # Public signup bootstraps the first admin only. Further accounts require invites to prevent
+    # strangers accessing WABA templates through the server's token.
     if (await session.exec(select(func.count()).select_from(User))).one():
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -51,9 +47,7 @@ async def admin_signup(request: SignupRequest, session: AsyncSession) -> dict:
 
     user = User(
         **request.model_dump(exclude={"password"}),
-        # bcrypt burns ~200 ms of CPU. Left on the event loop it stalls every
-        # other request in the worker, which makes an unauthenticated endpoint
-        # a cheap way to freeze the API.
+        # Offload bcrypt's CPU work so unauthenticated requests cannot block the event loop.
         password=await run_in_threadpool(hash_password, request.password),
         role_id=admin_role.id,
         # Verified outright when verification is off (development), so the
@@ -152,9 +146,8 @@ async def resend_verification(
 
 
 def me(request: Request) -> dict:
-    # The auth middleware already resolved and validated this user, so no DB
-    # lookup is needed here. Listed field by field rather than dumped whole,
-    # so a column added to User later is not published by accident.
+    # Use the validated middleware user; list fields explicitly to avoid exposing future User
+    # columns.
     user = current_user(request)
     return {
         "id": user.id,

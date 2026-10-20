@@ -9,11 +9,8 @@ from modules.templates.model import utcnow
 
 
 class Upload(SQLModel, table=True):
-    """One file of numbers, read by the browser and sent as rows. Its contacts, and what the file said about each,
-    are in Redis until no broadcast needs them (uploads/audience.py).
-
-    See docs/Messaging/upload-based-sending.md.
-    """
+    """One browser-read file; contacts and per-row values remain in Redis until no broadcast
+    needs the audience."""
 
     __tablename__ = "uploads"
 

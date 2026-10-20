@@ -50,16 +50,10 @@ class Settings(BaseSettings):
     meta_app_secret: str = ""
     # Echoed back during the webhook subscription handshake.
     meta_webhook_verify_token: str = ""
-    # Route MARKETING templates through the Marketing Messages (MM Lite) edge
-    # instead of /messages. Off by default: the WABA has to be onboarded to it
-    # first, and an un-onboarded account gets a 403 on every send.
+    # Enable MM Lite only after WABA onboarding; otherwise marketing sends receive 403s.
     meta_use_mm_lite: bool = False
-    # How fast a broadcast sends. By default it follows Meta's throughput for
-    # the sending number, read before each run (modules/broadcasts/pacing.py):
-    # 80 messages a second normally, 1,000 once Meta upgrades the number.
-    # BROADCAST_RATE_LIMIT lowers that (messages per second, 0 = Meta's
-    # limit); BROADCAST_CONCURRENCY caps sends in flight at once (0 = enough
-    # for the rate).
+    # Follow Meta throughput by default; rate_limit lowers sends/s and concurrency caps in-flight
+    # requests. Zero selects automatic values; see broadcasts/pacing.py.
     broadcast_rate_limit: float = 0
     broadcast_concurrency: int = 0
     # Country code for imported numbers that come without one. Only added to
@@ -77,10 +71,8 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_cookie_settings(self) -> "Settings":
-        # The resolved value, not the raw one: production defaults SameSite to
-        # "none", so checking the raw field let APP_ENV=production with
-        # COOKIE_SECURE=false through, and browsers then silently drop every
-        # login cookie.
+        # Validate resolved SameSite: production defaults to none, which requires Secure or browsers
+        # drop login cookies.
         if self.resolved_cookie_samesite == "none" and not self.resolved_cookie_secure:
             raise ValueError("SameSite=None requires Secure cookies (HTTPS)")
         return self
@@ -129,9 +121,8 @@ class Settings(BaseSettings):
 
     @property
     def meta_sending_configured(self) -> bool:
-        """Templates need a WABA; sending also needs a phone number to send
-        from. Reading `meta_configured` as "we can send" meant a broadcast
-        POSTed to `/None/messages` and came back as an opaque Graph error."""
+        """Sending requires both a WABA and a phone number; template access alone is
+        insufficient."""
         return self.meta_configured and bool(self.meta_phone_number_id)
 
     @property

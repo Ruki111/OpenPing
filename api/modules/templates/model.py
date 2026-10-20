@@ -27,14 +27,10 @@ class Template(SQLModel, table=True):
     name: str = Field(index=True)
     category: str
     language: str = Field(default="en_US")
-    # Holds header/body/footer/buttons as sent by TemplateCreate — same
-    # denormalized-JSON approach as Contact.phone, since components are
-    # only ever read/written as a whole, never queried by sub-field.
+    # Store TemplateCreate components as a whole JSONB value; subfields are never queried.
     components: dict = Field(sa_column=Column(JSONB, nullable=False))
 
-    # Meta review state. Every submitted template lands as PENDING and is
-    # moved on by the message_template_status_update webhook, or by the
-    # /templates/sync poll when webhooks are unavailable.
+    # Submitted templates start PENDING; status webhooks or sync update Meta's review state.
     status: str = Field(default="PENDING", index=True)
     # Meta's own template id — the join key for webhook events.
     meta_template_id: Optional[str] = Field(default=None, index=True)

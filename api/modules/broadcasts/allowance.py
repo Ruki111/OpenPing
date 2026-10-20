@@ -1,23 +1,5 @@
-"""Meta's daily messaging limit: how many different people may still be
-messaged before a broadcast starts.
-
-Meta caps how many unique WhatsApp users a business portfolio can message,
-outside a customer service window, in a moving 24 hours: 250, 2,000, 10,000,
-100,000 or unlimited
-(https://developers.facebook.com/documentation/business-messaging/whatsapp/messaging-limits).
-The number reports it as `whatsapp_business_manager_messaging_limit`, in the
-form TIER_250 (Meta's example), TIER_2K (the connected number's answer, 20
-October 2026), and TIER_UNLIMITED (Meta's upgrade webhook).
-
-Used = different people OpenPing's broadcasts were accepted for in the last
-24 hours, from message_events. Needed = everyone the broadcast still has to
-send to.
-
-ponytail: an upper bound on both sides. People already messaged today don't
-count twice for Meta, and messages sent outside OpenPing on the same
-portfolio aren't seen here; subtract an overlap only if the check proves too
-strict in practice.
-"""
+"""Check Meta's rolling 24-hour unique-recipient limit using accepted OpenPing events. Overlaps
+may overcount; sends outside OpenPing are unseen."""
 
 import logging
 import re
@@ -56,9 +38,8 @@ def daily_limit(value) -> tuple[bool, int | None]:
 
 @dataclass
 class Allowance:
-    # "unlimited", "ok", "wait" (fits the limit, not what's left of it
-    # today), "over" (more people than the limit allows in 24 hours at all),
-    # or "unknown" (Meta's limit couldn't be read).
+    # wait: fits the daily limit but not today's remaining allowance; over: exceeds the full limit.
+    # unknown: Meta unavailable.
     status: str
     needed: int
     limit: int | None = None

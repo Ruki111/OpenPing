@@ -56,9 +56,8 @@ def check(label, condition):
 # --- phone normalisation ----------------------------------------------------
 
 check("phone joins country code and number", phone_digits({"country_code": "+91", "number": "98765 43210"}) == "919876543210")
-# Never strips a national number that happens to start with its own country
-# code: Italian mobiles are 39x under +39, Kazakh ones 7xx under +7, and
-# "repairing" those silently messaged a different real person.
+# Preserve country-code-like national prefixes (Italian 39x, Kazakh 7xx); stripping them would
+# message another person.
 check("phone keeps an italian mobile intact", phone_digits({"country_code": "39", "number": "3912345678"}) == "393912345678")
 check("phone keeps a kazakh mobile intact", phone_digits({"country_code": "7", "number": "7012345678"}) == "77012345678")
 check("phone of nothing is empty", phone_digits(None) == "")

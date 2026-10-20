@@ -12,9 +12,8 @@ def _check_permissions(request: Request, *required_permissions: RolePermission) 
     if role.role_type == UserRoleType.ADMIN:
         return
 
-    # Compared as plain strings: permissions load from JSONB without
-    # validation, so a value left behind by a renamed enum member would raise
-    # ValueError here and turn every guarded route into a 500 for that role.
+    # Compare JSONB permission strings directly; stale enum values must not turn authorization
+    # checks into 500s.
     granted = {str(permission) for permission in role.permissions}
     if not all(str(permission) in granted for permission in required_permissions):
         raise HTTPException(

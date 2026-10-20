@@ -30,9 +30,7 @@ from modules.whatsapp import client as whatsapp
 
 RUN = uuid4().hex[:8]
 PASSWORD = secrets.token_urlsafe(24)
-# Deliberately not Latin-1: identity used to travel as ASGI headers, and a name
-# like this raised UnicodeEncodeError inside the middleware and 500'd every
-# authenticated request for the account.
+# Use a non-Latin-1 name to catch middleware regressions from encoding identity as ASGI headers.
 USER = {
     "first_name": "李明",
     "last_name": "Nguyễn",
@@ -414,12 +412,8 @@ async def identity(client, fail) -> None:
 
 
 async def create_owner() -> int:
-    """Insert the account directly.
-
-    Signing up through the public route would both depend on the workspace
-    being empty and leave a known-password admin behind on whatever database
-    DATABASE_URL points at.
-    """
+    """Insert directly: public signup requires an empty workspace and could leave a
+    known-password admin behind."""
     from modules.db import engine
 
     async with AsyncSession(engine) as session:

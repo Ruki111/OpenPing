@@ -1,27 +1,5 @@
-"""The import worker: saves the rows the browser sends, off the API.
-
-The browser reads the CSV or Excel file itself (frontend contacts page), so no
-file ever reaches the server. It sends the rows in numbered batches of 5,000;
-the API only checks the upload is theirs and puts each batch on the `import`
-queue, then the browser says how many rows there were in all (rows_total,
-written by the API). This worker,
-its own process (worker.py), takes each batch: new numbers become contacts in
-Postgres (existing ones are left as they are), every number goes into the
-upload's audience in Redis with its row's fields (audience.py), and the
-batch's number goes into batches_done with the counts. Once rows_done reaches
-the total the browser gave, the upload is DONE.
-
-Batches may come in any order and more than once (a retry, a redelivery):
-contacts and the audience are safe to write twice, and a batch already in
-batches_done counts nothing. A batch leaves the queue once it's saved, so no
-copy of the file is kept anywhere.
-
-An upload the browser stopped sending to (tab closed) fails after ABANDONED.
-One whose rows were all sent never times out, however long the worker is
-down: its batches wait in RabbitMQ, durable, until a worker takes them.
-An upload's audience is deleted from Redis once no broadcast needs it
-(cleanup below); the upload row stays, as EXPIRED. See docs/broadcast.md.
-"""
+"""Idempotently save queued browser batches to PostgreSQL contacts and Redis audiences. Completed
+submissions survive worker downtime; cleanup expires audiences no broadcast needs."""
 
 import asyncio
 import json
@@ -48,9 +26,7 @@ logger = logging.getLogger(__name__)
 
 QUEUE = "import"
 CHUNK = 5000
-# An upload whose browser hasn't sent every row this long after starting was
-# left by it (tab closed). Timed from what the browser did, never from the
-# worker: a worker down for a day mustn't fail uploads that were fully sent.
+# Time abandonment from browser activity; fully submitted uploads must survive any worker downtime.
 ABANDONED = timedelta(hours=1)
 CHECK_SECONDS = 60
 # A batch that failed (the database down, say) goes back on the queue after this.
@@ -103,9 +79,8 @@ async def import_batch(upload_id: int, number: int, rows: list[list[str]]) -> No
                     select(Contact.phone_digits, Contact.id).where(Contact.phone_digits.in_(set(digits)))
                 )).all()
             )
-        # In file order, so a number repeated in a batch keeps its first row.
-        # ponytail: across batches, the batch saved first wins, which is the
-        # earlier one unless the queue reordered them.
+        # First row wins within a batch; across batches, whichever is saved first wins if the queue
+        # reorders them.
         size = await audience.add(upload.id, [(ids[d], row["fields"]) for d, row in zip(digits, valid)])
     async with AsyncSession(engine) as session:
         await session.execute(
@@ -130,9 +105,8 @@ async def import_batch(upload_id: int, number: int, rows: list[list[str]]) -> No
 
 
 async def set_total(upload_id: int, rows_total: int) -> None:
-    """The browser sent every row (the API calls this). From now on the upload
-    can't be abandoned, only finished. Whichever commits last, this or the
-    last batch, sees both and finishes it."""
+    """Record browser completion to prevent abandonment; this commit or the final batch completes
+    the upload atomically."""
     async with AsyncSession(engine) as session:
         await session.execute(
             update(Upload)
@@ -161,9 +135,8 @@ async def _finish_if_complete(upload_id: int) -> None:
         )).scalar_one_or_none()
         await session.commit()
         if finished == "DONE":
-            # Fresh statistics now, not whenever autovacuum gets to it: right
-            # after a 6M-row import the planner's guesses made the broadcast
-            # page take 0.6s instead of 16ms (step 7 load test).
+            # Refresh planner statistics immediately after large imports to avoid slow broadcast
+            # queries.
             await session.execute(text("ANALYZE contacts"))
             await session.commit()
     if finished == "FAILED":
@@ -190,9 +163,8 @@ async def fail_abandoned() -> int:
     return len(ids)
 
 
-# DONE uploads no broadcast needs any more: every broadcast on them is
-# COMPLETED or CANCELLED (PAUSED and FAILED can Resume), or none was ever
-# created and the import finished KEEP_UNUSED ago.
+# Expire DONE audiences after all broadcasts finish/cancel, or KEEP_UNUSED if unused; paused/failed
+# sends may resume.
 _UNNEEDED = text("""
     SELECT u.id FROM uploads u
     WHERE u.status = 'DONE'
@@ -208,10 +180,8 @@ async def cleanup() -> int:
     expired = 0
     async with AsyncSession(engine) as session:
         for upload_id in (await session.execute(_UNNEEDED, {"keep": KEEP_UNUSED.total_seconds()})).scalars().all():
-            # Locked, then checked again in a new statement: a broadcast being
-            # created on this upload holds the same lock (controller.py), so
-            # it either commits first and is seen here, or waits and then
-            # finds the upload EXPIRED.
+            # Lock and recheck against broadcast creation's shared upload lock, preventing deletion
+            # of a newly referenced audience.
             await session.execute(select(Upload.id).where(Upload.id == upload_id).with_for_update())
             still = (await session.execute(
                 text(_UNNEEDED.text + " AND u.id = :id"),

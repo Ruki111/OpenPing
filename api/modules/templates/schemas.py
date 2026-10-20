@@ -10,10 +10,8 @@ HeaderFormat = Literal["TEXT", "IMAGE", "VIDEO", "DOCUMENT", "LOCATION", "PRODUC
 ParameterFormat = Literal["POSITIONAL", "NAMED"]
 OtpType = Literal["COPY_CODE", "ONE_TAP", "ZERO_TAP"]
 
-# Meta has no `type` field on a template — the shape is implied by which
-# components are present. We name it anyway because the builder has to know
-# which form to render, and because "carousel + limited-time offer" is a
-# combination Meta rejects that no per-component rule would catch.
+# Local type selects the builder form and validates component combinations; Meta infers it from
+# components.
 TemplateType = Literal[
     "STANDARD",
     "AUTHENTICATION",
@@ -91,12 +89,8 @@ _ADJACENT_VARIABLES = re.compile(r"\}\}\s*\{\{")
 
 
 def variable_tokens(text: str) -> list[str]:
-    """Placeholder names in order of first appearance, de-duplicated.
-
-    De-duplicated because a named parameter may legitimately be reused
-    ({{first_name}} twice is one value), and Meta wants one example per
-    distinct parameter, not one per occurrence.
-    """
+    """Return distinct placeholder names in first-appearance order; Meta needs one example per
+    name, even if reused."""
     seen: set[str] = set()
     tokens: list[str] = []
     for token in VARIABLE_PATTERN.findall(text or ""):
@@ -112,11 +106,7 @@ def validate_placeholders(
     parameter_format: ParameterFormat = "POSITIONAL",
     max_variables: int | None = None,
 ) -> None:
-    """Reject placeholder layouts Meta will bounce at submission time.
-
-    Catching these here turns an opaque Graph API rejection into a 422 the
-    template builder can point at the offending field.
-    """
+    """Reject invalid placeholder layouts as actionable 422s before submitting to Meta."""
     tokens = variable_tokens(text)
     if not tokens:
         return
@@ -176,12 +166,8 @@ def validate_placeholders(
 def validate_url_placeholder(
     url: str, label: str, parameter_format: ParameterFormat
 ) -> None:
-    """A URL button's variable, which plays by its own rules.
-
-    It is the one place a trailing variable is required, so the general
-    placeholder check cannot be reused — but the numbered/named choice still
-    has to match the rest of the template.
-    """
+    """URL variables must trail the URL and match the template's numbered/named format; general
+    layout rules differ."""
     tokens = variable_tokens(url)
     if not tokens:
         return
@@ -367,11 +353,8 @@ class SupportedApp(SQLModel):
 
 
 class AuthenticationComponent(SQLModel):
-    """Authentication templates have no author-written body.
-
-    Meta generates the copy; all the business supplies is the OTP delivery
-    mechanism and two optional flags that add fixed lines to the message.
-    """
+    """Meta generates authentication text; businesses supply OTP delivery options and optional
+    fixed-copy flags."""
 
     otp_type: OtpType = "COPY_CODE"
     button_text: Optional[str] = Field(default=None, max_length=_BUTTON_TEXT_MAX)
@@ -491,9 +474,8 @@ class TemplateCreate(SQLModel):
     parameter_format: ParameterFormat = "POSITIONAL"
     # Utility only; Meta's one real machine-enforced sub-category.
     sub_category: Optional[Literal["ORDER_DETAILS", "ORDER_STATUS"]] = None
-    # Deliberately wide. Meta's accepted range differs per category (and has
-    # changed more than once), so a tighter bound here would reject templates
-    # Meta accepts. The Graph error is surfaced verbatim instead.
+    # Keep the bound wide because Meta's accepted range varies by category; surface Graph rejections
+    # verbatim.
     message_send_ttl_seconds: Optional[int] = Field(default=None, gt=0)
 
     header: Optional[HeaderComponent] = None
@@ -535,9 +517,7 @@ class TemplateCreate(SQLModel):
 
     @model_validator(mode="after")
     def _validate_shape(self) -> "TemplateCreate":
-        # Category <-> type. AUTHENTICATION is the pairing that used to slip
-        # through: the category was offered while the payload built was an
-        # ordinary body template, which Meta rejects every time.
+        # Enforce category/type pairing; AUTHENTICATION cannot carry an ordinary authored body.
         _reject(
             (self.category == "AUTHENTICATION") != (self.template_type == "AUTHENTICATION"),
             "Authentication templates must use the AUTHENTICATION category, and "
@@ -569,9 +549,6 @@ class TemplateCreate(SQLModel):
         self._check_placeholders()
         return self
 
-    # --- per-type rules -----------------------------------------------------
-    #
-    # Each one states what the type forbids; anything not forbidden is allowed.
 
     def _forbid(self, *, header=False, body=False, footer=False, buttons=False,
                 carousel=True, lto=True, auth=True) -> None:

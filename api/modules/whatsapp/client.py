@@ -1,9 +1,5 @@
-"""Thin async wrapper over the WhatsApp Cloud API (Graph API).
-
-Only the message-template surface is covered — creation, editing, lookup and
-deletion — plus the subscribed_apps edge that turns webhook delivery on for a
-WABA.
-"""
+"""Async WhatsApp Cloud API wrapper for templates, messages, media, limits, and webhook
+subscriptions."""
 
 import httpx
 
@@ -11,9 +7,7 @@ from modules.environment_variable_settings import settings
 
 _TIMEOUT = httpx.Timeout(30.0)
 
-# Fields worth pulling back for a template; quality_score and rejected_reason
-# are what make a synced row more useful than the bare status. `components` is
-# what lets sync detect edits made outside OpenPing.
+# Include review details and components so sync can report rejections and detect external edits.
 TEMPLATE_FIELDS = (
     "id,name,status,category,language,quality_score,rejected_reason,"
     "components,parameter_format"
@@ -57,13 +51,7 @@ async def _request(
     access_token: str | None = None,
     **kwargs,
 ) -> dict:
-    """`client` lets a caller reuse one connection pool across many calls.
-
-    A broadcast is one Graph call per recipient. Opening a fresh AsyncClient
-    for each — which is what happens when `client` is None — means a fresh TLS
-    handshake per message, and at ten thousand recipients that dominates the
-    send. Every other caller makes a single request and passes nothing.
-    """
+    """Reuse client for broadcast connection pooling; standalone calls create their own client."""
     # `access_token` is for validating credentials that are not saved yet
     # (onboarding); every other caller uses the stored connection.
     if access_token is None and not settings.meta_configured:
@@ -101,9 +89,8 @@ async def _request(
         payload = {}
 
     if not isinstance(payload, dict):
-        # Graph answers with an object; a list or bare value means something
-        # in front of it answered instead. Treat it as no payload rather than
-        # letting `"error" in payload` raise past every `except MetaApiError`.
+        # Treat non-object Graph responses as missing payloads so proxy responses cannot escape
+        # MetaApiError handling.
         payload = {}
 
     if response.status_code >= 400 or "error" in payload:
@@ -150,13 +137,8 @@ async def update_message_template(
     parameter_format: str | None = None,
     message_send_ttl_seconds: int | None = None,
 ) -> dict:
-    """Edit a template in place. Returns {success: true, id, category}.
-
-    `components` is a full replacement, not a patch — Meta drops anything the
-    payload omits — and `name`/`language` are immutable, which is why neither
-    is a parameter here. The template re-enters review; the previously
-    approved version keeps sending until the edit clears.
-    """
+    """Replace all components; name/language are immutable. The prior approved version sends
+    while the edit is reviewed."""
     payload: dict = {"components": components}
     if category:
         payload["category"] = category
@@ -208,11 +190,8 @@ async def list_subscribed_apps() -> dict:
 
 
 async def subscribe_app_to_waba() -> dict:
-    """Turn on webhook delivery for the token's app on this WABA.
-
-    Required once per WABA — without it Meta accepts the webhook config but
-    never delivers message_template_status_update events.
-    """
+    """Subscribe the token's app to WABA webhooks; dashboard configuration alone does not enable
+    delivery."""
     return await _request("POST", f"{settings.meta_waba_id}/subscribed_apps")
 
 
@@ -220,10 +199,8 @@ async def upload_message_media(
     *, file_name: str, file_type: str, content: bytes,
     client: httpx.AsyncClient | None = None,
 ) -> str:
-    """Upload a send-time asset; its ID avoids a later external URL fetch.
-
-    This is different from the resumable-upload handle used for template review.
-    """
+    """Upload a send-time media asset and return its ID; template review uses a different
+    resumable-upload handle."""
     response = await _request(
         "POST", f"{settings.meta_phone_number_id}/media",
         data={"messaging_product": "whatsapp", "type": file_type},
@@ -247,26 +224,8 @@ async def send_template_message(
     timeout: httpx.Timeout | float | None = None,
     callback_data: str | None = None,
 ) -> dict:
-    """Send one pre-approved template to one recipient.
-
-    There is no bulk edge. Meta's own OpenAPI spec exposes exactly two send
-    paths — `/messages` and `/marketing_messages` — and both take a single
-    `to`, so a broadcast is this call repeated, not a different request.
-
-    `marketing` picks the Marketing Messages (MM Lite) edge, which exists for
-    marketing templates specifically. It only differs in the path and the two
-    extra fields below; the template payload is identical. CLOUD_API_FALLBACK
-    tells Meta to route through the ordinary Cloud API when the WABA is not
-    MM-eligible, so an account that has not been onboarded degrades instead of
-    failing every send.
-
-    Returns {messaging_product, contacts:[{input, wa_id}], messages:[{id}]}.
-    That `messages[0].id` is the wamid every delivery status is keyed by.
-
-    `callback_data` goes out as biz_opaque_callback_data, and Meta returns it
-    in every status webhook for this message (checked live on sent,
-    delivered and read; docs/Messaging/upload-based-sending.md).
-    """
+    """Send one template via messages or MM Lite with Cloud API fallback. Return Meta's
+    response/wamid; callback_data is echoed in delivery webhooks."""
     template: dict = {"name": name, "language": {"code": language}}
     if components:
         template["components"] = components
@@ -286,10 +245,8 @@ async def send_template_message(
         edge = "marketing_messages"
         payload["product_policy"] = "CLOUD_API_FALLBACK"
 
-    # `timeout` is passed explicitly rather than left to the shared client's
-    # default: _request always sets it per-request, so a client default would
-    # be overridden by the 30s template-CRUD one and a hung send would hold a
-    # concurrency slot for twice as long as intended.
+    # Pass send timeout explicitly: _request overrides the shared client's default with its
+    # template-CRUD timeout.
     return await _request(
         "POST",
         # The broadcast's own number; the connected one for one-off sends.
@@ -301,12 +258,8 @@ async def send_template_message(
 
 
 async def get_sending_limits(phone_number_id: str) -> dict:
-    """What Meta says limits sending from this number, in one call.
-
-    {"throughput": "STANDARD", "is_on_biz_app": False,
-     "messaging_limit": "TIER_2K"} — values as Meta returns them, None where
-    a field is missing. See modules/broadcasts/pacing.py and allowance.py.
-    """
+    """Fetch throughput, coexistence, and messaging-limit values as Meta reports them; absent
+    fields are None."""
     payload = await _request(
         "GET",
         phone_number_id,
@@ -339,12 +292,8 @@ async def _app_id() -> str:
 async def upload_template_sample(
     *, file_name: str, file_type: str, content: bytes
 ) -> str:
-    """Upload a sample asset for a template header; returns the media handle.
-
-    Two steps, per Meta's Resumable Upload API: open a session on the app,
-    then POST the bytes to it. The handle in `h` is what a template's
-    `header_handle` example takes.
-    """
+    """Open an app-scoped resumable session and upload sample bytes; return h for the template's
+    header_handle."""
     app_id = await _app_id()
     session = await _request(
         "POST",

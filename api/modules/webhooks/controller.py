@@ -1,9 +1,5 @@
-"""Signed HTTP intake; durable processing lives in webhooks.worker.
-
-These parsing helpers are also used by the worker for legacy broadcast delivery
-reports and template lifecycle events. HTTP acceptance never calls Meta or writes
-transcripts: it waits for a positive RabbitMQ publisher confirmation.
-"""
+"""Signed intake waits for RabbitMQ confirmation; webhooks.worker handles durable processing.
+Parsing helpers also serve broadcast reports and template lifecycle events."""
 
 import hashlib
 import hmac
@@ -37,10 +33,7 @@ TEMPLATE_FIELDS = {
 _MAX_COMPONENT_FETCHES = 5
 _COMPONENT_FETCH_TIMEOUT = 5.0
 
-# The status webhook reports an `event`, which overlaps with but is not the
-# same vocabulary as the `status` field. Writing one straight into the other
-# left rows in states nothing else recognises — blocking Edit until a sync
-# and rendering an unstyled badge.
+# Map webhook event vocabulary to template status explicitly; the two sets of values differ.
 _EVENT_STATUSES = {
     "APPROVED",
     "REJECTED",
@@ -55,10 +48,8 @@ _EVENT_STATUSES = {
 _EVENT_ALIASES = {"REINSTATED": "APPROVED"}
 
 
-# Replies that opt a number out of, or back into, broadcasts. Matched on the
-# whole message, so "stop" opts out but "don't stop the sale" does not.
-# "STOP PROMOTIONS" is the quick-reply text of Meta's marketing opt-out button.
-# ponytail: English keywords only; add your markets' words here.
+# Match whole English messages for consent changes, including Meta's STOP PROMOTIONS button; add
+# other locales here.
 _OPT_OUT_WORDS = {"STOP", "STOP PROMOTIONS", "UNSUBSCRIBE", "OPT OUT"}
 _OPT_IN_WORDS = {"START", "SUBSCRIBE"}
 
@@ -78,11 +69,8 @@ def _reply_text(message: dict) -> str:
 
 
 def _status_from_event(event) -> str | None:
-    """The status an `event` implies, or None if it does not imply one.
-
-    FLAGGED is the common case for None: it is a quality warning, and the
-    template keeps whatever status it had.
-    """
+    """Map event to status, or None for quality-only events such as FLAGGED that preserve current
+    status."""
     normalized = str(event or "").upper()
     mapped = _EVENT_ALIASES.get(normalized, normalized)
     if mapped in _EVENT_STATUSES:
@@ -119,11 +107,7 @@ def verify_subscription(mode: str | None, token: str | None, challenge: str | No
 
 
 def verify_signature(raw_body: bytes, signature_header: str | None, *, app_secret: str | None = None) -> None:
-    """Confirm the payload really came from Meta.
-
-    The endpoint is unauthenticated by necessity, so the HMAC is the only
-    thing standing between the internet and our template table.
-    """
+    """Verify Meta's HMAC; this public endpoint has no session authentication."""
     app_secret = settings.meta_app_secret if app_secret is None else app_secret
     if not app_secret:
         raise HTTPException(
@@ -158,14 +142,8 @@ async def _template_for(session: AsyncSession, meta_template_id: str) -> Templat
 
 
 async def _fetch_components(meta_template_id: str) -> dict | None:
-    """Pull the template's current components straight from Meta.
-
-    The components_update payload is a flattened partial projection
-    (message_template_element, message_template_buttons, ...) rather than the
-    `components` array — it omits examples and formats, and its keys have
-    shifted between API versions. Refetching keeps one mapper as the single
-    source of truth instead of a second, divergent one.
-    """
+    """Refetch full components from Meta; partial components_update events omit examples/formats
+    and vary by API version."""
     if not settings.meta_configured:
         return None
     try:
@@ -197,10 +175,8 @@ def _callback(entry: dict) -> tuple[int, int]:
 
 
 def _status_row(entry: dict, raw: str, phone_number_id: str) -> dict:
-    """One message_events row: every status Meta sends, repeats included.
-
-    Meta's timestamp is what makes a repeat an exact duplicate.
-    """
+    """Build an event for each status, retaining Meta's timestamp so repeated events deduplicate
+    exactly."""
     try:
         event_ts = datetime.fromtimestamp(int(entry["timestamp"]), timezone.utc)
     except (KeyError, TypeError, ValueError, OverflowError, OSError):
@@ -244,9 +220,8 @@ def _status_rows(value: dict) -> list[dict]:
 
 
 async def _own_broadcasts(session: AsyncSession, rows: list[dict]) -> list[dict]:
-    """Keep a status on its broadcast only if it came from that broadcast's
-    WABA. The callback data is ours, but another WABA on the same app could
-    send one that looks the same; those are stored under broadcast 0."""
+    """Match callback statuses to the broadcast's WABA; mismatches belong to broadcast 0 despite
+    matching callback IDs."""
     ids = {row["broadcast_id"] for row in rows if row["broadcast_id"]}
     owners = {bid: (waba, number) for bid, waba, number in
         (await session.exec(select(Broadcast.id, Broadcast.waba_id, Broadcast.phone_number_id).where(Broadcast.id.in_(ids)))).all()
@@ -271,9 +246,8 @@ async def _handle_change(
 
     template = await _template_for(session, str(meta_template_id))
     if template is None:
-        # Templates created directly in Business Manager have no local row.
-        # Sync imports those; doing it here would mean a public, unauthenticated
-        # endpoint making outbound Graph calls for arbitrary ids.
+        # Business Manager templates are imported by sync; avoid Graph calls for arbitrary IDs from
+        # this public endpoint.
         logger.info("Webhook for unknown template %s — ignored", meta_template_id)
         return None
 
