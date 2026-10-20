@@ -202,6 +202,29 @@ async def run() -> int:
                 check("and sent anyway, at the lowest documented speed", detail["counts"] == {"SENT": N}, detail["counts"])
                 pacing._limits.clear()
 
+                # The sender chose "send what fits, skip the rest".
+                async def skipping(daily, label):
+                    calls = len(stub.calls)
+                    with await answer(daily):
+                        response = await client.post("/broadcasts", json={
+                            "name": label, "template_id": template_id, "contact_ids": ids, "variables": VARIABLES,
+                            "on_limit": "skip"})
+                        assert response.status_code == 200, response.text
+                        await drain()
+                    detail = (await client.get(f"/broadcasts/{response.json()['broadcast']['id']}")).json()
+                    return response.json()["message"], detail, len(stub.calls) - calls
+
+                fits = 15
+                message, detail, sent = await skipping(f"TIER_{await allowance.used_last_24h() + fits}", "Some fit")
+                check(f"skip: room for {fits} today, so {fits} sent and the rest SKIPPED, then COMPLETED",
+                      sent == fits and detail["counts"] == {"SENT": fits, "SKIPPED": N - fits}
+                      and detail["broadcast"]["status"] == "COMPLETED" and "skipped" in message,
+                      (sent, detail["counts"], detail["broadcast"]["status"], detail["broadcast"]["error"], message))
+                message, detail, sent = await skipping("TIER_30", "Over")
+                check("skip: over the full limit is created, not refused; nothing left today, so all SKIPPED",
+                      sent == 0 and detail["counts"] == {"SKIPPED": N} and detail["broadcast"]["status"] == "COMPLETED",
+                      (sent, detail["counts"], detail["broadcast"]["status"]))
+
                 # A worker dies mid-chunk after some results were recorded:
                 # only the rest become UNKNOWN, and nobody is sent twice.
                 pacing._limits.clear()

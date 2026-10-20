@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import field_validator, model_validator
 from sqlmodel import Field, SQLModel
@@ -41,6 +41,8 @@ class BroadcastCreate(BroadcastVariables):
     # Send later instead of now. Must carry a timezone: a naive time would be
     # read as UTC and land hours off for anyone who is not.
     scheduled_at: Optional[datetime] = None
+    # More people than Meta's daily limit has room for: wait, or send what fits and skip the rest.
+    on_limit: Literal["wait", "skip"] = "wait"
 
     @model_validator(mode="after")
     def _validate_audience(self) -> "BroadcastCreate":

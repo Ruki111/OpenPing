@@ -81,14 +81,13 @@ async def check(phone_number_id: str, needed: int) -> Allowance:
         return Allowance("unknown", needed)
     if limit is None:
         return Allowance("unlimited", needed)
-    if needed > limit:
-        return Allowance("over", needed, limit)
     try:
         used = await used_last_24h()
     except (httpx.HTTPError, RuntimeError) as error:
         logger.warning("Could not count today's recipients: %s", error)
-        return Allowance("unknown", needed, limit)
-    return Allowance("ok" if needed <= limit - used else "wait", needed, limit, used)
+        return Allowance("over" if needed > limit else "unknown", needed, limit)
+    status = "over" if needed > limit else "ok" if needed <= limit - used else "wait"
+    return Allowance(status, needed, limit, used)
 
 
 if __name__ == "__main__":

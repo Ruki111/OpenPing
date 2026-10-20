@@ -103,7 +103,7 @@ flowchart TD
     A["POST /broadcasts<br/>template + variables + upload or picked contacts"] --> B{"Existing Idempotency-Key<br/>for this user?"}
     B -- Yes --> C["Return the existing broadcast"]
     B -- No --> D["Validate sender, approved standard template,<br/>variables, audience, and schedule timezone"]
-    D --> E{"Valid and within<br/>the full daily limit?"}
+    D --> E{"Valid, and within the full daily<br/>limit or on_limit: skip?"}
     E -- No --> F["Return validation error; do not queue"]
     E -- Yes --> G["Commit QUEUED broadcast<br/>Snapshot WABA and sending number"]
     G --> H{"Send now?"}
@@ -149,7 +149,8 @@ prevent competing workers from taking the same recipients.
 | Limit | Behavior |
 | --- | --- |
 | Throughput | Pace at 90% of the detected limit; unknown levels use the standard fallback |
-| Daily allowance exhausted | Keep queued and recheck; pause if remaining work exceeds the full limit |
+| Daily allowance exhausted (`on_limit: wait`, default) | Keep queued and recheck; pause if remaining work exceeds the full limit |
+| Daily allowance exhausted (`on_limit: skip`) | Send to as many as fit now, then record the rest `SKIPPED` and complete |
 | `BROADCAST_RATE_LIMIT` / `BROADCAST_CONCURRENCY` | Lower sending rate or cap in-flight calls; `0` selects automatically |
 | `INBOX_BROADCAST_SLICE_SECONDS` | Bounds normal campaign slices; defaults to one second |
 

@@ -355,6 +355,36 @@ async def _send_and_record(run: _Run, targets: list[_Target]) -> bool:
     return await _record(unrecorded)
 
 
+_SKIP_RETRY = """
+    UPDATE broadcasts SET retry = '[]'::jsonb, updated_at = now()
+    WHERE id = :id AND status = 'SENDING' AND retry = CAST(:ids AS jsonb) AND in_flight = '[]'::jsonb
+"""
+_SKIP_NEXT = """
+    UPDATE broadcasts SET taken_through = :new, updated_at = now()
+    WHERE id = :id AND status = 'SENDING' AND taken_through = :old AND in_flight = '[]'::jsonb
+"""
+
+
+async def _skip_rest(session: AsyncSession, broadcast: Broadcast) -> bool:
+    """Record everyone not yet sent as SKIPPED: over Meta's daily limit. False if ClickHouse
+    fails; stops quietly if the broadcast was paused or cancelled."""
+    def skipped(ids: list[int]) -> list[dict]:
+        return [_event(broadcast, i, "SKIPPED", error="Not sent: over Meta's daily messaging limit") for i in ids]
+
+    if ids := list(broadcast.retry):
+        if not await _record(skipped(ids)):
+            return False
+        if not await _cas(session, _SKIP_RETRY, id=broadcast.id, ids=ids):
+            return True
+    while ids := await audience.page(broadcast.upload_id, after=broadcast.taken_through, limit=_CHUNK):
+        if not await _record(skipped(ids)):
+            return False
+        if not await _cas(session, _SKIP_NEXT, id=broadcast.id, old=broadcast.taken_through, new=ids[-1]):
+            return True
+        broadcast.taken_through = ids[-1]
+    return True
+
+
 async def _recover(session: AsyncSession, broadcast: Broadcast) -> bool:
     """Recover in-flight contacts without events as UNKNOWN; later provider receipts outrank it.
     False if ClickHouse fails."""
@@ -571,17 +601,23 @@ async def _run_claimed(session: AsyncSession, broadcast_id: int, *, sliced: bool
         )
         return
     room = await allowance.check(phone_number_id, remaining)
-    if room.status == "over":
+    # How many more may be sent this run; None: no cap. Each run checks again, so a requeued
+    # broadcast's budget already counts what it sent.
+    budget = None
+    if room.status in ("over", "wait") and broadcast.on_limit == "skip":
+        budget = room.available
+        logger.info("Broadcast %s: %s Sending to %d, skipping the rest.", broadcast_id, room.message, budget)
+    elif room.status == "over":
         await _finish(session, broadcast_id, status="PAUSED", error=room.message)
         return
-    if room.status == "wait":
+    elif room.status == "wait":
         retry_at = utcnow() + ALLOWANCE_RECHECK
         await _finish(
             session, broadcast_id, status="QUEUED", run_after=retry_at,
             error=f"Waiting for Meta's daily limit. {room.message} Checking again at {retry_at:%H:%M} UTC.",
         )
         return
-    if room.status == "unknown":
+    elif room.status == "unknown":
         logger.warning("Broadcast %s: %s Sending anyway.", broadcast_id, room.message)
 
     # Meta's limit for this number, asked now, decides the speed.
@@ -620,8 +656,22 @@ async def _run_claimed(session: AsyncSession, broadcast_id: int, *, sliced: bool
                         return
                     continue
 
+                if budget is not None and budget <= 0:
+                    if not await _skip_rest(session, broadcast):
+                        await _finish(
+                            session, broadcast_id, status="FAILED", completed_at=utcnow(),
+                            error="ClickHouse is unavailable, so skipped contacts could not be recorded. "
+                            "Press Resume once it is back.",
+                        )
+                        return
+                    await _finish(session, broadcast_id, status="COMPLETED", completed_at=utcnow(),
+                                  error="Meta's daily limit was reached; the remaining contacts were skipped.")
+                    return
+
                 # Take the next contacts before sending them. Retries first:
                 # they were due before anyone after taken_through.
+                # ponytail: retries are taken whole, so they can overshoot a budget; they only exist
+                # after a throttle, and the next run's budget counts them.
                 if broadcast.retry:
                     # Compared as stored: a JSON array's order matters.
                     ids = list(broadcast.retry)
@@ -630,8 +680,9 @@ async def _run_claimed(session: AsyncSession, broadcast_id: int, *, sliced: bool
                     targets = await _load(session, broadcast.upload_id, ids=ids)
                     taken = await _cas(session, _TAKE_RETRY, id=broadcast_id, ids=ids)
                 else:
+                    limit = min(_CHUNK, max(1, int(speed.rate * settings.inbox_broadcast_slice_seconds))) if sliced else _CHUNK
                     targets = await _load(session, broadcast.upload_id, after=broadcast.taken_through,
-                                          limit=min(_CHUNK, max(1, int(speed.rate * settings.inbox_broadcast_slice_seconds))) if sliced else _CHUNK)
+                                          limit=limit if budget is None else min(limit, budget))
                     if not targets:
                         await _finish(session, broadcast_id, status="COMPLETED", completed_at=utcnow(), error=None)
                         return
@@ -670,6 +721,9 @@ async def _run_claimed(session: AsyncSession, broadcast_id: int, *, sliced: bool
                     return
                 again = [t.contact.id for t in targets if t.retry]
                 await _cas(session, _RECORDED, id=broadcast_id, ids=ids, again=again)
+                if budget is not None:
+                    # What Meta may have counted: opted out, failed and throttled weren't sent.
+                    budget -= sum(t.row is not None and t.row["status"] in ("ACCEPTED", "UNKNOWN") for t in targets)
                 account = next((t for t in targets if t.retry == "account"), None)
                 throttled = [t for t in targets if t.retry == "throttled"]
                 targets, ids = [], []

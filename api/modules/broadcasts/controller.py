@@ -379,11 +379,11 @@ async def create_broadcast(
         )
     total = upload.contacts
 
-    # Reject audiences exceeding the full daily limit; the sender waits if only today's remaining
-    # allowance is insufficient.
+    # Over the full daily limit: rejected unless the caller chose to skip whoever doesn't fit. Over
+    # only today's remaining allowance: the sender waits or skips, as chosen.
     phone_number_id = settings.meta_phone_number_id
     room = await allowance.check(phone_number_id, total - skipped)
-    if room.status == "over":
+    if room.status == "over" and body.on_limit != "skip":
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=room.message)
 
     # Capture attributes before commit expires them; later lazy loads would fail in this async
@@ -403,6 +403,7 @@ async def create_broadcast(
         status="QUEUED",
         run_after=body.scheduled_at or utcnow(),
         upload_id=upload.id,
+        on_limit=body.on_limit,
         total=total,
         request_key=key,
     )
@@ -441,7 +442,10 @@ async def create_broadcast(
     )
     if skipped:
         message += f" ({skipped} will be skipped: opted out)"
-    if room.status == "wait":
+    if room.status in ("wait", "over") and body.on_limit == "skip":
+        message += (f". Meta's daily limit has room for {room.available:,} now; "
+                    "the rest will be skipped")
+    elif room.status == "wait":
         message += f". It will wait for Meta's daily limit: {room.message}"
     elif room.status == "unknown":
         message += f". {room.message}"

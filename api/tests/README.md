@@ -57,5 +57,6 @@ The WebSocket suite requires a fresh database named `openping_tests_ws_*`.
 These scripts do not all use a single test-runner framework; module execution
 also runs suites whose checks live in `main()` or `run()`.
 
-The inbox benchmark remains at [`../benchmark_inbox.py`](../benchmark_inbox.py).
+The inbox benchmark is in [`../benchmarks/benchmark_inbox.py`](../benchmarks/benchmark_inbox.py).
+From `api/`, run `uv run python -m benchmarks.benchmark_inbox --help` for options.
 See the [API guide](../README.md#tests) for more suite details.

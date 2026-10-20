@@ -175,6 +175,8 @@ function NewBroadcastPage() {
 
   const [scheduleAt, setScheduleAt] = useState(""); // datetime-local, local time
   const [consent, setConsent] = useState(false);
+  // More contacts than Meta's daily limit has room for: wait for room, or send what fits and skip the rest.
+  const [onLimit, setOnLimit] = useState<"wait" | "skip">("wait");
   const [testContact, setTestContact] = useState("");
   const [testing, setTesting] = useState(false);
 
@@ -265,11 +267,14 @@ function NewBroadcastPage() {
           missing.push(`location ${key}`);
   }
 
-  // Block audiences exceeding the full daily limit; sends exceeding only today's allowance wait.
+  // Over the full daily limit, waiting never helps: only "send what fits" is allowed. Over
+  // today's allowance only: wait, or send what fits.
   const overDailyLimit =
     !!allowance?.known && allowance.limit != null && recipientCount > allowance.limit;
-  const waitsForLimit =
-    !overDailyLimit && allowance?.available != null && recipientCount > allowance.available;
+  const available = allowance?.available ?? null;
+  const overAllowance = available != null && recipientCount > available;
+  const limitChoiceMissing =
+    overAllowance && (onLimit === "skip" ? available === 0 : overDailyLimit);
 
   const marketing = template?.category === "MARKETING";
   const scheduledDate = scheduleAt ? new Date(scheduleAt) : null;
@@ -282,7 +287,7 @@ function NewBroadcastPage() {
     !template.sendable ||
     !name.trim() ||
     !recipientCount ||
-    overDailyLimit ||
+    limitChoiceMissing ||
     missing.length > 0 ||
     (marketing && !consent) ||
     scheduleInPast;
@@ -354,6 +359,7 @@ function NewBroadcastPage() {
           variables,
           // toISOString carries the offset (Z), which the API insists on.
           scheduled_at: scheduledDate ? scheduledDate.toISOString() : null,
+          on_limit: overAllowance ? onLimit : "wait",
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -682,17 +688,47 @@ function NewBroadcastPage() {
                     `from this WhatsApp account aren't counted, so the real number left may be lower.`}
             </p>
           ) : null}
-          {overDailyLimit ? (
-            <p className="text-sm text-destructive">
-              {recipientCount.toLocaleString()} contacts is more than Meta&rsquo;s daily limit of{" "}
-              {allowance?.limit?.toLocaleString()} different people. Split the list into smaller
-              uploads, or wait until Meta raises the limit.
-            </p>
-          ) : waitsForLimit ? (
-            <p className="text-xs text-amber-700">
-              Only {allowance?.available?.toLocaleString()} left by OpenPing&rsquo;s count of the last 24 hours. The broadcast
-              will be created and wait, checking every hour, until Meta&rsquo;s limit has room.
-            </p>
+          {overAllowance && available != null ? (
+            <div className="grid gap-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm dark:bg-amber-950/30">
+              <p className="font-medium">
+                This campaign can only send {available.toLocaleString()} of its{" "}
+                {recipientCount.toLocaleString()} messages right now. After that, the remaining{" "}
+                {(recipientCount - available).toLocaleString()} numbers won&rsquo;t be sent.
+              </p>
+              <label className="flex items-start gap-2">
+                <input
+                  type="radio"
+                  name="on-limit"
+                  className="mt-1"
+                  checked={onLimit === "skip"}
+                  disabled={available === 0}
+                  onChange={() => setOnLimit("skip")}
+                />
+                <span>
+                  Send to the first {available.toLocaleString()} now and skip the rest. Skipped
+                  numbers show in the report, so you can send to them later.
+                  {available === 0 ? " (Nothing is left today.)" : ""}
+                </span>
+              </label>
+              <label className="flex items-start gap-2">
+                <input
+                  type="radio"
+                  name="on-limit"
+                  className="mt-1"
+                  checked={onLimit === "wait"}
+                  disabled={overDailyLimit}
+                  onChange={() => setOnLimit("wait")}
+                />
+                <span>
+                  {overDailyLimit
+                    ? `Wait for the limit to reset: not possible, ${recipientCount.toLocaleString()} is more than Meta allows in any 24 hours (${allowance?.limit?.toLocaleString()}).`
+                    : "Wait until Meta's limit has room for everyone, then send them all. Checks every hour."}
+                </span>
+              </label>
+              <p className="text-xs text-muted-foreground">
+                Or split the list into smaller uploads and send them on different days.
+              </p>
+            </div>
           ) : null}
           {recipientCount > LARGE_SEND ? (
             <p className="text-xs text-amber-700">

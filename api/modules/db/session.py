@@ -75,6 +75,7 @@ _COLUMN_ADDITIONS = (
     "ALTER TABLE broadcasts ADD COLUMN IF NOT EXISTS phone_number_id VARCHAR",
     "ALTER TABLE broadcasts ADD COLUMN IF NOT EXISTS published_at TIMESTAMPTZ",
     "ALTER TABLE broadcasts ADD COLUMN IF NOT EXISTS sender_hold BOOLEAN NOT NULL DEFAULT FALSE",
+    "ALTER TABLE broadcasts ADD COLUMN IF NOT EXISTS on_limit VARCHAR NOT NULL DEFAULT 'wait'",
     "CREATE INDEX IF NOT EXISTS ix_broadcasts_phone_number_id_status ON broadcasts (phone_number_id, status)",
     # Message history moved to ClickHouse only: the outbox that copied it
     # there, and the flag that tracked copying old broadcasts, are gone.

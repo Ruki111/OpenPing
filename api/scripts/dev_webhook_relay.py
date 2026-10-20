@@ -1,6 +1,6 @@
 """Local tunnel target that exposes only the signed WhatsApp webhook.
 
-    python api/dev_webhook_relay.py
+    python api/scripts/dev_webhook_relay.py
     ngrok http http://127.0.0.1:18080 --inspect=false
 
 Keep request inspection disabled: the verification handshake contains a secret.

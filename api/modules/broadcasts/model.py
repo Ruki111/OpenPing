@@ -52,6 +52,9 @@ class Broadcast(SQLModel, table=True):
     # Set while QUEUED in a rate-limit backoff: the number stays this
     # broadcast's, so nothing queued behind it starts first. Cleared on claim.
     sender_hold: bool = Field(default=False)
+    # Over Meta's daily limit: "wait" until there is room for everyone, or "skip": send to as many
+    # as fit now and mark the rest SKIPPED.
+    on_limit: str = "wait"
     lease_generation: int = Field(default=0)
     total: int = Field(default=0)
 

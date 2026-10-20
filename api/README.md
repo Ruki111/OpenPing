@@ -324,7 +324,7 @@ To expose only the webhook during local development, start these in separate
 terminals from the repository root:
 
 ```
-python api/dev_webhook_relay.py
+python api/scripts/dev_webhook_relay.py
 ngrok http http://127.0.0.1:18080 --inspect=false
 ```
 

@@ -1313,14 +1313,14 @@ The harnesses enforce specific test database names and deliberately reset those 
 DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/openping_tests_inbox \
   PYTHONPATH=api api/.venv/bin/python -m tests.inbox.test_inbox
 DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/openping_tests_inbox_load \
-  api/.venv/bin/python api/benchmark_inbox.py --contacts 1000
+  PYTHONPATH=api api/.venv/bin/python -m benchmarks.benchmark_inbox --contacts 1000
 ```
 
-See [test_inbox.py](../api/tests/inbox/test_inbox.py) and [benchmark_inbox.py](../api/benchmark_inbox.py) for isolation, dependency setup and report behavior. Increase dataset size only with measured resource budgets and preserve machine/service configuration with results. The checks above were run for the implementation; this documentation update does not claim a new runtime test run.
+See [test_inbox.py](../api/tests/inbox/test_inbox.py) and [benchmark_inbox.py](../api/benchmarks/benchmark_inbox.py) for isolation, dependency setup and report behavior. Increase dataset size only with measured resource budgets and preserve machine/service configuration with results. The checks above were run for the implementation; this documentation update does not claim a new runtime test run.
 
 ### 22.4 Live account exchange (20 October 2026)
 
-Run against the development Compose stack with `META_CREDENTIALS_SOURCE=environment`, Graph `v25.0`, Meta's test business number (`+1 555-629-5575`) and one consenting tester phone. The public callback was ngrok → [dev_webhook_relay.py](../api/dev_webhook_relay.py) → API, which exposes only `/webhooks/whatsapp`.
+Run against the development Compose stack with `META_CREDENTIALS_SOURCE=environment`, Graph `v25.0`, Meta's test business number (`+1 555-629-5575`) and one consenting tester phone. The public callback was ngrok → [dev_webhook_relay.py](../api/scripts/dev_webhook_relay.py) → API, which exposes only `/webhooks/whatsapp`.
 
 | Check | Result |
 | --- | --- |
@@ -1387,7 +1387,7 @@ Fixed during this pass: a broadcast paused mid-chunk recorded contacts stopped b
 | Shared browser API base URL | [api.ts](../frontend/src/lib/api.ts) |
 | Dashboard navigation | [app-sidebar.tsx](../frontend/src/components/app-sidebar.tsx) |
 | Development and webhook deployment volumes | [docker-compose.yml](../docker-compose.yml), [compose.webhook.yml](../deployment/compose.webhook.yml) |
-| Integration checks and synthetic benchmark | [test_inbox.py](../api/tests/inbox/test_inbox.py), [benchmark_inbox.py](../api/benchmark_inbox.py) |
+| Integration checks and synthetic benchmark | [test_inbox.py](../api/tests/inbox/test_inbox.py), [benchmark_inbox.py](../api/benchmarks/benchmark_inbox.py) |
 
 ## 24. What remains to complete the inbox
 
