@@ -260,6 +260,11 @@ async def run():
                 client.cookies.set(settings.jwt_cookie_name, create_access_token(actor))
                 response = await client.post("/inbox/media?kind=image", files={"file": ("fake.png", pdf, "image/png")})
                 check("attachment MIME spoofing is rejected", response.status_code == 422)
+                def png(depth, color):  # signature + IHDR header is all the check reads
+                    return b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\x0dIHDR" + (1).to_bytes(4, "big") * 2 + bytes([depth, color, 0, 0, 0]) + b"\x00" * 4
+                deep = await client.post("/inbox/media?kind=image", files={"file": ("deep.png", png(16, 2), "image/png")})
+                rgb = await client.post("/inbox/media?kind=image", files={"file": ("rgb.png", png(8, 2), "image/png")})
+                check("16-bit PNG Meta would fail is rejected at upload; 8-bit RGB accepted", deep.status_code == 422 and rgb.status_code == 201)
                 outgoing_attachment = await client.post(f"/inbox/conversations/{cid}/messages", json={"type": "document", "asset_id": aid, "text": "Here is the file"}, headers={"Idempotency-Key": str(uuid4())})
                 with patch.object(whatsapp, "_request", new_callable=AsyncMock, return_value={"id": "uploaded-document"}):
                     await dispatch(outgoing_attachment.json()["message_id"])

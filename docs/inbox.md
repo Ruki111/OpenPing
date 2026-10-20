@@ -1309,12 +1309,16 @@ Run against the development Compose stack with `META_CREDENTIALS_SOURCE=environm
 | Download | 401 without login; 200 `image/jpeg` directly and through the frontend `/api` proxy |
 | Enable replies; quoted text reply to the image | 202 `QUEUED` → `IN_FLIGHT` → `ACCEPTED` → `DELIVERED` within ~6 s; payload carried `context.message_id` of the quoted wamid |
 | Same `Idempotency-Key` resubmitted / key omitted | Same `message_id`, still one send attempt / 422 |
+| Outgoing image: text bytes named `.png` | 422 at upload |
+| Outgoing image: 16-bit RGB PNG (before fix) | Upload 201, Meta `ACCEPTED`, then failure callback `131053 Media upload error` ("supported are … 8 bit/channels"); bubble `FAILED` |
+| Outgoing image: same 16-bit PNG (after fix) | 422 "PNG images must be 8-bit RGB or RGBA for WhatsApp" before any provider call |
+| Outgoing image: 8-bit RGB PNG with caption | 201 upload → `QUEUED` → `IN_FLIGHT` → `ACCEPTED` → `DELIVERED` within ~6 s |
 
 A read job for a synthetic (never-existing) wamid failed permanently with a Meta error once the token was valid; that is the expected definite-rejection path, not a defect.
 
-Not exercised live: outside-window template fallback, outgoing attachments, reactions, UNKNOWN recovery, restart during a send, and any capacity target.
+Not exercised live: outside-window template fallback, outgoing audio/video/document/sticker, reactions, UNKNOWN recovery, restart during a send, and any capacity target.
 
-Fixed during this pass: a broadcast paused mid-chunk recorded contacts stopped by the pre-dispatch lease fence as `UNKNOWN`, so Resume skipped them although nothing was sent; they are now requeued for retry. `test_inbox.py` and `test_broadcast_consumer.py` now pin the database credential source so a developer `api/.env` in environment mode cannot change their scope. All 17 regression suites and 52 inbox checks pass after the fix.
+Fixed during this pass: a broadcast paused mid-chunk recorded contacts stopped by the pre-dispatch lease fence as `UNKNOWN`, so Resume skipped them although nothing was sent; they are now requeued for retry. `test_inbox.py` and `test_broadcast_consumer.py` now pin the database credential source so a developer `api/.env` in environment mode cannot change their scope. Outgoing PNG uploads are now rejected unless they are 8-bit RGB/RGBA (Meta's stated image rule), instead of failing only after a provider send; incoming media is not subject to this rule. JPEG colour model/precision is still not inspected. All 17 regression suites and 53 inbox checks pass after these fixes.
 
 ## 23. Where the code is
 
@@ -1358,7 +1362,7 @@ The code covers the three milestone areas, but the following work prevents calli
 
 - [x] Correct the invalid/expired environment credential observed at the last local startup, or select the intended database connection, then validate WABA/number/permissions. *(Done on Meta's test number with a short-lived token; a System User token is still needed for anything durable.)*
 - [ ] Perform a **separately authorized** live inbound/reply exchange on the intended account and Graph version. Verify signature/subscription, text, outside-window approved template, exact callback fields/order, quotes, shared local read and provider read acknowledgement. *(Partly done on the test number, see [22.4](#224-live-account-exchange-20-october-2026): signature/subscription, text, quoted reply, delivery, shared read and provider read acknowledgement. Outside-window template remains.)*
-- [ ] Verify incoming/outgoing supported media, private download after restart, caption/codec/size behavior and static stickers using that account. *(Incoming JPEG retrieval and authenticated download verified; outgoing media, other formats and stickers remain.)*
+- [ ] Verify incoming/outgoing supported media, private download after restart, caption/codec/size behavior and static stickers using that account. *(Incoming JPEG retrieval, authenticated download and outgoing PNG image with caption verified; other formats, restart persistence and stickers remain.)*
 - [ ] Keep reactions disabled until their version-specific contract is verified and target/model gaps below are fixed.
 - [ ] Enable rollout flags in receive → reply → media → reaction order with retained evidence and a rollback procedure. A healthy dashboard must not be treated as successful provider validation.
 

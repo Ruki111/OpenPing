@@ -76,6 +76,15 @@ def validate_type(path, mime, kind, size):
         raise ValueError("File bytes do not match a supported attachment format")
 
 
+def validate_outgoing_png(path):
+    # Meta fails (131053, after accepting the send) anything but 8-bit RGB/RGBA PNG.
+    # ponytail: PNG only; JPEG CMYK/12-bit needs a SOF scan if it shows up.
+    with open(path, "rb") as file:
+        head = file.read(26)
+    if head[12:16] != b"IHDR" or head[24] != 8 or head[25] not in (2, 6):
+        raise ValueError("PNG images must be 8-bit RGB or RGBA for WhatsApp")
+
+
 async def validate_codecs(path, kind):
     if kind not in {"audio", "video", "sticker"}:
         return
@@ -129,6 +138,8 @@ async def upload(file: UploadFile = File(), kind: str = Query(), session: AsyncS
             output.flush()
             os.fsync(output.fileno())
         validate_type(temporary, mime, kind, size)
+        if mime == "image/png":
+            validate_outgoing_png(temporary)
         await validate_codecs(temporary, kind)
         objects.commit(temporary, asset_id)
         asset = MediaAsset(id=asset_id, waba_id=waba, phone_number_id=number,
