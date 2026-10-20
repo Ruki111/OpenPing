@@ -13,11 +13,12 @@ Start with the [messaging system overview](messaging-system-overview.md), then u
 | Checklist group | Reference documents | Documentation status |
 | --- | --- | --- |
 | 1. Webhooks | Six existing messaging guides, plus existing deployment instructions | Preserved; existing verification evidence remains separately documented. |
-| 2. Message lifecycle | Five guides and a [decision record](message-lifecycle-decision.md) | States, error handling, duplicate-send protection, worker/message separation and webhook idempotency done; incoming messages, attempt tracking and reporting remain open. |
+| 2. Message lifecycle | Five guides and a [decision record](message-lifecycle-decision.md) | All items done; incoming messages, attempt tracking and reporting implemented, inbox live-tested on Meta's test number on 20 October 2026. |
 | 3. Databases | Six guides plus the [decision record](clickhouse-decision.md) | ClickHouse selected for message history and implemented; live-tested locally, not yet deployed. |
 | 4. Queue system | Six guides plus the [decision record](queue-decision.md) | RabbitMQ selected and implemented; production configuration prepared, not yet deployed. |
 | 5. Sender scheduling and locking | Four guides | Design options and future verification plan prepared; implementation remains pending. |
 | 6. Large audiences | Seven guides | Design options and future capacity plan prepared; seven-million-contact support remains unverified. |
+| 7. Shared inbox | [Detailed inbox document](../inbox.md) | Receive, shared read, text/quoted/image replies and incoming image download live-tested on Meta's test number; templates, other media, reactions, recovery drills and capacity remain. |
 | Cross-group orientation | System overview and roadmap | Reading order, code map, and decision gates prepared. |
 
 The collection adds **30 guides** across Groups 2–6 and cross-group orientation. Checked documentation items mean the research/reference files have been prepared; they do not claim that the reader has finished studying them. Decisions, implementation, and executed verification remain separate milestones. Their tasks stay unchecked until completed.
@@ -58,13 +59,13 @@ Completed study documentation:
 - [x] Prepare documentation: [Campaign reporting definitions](campaign-reporting.md).
 
 - [x] Define outgoing message states: Decide how messages transition through queued, sending, sent, delivered, read, and failed states. See [states and transitions](message-lifecycle-decision.md#allowed-transitions).
-- [x] Define incoming message handling: Shared inbox storage and worker projection are implemented. See the [detailed inbox architecture and remaining work](../inbox.md) and [staged rollout](inbox-implementation.md); version-specific identity/reaction gates and full capacity validation remain open.
-- [ ] Track every send attempt: Store attempt time, provider message ID (wamid), response, error code, and retry information.
+- [x] Define incoming message handling: Shared inbox storage and worker projection are implemented and live-tested (see [22.4](../inbox.md#224-live-account-exchange-20-october-2026)). See the [detailed inbox architecture and remaining work](../inbox.md) and [staged rollout](inbox-implementation.md); version-specific identity/reaction gates and full capacity validation are tracked in [Group 7](#7-shared-inbox).
+- [x] Track every send attempt: Store attempt time, provider message ID (wamid), response, error code, and retry information. Inbox: one `inbox_send_attempts` row per provider request (start/finish time, wamid, state) under a durable intent, with dispatched payload and provider errors in ClickHouse; broadcasts: per-recipient ACCEPTED/UNKNOWN/FAILED events with wamid and error code, plus the `retry` list. Live reply produced exactly one attempt. An exact final provider-request snapshot is still open ([inbox 24.2](../inbox.md#242-finish-staging-coordination-and-ambiguous-outcome-recovery)).
 - [x] Separate worker status from message status: A completed worker job must not automatically mean the message was delivered. Broadcast and recipient states are separate, and `delivery_outcome` reports delivery; see [broadcast states](message-lifecycle-decision.md#broadcast-states).
 - [x] Define delivery-failure handling: Distinguish permanent failures from temporary errors and ambiguous timeouts. See [error categories](message-lifecycle-decision.md#error-categories) and [retry rules](message-lifecycle-decision.md#retry-rules).
 - [x] Prevent duplicate sends: Make retries safe, particularly when Meta may have accepted a request but the response was lost. Idempotent broadcast creation and one row per number per broadcast, enforced in the database; see [duplicate sends](message-lifecycle-decision.md#duplicate-sends).
 - [x] Handle webhook events idempotently: Receiving the same delivery or read event multiple times must not create duplicate records or incorrect state changes. Statuses only move up (`delivery.py`), tested in [webhook reliability](webhook-reliability.md); ClickHouse merges duplicate events.
-- [ ] Define final campaign reporting: Track total recipients, queued, sent, delivered, read, failed, and pending confirmation.
+- [x] Define final campaign reporting: Track total recipients, queued, sent, delivered, read, failed, and pending confirmation. ClickHouse counts with derived pending against the total, `delivery_outcome`, and `GET /broadcasts/{id}/report`; covered by [`test_campaign_report.py`](../../api/test_campaign_report.py).
 
 ## 3. Databases — Study and decide
 
@@ -102,7 +103,7 @@ Completed study documentation:
 - [x] Study Kafka: Understand event streams, partitions, consumer groups, ordering, and replay.
 - [x] Compare the options: Evaluate operational complexity, throughput, ordering, reliability, observability, and expected scale. The comparison included OpenPing's former PostgreSQL-backed polling worker, since removed. See the [decision record](queue-decision.md).
 - [x] Select the queue technology: RabbitMQ selected; see the [decision record](queue-decision.md).
-- [ ] Define worker architecture: Separate campaign scheduling, audience preparation, message sending, webhook processing, and analytics ingestion where useful.
+- [ ] Define worker architecture: Separate campaign scheduling, audience preparation, message sending, webhook processing, and analytics ingestion where useful. *Partly done: webhook ingress, broadcast sending and the inbox job scheduler run as separate loops ([inbox 18.1](../inbox.md#181-processes-and-loops)); they still run inside each API process, and audience preparation still runs in the API request (Group 6).*
 
 ## 5. Number-level queueing and broadcast locking
 
@@ -121,7 +122,7 @@ Completed study documentation:
 - [x] Build a per-number queue: Ensure jobs for a particular sender are processed according to the selected ordering and concurrency policy.
 - [x] Implement distributed locking or serialized workers: Enforce the rule across all worker processes and API instances, not just in application memory.
 - [x] Handle lock expiry and worker crashes: Prevent a stale lock from permanently blocking a sender, without allowing a second campaign to start prematurely.
-- [ ] Add campaign ordering and fairness: Decide what happens when multiple campaigns wait for the same number.
+- [ ] Add campaign ordering and fairness: Decide what happens when multiple campaigns wait for the same number. *Partly done: a campaign keeps its place between bounded slices (sender hold) and interactive chat is serviced between turns ([inbox 13.2](../inbox.md#132-bounded-campaign-slices)); the order among several waiting campaigns is not yet defined or tested.*
 - [x] Test concurrency: Attempt to start two campaigns simultaneously for the same sender and verify that only one is active. See [`test_broadcast_consumer.py`](../../api/test_broadcast_consumer.py) and the [decision record](queue-decision.md#as-built).
 
 ## 6. Large audiences — Support 7 million contacts
@@ -165,3 +166,37 @@ Verification covered code inspection, local query compilation, request validatio
 - [ ] Test parameter boundaries: Cover selected audiences and all-contact opt-out checks around 32,767 bound parameters.
 - [ ] Load-test 7 million contacts in an isolated environment with provider calls stubbed: Measure preparation, memory, database load, API responsiveness, reporting, pause/cancel, and restart recovery.
 - [ ] Record capacity evidence: Document hardware, configuration, measured limits, and unresolved bottlenecks before claiming support for 7 million contacts.
+
+## 7. Shared inbox
+
+Detailed reference: [How the shared WhatsApp inbox works](../inbox.md). Live evidence: [22.4](../inbox.md#224-live-account-exchange-20-october-2026), run 20 October 2026 on Meta's test number through the development stack and an ngrok tunnel.
+
+### Done
+
+- [x] Implement signed webhook intake with durable RabbitMQ publication, raw archive and per-element processing.
+- [x] Project inbound messages into one shared conversation per sender, linked to an existing contact; duplicates create one bubble. Live: 5 texts and 1 image arrived in order with no quarantine.
+- [x] Shared unread and read watermark, with provider read acknowledgement. Live: unread cleared, read jobs `DONE`.
+- [x] Text replies with required idempotency key, durable intent and one committed attempt. Live: `QUEUED → ACCEPTED → DELIVERED`; same key returned the same message.
+- [x] Quoted replies send the target wamid as context. Live: verified in the dispatched payload.
+- [x] Incoming media retrieval and authenticated download. Live: pending JPEG downloaded once media was enabled; 401 without login.
+- [x] Outgoing image upload and send. Live: 8-bit PNG with caption delivered.
+- [x] Reject outgoing images Meta would fail after accepting (16-bit/non-RGB PNG; CMYK, grayscale, 12-bit JPEG) at upload.
+- [x] Contact linking: `INBOX_CONTACT_ACTOR_ID` configured; new senders get a contact, and senders first seen while linking was unavailable are linked on their next message. Live-verified.
+- [x] Approved-template reply outside the 24-hour window: OpenPing blocks free text (409) and delivers an approved template with header/body/button values. Live-verified with a locally closed window.
+- [x] Invalid template requests (missing values) return 422 without leaving a `STAGING` reservation that would block the conversation.
+- [x] Operator receipt inspection and replay screen.
+- [x] Regression: 56 inbox checks and 17 suites pass; broadcast pause/resume no longer skips contacts stopped before dispatch.
+
+### Left
+
+- [ ] Replace the short-lived user token with a non-expiring System User token, and use the intended production account rather than Meta's test number.
+- [ ] Stable public HTTPS webhook instead of the ngrok tunnel (Group 1).
+- [ ] Confirm Meta's own outside-window rejection (131047) with a number that has not messaged for 24 hours.
+- [ ] Live-test outgoing audio, video, document and sticker; incoming formats other than JPEG; download after restart.
+- [ ] Reactions: verify the version-specific contract, fix target eligibility and model reactions per actor before enabling `INBOX_REACTIONS_ENABLED`.
+- [ ] Recovery for STAGING intents whose content never arrived, and UNKNOWN-send recovery tested live.
+- [ ] Fault drills: process kills, multiple API processes, broker/ClickHouse/storage outages and five-minute job expiry.
+- [ ] UI: drain change-feed `has_more`, keep drafts across reload, paginate contact/template selectors, bound thread memory, accessibility checks.
+- [ ] Media storage beyond one host (object storage), backup/restore, orphan-scan cursor, expiry refresh in open threads.
+- [ ] Retention/erasure policy for keys, attempts, receipts and consent; append-only operator audit; job/attempt console and alerts.
+- [ ] Capacity gates from [inbox 24.6](../inbox.md#246-measure-the-actual-capacity-gates): 10M messages, 300–3,300 events/s, 50–500 agents, mixed six-million-contact campaign.
