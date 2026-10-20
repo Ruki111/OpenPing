@@ -6,6 +6,12 @@ normal worker startup; replies/media use staged rollout flags. See the
 and the [short rollout guide](../docs/Messaging/inbox-implementation.md).
 Webhook HTTP intake now confirms durable RabbitMQ publication; processing and
 receipt storage happen asynchronously in workers.
+The inbox receives live invalidations through authenticated `WS /inbox/live`.
+PostgreSQL notifications cross API-worker boundaries; reconnect uses the
+existing revision feed to recover missed updates. Outgoing submissions keep
+the idempotent HTTP endpoint. See [live updates](../docs/inbox.md#173-live-updates-and-revision-recovery)
+for proxy, Origin, heartbeat, and fallback details.
+
 
 # OpenPing API
 

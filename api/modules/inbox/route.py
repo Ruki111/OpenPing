@@ -187,6 +187,7 @@ async def start_conversation(body: StartBody, session: AsyncSession = Depends(in
     waba, number, _ = await active_scope(session)
     c = await conversation_for(session, waba, number,
                                contact.phone_digits, contact.name, phone=contact.phone_digits)
+    await changed(session, c, "conversation")
     await session.commit()
     await session.refresh(c)
     return conversation_json(c)
@@ -211,7 +212,7 @@ async def changes(cid: str, request: Request, after_revision: int = Query(defaul
                   limit: int = Query(default=100, ge=1, le=200), session: AsyncSession = Depends(inbox_session)):
     c = await scoped_conversation(session, cid)
     first = (await session.exec(select(func.min(Change.revision)).where(Change.conversation_id == cid))).one()
-    if after_revision > c.revision or (first and after_revision < first - 1):
+    if after_revision > c.revision or (first and after_revision < first - 1) or (first is None and after_revision < c.revision):
         return {"reset": True, "revision": c.revision, "messages": [], "conversation": conversation_json(c)}
     rows = (await session.exec(select(Change).where(Change.conversation_id == cid,
         Change.revision > after_revision).order_by(Change.revision).limit(limit))).all()

@@ -29,6 +29,7 @@ from modules.inbox.upload_guard import InboxUploadGuard
 from modules.inbox.route import router as inbox_router
 from modules.inbox.media import router as inbox_media_router
 from modules.inbox import worker as inbox_worker
+from modules.inbox.realtime import notifications, router as inbox_live_router
 from modules.webhooks import worker as webhook_worker
 from modules.webhooks.recovery import router as webhook_recovery_router
 
@@ -47,8 +48,9 @@ async def lifespan(app: FastAPI):
     worker = asyncio.create_task(broadcast_consumer.run_forever())
     inbox = asyncio.create_task(inbox_worker.run_forever())
     webhooks = asyncio.create_task(webhook_worker.run_forever())
+    live = asyncio.create_task(notifications.run())
     yield
-    for task in (worker, inbox, webhooks):
+    for task in (worker, inbox, webhooks, live):
         task.cancel()
         with suppress(asyncio.CancelledError):
             await task
@@ -77,6 +79,7 @@ app.include_router(uploads_router)
 app.include_router(webhooks_router)
 app.include_router(whatsapp_router)
 app.include_router(inbox_router)
+app.include_router(inbox_live_router)
 app.include_router(inbox_media_router)
 app.include_router(webhook_recovery_router)
 

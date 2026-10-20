@@ -28,3 +28,14 @@ is first-party. Set `VITE_API_URL` to call the API on another origin instead.
 from any static host, rewriting unknown paths to `/_shell.html` and routing
 `/api/*` to the backend. `pnpm start` previews the build locally with the same
 `/api` proxy.
+
+## Inbox live updates
+
+The inbox opens an authenticated WebSocket at `/api/inbox/live`, using the
+same cookie as HTTP requests. Vite proxies upgrades to the API. For production,
+forward this path with WebSocket support alongside the existing `/api` proxy.
+`VITE_API_URL` also determines the socket origin and path prefix.
+
+Reconnect catches up through the conversation revision feed. HTTP polling
+remains a fallback while the socket is unavailable. Run the connection checks
+with `pnpm test:inbox-live` (Node.js with TypeScript stripping support).

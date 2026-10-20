@@ -2,6 +2,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, CheckCheck, LoaderCircle, MessageCircle, Paperclip, Reply, Search, Send, X } from "lucide-react";
 import { API } from "@/lib/api";
+import { connectInboxLive, type InboxLiveState } from "@/lib/inbox-live";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -25,6 +26,7 @@ type Message = {
 type Thread = { conversation: Conversation; messages: Message[]; revision: number; through_seq: number; before_seq: number | null };
 type Template = { id: number; name: string; language: string };
 type Pending = { key: string; body: Record<string, unknown> };
+const INBOX_CHANGED = "openping:inbox-changed";
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API}${path}`, { credentials: "include", ...init });
@@ -80,8 +82,20 @@ function Inbox() {
   const [contacts, setContacts] = useState<{ id: number; name: string }[]>([]);
   const threadRef = useRef<Thread | null>(null);
   const selectedRef = useRef(selected);
+  const [liveState, setLiveState] = useState<InboxLiveState>("connecting");
+  const liveRef = useRef(false);
   useEffect(() => { selectedRef.current = selected; threadRef.current = thread; }, [selected, thread]);
   const scroll = useRef<HTMLDivElement>(null);
+
+  useEffect(() => connectInboxLive(API,
+    () => window.dispatchEvent(new Event(INBOX_CHANGED)),
+    (state) => {
+      const wasLive = liveRef.current;
+      liveRef.current = state === "live";
+      setLiveState(state);
+      if (wasLive && !liveRef.current) window.dispatchEvent(new Event(INBOX_CHANGED));
+    },
+  ), []);
 
   const loadList = useCallback(async (cursor?: string) => {
     const data = await api<{ conversations: Conversation[]; next_cursor: string | null }>(
@@ -92,57 +106,82 @@ function Inbox() {
   }, [query, onlyUnread]);
 
   useEffect(() => {
-    let stopped = false, active = false, failures = 0;
+    let stopped = false, active = false, dirty = false, urgent = false, failures = 0;
     let timer: ReturnType<typeof setTimeout>;
     async function refresh() {
+      urgent = false;
       if (stopped || document.hidden || active) return;
       active = true;
+      dirty = false;
       try { await loadList(); failures = 0; } catch (e) { if (!stopped) setListError((e as Error).message); failures++; }
-      finally { active = false; if (!stopped) timer = setTimeout(refresh, Math.min(60000, 10000 * 2 ** failures) + Math.random() * 500); }
+      finally {
+        active = false;
+        urgent = dirty;
+        if (!stopped) timer = setTimeout(refresh, dirty ? 100 : Math.min(60000, (liveRef.current ? 60000 : 10000) * 2 ** failures) + Math.random() * 500);
+      }
     }
-    const resume = () => { clearTimeout(timer); void refresh(); };
+    const resume = () => {
+      dirty = true;
+      if (!active && !urgent) { urgent = true; clearTimeout(timer); timer = setTimeout(refresh, 100); }
+    };
     timer = setTimeout(refresh, 200);
     document.addEventListener("visibilitychange", resume); window.addEventListener("online", resume);
-    return () => { stopped = true; clearTimeout(timer); document.removeEventListener("visibilitychange", resume); window.removeEventListener("online", resume); };
+    window.addEventListener(INBOX_CHANGED, resume);
+    return () => { stopped = true; clearTimeout(timer); document.removeEventListener("visibilitychange", resume); window.removeEventListener("online", resume); window.removeEventListener(INBOX_CHANGED, resume); };
   }, [loadList]);
 
   useEffect(() => {
     if (!selected) return;
-    let stopped = false, active = false, failures = 0;
+    let stopped = false, active = false, dirty = false, urgent = false, failures = 0;
     let timer: ReturnType<typeof setTimeout>;
     const cid = selected;
     threadRef.current = null;
     async function refresh() {
+      urgent = false;
       if (stopped || document.hidden || active) return;
       active = true;
+      dirty = false;
       try {
         const current = threadRef.current;
         if (!current || current.conversation.id !== cid) {
           const data = await api<Thread>(`/inbox/conversations/${cid}/messages`);
-          if (stopped) return;
+          if (stopped || selectedRef.current !== cid) return;
           threadRef.current = data; setThread(data);
           requestAnimationFrame(() => scroll.current?.scrollTo({ top: scroll.current.scrollHeight }));
         } else {
-          const data = await api<{ reset: boolean; revision: number; messages: Message[]; conversation: Conversation }>(`/inbox/conversations/${cid}/changes?after_revision=${current.revision}`);
-          if (stopped) return;
-          if (data.reset) { threadRef.current = null; }
-          else {
+          let page = current;
+          // Drain the durable cursor, including changes missed while disconnected.
+          for (let pages = 0; pages < 10; pages++) {
+            const data = await api<{ reset: boolean; has_more?: boolean; revision: number; messages: Message[]; conversation: Conversation }>(`/inbox/conversations/${cid}/changes?after_revision=${page.revision}`);
+            if (stopped || selectedRef.current !== cid) return;
+            if (data.reset) { threadRef.current = null; dirty = true; break; }
             const nearBottom = !scroll.current || scroll.current.scrollHeight - scroll.current.scrollTop - scroll.current.clientHeight < 120;
-            const messages = merge(current.messages, data.messages);
-            const updated = { ...current, conversation: data.conversation, revision: data.revision, messages,
-              through_seq: messages.at(-1)?.seq ?? current.through_seq };
+            const messages = merge(page.messages, data.messages);
+            const updated = { ...page, conversation: data.conversation, revision: data.revision, messages,
+              through_seq: messages.at(-1)?.seq ?? page.through_seq };
             threadRef.current = updated; setThread(updated);
+            page = updated;
             if (nearBottom) requestAnimationFrame(() => scroll.current?.scrollTo({ top: scroll.current.scrollHeight }));
+            if (!data.has_more) break;
+            if (pages === 9) dirty = true;
           }
         }
         failures = 0; setThreadError("");
       } catch (e) { if (!stopped) setThreadError((e as Error).message); failures++; }
-      finally { active = false; if (!stopped) timer = setTimeout(refresh, Math.min(60000, 3000 * 2 ** failures) + Math.random() * 200); }
+      finally {
+        active = false;
+        urgent = dirty;
+        if (!stopped) timer = setTimeout(refresh, dirty ? 100 : Math.min(60000, (liveRef.current ? 60000 : 3000) * 2 ** failures) + Math.random() * 200);
+      }
     }
-    const resume = () => { clearTimeout(timer); void refresh(); };
+    const resume = () => {
+      dirty = true;
+      if (!active && !urgent) { urgent = true; clearTimeout(timer); timer = setTimeout(refresh, 100); }
+    };
     void refresh();
     document.addEventListener("visibilitychange", resume); window.addEventListener("online", resume); window.addEventListener("focus", resume);
-    return () => { stopped = true; clearTimeout(timer); document.removeEventListener("visibilitychange", resume); window.removeEventListener("online", resume); window.removeEventListener("focus", resume); };
+    window.addEventListener(INBOX_CHANGED, resume);
+    return () => { stopped = true; clearTimeout(timer); document.removeEventListener("visibilitychange", resume); window.removeEventListener("online", resume); window.removeEventListener("focus", resume); window.removeEventListener(INBOX_CHANGED, resume); };
   }, [selected]);
 
   useEffect(() => {
@@ -191,8 +230,7 @@ function Inbox() {
       await api(`/inbox/conversations/${cid}/messages`, { ...json(attempt.body), headers: { "Content-Type": "application/json", "Idempotency-Key": attempt.key } });
       pending.current.delete(cid); drafts.current.delete(cid);
       if (selectedRef.current === cid) { setDraft(""); setQuote(null); setAsset(null); setRetryPending(false); }
-      // Poll reconciles by revision, including an early status for this new bubble.
-      window.dispatchEvent(new Event("focus")); void loadList();
+      window.dispatchEvent(new Event(INBOX_CHANGED));
     } catch (e) {
       if (selectedRef.current === cid) { setSendError((e as Error).message); setRetryPending(pending.current.has(cid)); }
     } finally { setSending(false); }
@@ -212,7 +250,7 @@ function Inbox() {
   }
 
   return <div className="flex h-[calc(100dvh-4rem)] min-h-0 flex-col p-3 md:p-5">
-    <div className="mb-4 flex items-center gap-2"><MessageCircle className="size-5" /><h1 className="text-xl font-semibold">Inbox</h1><span className="text-sm text-muted-foreground">Shared with your team</span><Link to="/dashboard/inbox/events" className="ml-auto text-xs text-muted-foreground underline">Webhook recovery</Link></div>
+    <div className="mb-4 flex items-center gap-2"><MessageCircle className="size-5" /><h1 className="text-xl font-semibold">Inbox</h1><span className="text-sm text-muted-foreground">Shared with your team</span><span role="status" className="text-xs text-muted-foreground">{liveState === "live" ? "Live" : liveState === "offline" ? "Offline" : liveState === "connecting" ? "Connecting…" : "Reconnecting…"}</span><Link to="/dashboard/inbox/events" className="ml-auto text-xs text-muted-foreground underline">Webhook recovery</Link></div>
     <div className="grid min-h-0 flex-1 overflow-hidden rounded-xl border md:grid-cols-[300px_1fr]">
       <aside className={`${selected ? "hidden md:flex" : "flex"} min-h-0 flex-col border-r bg-muted/20`}>
         <div className="space-y-3 border-b p-3">

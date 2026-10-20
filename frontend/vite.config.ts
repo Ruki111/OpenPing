@@ -10,6 +10,7 @@ const API_ORIGIN = process.env.API_INTERNAL_URL ?? "http://localhost:8000"
 const proxy: Record<string, ProxyOptions> = {
   "/api": {
     target: API_ORIGIN,
+    ws: true,
     changeOrigin: true,
     rewrite: (path) => path.replace(/^\/api/, ""),
   },

@@ -53,7 +53,7 @@ All logged-in users share the active business number's conversations and its loc
 | Reactions | Incoming target-bubble updates; gated outgoing payload and a thumbs-up UI action | Version rules, target eligibility and a full reaction model need completion |
 | Quoted replies | Validate a local target, send its wamid, resolve incoming context | Legacy broadcast text was not snapshotted and cannot be reconstructed exactly |
 | Recovery | Per-element progress, quarantine, authorized raw inspection and processing replay | No general job/attempt administration dashboard or complete replay audit history |
-| Refresh | List and revision polling; update existing bubbles after later events | No SSE/WebSocket transport; some reconnect and pagination cases need more coverage |
+| Refresh | Authenticated WebSocket invalidations plus durable revision catch-up | HTTP fallback and a 60-second reconciliation sweep remain; large-scale browser coverage is still needed |
 | Retention | 13-month content/media policy; processed raw cleanup after seven days | Full erasure, backups and several lifecycle races still need work |
 
 An incoming delivery report alone does **not** create a customer conversation. A thread appears when an inbound message is projected or an agent explicitly starts a conversation with a shared contact. A broadcast does not copy every recipient into chat history.
@@ -116,7 +116,7 @@ flowchart LR
     F --> G["Worker acknowledges RabbitMQ"]
 ```
 
-HTTP acceptance means the broker confirmed the delivery. It does not mean the content is already visible. Browser visibility follows worker processing and polling.
+HTTP acceptance means the broker confirmed the delivery. It does not mean the content is already visible. Browser visibility follows worker processing, WebSocket notification, and revision hydration.
 
 There is no atomic transaction across PostgreSQL, ClickHouse, RabbitMQ, the filesystem and Meta. Stable logical IDs, conditional projection, committed attempts and retryable references bridge those boundaries. The system aims to prevent duplicate automatic sends; it cannot promise an exactly-once transaction with Meta.
 
@@ -641,7 +641,7 @@ The provider read acknowledgement is separate: an upserted/coalesced job tries t
 
 `changed()` flushes pending work, atomically increments the database revision with `UPDATE ... RETURNING`, and inserts a unique `(conversation_id, revision)` change in the same transaction. Message, status, media, reaction and read changes can therefore be fetched through one cursor.
 
-`GET .../changes` returns rehydrated affected messages, allowing a later READ or completed download to replace the same bubble. The change feed is retained for seven days. A cursor ahead of the conversation or before the first retained revision requests a full reset. The edge case where **all** retained changes have disappeared does not yet force that reset and is listed in future work.
+`GET .../changes` returns rehydrated affected messages, allowing a later READ or completed download to replace the same bubble. The change feed is retained for seven days. A cursor ahead of the conversation or before the first retained revision requests a full reset. A client behind the current revision also resets when all retained changes have expired.
 
 ## 11. Creating an outgoing reply
 
@@ -998,20 +998,44 @@ Text drafts and pending request/key pairs live in component `useRef` maps by con
 
 UNKNOWN text messages offer an explicit duplicate-risk confirmation before making a separate resend request. Media retry only works for the failed incoming-download state accepted by the server; the current generic failed-media action needs clearer UI eligibility. Detailed nested provider errors are not consistently surfaced.
 
-### 17.3 Polling and read behavior
+### 17.3 Live updates and revision recovery
 
-| Concern | Implemented schedule/behavior |
+`WS /inbox/live` uses the existing HTTP-only session cookie. The handshake
+checks Origin and account access; active sockets recheck JWT expiry, account
+existence, and the connected WABA/number every 15 seconds.
+
+`changed()` publishes a PostgreSQL notification in the same transaction as
+the conversation revision. Each API process has one dedicated LISTEN
+connection and fans out invalidations only to sockets in that WABA/number.
+Notifications contain no message content. A bounded queue coalesces bursts;
+the durable revision feed supplies the actual changed bubbles.
+
+| Concern | Behavior |
 | --- | --- |
-| Conversation list | Every 10 seconds plus 0–500 ms jitter |
-| Open thread changes | Every 3 seconds plus 0–200 ms jitter |
-| Poll failures | Backoff up to approximately 60 seconds plus jitter |
-| Hidden document | Pause polling |
-| Return/connection recovery | Reconcile on visibility/online; open thread also listens for focus |
-| Change-feed reset | Fetch a fresh thread page |
-| Changed messages | Merge by internal ID/sequence to refresh existing bubbles |
-| Shared mark-read | Visible selected thread, near bottom (within 80 px), approximately 250 ms settling delay and scroll handling |
+| New messages, statuses, media, reactions, shared read | Socket invalidation refreshes the list and selected thread |
+| Initial connection / reconnect | `ready` triggers reconciliation using the saved revision |
+| Backlog | Drain `has_more` pages in bounded passes; reset to a fresh page if the cursor expired |
+| Live transport | Heartbeats every 15 seconds; browser reconnects with backoff up to 30 seconds plus jitter |
+| Hidden / offline tab | Close the socket; reconnect and reconcile on return |
+| WebSocket unavailable | List/thread HTTP fallback at 10/3 seconds, backing off on failures |
+| Healthy connection | 60-second HTTP sweep catches changes outside the notification path |
+| Shared mark-read | Visible selected thread near the bottom, with a 250 ms settling delay |
 
-This is polling, not SSE/WebSocket push. A message can change state after its first page was loaded because revisions return the affected bubble. The server returns `has_more`, but the UI does not immediately drain every revision page in one pass; more changes may wait for subsequent polls. Mark-read is based on bottom/visibility heuristics, not exact per-bubble viewport observation.
+Sending still uses the idempotent HTTP POST endpoint. WhatsApp delivery uses
+Meta HTTP APIs and webhooks; the WebSocket is between the browser and OpenPing.
+The UI shows Live, Connecting, Reconnecting, or Offline. Mark-read still uses
+visibility/bottom heuristics rather than exact per-bubble viewport observation.
+
+Vite forwards WebSocket upgrades under `/api`. Production app proxies must
+forward `/api/inbox/live` to backend `/inbox/live` with upgrade support and
+preserve the session cookie. Set `FRONTEND_URL` or explicit `CORS_ORIGINS` for
+a separate frontend origin. The webhook-only Caddy hostname intentionally
+exposes neither the inbox HTTP API nor this socket. PostgreSQL LISTEN requires
+a session connection, not a transaction-pooled connection.
+
+Transport checks: `api/test_inbox_websocket.py` uses a fresh
+`openping_tests_ws_*` database; `pnpm --dir frontend test:inbox-live` covers
+browser connection, heartbeat, visibility, and reconnect behavior.
 
 ### 17.4 Recovery screen
 
@@ -1345,6 +1369,7 @@ Fixed during this pass: a broadcast paused mid-chunk recorded contacts stopped b
 | Multipart parsing admission and byte bounds | [inbox/upload_guard.py](../api/modules/inbox/upload_guard.py) |
 | Historical broadcast provider-ID indexing | [inbox/backfill.py](../api/modules/inbox/backfill.py) |
 | Inbox API and history hydration | [inbox/route.py](../api/modules/inbox/route.py) |
+| WebSocket delivery across workers | [inbox/realtime.py](../api/modules/inbox/realtime.py), [browser connection](../frontend/src/lib/inbox-live.ts) |
 | Signed webhook intake and publication | [webhooks/controller.py](../api/modules/webhooks/controller.py) |
 | Archive-first, per-element receiver | [webhooks/worker.py](../api/modules/webhooks/worker.py) |
 | Authorized raw inspection/replay | [webhooks/recovery.py](../api/modules/webhooks/recovery.py) |
@@ -1407,11 +1432,12 @@ The code covers the three milestone areas, but the following work prevents calli
 
 - [ ] Store immutable actual-sent snapshots for future broadcasts so quoted historical text can be exact. Preserve honest unavailable labels for older unsnapshotted sends.
 - [ ] Expose route-backfill progress and verify its high-water/cursor behavior over large multi-scope retained history.
-- [ ] Force a change-feed reset when the client is behind and all older changes have expired; immediately drain `has_more` pages and test reconnect/focus/read races.
+- [x] Reset expired revision cursors and drain `has_more` pages on catch-up.
+- [ ] Expand real-browser reconnect/focus/read race coverage.
 - [ ] Preserve text/template/quote/attachment drafts consistently; paginate/search contact and template selectors and surface fetch errors.
 - [ ] Bound accumulated browser history and add virtualization where measured thread size requires it.
 - [ ] Improve structured content/quotes, detailed provider-error display and media-retry eligibility. Verify mobile, keyboard, screen-reader and real-browser session/download behavior.
-- [ ] If polling cannot meet measured needs, introduce a durable-cursor push transport with reconnect semantics; an in-memory per-process event bus is insufficient for multiple workers.
+- [x] Add WebSocket invalidations backed by transactional PostgreSQL notifications across workers and durable-cursor catch-up.
 
 **Exit evidence:** old bubbles refresh reliably after long offline periods, selectors cover the full dataset, uncertain sends can be recovered, and memory/accessibility behavior is measured.
 
@@ -1498,10 +1524,10 @@ Assignment, open/resolved workflows, internal notes, labels, canned replies, bot
 
 - [ ] Drafts, pending submissions, quotes and attachment selections are lost on reload.
 - [ ] Contact picker shows only the first 100 contacts, template picker the first 200; fetch errors can be silent.
-- [ ] Change-feed `has_more` pages are not drained immediately; no forced reset when the client falls behind expired changes.
+- [x] Drain change-feed pages and reset clients behind expired revisions.
 - [ ] Thread history grows in memory without a cap or virtualization.
 - [ ] No real-browser, mobile, keyboard or screen-reader testing.
-- [ ] Polling only; no push transport.
+- [x] WebSocket push with reconnect, heartbeats, and HTTP fallback.
 
 ### 25.7 Operations, retention and audit
 

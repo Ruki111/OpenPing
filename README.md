@@ -7,8 +7,8 @@ signed webhooks.
 
 ## Features
 
-- **Shared inbox:** view conversations and incoming messages at
-  `/dashboard/inbox`. Replies and media are controlled by rollout flags.
+- **Shared inbox:** view conversations and live message/status updates over
+  WebSockets at `/dashboard/inbox`. Replies and media use rollout flags.
 - **Contact imports:** read CSV and Excel files in the browser, map columns,
   and import rows in background batches with phone-number deduplication.
 - **Template management:** create templates, submit them for review, and sync
