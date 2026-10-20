@@ -28,27 +28,86 @@ A broadcast sends one approved WhatsApp template to everyone in one uploaded fil
 
 ## 1. The picture
 
-```
- User                      API process (FastAPI)                         Meta
- ────                      ─────────────────────                         ────
- upload CSV  ──POST /uploads──▶ save file, uploads row ──▶ RabbitMQ "import"
-                                     │
-                         import worker ◀─────────────────┘
-                         reads file 5,000 rows at a time
-                         ▶ contacts (one per number)
-                         ▶ upload_contacts (who is in the file + their row)
+### The whole system
 
- new broadcast ─POST /broadcasts─▶ broadcasts row ──▶ RabbitMQ "send.<number>"
-                                     │
-                         broadcast worker ◀───────────────┘
-                         takes 50 contacts at a time ──────────────▶ send template
-                         (taken_through / in_flight / retry)          (+ callback data
-                                     │                                  "broadcast:contact")
-                                     ▼                                       │
-                              ClickHouse message_events ◀── webhook ◀────────┘
-                                     │                    (sent / delivered /
-                                     ▼                     read / failed)
- dashboard  ◀─GET /broadcasts/{id}── counts + recipient list
+```mermaid
+flowchart TD
+    U(["👤 User<br/>frontend · localhost:3000"])
+    API["<b>API process (FastAPI)</b><br/>POST /uploads · POST /broadcasts<br/>GET /broadcasts/{id} · POST /webhooks/whatsapp"]
+    DISK[("<b>Disk</b><br/>UPLOAD_DIR<br/>files waiting to import")]
+    MQ[/"<b>RabbitMQ</b><br/>queue import · queue send.&lt;number&gt;"/]
+    IW[["<b>Import worker</b><br/>5,000 rows per transaction"]]
+    BW[["<b>Broadcast worker</b><br/>500 contacts per chunk<br/>paced to the number's Meta limit"]]
+    PG[("<b>PostgreSQL</b> — what we decided<br/>contacts · uploads · upload_contacts<br/>broadcasts · opt_outs")]
+    CH[("<b>ClickHouse</b> — what happened<br/>message_events")]
+    META{{"<b>Meta</b><br/>WhatsApp Cloud API"}}
+
+    U -->|"1. upload a file<br/>2. create a broadcast<br/>6. watch the dashboard"| API
+    API -->|save the file| DISK
+    API -->|"one job per upload,<br/>one per broadcast run"| MQ
+    MQ -->|import job| IW
+    MQ -->|send job| BW
+    DISK --> IW
+    IW -->|"new contacts +<br/>who is in the file"| PG
+    BW <-->|"take contacts,<br/>their fields, opt-outs"| PG
+    BW -->|"3. send template<br/>+ callback 'broadcast:contact'"| META
+    BW -->|"4. result per contact"| CH
+    META -->|"5. status webhooks<br/>sent · delivered · read · failed"| API
+    API -->|"webhook rows,<br/>dashboard counts"| CH
+    API -->|"broadcast rows,<br/>dashboard pages"| PG
+```
+
+### One message, start to finish
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant API as API (FastAPI)
+    participant PG as PostgreSQL
+    participant MQ as RabbitMQ
+    participant W as Broadcast worker
+    participant Meta as Meta
+    participant CH as ClickHouse
+
+    User->>API: POST /broadcasts (upload 77, template, variables)
+    API->>PG: broadcasts row: QUEUED, total, taken_through = 0
+    API->>MQ: job {broadcast_id: 501} on send.<number>
+    API-->>User: "Sending to 5,000,000 contacts"
+    MQ->>W: job 501
+    W->>PG: claim: QUEUED → SENDING (lease + heartbeat)
+    W->>Meta: this number's throughput? (STANDARD = 80/s)
+    Note over W: send at 72/s, 18 at a time
+    loop every 500 contacts until none are left
+        W->>PG: take next 500: move taken_through, set in_flight (compare-and-set)
+        W->>PG: read their fields, check opt_outs
+        W->>Meta: send template, callback "501:9001" (paced)
+        Meta-->>W: accepted, wamid.A
+        W->>CH: results every 100, as they come back
+        W->>PG: clear in_flight, rate-limited go to retry (compare-and-set)
+    end
+    W->>PG: COMPLETED
+    Meta->>API: webhook: wamid.A delivered, callback "501:9001"
+    API->>CH: row 501 · 9001 · DELIVERED
+    Meta->>API: webhook: wamid.A read, callback "501:9001"
+    API->>CH: row 501 · 9001 · READ
+    User->>API: GET /broadcasts/501
+    API->>PG: page of upload 77's contacts
+    API->>CH: strongest status per contact, and counts
+    API-->>User: READ 1 · DELIVERED 0 · … and the recipient list
+```
+
+### What a crash does
+
+```mermaid
+flowchart TD
+    A["Worker takes 500 contacts<br/>taken_through moves, in_flight = the 500"] --> B["Sends to Meta<br/>results recorded every 100"]
+    B --> C{"Worker dies<br/>mid-chunk?"}
+    C -- no --> D["Results to ClickHouse<br/>in_flight cleared"] --> A
+    C -- yes --> E["Lease expires after 60 s<br/>another worker claims the broadcast"]
+    E --> F["Recover: each in_flight contact<br/>with no ClickHouse row yet → UNKNOWN<br/>nothing is resent"]
+    F --> G["in_flight cleared<br/>carry on after taken_through"] --> A
+    F -.-> H["If Meta did get it, its webhook<br/>(with callback data) turns<br/>UNKNOWN into SENT / DELIVERED"]
 ```
 
 Three stores, one queue:
@@ -344,27 +403,46 @@ Once claimed, the worker loops until there's nobody left:
 2. **Recover**, if `in_flight` isn't empty: an earlier worker died mid-chunk ([section 10](#10-crashes-restarts-and-outages)).
 3. **Take the next contacts, before sending them.**
    - If `retry` has contacts, they go first: `retry` moves into `in_flight`.
-   - Otherwise the next 50 of the upload after `taken_through`, in contact ID order: `taken_through` moves to the last of them, and they go into `in_flight`.
+   - Otherwise the next 500 of the upload after `taken_through`, in contact ID order: `taken_through` moves to the last of them, and they go into `in_flight`.
 
    Either way it is one update that only matches if `taken_through`, `retry` and `in_flight` still hold what this worker read and the broadcast is still `SENDING`. If it doesn't match (paused, cancelled, or another worker moved first), the worker stops. **This is what makes a contact sent at most once automatically.**
 4. **If nobody is left** (no `retry`, nothing after `taken_through`), the broadcast is `COMPLETED`.
-5. **Check opt-outs** for these 50, now: opted-out contacts get a `SKIPPED` row; a contact without a usable number gets `FAILED`.
-6. **Send to Meta**, 10 at a time (`BROADCAST_CONCURRENCY`).
-   - One Graph call per contact, with values filled from `fields`.
+5. **Check opt-outs** for these contacts, now: opted-out contacts get a `SKIPPED` row; a contact without a usable number gets `FAILED`.
+6. **Send to Meta**, at the run's pace ([below](#how-fast-it-sends)).
+   - One Graph call per contact, with values filled from `fields`. Each waits for the rate limiter first.
    - Each carries `biz_opaque_callback_data: "<broadcast id>:<contact id>"`, which Meta sends back on every status webhook for that message.
    - Marketing templates go to the Marketing Messages edge if `META_USE_MM_LITE` is on.
-7. **Record every result** in ClickHouse, retrying for up to 5 minutes:
+7. **Record results as they come back**, 100 at a time, and the rest at the end of the chunk (retried for up to 5 minutes):
    - `ACCEPTED` with the message ID;
    - `FAILED` with Meta's code and text;
    - `UNKNOWN` (outcome unknown);
    - `SKIPPED`.
+
+   Recording during the chunk means a crash leaves `UNKNOWN` only the results not yet recorded, not the whole chunk. A batch that fails to record is kept and tried again with the next one.
 8. **Clear `in_flight`**, and add anyone Meta refused without sending to `retry`. Again one update that only matches if `in_flight` still holds these contacts.
 9. **Then:**
    - if one refusal was account-wide, the broadcast is `PAUSED` with the reason;
    - else if anyone was rate-limited, it waits 2 minutes (`QUEUED`, holding its number) and continues from `retry`;
    - otherwise, the next chunk.
 
-A 6M broadcast is 120,000 chunks of 50. Pause and Cancel take effect within one chunk.
+A 6M broadcast is 12,000 chunks of 500. Pause and Cancel take effect within one chunk: about 7 seconds at 72 a second, half a second at 900.
+
+### How fast it sends
+
+Before sending anything, each run **asks Meta for the sending number's throughput** (`GET /{phone-number-id}?fields=throughput`, kept for 10 minutes), then picks its pace (`api/modules/broadcasts/pacing.py`):
+
+| Meta says | Meta's limit | Sends at (90%, leaving room for incoming messages) | At once |
+| --- | --- | --- | --- |
+| `STANDARD` | 80 a second | 72 a second | 18 |
+| `HIGH` (Meta upgraded the number) | 1,000 a second | 900 a second | 225 |
+| anything else, or Meta didn't answer | taken as 20 a second, the lowest level | 18 a second | 5 |
+
+- **Rate limiter:** every send waits its turn, evenly spaced at that rate, so the run stays under Meta's limit instead of finding it with `130429` errors.
+- **At once** = rate × 0.25 s, the time a send takes to answer: enough sends in flight to keep the rate up.
+- **Settings:**
+  - `BROADCAST_RATE_LIMIT` sets a lower rate (it never goes above Meta's);
+  - `BROADCAST_CONCURRENCY` caps sends in flight. Both are 0 by default, meaning "follow Meta".
+- **After a rate limit,** Meta is asked again on the next run, in case the number's level changed.
 
 ## 9. Errors from Meta
 
@@ -372,7 +450,7 @@ A 6M broadcast is 120,000 chunks of 50. Pause and Cancel take effect within one 
 | --- | --- | --- |
 | Accepted, with a message ID | `ACCEPTED` (shown as SENT) | Continues. |
 | Accepted, no message ID | `UNKNOWN` | Continues. |
-| Rate limit: HTTP 429, or codes 4, 80007, 130429, 131056, 133016 | Not sent: goes to `retry` | Waits 2 minutes holding its number, then sends `retry` first. Repeats while Meta keeps refusing. |
+| Rate limit: HTTP 429, or codes 4, 80007, 130429, 131056, 131057 (number being upgraded), 133016 | Not sent: goes to `retry` | Waits 2 minutes holding its number, then sends `retry` first. Repeats while Meta keeps refusing. |
 | Account-wide: codes 10, 190, 368, 131031, 131042, 132001, 132015, 132016 (permissions, expired token, policy block, account locked, payment, template missing, paused or disabled) | Not sent: goes to `retry` | `PAUSED` with "Meta refused the send: …. Fix it, then press Resume." |
 | No answer: timeout, HTTP 408 or 5xx, or no error code | `UNKNOWN` (Meta may have it) | Continues. Never resent automatically. |
 | Anything else (invalid number, not on WhatsApp, frequency cap…) | `FAILED` with code and text | Continues. |
@@ -386,7 +464,7 @@ The rule: **a contact is sent at most once automatically, and nobody is dropped 
 
 | What happens | What the system does |
 | --- | --- |
-| **Worker killed mid-chunk** (SIGKILL, power, OOM) | Its job wasn't acknowledged, but its lease is still live, so a redelivery does nothing. After 60 seconds the lease expires and the next scheduler tick hands the broadcast to another worker. That worker first **recovers** `in_flight`: each contact with no row in ClickHouse gets an `UNKNOWN` row (nothing is deleted or changed), `in_flight` is cleared, and sending carries on from `taken_through`. At most one chunk, 50 people, is `UNKNOWN`; in practice only the sends still waiting for Meta's answer. |
+| **Worker killed mid-chunk** (SIGKILL, power, OOM) | Its job wasn't acknowledged, but its lease is still live, so a redelivery does nothing. After 60 seconds the lease expires and the next scheduler tick hands the broadcast to another worker. That worker first **recovers** `in_flight`: each contact with no row in ClickHouse gets an `UNKNOWN` row (nothing is deleted or changed), `in_flight` is cleared, and sending carries on from `taken_through`. Results are recorded every 100 while a chunk sends, so only the unrecorded ones are `UNKNOWN`: at most about 100 plus the sends still waiting for Meta's answer, never the whole chunk of 500. |
 | **Unknowns that did reach Meta** | Their `sent`/`delivered` webhook carries `broadcast:contact` and outranks `UNKNOWN`, so they settle by themselves within seconds. |
 | **Graceful shutdown** (deploy, SIGTERM) | The running chunk is handed back: results that came back are recorded, contacts not yet sent go to `retry`, only sends cut off mid-request are `UNKNOWN`. The broadcast is `QUEUED` and due now, and the job is redelivered to the next worker at once. |
 | **A stalled worker wakes up after being replaced** | Its next take or record doesn't match the row any more, so it stops. It can't send to anyone the new worker took. |
@@ -528,13 +606,14 @@ In `api/.env` (see `api/.env.example`):
 | `DATABASE_URL` | local `openping` | PostgreSQL. |
 | `RABBITMQ_URL` | local | RabbitMQ. |
 | `CLICKHOUSE_URL` | local | ClickHouse (database `openping`). |
-| `BROADCAST_CONCURRENCY` | `10` | Sends to Meta at once, per running broadcast. |
+| `BROADCAST_RATE_LIMIT` | `0` | Messages per second per number. 0 = 90% of Meta's throughput for the number, read before each run. A value only ever lowers it. |
+| `BROADCAST_CONCURRENCY` | `0` | Cap on sends in flight at once. 0 = rate × 0.25 s. |
 | `DEFAULT_COUNTRY_CODE` | `91` | Added to imported 10-digit numbers without a code. |
 | `UPLOAD_DIR` | `data/uploads` | Where uploaded files wait to be imported. Shared by every API process. |
 | `META_USE_MM_LITE` | `false` | Send marketing templates through Meta's Marketing Messages edge. |
 | `META_*` | | The WhatsApp app and number. Normally saved by connecting WhatsApp in the app, which stores them in `whatsapp_connections`. |
 
-Fixed in code: 50 contacts per chunk, 60-second lease, 15-second heartbeat and scheduler tick, 2-minute rate-limit wait, 1-minute wait while ClickHouse is down, 5-minute ClickHouse retry, 5,000 rows per import transaction, 5-minute stale import, 13-month ClickHouse retention.
+Fixed in code: 500 contacts per chunk, results recorded every 100, 60-second lease, 15-second heartbeat and scheduler tick, 2-minute rate-limit wait, 1-minute wait while ClickHouse is down, 5-minute ClickHouse retry, 5,000 rows per import transaction, 5-minute stale import, 13-month ClickHouse retention.
 
 ## 17. Speed and limits
 
@@ -546,10 +625,18 @@ Measured on the dev machine, 20 October 2026, with 6,000,000 contacts in one upl
 | Dashboard counts | 0.5 s |
 | Recipient page 1 / a page 3M deep / an export page of 1,000 | 0.016 s / 0.38 s / 0.03 s |
 | Finding the UNKNOWN contacts (Resend unknown) | 0.33 s |
-| The sender, if Meta answered instantly | 575 sends/s |
-| The sender with Meta taking 200 ms a send, 10 at a time | 49 sends/s, so **6M take about 34 hours** |
+| The sender, if Meta answered instantly (chunks of 50, 10 at a time) | 575 sends/s |
 
-**Sending speed is set by Meta, not by us.** Meta's default throughput is 80 messages a second per number, so 6M take at least 21 hours on one number. `BROADCAST_CONCURRENCY=10` reaches about 50 a second; about 16 would reach 80. Meta also caps unique people per 24 hours by account tier, and that cap has to allow the list at all. Rate-limited sends wait and retry by themselves.
+**Sending speed is set by Meta, not by us.** Each run reads the number's limit and paces to it ([section 8](#how-fast-it-sends)):
+
+| Number | Sends at | 6M take |
+| --- | --- | --- |
+| Normal (`STANDARD`, 80/s) | 72/s | **about 23 hours** |
+| Upgraded by Meta (`HIGH`, 1,000/s) | 900/s | **about 2 hours** |
+
+Meta upgrades a number automatically once the business has the Unlimited messaging limit, the number has messaged 100,000+ unique people in 24 hours, and its quality is Medium or better ([Meta: throughput](https://developers.facebook.com/documentation/business-messaging/whatsapp/throughput)).
+
+**The daily messaging limit decides whether a big list can go out at all.** Meta caps how many different people a business portfolio can message per 24 hours: 250 for a new portfolio, then 2,000, 10,000, 100,000 and Unlimited, rising one step when you use half your limit in 7 days with good quality ([Meta: messaging limits](https://developers.facebook.com/docs/whatsapp/messaging-limits)). 6M people in a day needs Unlimited.
 
 Other limits:
 
