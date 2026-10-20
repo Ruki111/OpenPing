@@ -56,6 +56,8 @@ type Upload = {
   file_name: string;
   status: string;
   contacts: number;
+  rows_done: number;
+  rows_total: number | null;
   // The file's columns, which variables can be filled from.
   columns: string[];
 };
@@ -210,7 +212,7 @@ function NewBroadcastPage() {
     fetch(`${API}/uploads?limit=200`, { credentials: "include" })
       .then(async (r) => {
         const d = await r.json().catch(() => ({}));
-        if (r.ok) setUploads((d.uploads ?? []).filter((u: Upload) => u.status === "DONE"));
+        if (r.ok) setUploads((d.uploads ?? []).filter((u: Upload) => u.status === "DONE" || u.status === "IMPORTING"));
       })
       .catch(() => undefined);
   }, []);
@@ -609,8 +611,13 @@ function NewBroadcastPage() {
                 <SelectContent>
                   {uploads.length ? (
                     uploads.map((u) => (
-                      <SelectItem key={u.id} value={String(u.id)}>
-                        {u.file_name} · {u.contacts} contacts
+                      <SelectItem key={u.id} value={String(u.id)} disabled={u.status !== "DONE"}>
+                        {u.file_name} ·{" "}
+                        {u.status === "DONE"
+                          ? `${u.contacts} contacts`
+                          : u.rows_total
+                            ? `importing, ${Math.floor((100 * u.rows_done) / u.rows_total)}%`
+                            : "still being sent"}
                       </SelectItem>
                     ))
                   ) : (

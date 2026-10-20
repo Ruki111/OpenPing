@@ -1,14 +1,4 @@
-import csv
-import io
 import re
-import zipfile
-from collections.abc import Iterator
-from contextlib import suppress
-from pathlib import Path
-from typing import BinaryIO
-
-import xlrd
-from openpyxl import load_workbook
 
 from modules.environment_variable_settings import settings
 
@@ -56,31 +46,8 @@ def normalize_phone(country_code: str | None, number: str | None) -> dict | None
         return None
     return {"country_code": code, "number": digits}
 
-SUPPORTED_EXTENSIONS = {".csv", ".xlsx", ".xls"}
-UNSUPPORTED_MESSAGE = "Only CSV and Excel files are allowed"
-
-# What the three readers throw at a file that is not what its extension says.
-# Translated to ValueError here, where the libraries are, so callers have one
-# thing to catch: none of these are ValueError subclasses on their own.
-_UNREADABLE = (
-    csv.Error,
-    zipfile.BadZipFile,
-    xlrd.XLRDError,
-    UnicodeDecodeError,
-    KeyError,  # openpyxl, on a zip that is not a workbook
-)
-
-
 def _normalize_header(header: str) -> str:
     return header.strip().lower().replace(" ", "_")
-
-
-def _cell_value(value) -> str:
-    if value is None:
-        return ""
-    if isinstance(value, float) and value.is_integer():
-        return str(int(value))
-    return str(value).strip()
 
 
 def _map_headers(
@@ -132,89 +99,23 @@ def _row_to_contact_data(row: list[str], field_indices: dict[str, int]) -> dict 
     }
 
 
-def _iter_csv_rows(file: BinaryIO) -> Iterator[list[str]]:
-    # TextIOWrapper reads from the stream incrementally, and csv.reader yields
-    # one full record at a time (handling quoted newlines correctly).
-    text_file = io.TextIOWrapper(file, encoding="utf-8-sig", newline="")
-    try:
-        for row in csv.reader(text_file):
-            yield [_cell_value(cell) for cell in row]
-    finally:
-        # Otherwise the wrapper closes the caller's file when it's collected,
-        # and an upload can't be saved after its headers are checked. The
-        # caller may have closed it already.
-        with suppress(ValueError):
-            text_file.detach()
+def read_rows(
+    headers: list[str], rows: list[list[str]], mapping: dict[str, str] | None = None
+) -> list[dict | None]:
+    """Rows the browser read from a sheet, as contacts.
 
-
-def _iter_xlsx_rows(file: BinaryIO) -> Iterator[list[str]]:
-    workbook = load_workbook(file, read_only=True, data_only=True)
-    try:
-        for row in workbook.active.iter_rows(values_only=True):
-            yield [_cell_value(cell) for cell in row]
-    finally:
-        workbook.close()
-
-
-def _iter_xls_rows(file: BinaryIO) -> Iterator[list[str]]:
-    # xlrd has no streaming reader; the whole workbook is parsed up front.
-    sheet = xlrd.open_workbook(file_contents=file.read()).sheet_by_index(0)
-    for row_index in range(sheet.nrows):
-        yield [
-            _cell_value(sheet.cell_value(row_index, column))
-            for column in range(sheet.ncols)
-        ]
-
-
-_READERS = {
-    ".csv": _iter_csv_rows,
-    ".xlsx": _iter_xlsx_rows,
-    ".xls": _iter_xls_rows,
-}
-
-
-def _iter_raw_rows(file: BinaryIO, filename: str) -> Iterator[list[str]]:
-    """Header row first, then data rows, whatever the format.
-
-    One shape for all three readers is what lets the header mapping, the row
-    mapping and the header preview each exist once — CSV and Excel used to run
-    down separate pipelines that had to be kept identical by hand.
-    """
-    reader = _READERS.get(Path(filename).suffix.lower())
-    if reader is None:
-        raise ValueError(UNSUPPORTED_MESSAGE)
-
-    try:
-        yield from reader(file)
-    except _UNREADABLE as error:
-        raise ValueError(
-            f"This file could not be read as {Path(filename).suffix.lower()[1:].upper()}. "
-            "Check that its contents match its extension."
-        ) from error
-
-
-def iter_rows(
-    file: BinaryIO, filename: str, mapping: dict[str, str] | None = None
-) -> Iterator[dict | None]:
-    """Stream a file's rows without loading them all into memory.
-
-    One item per non-blank data row, in file order: the contact, with the
-    row's own values as `fields`, or None if the row has no usable name or
-    number. The order and count are stable, so an import can resume by
-    skipping the rows it has done.
+    One item per non-blank row, in order: the contact, with the row's own
+    values as `fields`, or None if the row has no usable name or number.
 
     When ``mapping`` (our-field -> sheet-header) is given, columns are resolved
     from it instead of the built-in header aliases.
     """
-    rows = _iter_raw_rows(file, filename)
-    headers = next(rows, None)
-    if headers is None:
-        return
-
     field_indices = _map_headers(headers, mapping)
     keys = set(_field_keys(headers, field_indices))
     names = [_normalize_header(header) for header in headers]
+    contacts = []
     for row in rows:
+        row = [cell.strip() for cell in row]
         if not any(row):
             continue
         contact = _row_to_contact_data(row, field_indices)
@@ -223,7 +124,8 @@ def iter_rows(
             contact["fields"] = {
                 key: value for key, value in zip(names, row) if key in keys and value
             } | {"name": contact["name"]}
-        yield contact
+        contacts.append(contact)
+    return contacts
 
 
 def _field_keys(headers: list[str], field_indices: dict[str, int]) -> list[str]:
@@ -240,18 +142,10 @@ def _field_keys(headers: list[str], field_indices: dict[str, int]) -> list[str]:
     ]
 
 
-def check_headers(
-    file: BinaryIO, filename: str, mapping: dict[str, str] | None = None
-) -> list[str]:
-    """The keys rows' fields will have. Raises ValueError now, at upload, if
-    the file can't be imported."""
-    headers = next(_iter_raw_rows(file, filename), None)
-    if headers is None:
+def check_headers(headers: list[str], mapping: dict[str, str] | None = None) -> list[str]:
+    """The keys rows' fields will have. Raises ValueError now, before any row
+    is sent, if the sheet can't be imported."""
+    if not any(header.strip() for header in headers):
         raise ValueError("The file is empty")
     keys = _field_keys(headers, _map_headers(headers, mapping))
     return keys + ["name"] if "name" not in keys else keys
-
-
-def parse_headers(file: BinaryIO, filename: str) -> list[str]:
-    """The header row alone, for building a column mapping in the UI."""
-    return next(_iter_raw_rows(file, filename), [])

@@ -1,16 +1,17 @@
-"""Uploads: a file is saved, imported in the background, and resumable.
+"""Uploads: the browser sends a file's rows in numbered batches, the API
+queues them, and the import worker saves them; no file reaches us.
 
 Checks the summary counts, that existing contacts are left alone while the
-file's own values are kept per upload, that a crash resumes without counting
-anything twice, that two workers on one upload don't double up, that a lost
-job is requeued, and the real RabbitMQ round trip.
+file's own values are kept per upload, that batches out of order, sent twice
+or saved side by side count once, that the upload is only DONE once every row
+is saved, that a batch the worker fails on is retried from the queue, the real
+RabbitMQ round trip, and that an upload its browser stopped sending to fails.
 
     DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/openping_tests \
         .venv/bin/python test_uploads.py
 """
 
 import asyncio
-import tempfile
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -18,7 +19,7 @@ from sqlalchemy import text
 
 from modules.environment_variable_settings import settings
 from modules.uploads import audience
-from test_broadcasts_api import PASSWORD, RUN, USER, cleanup, drop_audiences, seed, skip_rabbitmq
+from test_broadcasts_api import PASSWORD, RUN, USER, cleanup, drop_audiences, seed, send_sheet, skip_rabbitmq
 
 ADA = "919876543210"  # seeded by test_broadcasts_api.seed()
 _BASE = int(RUN, 16) % 900_000 + 100_000  # numbers unique to this run
@@ -28,24 +29,26 @@ def new(i: int) -> str:
     return f"{7_000_000_000 + _BASE * 10 + i}"  # 10 digits, gets 91
 
 
-def sheet(n: int, start: int = 0) -> bytes:
-    """n new numbers, plus Ada under another name, a repeat and a bad row."""
-    lines = ["Full Name,Mobile,Coupon"]
-    lines += [f"Person {i},{new(i)},C{i}" for i in range(start, start + n)]
-    lines += [f"Ada From File,+{ADA},ADA20", f"Person Again,{new(start)},AGAIN", "No Number,12,X", ",,"]
-    return "\n".join(lines).encode()
+def sheet(n: int, start: int = 0) -> list[list[str]]:
+    """n new numbers, plus Ada under another name, a repeat, a bad row and a blank one."""
+    rows = [["Full Name", "Mobile", "Coupon"]]
+    rows += [[f"Person {i}", new(i), f"C{i}"] for i in range(start, start + n)]
+    rows += [["Ada From File", f"+{ADA}", "ADA20"], ["Person Again", new(start), "AGAIN"], ["No Number", "12", "X"], ["", "", ""]]
+    return rows
 
 
-MAPPING = '{"name": "Full Name", "phone_number": "Mobile"}'
+MAPPING = {"name": "Full Name", "phone_number": "Mobile"}
 
 
 async def run() -> int:
     if not settings.database_url.rsplit("/", 1)[-1].startswith("openping_tests"):
         raise RuntimeError("Set DATABASE_URL to the isolated openping_tests database")
     import main
+    from modules.uploads import importer
+
+    real_publish = importer.publish
     skip_rabbitmq()
     from modules.db import engine, init_db
-    from modules.uploads import importer
 
     failures = []
 
@@ -57,119 +60,137 @@ async def run() -> int:
         async with engine.begin() as conn:
             return await conn.execute(text(statement), params)
 
-    settings.upload_dir = tempfile.mkdtemp(prefix="openping-uploads-")
     await init_db()
     owner_id, _, (ada_id, _) = await seed()
     try:
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://tests") as client:
             assert (await client.post("/auth/login", json={"email": USER["email"], "password": PASSWORD})).status_code == 200
 
-            async def upload(body: bytes, mapping: str | None = MAPPING, name: str = "people.csv"):
-                data = {"mapping": mapping} if mapping else {}
-                return await client.post("/uploads", files={"file": (name, body, "text/csv")}, data=data)
-
             async def summary(upload_id: int) -> dict:
                 return (await client.get(f"/uploads/{upload_id}")).json()["upload"]
+
+            async def age(upload_id: int):
+                """As if the upload started, and last moved, two hours ago."""
+                await sql("UPDATE uploads SET created_at = now() - interval '2 hours', "
+                          "updated_at = now() - interval '2 hours' WHERE id = :u", u=upload_id)
+
+            def batch(upload_id: int, number: int, rows: list[list[str]]):
+                return client.post(f"/uploads/{upload_id}/rows", json={"batch": number, "rows": rows})
 
             def counts(u: dict) -> tuple:
                 return u["status"], u["rows_done"], u["invalid_rows"], u["new_contacts"], u["contacts"]
 
             # 1. Refused at once if the file can't be imported.
             before = (await sql("SELECT count(*) FROM uploads")).scalar_one()
-            response = await upload(b"Full Name,Coupon\nAda,X\n")
+            response = await client.post("/uploads", json={"file_name": "x.csv", "headers": ["Full Name", "Coupon"]})
             check("missing phone column: 400 straight away", response.status_code == 400, response.text)
             check("and no upload is created", (await sql("SELECT count(*) FROM uploads")).scalar_one() == before)
 
-            # 2. Saved, queued, imported. 3 new + Ada + a repeat + a bad row;
-            # the blank row isn't a row.
-            response = await upload(sheet(3))
-            created = response.json()["upload"]
-            check("upload answers at once as IMPORTING", response.status_code == 200 and created["status"] == "IMPORTING", created)
-            path = importer.file_path(created["id"], created["file_name"])
-            check("the file is saved for the importer", path.exists())
-            check("the import is queued", importer.publish.await_count == 1)
-            await importer.run_import(created["id"])
-            done = await summary(created["id"])
-            check("summary: DONE, 6 rows, 1 invalid, 3 new contacts, 4 contacts",
-                  counts(done) == ("DONE", 6, 1, 3, 4), counts(done))
-            check("the file is deleted once imported", not path.exists())
+            # 2. Batches of 2, saved as they come. 3 new + Ada + a repeat +
+            # a bad row; the blank row is a row but isn't invalid.
+            done = await send_sheet(client, "people.csv", sheet(3), MAPPING, batch=2)
+            check("summary: DONE, 7 rows, 1 invalid, 3 new contacts, 4 contacts",
+                  counts(done) == ("DONE", 7, 1, 3, 4), counts(done))
             ada = (await sql("SELECT name FROM contacts WHERE id = :i", i=ada_id)).scalar_one()
             check("an existing contact is unchanged", ada == "Ada Lovelace", ada)
-            members = await audience.page(created["id"], limit=100)
+            members = await audience.page(done["id"], limit=100)
             phones = dict((await sql("SELECT id, phone_digits FROM contacts WHERE id = ANY(:i)", i=members)).all())
-            fields = {phones[i]: f for i, f in (await audience.fields(created["id"], members)).items()}
+            fields = {phones[i]: f for i, f in (await audience.fields(done["id"], members)).items()}
             check("the file's own values are kept for this upload",
                   fields.get(ADA) == {"name": "Ada From File", "full_name": "Ada From File", "coupon": "ADA20"}, fields.get(ADA))
             check("a number twice in the file keeps its first row",
                   fields.get("91" + new(0), {}).get("coupon") == "C0", fields.get("91" + new(0)))
-            check("running it again changes nothing", await importer.run_import(created["id"]) is None
-                  and counts(await summary(created["id"])) == counts(done))
+            response = await batch(done["id"], 9, [["Late", new(9), "X"]])
+            check("a finished upload takes no more rows", response.status_code == 409, response.text)
 
-            # 3. A crash after the first chunk resumes where it stopped.
-            with patch.object(importer, "CHUNK", 2):
-                first = (await upload(sheet(5, start=100))).json()["upload"]
-                real = importer._import_chunk
-                calls = 0
+            # 3. Not DONE until every row the browser sent is saved, whatever
+            # the order; a batch sent twice counts once.
+            data = sheet(5, start=100)  # 9 rows: batches 0-3 of 2, batch 4 of 1
+            mixed = await send_sheet(client, "mixed.csv", [data[0]], MAPPING, finish=False)
+            await client.post(f"/uploads/{mixed['id']}/finish", json={"rows_total": 9})
+            check("the total alone isn't DONE", (await summary(mixed["id"]))["status"] == "IMPORTING")
+            for number in (4, 2, 0, 2, 1):
+                await batch(mixed["id"], number, data[1 + number * 2: 3 + number * 2])
+            halfway = await summary(mixed["id"])
+            check("batches out of order and one twice: counted once, still IMPORTING",
+                  counts(halfway) == ("IMPORTING", 7, 0, 5, 6), counts(halfway))
+            await asyncio.gather(batch(mixed["id"], 3, data[7:9]), batch(mixed["id"], 3, data[7:9]))
+            check("the last batch, saved twice at once: DONE with one import's totals",
+                  counts(await summary(mixed["id"])) == ("DONE", 9, 1, 5, 6), counts(await summary(mixed["id"])))
 
-                async def crash_after_one(*args):
-                    nonlocal calls
-                    calls += 1
-                    if calls == 2:
-                        raise RuntimeError("worker died")
-                    return await real(*args)
+            response = await batch(mixed["id"], 0, [["x", "y", "z"]] * (importer.CHUNK + 1))
+            check("a batch over 5,000 rows is refused", response.status_code == 422, response.status_code)
 
-                with patch.object(importer, "_import_chunk", crash_after_one):
-                    try:
-                        await importer.run_import(first["id"])
-                    except RuntimeError:
-                        pass
-                halfway = await summary(first["id"])
-                check("after a crash: still IMPORTING with one chunk done",
-                      halfway["status"] == "IMPORTING" and halfway["rows_done"] == 2, counts(halfway))
-                await importer.run_import(first["id"])
-                resumed = await summary(first["id"])
-                check("resumed to the same totals as an uninterrupted import",
-                      counts(resumed) == ("DONE", 8, 1, 5, 6), counts(resumed))
+            # 4. RabbitMQ refuses the batch: 503, so the browser sends it again.
+            open_upload = await send_sheet(client, "queue-down.csv", [data[0]], MAPPING, finish=False)
+            with patch.object(importer, "publish", AsyncMock(side_effect=ConnectionError("broker down"))):
+                response = await batch(open_upload["id"], 0, data[1:3])
+            check("queue down: 503 to retry", response.status_code == 503, response.text)
 
-                # 4. Two workers on one upload: nothing is counted twice.
-                both = (await upload(sheet(9, start=200))).json()["upload"]
-                await asyncio.gather(importer.run_import(both["id"]), importer.run_import(both["id"]))
-                raced = await summary(both["id"])
-                linked = await audience.count_after(both["id"], 0)
-                check("two workers at once: counts match one import",
-                      counts(raced) == ("DONE", 12, 1, 9, 10) and linked == 10, (counts(raced), linked))
-
-            # 5. Nothing valid: FAILED with a reason.
-            empty = (await upload(b"Full Name,Mobile\nNobody,12\n")).json()["upload"]
-            await importer.run_import(empty["id"])
-            failed = await summary(empty["id"])
+            # 5. Nothing valid: FAILED with a reason, and its list dropped.
+            failed = await send_sheet(client, "empty.csv", [["Full Name", "Mobile"], ["Nobody", "12"]], MAPPING)
             check("no valid rows: FAILED with a reason",
                   failed["status"] == "FAILED" and "No valid contacts" in (failed["error"] or ""), failed)
 
-            # 6. A job that was lost is queued again once it goes stale.
-            lost = (await upload(sheet(1, start=300))).json()["upload"]
-            await sql("UPDATE uploads SET updated_at = now() - interval '10 minutes' WHERE id = :u", u=lost["id"])
-            importer.publish.reset_mock()
-            await importer.requeue_stale()
-            check("a stale import is requeued", (lost["id"],) in [c.args for c in importer.publish.await_args_list])
-            importer.publish.reset_mock()
-            await importer.requeue_stale()
-            check("and not again on the next check", importer.publish.await_count == 0)
+            # 6. The browser stopped sending (tab closed): FAILED after an hour.
+            left = await send_sheet(client, "left.csv", sheet(1, start=300)[:2], MAPPING, finish=False)
+            await importer.fail_abandoned()
+            check("an upload still being sent is left alone", (await summary(left["id"]))["status"] == "IMPORTING")
+            await age(left["id"])
+            check("an abandoned one fails", await importer.fail_abandoned() >= 1)
+            gone = await summary(left["id"])
+            check("with a reason, and its list is dropped",
+                  gone["status"] == "FAILED" and "upload it again" in gone["error"] and not await audience.exists(left["id"]),
+                  gone)
 
-            listed = (await client.get("/uploads")).json()["uploads"]
-            check("GET /uploads lists them newest first", listed[0]["id"] == lost["id"])
+            # 7. The worker down for two hours: batches wait, nothing is
+            # failed or lost. Held here as the queue would hold them.
+            held = []
+            with patch.object(importer, "publish", AsyncMock(side_effect=held.append)):
+                sent = await send_sheet(client, "outage.csv", sheet(3, start=500), MAPPING, batch=2)
+                partial = await send_sheet(client, "outage-left.csv", sheet(3, start=600), MAPPING, batch=2,
+                                           finish=False)
+            await age(sent["id"]), await age(partial["id"])
+            await importer.fail_abandoned()
+            check("worker down 2h: a fully sent upload is not failed",
+                  (await summary(sent["id"]))["status"] == "IMPORTING" and len(held) == 8, len(held))
+            check("but one whose browser stopped partway is",
+                  (await summary(partial["id"]))["status"] == "FAILED")
+            for job in held:
+                await importer.handle(job)
+            check("the worker back: every held batch saved, DONE",
+                  counts(await summary(sent["id"])) == ("DONE", 7, 1, 3, 4), counts(await summary(sent["id"])))
+            check("the stopped one's batches are skipped, nothing saved for it",
+                  counts(await summary(partial["id"])) == ("FAILED", 0, 0, 0, 0)
+                  and not await audience.exists(partial["id"]), counts(await summary(partial["id"])))
 
-            # 7. The real queue: publish, consume, DONE.
-            importer.publish = AsyncMock(wraps=_real_publish)
-            with patch.object(importer, "QUEUE", f"import-test-{RUN}"):
+            # 7. The real queue and worker; the first try at a batch fails.
+            importer.publish = real_publish
+            real_import = importer.import_batch
+            tries = 0
+
+            async def flaky(*args):
+                nonlocal tries
+                tries += 1
+                if tries == 1:
+                    raise ConnectionError("database down")
+                return await real_import(*args)
+
+            with patch.object(importer, "QUEUE", f"import-test-{RUN}"), patch.object(importer, "RETRY_SECONDS", 0.1), \
+                    patch.object(importer, "import_batch", flaky):
+                # Sent while no worker runs, then two hours pass: on starting,
+                # the worker checks for abandoned uploads as it starts taking
+                # batches, and must not fail this one.
+                queued = await send_sheet(client, "queued.csv", sheet(2, start=400), MAPPING, batch=3)
+                await age(queued["id"])
                 worker = asyncio.create_task(importer.run_forever())
                 try:
-                    await _real_publish(lost["id"])
                     for _ in range(100):
-                        if (await summary(lost["id"]))["status"] != "IMPORTING":
+                        if (queued := await summary(queued["id"]))["status"] != "IMPORTING":
                             break
                         await asyncio.sleep(0.1)
-                    check("through RabbitMQ: imported", (await summary(lost["id"]))["status"] == "DONE")
+                    check("RabbitMQ kept the batches through a 2h outage; a failed one retried: DONE",
+                          counts(queued) == ("DONE", 6, 1, 2, 3) and tries == 3, (counts(queued), tries))
                 finally:
                     worker.cancel()
                     await asyncio.gather(worker, return_exceptions=True)
@@ -178,6 +199,9 @@ async def run() -> int:
                     from modules.broadcasts import queue as broadcast_queue
 
                     await broadcast_queue.close()
+
+            listed = (await client.get("/uploads")).json()["uploads"]
+            check("GET /uploads lists them newest first", listed[0]["id"] == queued["id"])
     finally:
         await drop_audiences(owner_id)
         await sql("DELETE FROM uploads WHERE uploaded_by = :o", o=owner_id)
@@ -185,9 +209,6 @@ async def run() -> int:
 
     print(f"uploads: {len(failures)} failure(s)")
     return len(failures)
-
-
-from modules.uploads.importer import publish as _real_publish  # noqa: E402
 
 
 if __name__ == "__main__":

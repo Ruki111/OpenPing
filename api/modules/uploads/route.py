@@ -1,11 +1,10 @@
-from typing import Optional
-
-from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
+from fastapi import APIRouter, Depends, Query, Request
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from modules.db.session import get_session
 from modules.middlewares import require_permissions
 from modules.uploads import controller
+from modules.uploads.controller import UploadCreate, UploadFinish, UploadRows
 from modules.user_roles.enums import RolePermission
 
 router = APIRouter(prefix="/uploads", tags=["uploads"])
@@ -13,13 +12,24 @@ router = APIRouter(prefix="/uploads", tags=["uploads"])
 
 @router.post("")
 @require_permissions(RolePermission.CREATE_CONTACT)
-async def create_upload(
-    request: Request,
-    file: UploadFile = File(...),
-    mapping: Optional[str] = Form(None),
-    session: AsyncSession = Depends(get_session),
+async def create_upload(request: Request, body: UploadCreate, session: AsyncSession = Depends(get_session)):
+    return await controller.create_upload(request, body, session)
+
+
+@router.post("/{upload_id}/rows")
+@require_permissions(RolePermission.CREATE_CONTACT)
+async def add_rows(
+    request: Request, upload_id: int, body: UploadRows, session: AsyncSession = Depends(get_session)
 ):
-    return await controller.create_upload(request, file, session, mapping)
+    return await controller.add_rows(request, upload_id, body, session)
+
+
+@router.post("/{upload_id}/finish")
+@require_permissions(RolePermission.CREATE_CONTACT)
+async def finish_upload(
+    request: Request, upload_id: int, body: UploadFinish, session: AsyncSession = Depends(get_session)
+):
+    return await controller.finish_upload(request, upload_id, body, session)
 
 
 @router.get("")

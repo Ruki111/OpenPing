@@ -1,35 +1,21 @@
-"""Checks for the contact file parser.
+"""Checks for the contact row parser.
 
-CSV, XLSX and XLS used to run down separate pipelines that had to be kept
-identical by hand; they now share one. These assert they still agree, and that
-a file which is not what its extension claims fails as a 400-shaped ValueError
-rather than a library exception nobody catches.
+The browser reads the CSV or Excel file and sends its header row and rows as
+strings; these check how the server turns them into contacts.
 
     PYTHONPATH=. .venv/bin/python test_contacts_parser.py
 """
 
-import io
 import sys
 
-from openpyxl import Workbook
-
-from modules.contacts.parser import iter_rows, parse_headers
-
-
-def iter_contact_rows(file, filename, mapping=None):
-    """The usable contacts, without the per-file fields (checked separately)."""
-    return [
-        {k: v for k, v in row.items() if k != "fields"}
-        for row in iter_rows(file, filename, mapping)
-        if row
-    ]
+from modules.contacts.parser import check_headers, read_rows
 
 ROWS = [
     ["Name", "Country Code", "Phone Number", "Instagram", "Facebook"],
-    ["Ada", "+44", "7700900001", "ada", "fb-1"],
+    [" Ada ", "+44", "7700900001", "ada", "fb-1"],
     ["Grace", "+1", "5550100", "", ""],
-    ["", "", "", "", ""],  # blank row, skipped
-    ["NoPhone", "+1", "", "", ""],  # incomplete, skipped
+    ["", "", " ", "", ""],  # blank row, skipped
+    ["NoPhone", "+1", "", "", ""],  # incomplete: None
 ]
 
 EXPECTED = [
@@ -48,19 +34,13 @@ EXPECTED = [
 ]
 
 
-def as_csv(rows) -> io.BytesIO:
-    text = "\n".join(",".join(cell for cell in row) for row in rows)
-    return io.BytesIO(text.encode("utf-8"))
-
-
-def as_xlsx(rows) -> io.BytesIO:
-    workbook = Workbook()
-    for row in rows:
-        workbook.active.append(row)
-    buffer = io.BytesIO()
-    workbook.save(buffer)
-    buffer.seek(0)
-    return buffer
+def contacts(headers, rows, mapping=None):
+    """The usable contacts, without the per-file fields (checked separately)."""
+    return [
+        {k: v for k, v in row.items() if k != "fields"}
+        for row in read_rows(headers, rows, mapping)
+        if row
+    ]
 
 
 def check(failures, label, actual, expected):
@@ -80,103 +60,41 @@ def rejects(failures, label, call, expected_fragment):
 
 def main() -> int:
     failures: list[str] = []
+    headers, rows = ROWS[0], ROWS[1:]
 
-    # Both formats, same rows, same output.
-    for label, build, filename in (
-        ("csv", as_csv, "contacts.csv"),
-        ("xlsx", as_xlsx, "contacts.xlsx"),
-    ):
-        check(
-            failures,
-            f"{label} header aliases",
-            list(iter_contact_rows(build(ROWS), filename)),
-            EXPECTED,
-        )
-        check(
-            failures,
-            f"{label} header preview",
-            parse_headers(build(ROWS), filename),
-            ROWS[0],
-        )
+    check(failures, "header aliases, cells trimmed", contacts(headers, rows), EXPECTED)
 
-    # One item per non-blank row, unusable ones as None, so an import can
-    # resume by count. Fields are the row's other columns, by header.
-    rows = list(iter_rows(as_csv(ROWS), "contacts.csv"))
-    check(failures, "unusable rows kept in place as None", [r and r["name"] for r in rows], ["Ada", "Grace", None])
+    # One item per non-blank row, unusable ones as None. Fields are the row's
+    # other columns, by header.
+    parsed = read_rows(headers, rows)
+    check(failures, "unusable rows kept in place as None", [r and r["name"] for r in parsed], ["Ada", "Grace", None])
     check(failures, "fields: every column but the phone",
-          rows[0]["fields"], {"name": "Ada", "instagram": "ada", "facebook": "fb-1"})
+          parsed[0]["fields"], {"name": "Ada", "instagram": "ada", "facebook": "fb-1"})
+    check(failures, "columns a template can use", check_headers(headers),
+          ["name", "instagram", "facebook"])
 
     # An explicit mapping overrides the aliases, including odd column names.
-    odd = [["Full name", "cc", "msisdn"], ["Ada", "+44", "7700900001"]]
+    odd = ["Full name", "cc", "msisdn"]
+    mapping = {"name": "Full name", "phone_country_code": "cc", "phone_number": "msisdn"}
     check(
         failures,
         "explicit mapping",
-        list(
-            iter_contact_rows(
-                as_csv(odd),
-                "contacts.csv",
-                {
-                    "name": "Full name",
-                    "phone_country_code": "cc",
-                    "phone_number": "msisdn",
-                },
-            )
-        ),
-        [
-            {
-                "name": "Ada",
-                "phone": {"country_code": "44", "number": "7700900001"},
-                "instagram_username": None,
-                "facebook_user_id": None,
-            }
-        ],
+        contacts(odd, [["Ada", "+44", "7700900001"]], mapping),
+        [{"name": "Ada", "phone": {"country_code": "44", "number": "7700900001"},
+          "instagram_username": None, "facebook_user_id": None}],
     )
+    check(failures, "mapping: name column is a field", check_headers(odd, mapping), ["full_name", "name"])
 
-    # A mapping that names columns the sheet does not have is still missing them.
-    rejects(
-        failures,
-        "mapping pointing at absent columns",
-        lambda: list(
-            iter_contact_rows(as_csv(odd), "contacts.csv", {"name": "Nope"})
-        ),
-        "missing required columns",
-    )
-    rejects(
-        failures,
-        "sheet without the required columns",
-        lambda: list(iter_contact_rows(as_csv([["a", "b"], ["1", "2"]]), "x.csv")),
-        "missing required columns",
-    )
+    # Refused before any row is sent.
+    rejects(failures, "mapping pointing at absent columns",
+            lambda: check_headers(odd, {"name": "Nope"}), "missing required columns")
+    rejects(failures, "sheet without the required columns",
+            lambda: check_headers(["a", "b"]), "missing required columns")
+    rejects(failures, "empty file", lambda: check_headers([]), "empty")
+    rejects(failures, "blank header row", lambda: check_headers(["", " "]), "empty")
 
-    # Wrong contents for the extension: a library exception must not escape.
-    rejects(
-        failures,
-        "csv bytes named .xlsx",
-        lambda: list(iter_contact_rows(as_csv(ROWS), "contacts.xlsx")),
-        "could not be read",
-    )
-    rejects(
-        failures,
-        "csv bytes named .xls",
-        lambda: list(iter_contact_rows(as_csv(ROWS), "contacts.xls")),
-        "could not be read",
-    )
-    rejects(
-        failures,
-        "xlsx bytes named .csv",
-        lambda: list(iter_contact_rows(as_xlsx(ROWS), "contacts.csv")),
-        "could not be read",
-    )
-    rejects(
-        failures,
-        "unsupported extension",
-        lambda: list(iter_contact_rows(as_csv(ROWS), "contacts.txt")),
-        "only csv and excel",
-    )
-
-    # An empty file is empty, not an error.
-    check(failures, "empty csv rows", list(iter_contact_rows(io.BytesIO(b""), "x.csv")), [])
-    check(failures, "empty csv headers", parse_headers(io.BytesIO(b""), "x.csv"), [])
+    # A short row (trailing empty cells dropped by the reader) is fine.
+    check(failures, "short row", contacts(headers, [["Ada", "+44", "7700900001"]])[0]["facebook_user_id"], None)
 
     for line in failures:
         print("FAIL", line)

@@ -42,15 +42,54 @@ services:
       start_period: 30s
     stop_grace_period: 45s
     volumes:
-      # Uploaded contact files wait here until imported; a redeploy mid-import
-      # must not lose them.
-      - upload_data:/app/data/uploads
       - inbox_media:/private-media
     depends_on:
       rabbitmq:
         condition: service_healthy
       clickhouse:
         condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  # Saves uploaded rows off the API (api/worker.py). Same image and env as the API.
+  worker:
+    build:
+      context: ../api
+    restart: unless-stopped
+    network_mode: host
+    env_file:
+      - ${WEBHOOK_ENV_FILE:-.env.production}
+    environment:
+      APP_ENV: production
+      META_CREDENTIALS_SOURCE: environment
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:?Set RABBITMQ_USER}:${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD}@127.0.0.1:5672/
+      CLICKHOUSE_URL: http://${CLICKHOUSE_USER:?Set CLICKHOUSE_USER}:${CLICKHOUSE_PASSWORD:?Set CLICKHOUSE_PASSWORD}@127.0.0.1:8123/
+      PUBLIC_API_URL: https://${WEBHOOK_HOST:?Set WEBHOOK_HOST}
+    command: ["/app/.venv/bin/python", "worker.py"]
+    stop_grace_period: 45s
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  # Who is in each upload, until its broadcasts are done. The only copy of
+  # that list: nothing may be evicted, and every write is on disk within a
+  # second. Loopback only, like RabbitMQ; the API's default REDIS_URL
+  # (redis://localhost:6379/0) reaches it.
+  redis:
+    image: redis:7.4.11-alpine@sha256:858f009f9709ce576febc734aa78b8f6d624b82571f9ddb6bda4377c833b3499
+    restart: unless-stopped
+    command: redis-server --appendonly yes --appendfsync everysec --maxmemory-policy noeviction
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
 
   # Broadcast job queue. Bridge networking with loopback-only ports: the
   # host-networked API reaches it on 127.0.0.1, nothing outside the server
@@ -116,8 +155,8 @@ services:
         condition: service_healthy
 
 volumes:
-  upload_data:
   inbox_media:
+  redis_data:
   rabbitmq_data:
   clickhouse_data:
   caddy_data:

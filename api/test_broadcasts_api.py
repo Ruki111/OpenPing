@@ -243,7 +243,27 @@ def skip_rabbitmq() -> None:
     whatsapp.get_sending_limits = AsyncMock(return_value=UNLIMITED)
     from modules.uploads import importer
 
-    importer.publish = AsyncMock(return_value=False)
+    # No import worker: each queued batch is saved at once, in-process.
+    # test_uploads.py covers the real queue.
+    importer.publish = AsyncMock(side_effect=importer.handle)
+
+
+async def send_sheet(client, name: str, sheet: list[list[str]], mapping=None, batch: int = 5000,
+                     finish: bool = True) -> dict:
+    """What the contacts page does: start an upload from the header row, send
+    the rows in numbered batches, then the total."""
+    response = await client.post("/uploads", json={"file_name": name, "headers": sheet[0], "mapping": mapping})
+    assert response.status_code == 200, response.text
+    upload_id = response.json()["upload"]["id"]
+    rows = sheet[1:]
+    for number, start in enumerate(range(0, len(rows), batch)):
+        response = await client.post(f"/uploads/{upload_id}/rows",
+                                     json={"batch": number, "rows": rows[start:start + batch]})
+        assert response.status_code == 200, response.text
+    if finish:
+        response = await client.post(f"/uploads/{upload_id}/finish", json={"rows_total": len(rows)})
+        assert response.status_code == 200, response.text
+    return (await client.get(f"/uploads/{upload_id}")).json()["upload"]
 
 
 async def use_clickhouse(database: str) -> None:
@@ -689,14 +709,8 @@ async def broadcast_flow(client, stub, template_id, contact_ids, fail) -> None:
 
 async def upload_flow(client, stub, template_id, fail) -> None:
     """Send to an upload: values come from the file's own row."""
-    import tempfile
-
-    from modules.uploads import importer
-
-    settings.upload_dir = tempfile.mkdtemp(prefix="openping-uploads-")
-    sheet = b"Name,Phone,Coupon\nAda From File,+919876543210,ADA20\nGrace,+919000000001,GR30\n"
-    response = await client.post("/uploads", files={"file": ("sale.csv", sheet, "text/csv")})
-    upload = response.json()["upload"]
+    sheet = [["Name", "Phone", "Coupon"], ["Ada From File", "+919876543210", "ADA20"], ["Grace", "+919000000001", "GR30"]]
+    upload = await send_sheet(client, "sale.csv", sheet, finish=False)
     if upload["columns"] != ["name", "coupon"]:
         fail(f"upload columns: {upload['columns']}")
 
@@ -705,7 +719,7 @@ async def upload_flow(client, stub, template_id, fail) -> None:
     response = await client.post("/broadcasts", json=body)
     if response.status_code != 409:
         fail(f"an upload still importing should be refused with 409: {response.status_code}")
-    await importer.run_import(upload["id"])
+    await client.post(f"/uploads/{upload['id']}/finish", json={"rows_total": 2})
 
     response = await client.post("/broadcasts", json={**body, "variables": {
         **VARIABLES, "body": {"1": "contact.name", "2": "contact.nope"}}})

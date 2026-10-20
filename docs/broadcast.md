@@ -36,21 +36,18 @@ The [shared inbox companion](inbox.md) documents the newer shared sender budget,
 flowchart TD
     U(["👤 User<br/>frontend · localhost:3000"])
     API["<b>API process (FastAPI)</b><br/>POST /uploads · POST /broadcasts<br/>GET /broadcasts/{id} · POST /webhooks/whatsapp"]
-    DISK[("<b>Disk</b><br/>UPLOAD_DIR<br/>files waiting to import")]
     MQ[/"<b>RabbitMQ</b><br/>queue import · queue send.&lt;number&gt;"/]
-    IW[["<b>Import worker</b><br/>5,000 rows per transaction"]]
+    IW[["<b>Import worker</b> — worker.py, its own process<br/>one batch of 5,000 rows at a time"]]
     BW[["<b>Broadcast worker</b><br/>500 contacts per chunk<br/>paced to the number's Meta limit"]]
     PG[("<b>PostgreSQL</b> — what we decided<br/>contacts · uploads<br/>broadcasts · opt_outs")]
     RD[("<b>Redis</b> — who is in each upload<br/>until its broadcasts are done")]
     CH[("<b>ClickHouse</b> — what happened<br/>message_events")]
     META{{"<b>Meta</b><br/>WhatsApp Cloud API"}}
 
-    U -->|"1. upload a file<br/>2. create a broadcast<br/>6. watch the dashboard"| API
-    API -->|save the file| DISK
-    API -->|"one job per upload,<br/>one per broadcast run"| MQ
-    MQ -->|import job| IW
+    U -->|"1. send a file's rows (read in the browser)<br/>2. create a broadcast<br/>6. watch the dashboard"| API
+    API -->|"each batch of rows,<br/>one job per broadcast run"| MQ
+    MQ -->|batch of rows| IW
     MQ -->|send job| BW
-    DISK --> IW
     IW -->|new contacts| PG
     IW -->|"who is in the file,<br/>with its columns"| RD
     BW <-->|"progress, contacts,<br/>opt-outs"| PG
@@ -119,8 +116,9 @@ Three stores, one queue:
 
 - **PostgreSQL** holds what we decided: contacts, files, broadcasts and their progress.
 - **ClickHouse** holds what happened: one row per thing that happened to a message. It is only ever appended to.
-- **RabbitMQ** holds the work: one job per import, one job per broadcast run.
-- **Disk** holds uploaded files until they are imported.
+- **RabbitMQ** holds the work: each batch of an upload's rows until it's saved, and one job per broadcast run.
+
+No file is stored: the browser reads it and sends its rows.
 
 There is no send list: no table with a row per person per broadcast.
 
@@ -156,9 +154,11 @@ There is no send list: no table with a row per person per broadcast.
 | `column_mapping` | Which file column is the name, phone and country code, as chosen in the upload form. Empty means "guess from the headers". |
 | `columns` | The keys every row's `fields` can have: the file's other columns plus `name`. What template variables can be filled from. |
 | `status`, `error` | `IMPORTING`, then `DONE` or `FAILED` with the reason. `DONE` becomes `EXPIRED` once its list is deleted from Redis ([Redis](#redis)): it can't be sent to again. |
-| `rows_done` | Non-blank rows read so far. Where an import resumes after a crash, and the row total once `DONE`. |
+| `headers` | The file's header row, as the browser read it: what each row's cells are. |
+| `rows_done`, `batches_done` | Rows saved so far, and the numbers of the batches they came in: a batch already listed counts nothing. |
+| `rows_total` | How many rows the browser sent in all, once it has sent them. The upload is `DONE` when `rows_done` reaches it. |
 | `invalid_rows`, `new_contacts`, `contacts` | The summary: rows without a usable number, numbers that became new contacts, and distinct contacts in the file. |
-| `updated_at` | Moved by every chunk. An `IMPORTING` upload that hasn't moved for 5 minutes is queued again. |
+| `updated_at` | Moved by every batch. An `IMPORTING` upload that hasn't moved for an hour was left by its browser and becomes `FAILED`. |
 
 **`broadcasts`**
 
@@ -250,13 +250,9 @@ Size Redis's memory for the uploads waiting to send at once: about 170 MB per mi
 | --- | --- | --- |
 | `send.<phone_number_id>` | broadcast run (`{"broadcast_id": 501}`) | The broadcast worker. Quorum queue, single active consumer: one broadcast sends per number at a time, across every process. |
 | `send.dead` | unreadable send job | Nobody: kept for a person to look at. |
-| `import` | upload (`{"upload_id": 77}`) | The import worker. Durable. |
+| `import` | batch of an upload's rows (`{"upload_id": 77, "batch": 3, "rows": [...]}`) | The import worker, one at a time per process. Durable. The batch is the only copy of its rows until it's saved, so a batch the worker fails on goes back on the queue. |
 
 A job carries only an ID. PostgreSQL decides what actually happens, so a job delivered twice does nothing the second time.
-
-### Disk
-
-`UPLOAD_DIR` (`api/data/uploads`, ignored by git) holds each uploaded file as `<upload id>.<ext>` until its import finishes, then deletes it. In production it's the `upload_data` volume (`deployment/compose.webhook.yml`), so a redeploy mid-import doesn't lose the file. Every API process must see the same folder.
 
 ## 3. Contacts
 
@@ -295,7 +291,6 @@ A number opts out by replying `STOP`, `STOP PROMOTIONS`, `UNSUBSCRIBE` or `OPT O
 | --- | --- |
 | `GET /contacts?q=&limit=&offset=&sort=&order=` | Every contact, searchable by name, number, Instagram or Facebook ID, each with `opted_out`. |
 | `POST /contacts` | Add one. An existing number returns the stored contact with "Contact already exists"; an unusable one is a 400. |
-| `POST /contacts/parse-headers` | A file's header row, for the column-mapping form. |
 | `PUT` / `DELETE /contacts/{id}/opt-out` | Opt a number out of, or back into, broadcasts. |
 
 ## 4. Uploads
@@ -304,22 +299,26 @@ An upload is a file of numbers that becomes contacts. A broadcast sends to every
 
 ### Step by step
 
-1. **Upload** (`POST /uploads`, a file plus the optional column mapping).
-   - CSV, XLSX and XLS are accepted. One Excel sheet holds at most 1,048,576 rows, so big lists should be CSV.
-   - The header row is checked straight away. A file with no phone or name column is refused with a 400 before anything is saved.
+The file never reaches the server. The browser reads it (`frontend/src/lib/sheet.ts`: Papa Parse for CSV, SheetJS for Excel) and sends its rows as JSON; the server checks every row itself.
+
+1. **Start** (`POST /uploads` with `file_name`, `headers` and the optional column mapping).
+   - CSV, XLSX and XLS can be picked. A CSV is streamed, a piece at a time. SheetJS reads an Excel workbook whole, so a very big Excel file needs a lot of browser memory, and one sheet holds at most 1,048,576 rows: big lists should be CSV.
+   - The header row is checked straight away. A file with no phone or name column is refused with a 400 before any row is sent.
    - Required columns: a name and a phone number. A country code column is optional.
-   - Otherwise an `uploads` row is created (`IMPORTING`), the file is saved to `UPLOAD_DIR`, and an `import` job goes on the queue. The user gets the upload back at once.
-2. **Import** (the import worker, [section 7](#7-workers)). One worker reads the file in order, from `rows_done`, 5,000 rows per transaction. For each chunk:
-   1. **Clean each row:** a usable number (the rules above) and a name, or the row counts as invalid. Blank rows are skipped and don't count.
-   2. **Create the new contacts**, sorted by number so two imports can't deadlock on numbers they share: `INSERT … ON CONFLICT (phone_digits) DO NOTHING`. Existing numbers are left alone. The rows inserted are the new-contact count.
-   3. **Add every number in the chunk to the upload's list in Redis**, new or existing, with its row as `fields`. This comes after the contacts are committed, so Redis never holds the ID of a contact that was rolled back. A number twice in one file keeps its first row.
-   4. **Move `rows_done` and the counts**, only if `rows_done` still has the value this worker read. If another worker got there first, this worker stops. Both writes before it are safe to repeat.
-3. **Finish.**
-   - At the end of the file the upload is `DONE`. If it had no usable rows at all, it's `FAILED` with "No valid contacts found in file".
-   - The file is deleted.
+   - Otherwise an `uploads` row is created (`IMPORTING`) and returned.
+2. **Rows** (`POST /uploads/{id}/rows` with the `batch` number, 0 for the first 5,000 rows, and up to 5,000 `rows`, each a list of cell strings). The API checks the upload is the user's and still `IMPORTING`, puts the batch on the `import` queue and answers at once (16 ms in the 1M-row test). It writes nothing. If RabbitMQ doesn't take it, it's a 503 and the browser sends it again (a lost connection or a 5xx is retried up to 3 times).
+3. **End** (`POST /uploads/{id}/finish` with `rows_total`, every row sent). The API writes `rows_total` itself rather than queueing it, so "every row was sent" is recorded even while no worker runs. The browser then says "Importing … in the background. You can leave this page" and shows progress while it's open.
+4. **Save** (the import worker, `python worker.py`, [section 7](#7-workers)). For each batch:
+   1. **Skip it** if its number is already in `batches_done`, or the upload isn't `IMPORTING`.
+   2. **Clean each row:** a usable number (the rules above) and a name, or the row counts as invalid. Blank rows count as rows, not as invalid ones.
+   3. **Create the new contacts**, sorted by number so two batches can't deadlock on numbers they share: `INSERT … ON CONFLICT (phone_digits) DO NOTHING`. Existing numbers are left alone. The rows inserted are the new-contact count.
+   4. **Add every number in the batch to the upload's list in Redis**, new or existing, with its row as `fields`. This comes after the contacts are committed, so Redis never holds the ID of a contact that was rolled back. A number twice in one file keeps its first row (strictly: the row from the batch saved first, which is the earlier one unless the queue reordered them).
+   5. **Add the batch's number to `batches_done` and add its counts**, in one statement that only runs if the number isn't there yet. Two workers on one batch can't both count it. Both writes before it are safe to repeat.
+5. **Done.** Once `rows_done` reaches `rows_total`. Whichever commits last, the worker's last batch or the API's `rows_total`, sees both and makes the change:
+   - The upload is `DONE`. If it had no usable rows at all, it's `FAILED` with "No valid contacts found in file".
    - `ANALYZE` runs on `contacts`, so PostgreSQL plans the contact lookups well straight away.
    - A `FAILED` upload's list is deleted from Redis.
-   - The user sees, for example, **"5,000,000 rows, 2,000,000 new contacts, 2,999,988 already saved, 12 without a usable number."**
+   - The user sees, for example, **"5,000,000 rows, 2,000,000 new contacts, 2,999,988 already saved, 12 without a usable number."** The New broadcast page lists an upload still importing, greyed out with its progress.
 
 ### `fields`: each file's own values
 
@@ -331,11 +330,14 @@ contacts (PostgreSQL)          upload:<id>:fields (Redis)
 
 A broadcast to upload 78 greets her as "Ada L." with coupon NY50; one to upload 77 says "Ada" and D20. The contact itself still says "Ada". Keys are the file's headers, lower-cased with spaces as `_` (`Coupon Code` → `coupon_code`), plus `name`.
 
-### Crashes and stuck imports
+### Closed tabs, retries and crashes
 
-- **A worker dies:** its job wasn't acknowledged, so RabbitMQ gives it to another worker, which carries on from `rows_done`. Running a chunk twice changes nothing.
-- **A job is lost** (worker died, broker lost it, publish failed): every 60 seconds each API process queues again any upload still `IMPORTING` that hasn't moved for 5 minutes.
-- **Two workers on one upload:** only one can move `rows_done` past each chunk, so nothing is counted twice. The new-contact count can come out slightly low after a crash or a race (a replayed chunk finds its new contacts already there); it's only a summary.
+- **A batch is sent or delivered twice** (the browser retried after a lost answer, or a worker died before acknowledging it): its number is already in `batches_done`, so it counts nothing.
+- **A worker fails on a batch** (the database or Redis down): the batch goes back on the queue after 5 seconds and is tried again. It isn't dropped: it's the only copy of those rows. A batch that fails every time (a bug) is retried forever and holds up the imports behind it in that worker; the log says which upload.
+- **No worker runs for hours:** nothing is lost and nothing fails. The batches wait in RabbitMQ (durable queue, persistent messages, publisher confirms; checked across a RabbitMQ restart), and the upload stays `IMPORTING` until a worker takes them. An upload is never failed for the worker being slow or down.
+- **The tab is closed before every row is sent:** the upload never gets `rows_total`. Every minute the import worker marks any upload still without one an hour after it started `FAILED` ("The upload stopped before the end of the file; upload it again"), deletes its list, and skips its batches still queued: they're only part of a file. The contacts it created stay; uploading the file again finds them already saved. Closing the tab *after* the rows are sent is fine.
+- **RabbitMQ's data itself is lost** (its volume deleted) with batches in it: the upload stays `IMPORTING` for good. Upload the file again.
+- The new-contact count can come out slightly low after a redelivery (a replayed batch finds its new contacts already there); it's only a summary.
 
 ### Picked contacts
 
@@ -392,12 +394,17 @@ Nothing is copied: a 6M broadcast is one new row.
 
 ## 7. Workers
 
-Every API process (`uvicorn main:app`) runs three background tasks next to the web server:
+The import worker is its own process, `python worker.py` (the `worker` service in both compose files), so saving uploads doesn't load the API. Run as many as you like; each takes one batch at a time.
+
+| Task | Loop | What it does |
+| --- | --- | --- |
+| **Import consumer + upload cleanup** (`uploads/importer.py`) | every 60 s | Consumes `import`, one batch at a time per process. Each tick, fails uploads whose browser never sent every row within an hour, and deletes the lists no broadcast needs ([Redis](#redis)). |
+
+Every API process (`uvicorn main:app`) runs the rest next to the web server. They stay there because they read the WhatsApp connection the API keeps in memory, which a separate process wouldn't see change:
 
 | Task | Loop | What it does |
 | --- | --- | --- |
 | **Broadcast consumer + scheduler** (`broadcasts/consumer.py`) | every 15 s | Consumes `send.<number>` for the connected number and any number an unfinished broadcast uses. Each tick, publishes broadcasts that are due and not already queued: a schedule that arrived, a rate-limit wait that ended, a Resume, a lease that expired. Anything published but not run within 15 minutes is published again. |
-| **Import consumer** (`uploads/importer.py`) | every 60 s | Consumes `import`, one import at a time per process. Each tick, requeues stale imports. |
 | **ClickHouse table setup** | at startup | Creates `message_events` if missing. |
 
 Running more API processes adds workers. Different numbers send in parallel; one number never sends two broadcasts at once.
@@ -638,8 +645,8 @@ The frontend (TanStack Start, `frontend/`, http://localhost:3000 in development)
 
 **Contacts page** (`/dashboard/contacts`)
 
-1. Pick a CSV or Excel file. Its headers are read (`/contacts/parse-headers`) and matched to Name, Phone number, Phone country code (optional), Instagram and Facebook by common header names. The user can change any match.
-2. **Upload contacts** posts the file to `/uploads`, then polls `/uploads/{id}` every 2 seconds, showing "Importing people.csv… 120,000 rows read".
+1. Pick a CSV or Excel file. The browser reads its header row and matches it to Name, Phone number, Phone country code (optional), Instagram and Facebook by common header names. The user can change any match.
+2. **Upload contacts** starts the upload, then reads the file and sends its rows 5,000 at a time ("Sending people.csv… 120,000 rows. Keep this page open until it's sent."). No file is sent. Then: "Importing people.csv in the background: 400,000 of 1,000,000 rows saved. You can leave this page."
 3. At the end it shows the summary ("6 rows, 3 new contacts, 1 already saved, 1 without a usable number"), or the failure reason.
 4. The table below lists every contact with search, sorting, paging and the opt-out toggle. A number without a separate country code shows as `+919876543210`.
 
@@ -687,11 +694,10 @@ In `api/.env` (see `api/.env.example`):
 | `BROADCAST_RATE_LIMIT` | `0` | Messages per second per number. 0 = 90% of Meta's throughput for the number, read before each run. A value only ever lowers it. |
 | `BROADCAST_CONCURRENCY` | `0` | Cap on sends in flight at once. 0 = rate × 0.25 s. |
 | `DEFAULT_COUNTRY_CODE` | `91` | Added to imported 10-digit numbers without a code. |
-| `UPLOAD_DIR` | `data/uploads` | Where uploaded files wait to be imported. Shared by every API process. |
 | `META_USE_MM_LITE` | `false` | Send marketing templates through Meta's Marketing Messages edge. |
 | `META_*` | | The WhatsApp app and number. Normally saved by connecting WhatsApp in the app, which stores them in `whatsapp_connections`. |
 
-Fixed in code: 500 contacts per chunk, results recorded every 100, 60-second lease, 15-second heartbeat and scheduler tick, 2-minute rate-limit wait, 1-minute wait while ClickHouse is down, 5-minute ClickHouse retry, 5,000 rows per import transaction, 5-minute stale import, 13-month ClickHouse retention.
+Fixed in code: 500 contacts per chunk, results recorded every 100, 60-second lease, 15-second heartbeat and scheduler tick, 2-minute rate-limit wait, 1-minute wait while ClickHouse is down, 5-minute ClickHouse retry, 5,000 rows per upload batch, 5-second wait before a failed batch is retried, 1 hour for the browser to send every row before an upload counts as abandoned, 13-month ClickHouse retention.
 
 ## 17. Speed and limits
 
@@ -699,7 +705,7 @@ Measured on the dev machine, 20 October 2026, with 6,000,000 contacts in one upl
 
 | What | Time |
 | --- | --- |
-| Importing through the importer (measured at 100,000 rows) | ~8,000 rows/s, so **6M in about 12 minutes** |
+| Uploading a 1,000,000-row CSV (34 MB) in Chromium, one import worker, 20 October 2026 | rows all sent in **5.5 s** (each batch answered in 16 ms); saved by the worker in **110 s** (~9,000 rows/s) |
 | Dashboard counts | 0.5 s |
 | Recipient page 1 / a page 3M deep / an export page of 1,000 | 0.016 s / 0.38 s / 0.03 s |
 | Finding the UNKNOWN contacts (Resend unknown) | 0.33 s |
@@ -729,9 +735,9 @@ Run from `api/` with the docker-compose services up and `DATABASE_URL=postgresql
 
 | Test | Covers |
 | --- | --- |
-| `test_contacts_parser.py` | Reading CSV/XLSX/XLS, header matching, `fields`, unreadable files. |
+| `test_contacts_parser.py` | Turning the browser's rows into contacts: header matching, mappings, `fields`, blank and unusable rows. |
 | `test_contacts_shared.py` | Phone rules, one contact per number, merging old duplicates, every user sees the same contacts. |
-| `test_uploads.py` | Upload, import, summary, `fields`, crash and resume, two workers at once, no valid rows, stale requeue, the real RabbitMQ round trip. |
+| `test_uploads.py` | Rows in numbered batches, summary, `fields`, batches out of order or sent twice, one batch saved twice at once, not `DONE` until every row is saved, the 5,000-row limit, RabbitMQ refusing a batch, no valid rows, an abandoned upload, the worker down for two hours (nothing failed or lost), the real queue and worker after an outage with a failed batch retried. |
 | `test_broadcasts_api.py` | The whole flow: create, send, values from a file, webhooks, failures, rate limit and Resume, unknowns and Resend unknown, a faked crash, pause, schedule, cancel, test send, export, opt-outs. |
 | `test_broadcast_edge_cases.py` | Reordered and repeated webhooks, early webhooks, unknown outcomes, bad signatures, another WABA, invalid variables, a 80-contact broadcast with every kind of outcome across two chunks. |
 | `test_broadcast_consumer.py` | RabbitMQ: one broadcast per number at a time, numbers in parallel, duplicate jobs, the scheduler and rate-limit hold, a worker killed with SIGKILL mid-send, a graceful shutdown, dead letters, broker down. |
@@ -746,7 +752,7 @@ Run from `api/` with the docker-compose services up and `DATABASE_URL=postgresql
 | Part | File |
 | --- | --- |
 | Contacts: model, phone rules, file reading, endpoints | `api/modules/contacts/` (`model.py`, `parser.py`, `controller.py`) |
-| Uploads: model, import worker, endpoints | `api/modules/uploads/` (`model.py`, `importer.py`, `controller.py`) |
+| Uploads: model, row import and cleanup, endpoints | `api/modules/uploads/` (`model.py`, `importer.py`, `controller.py`); the file reader is `frontend/src/lib/sheet.ts` |
 | Broadcasts: model, endpoints | `api/modules/broadcasts/model.py`, `controller.py`, `schemas.py`, `route.py` |
 | Filling templates | `api/modules/broadcasts/payload.py` |
 | The send loop | `api/modules/broadcasts/sender.py` |
