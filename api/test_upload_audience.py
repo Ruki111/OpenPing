@@ -1,15 +1,5 @@
-"""An upload's audience lives in Redis until no broadcast needs it.
-
-Checks that a broadcast sends from the Redis list, that cleanup deletes the
-list as soon as every broadcast on the upload is done (an unused upload after
-7 days), that an
-EXPIRED upload can't be sent to or resumed while its finished broadcast still
-lists its recipients (from ClickHouse), and that a list lost from Redis fails
-the broadcast instead of completing it with nobody sent.
-
-    DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/openping_tests \
-        .venv/bin/python test_upload_audience.py
-"""
+"""Check Redis audience retention, expiry, and missing-data failures with ClickHouse history.
+Requires DATABASE_URL naming an openping_tests database."""
 
 import asyncio
 from unittest.mock import patch

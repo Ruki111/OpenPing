@@ -1,15 +1,5 @@
-"""Broadcast speed and size follow Meta's limits for the number, and results
-are kept as they come back.
-
-Checks that Meta is asked for the number's throughput before sending, that the
-rate limiter holds the send rate under it (and under BROADCAST_RATE_LIMIT),
-that only documented levels are trusted, that Meta's daily messaging limit
-refuses or holds back a broadcast that doesn't fit, and that a worker dying
-mid-chunk leaves UNKNOWN only the results it hadn't recorded yet.
-
-    DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/openping_tests \
-        .venv/bin/python test_broadcast_pacing.py
-"""
+"""Verify throughput, rolling daily limits, and crash recovery with mocked sends. Requires
+DATABASE_URL naming an openping_tests database."""
 
 import asyncio
 import time

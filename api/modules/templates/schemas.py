@@ -60,20 +60,16 @@ _MAX_FLOW_BUTTONS = 1
 _MAX_VOICE_CALL_BUTTONS = 1
 _MAX_HEADER_VARIABLES = 1
 
-# Carousel (media / product card).
 _MIN_CAROUSEL_CARDS = 2
 _MAX_CAROUSEL_CARDS = 10
 _CARD_BODY_MAX = 160
 _MAX_CARD_BUTTONS = 2
 
-# Limited-time offer.
 _LTO_BODY_MAX = 600
 _LTO_TEXT_MAX = 16
 
-# Single-product message.
 _SPM_BODY_MAX = 160
 
-# One-tap / zero-tap app registration.
 _MAX_SUPPORTED_APPS = 5
 _SIGNATURE_HASH_LENGTH = 11
 _PACKAGE_NAME_PATTERN = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$")

@@ -92,7 +92,6 @@ async def check(phone_number_id: str, needed: int) -> Allowance:
 
 
 if __name__ == "__main__":
-    # Self-check: python -m modules.broadcasts.allowance
     assert daily_limit("TIER_250") == (True, 250)
     assert daily_limit("TIER_2K") == (True, 2000)
     assert daily_limit("TIER_100K") == (True, 100_000)

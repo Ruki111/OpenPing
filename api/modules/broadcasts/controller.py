@@ -684,7 +684,6 @@ async def export_broadcast(
     )
 
 
-# Which states each operator action may start from.
 _PAUSABLE = ("QUEUED", "SENDING")
 _CANCELLABLE = ("QUEUED", "SENDING", "PAUSED")
 

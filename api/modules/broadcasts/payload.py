@@ -75,7 +75,6 @@ def _resolve(spec, contact, label: str, fields: dict | None = None) -> str:
     return value
 
 
-# --- what the UI has to collect --------------------------------------------
 
 
 def unsupported_reason(stored: dict | None) -> str | None:
@@ -142,7 +141,6 @@ def required_variables(stored: dict | None) -> dict:
             "tokens": header_tokens,
             # Media headers always need an asset at send time, variables or not.
             "media": header_format in MEDIA_FORMATS,
-            # So does a location header: a pin, the same for every recipient.
             "location": header_format == "LOCATION",
         },
         "body": {"tokens": body_tokens},
@@ -198,7 +196,6 @@ def missing_variables(
     return missing
 
 
-# --- the send-time payload --------------------------------------------------
 
 
 def build_components(

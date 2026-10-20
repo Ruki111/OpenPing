@@ -1,12 +1,5 @@
-"""Asserts the send-time payload builder against Meta's documented shapes.
-
-This is the piece with no second chance: a components array that Meta rejects
-fails once per recipient, ten thousand times, after the money is already
-committed. Everything here is checked against the request shapes in Meta's own
-OpenAPI spec (facebook/openapi, business-messaging-api_v23.0.yaml).
-
-    PYTHONPATH=. python test_broadcast_payload.py
-"""
+"""Check send-time payloads against Meta's OpenAPI shapes (business-messaging-api_v23.0.yaml).
+Run: PYTHONPATH=. python test_broadcast_payload.py."""
 
 import sys
 from types import SimpleNamespace

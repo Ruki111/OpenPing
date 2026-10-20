@@ -8,11 +8,8 @@ from modules.templates.model import utcnow
 
 
 class WhatsAppConnection(SQLModel, table=True):
-    """The deployment's WhatsApp Cloud API credentials, entered in onboarding.
-
-    One row. The token is stored as given: the user chose plaintext-in-DB for
-    now, so treat database access as access to the number.
-    """
+    """One deployment-wide credentials row; token is plaintext, so database access grants access
+    to the number."""
 
     __tablename__ = "whatsapp_connections"
 

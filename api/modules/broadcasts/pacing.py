@@ -113,7 +113,6 @@ async def pace(phone_number_id: str) -> Pace:
 
 
 if __name__ == "__main__":
-    # Self-check: python -m modules.broadcasts.pacing
     standard = {"throughput": "STANDARD", "is_on_biz_app": False}
     assert choose(standard, 0, 0) == (72.0, 18)
     assert choose({"throughput": "STANDARD", "is_on_biz_app": True}, 0, 0) == (18.0, 5)

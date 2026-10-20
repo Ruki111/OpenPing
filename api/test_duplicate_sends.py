@@ -1,8 +1,5 @@
-"""A repeated create request makes one broadcast; a broadcast holds a number once.
-
-    DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/openping_tests \
-        .venv/bin/python test_duplicate_sends.py
-"""
+"""Check idempotent creates and per-number sending exclusion. Run against openping_tests using
+DATABASE_URL and .venv/bin/python test_duplicate_sends.py."""
 
 import asyncio
 

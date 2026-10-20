@@ -1,9 +1,5 @@
-"""Webhook reliability against real PostgreSQL, with provider calls blocked.
-
-Requires DATABASE_URL naming an isolated openping_tests* database. Does not
-start the app lifespan/RabbitMQ consumers or send real WhatsApp messages.
-Use --report PATH to retain a credential-free JSON result report.
-"""
+"""Webhook reliability with provider calls blocked; requires isolated openping_tests* PostgreSQL.
+No app lifespan/consumers; --report PATH saves credential-free results."""
 
 import argparse
 import asyncio

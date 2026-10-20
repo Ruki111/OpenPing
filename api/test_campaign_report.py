@@ -1,11 +1,5 @@
-"""GET /broadcasts/{id}/report reads ClickHouse, and sending survives it being down.
-
-Needs the docker-compose ClickHouse and an openping_tests PostgreSQL. Uses
-its own ClickHouse database, openping_tests_report, dropped at the end.
-
-    DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/openping_tests \
-        .venv/bin/python test_campaign_report.py
-"""
+"""Check ClickHouse reports and outage handling; requires openping_tests PostgreSQL. Creates and
+drops the isolated openping_tests_report ClickHouse database."""
 
 import asyncio
 import json

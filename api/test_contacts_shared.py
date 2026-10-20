@@ -1,11 +1,5 @@
-"""Contacts are one per phone number, shared by every user.
-
-Checks the phone rules, the merge of numbers stored twice, and that adding a
-number that exists leaves the stored contact unchanged. Imports: test_uploads.py.
-
-    DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/openping_tests \
-        .venv/bin/python test_contacts_shared.py
-"""
+"""Check shared phone uniqueness, duplicate merging, and preservation on reimport. Requires
+DATABASE_URL naming openping_tests; also imported by test_uploads.py."""
 
 import asyncio
 

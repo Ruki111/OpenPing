@@ -1,22 +1,5 @@
-"""Who is in an upload, and what its file said about them: kept in Redis, not
-Postgres, until the upload's broadcasts are done.
-
-Two keys per upload:
-
-- `<db>:upload:<id>:contacts`, a sorted set of contact ids (score = id). Sends
-  and the recipients page walk it in id order: "the next 500 after
-  taken_through" is ZRANGEBYSCORE. A number twice in a file is one member.
-- `<db>:upload:<id>:fields`, a hash of contact id -> the row's columns as JSON,
-  e.g. {"name": "Asha K", "amount": "450"}. HSETNX: the first row wins.
-
-Writes are idempotent, so an import chunk replayed after a crash changes
-nothing. The list never changes once the import is done, so it needs no
-transaction with the broadcast's progress, which stays in Postgres.
-
-Redis must run with noeviction and appendonly (docker-compose.yml): this is
-the only copy. cleanup() deletes it once no broadcast needs it any more; a
-broadcast's results are in ClickHouse by then.
-"""
+"""Redis audiences: sorted contact IDs and first-row-wins fields, immutable after import.
+Requires noeviction and appendonly: this is the only copy until broadcasts finish."""
 
 import json
 

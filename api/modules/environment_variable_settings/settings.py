@@ -39,7 +39,6 @@ class Settings(BaseSettings):
     # onboarding. Falls back to the request's own base URL.
     public_api_url: str = ""
 
-    # WhatsApp Cloud API
     meta_graph_version: str = "v21.0"
     # auto: env credentials in development if set, otherwise the onboarding DB row.
     meta_credentials_source: Literal["auto", "environment", "database"] = "auto"

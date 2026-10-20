@@ -23,13 +23,11 @@ class UploadRows(BaseModel):
 
 
 class UploadFinish(BaseModel):
-    # Every row the browser sent, in all batches.
     rows_total: int = Field(ge=0)
 
 
 async def create_upload(request: Request, body: UploadCreate, session: AsyncSession) -> dict:
     """Start an upload from the file's header row; its rows follow in batches."""
-    # A file that can't be imported at all is refused now, before any row.
     try:
         columns = check_headers(body.headers, body.mapping)
     except ValueError as error:

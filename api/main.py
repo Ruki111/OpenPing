@@ -45,7 +45,6 @@ async def lifespan(app: FastAPI):
         await load_whatsapp_connection(session, validate_environment=True)
         await backfill_sender_numbers(session)
     worker = asyncio.create_task(broadcast_consumer.run_forever())
-    # The import worker is its own process: worker.py.
     inbox = asyncio.create_task(inbox_worker.run_forever())
     webhooks = asyncio.create_task(webhook_worker.run_forever())
     yield

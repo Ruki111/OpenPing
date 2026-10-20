@@ -1,8 +1,5 @@
-"""Broadcast edge cases against an isolated Postgres, with all sends mocked.
-
-Run with DATABASE_URL pointing at an openping_tests database. Never uses the
-running API worker's database or sends a live WhatsApp message.
-"""
+"""Broadcast edge cases with mocked sends; DATABASE_URL must point to an isolated openping_tests
+database."""
 
 import asyncio
 from collections import Counter

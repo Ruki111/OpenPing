@@ -1,15 +1,5 @@
-"""Uploads: the browser sends a file's rows in numbered batches, the API
-queues them, and the import worker saves them; no file reaches us.
-
-Checks the summary counts, that existing contacts are left alone while the
-file's own values are kept per upload, that batches out of order, sent twice
-or saved side by side count once, that the upload is only DONE once every row
-is saved, that a batch the worker fails on is retried from the queue, the real
-RabbitMQ round trip, and that an upload its browser stopped sending to fails.
-
-    DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/openping_tests \
-        .venv/bin/python test_uploads.py
-"""
+"""Check queued row imports, counts, idempotency, retries, and browser abandonment. Requires
+RabbitMQ/Redis and DATABASE_URL naming an openping_tests database."""
 
 import asyncio
 from unittest.mock import AsyncMock, patch

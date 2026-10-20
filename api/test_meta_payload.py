@@ -1,12 +1,5 @@
-"""Round-trip check for the template payload mappers.
-
-Sync compares `from_meta_components(...)` against the stored blob to decide
-whether a template drifted. If the two mappers disagree by even one key, every
-locally created template reports drift on every sync, forever. This asserts
-they agree, for every template type.
-
-    python test_meta_payload.py
-"""
+"""Check template mapper round trips to prevent phantom sync drift for every template type. Run:
+python test_meta_payload.py."""
 
 import sys
 

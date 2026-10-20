@@ -234,14 +234,12 @@ async def run_forever() -> None:
                     opened = await aio_pika.connect_robust(settings.rabbitmq_url)
                     try:
                         channel = await opened.channel()
-                        # One batch at a time per worker process.
                         await channel.set_qos(prefetch_count=1)
                         queue = await channel.declare_queue(QUEUE, durable=True)
                         await queue.consume(_on_message)
                     except Exception:
                         await opened.close()
                         raise
-                    # Robust: reconnects and restores the consumer by itself.
                     connection = opened
                 await fail_abandoned()
                 await cleanup()

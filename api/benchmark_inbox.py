@@ -1,8 +1,5 @@
-"""Bounded mixed-workload smoke benchmark; never a production capacity certification.
-
-Create openping_tests_inbox_load first. Meta calls are blocked/mocked throughout.
-Use --contacts to increase the synthetic campaign; default 1,000.
-"""
+"""Mixed-workload smoke benchmark with mocked Meta calls; requires openping_tests_inbox_load. Use
+--contacts to scale; results do not certify production capacity."""
 import argparse
 import asyncio
 import json

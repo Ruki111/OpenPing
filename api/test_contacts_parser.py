@@ -1,10 +1,5 @@
-"""Checks for the contact row parser.
-
-The browser reads the CSV or Excel file and sends its header row and rows as
-strings; these check how the server turns them into contacts.
-
-    PYTHONPATH=. .venv/bin/python test_contacts_parser.py
-"""
+"""Check browser sheet rows become contacts correctly. Run: PYTHONPATH=. .venv/bin/python
+test_contacts_parser.py."""
 
 import sys
 

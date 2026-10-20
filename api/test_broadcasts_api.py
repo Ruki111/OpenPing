@@ -362,7 +362,6 @@ async def broadcast_flow(client, stub, template_id, contact_ids, fail) -> None:
         if [b["index"] for b in required["buttons"]] != [0]:
             fail(f"copy-code button not reported: {required['buttons']}")
 
-    # The real send.
     stub.calls.clear()
     response = await client.post(
         "/broadcasts",
@@ -569,7 +568,6 @@ async def broadcast_flow(client, stub, template_id, contact_ids, fail) -> None:
     await drain()
     sends_from_create = len(stub.calls)
 
-    # As if nobody had been taken yet.
     async with engine.begin() as conn:
         await conn.execute(
             sql_text("UPDATE broadcasts SET status='QUEUED', taken_through=0 WHERE id=:id"),

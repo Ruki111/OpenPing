@@ -1,10 +1,5 @@
-"""message_events is created at startup and survives restarts.
-
-Runs against the ClickHouse from docker-compose.yml, in its own
-openping_tests database, which it drops and recreates.
-
-    cd api && .venv/bin/python test_clickhouse_schema.py
-"""
+"""Check schema persistence and idempotency; drops/recreates its own openping_tests ClickHouse
+database. Run: .venv/bin/python test_clickhouse_schema.py."""
 
 import asyncio
 
