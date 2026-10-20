@@ -116,17 +116,15 @@ processes running directly on the host.
 After editing `api/.env`, recreate the backend services to load the values:
 
 ```bash
-docker compose up -d --force-recreate api worker
+docker compose up -d --force-recreate api
 ```
 
 ## Development and checks
 
-The API and frontend reload source changes during development. Restart the
-import worker after changing its code:
+The API and frontend reload source changes during development:
 
 ```bash
-docker compose restart worker
-docker compose logs -f api worker
+docker compose logs -f api
 ```
 
 For frontend development outside Docker, start the backing services and API,
