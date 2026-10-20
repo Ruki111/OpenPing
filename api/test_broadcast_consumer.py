@@ -28,6 +28,8 @@ import time
 from datetime import timedelta
 from uuid import uuid4
 
+from unittest.mock import AsyncMock
+
 import aio_pika
 from sqlalchemy import text as sql_text
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -109,6 +111,10 @@ def configure() -> None:
     clickhouse.DATABASE = CH_DB
     # Small chunks, so these broadcasts cross chunk boundaries.
     sender._CHUNK = 50
+    # Meta isn't asked for the throughput; ten sends at a time, as these
+    # timings assume.
+    whatsapp.get_throughput_level = AsyncMock(return_value="HIGH")
+    settings.broadcast_concurrency = 10
 
 
 async def seed() -> tuple[int, int]:
