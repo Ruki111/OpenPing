@@ -13,6 +13,7 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
+from uuid import uuid4
 
 import httpx
 from fastapi.responses import JSONResponse
@@ -26,7 +27,7 @@ from modules.environment_variable_settings import settings
 from modules.whatsapp import client as whatsapp
 from test_broadcasts_api import (
     PASSWORD, RUN, USER, VARIABLES, SendStub, cleanup, drain, seed,
-    skip_rabbitmq, use_clickhouse, drop_clickhouse, webhook_statuses, drain_webhooks,
+    skip_rabbitmq, use_clickhouse, drop_clickhouse, webhook_statuses, drain_webhooks, queue_envelope,
 )
 
 
@@ -209,6 +210,66 @@ async def run(report: Path | None = None) -> int:
                 check("lost acknowledgment can follow a committed receipt", response.status_code == 503 and (await receipt(lost_ack_mid))["status"] == "READ")
                 response = await post(client, webhook_statuses(event(lost_ack_mid, "read")))
                 check("retry after lost acknowledgment is idempotent", response.status_code == 200 and await count_receipts(lost_ack_mid) == 1)
+
+                # Batches: what the consumer takes from the queue at once.
+                from modules.webhooks import worker
+
+                class Delivery:
+                    def __init__(self, envelope):
+                        self.body, self.acked, self.nacked = json.dumps(envelope).encode(), False, False
+
+                    async def ack(self):
+                        self.acked = True
+
+                    async def nack(self, requeue):
+                        self.nacked = requeue
+
+                def deliveries(*states):
+                    mids = [f"wamid.{RUN}.batch-{uuid4().hex}" for _ in states]
+                    found = []
+                    for mid, state in zip(mids, states):
+                        envelope = queue_envelope(encoded(webhook_statuses(event(mid, state))))
+                        found.append(Delivery(envelope))
+                    return mids, found
+
+                inserts = []
+                real_insert = clickhouse.insert
+
+                async def counted(table, rows, **kwargs):
+                    inserts.append(table)
+                    return await real_insert(table, rows, **kwargs)
+
+                mids, batch = deliveries("delivered", "read", "delivered")
+                with patch.object(clickhouse, "insert", counted), patch.object(worker.asyncio, "sleep", AsyncMock()):
+                    await worker.on_messages(batch)
+                stored = [await receipt(m) for m in mids]
+                check("a batch of three is stored with one archive and one status insert",
+                      inserts == ["webhook_archive", "message_events"] and all(d.acked for d in batch)
+                      and [s and s["status"] for s in stored] == ["DELIVERED", "READ", "DELIVERED"])
+
+                mids, batch = deliveries("delivered", "read")
+                batch[0].body = batch[0].body.replace(b'"digest": "', b'"digest": "0')
+                with patch.object(worker.asyncio, "sleep", AsyncMock()):
+                    await worker.on_messages(batch)
+                check("one bad webhook is requeued alone; the rest of its batch is stored",
+                      batch[0].nacked and not batch[0].acked and batch[1].acked
+                      and (await receipt(mids[1]))["status"] == "READ")
+
+                mids, batch = deliveries("delivered", "read")
+
+                async def statuses_down(table, rows, **kwargs):
+                    if table == "message_events":
+                        raise httpx.ConnectError("synthetic ClickHouse outage")
+                    return await real_insert(table, rows, **kwargs)
+
+                with patch.object(clickhouse, "insert", statuses_down), patch.object(worker.asyncio, "sleep", AsyncMock()):
+                    await worker.on_messages(batch)
+                lost = [await receipt(m) for m in mids]
+                again = [Delivery(json.loads(d.body)) for d in batch]
+                await worker.on_messages(again)
+                check("ClickHouse down for a batch: all requeued, then each stored once",
+                      all(d.nacked and not d.acked for d in batch) and lost == [None, None]
+                      and all(d.acked for d in again) and [await count_receipts(m) for m in mids] == [1, 1])
 
                 late_bid, late_mid = await campaign(client)
                 calls_before = len(stub.calls)

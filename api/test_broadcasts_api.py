@@ -207,11 +207,16 @@ async def post_webhook(client, payload: dict):
 PENDING_WEBHOOKS = []
 
 
-async def queue_webhook(raw, **kwargs):
+def queue_envelope(raw: bytes) -> dict:
+    """What the API puts on the webhook queue for a signed body."""
     import base64
-    envelope = {"id": str(uuid4()), "body": base64.b64encode(raw).decode(), "digest": hashlib.sha256(raw).hexdigest(),
+    return {"id": str(uuid4()), "body": base64.b64encode(raw).decode(), "digest": hashlib.sha256(raw).hexdigest(),
         "received_at": datetime.now(timezone.utc).isoformat(), "app_ref": "tests", "waba": settings.meta_waba_id,
         "number": settings.meta_phone_number_id}
+
+
+async def queue_webhook(raw, **kwargs):
+    envelope = queue_envelope(raw)
     PENDING_WEBHOOKS.append(envelope)
     return envelope["id"]
 

@@ -84,8 +84,8 @@ def timestamp(value: datetime) -> str:
 async def insert(table: str, rows: list[dict], *, timeout: float = 10) -> None:
     """Append rows. Safe to repeat: a duplicate never changes a status.
 
-    async_insert lets ClickHouse batch many small inserts (one per webhook)
-    into few parts; wait_for_async_insert keeps "returned" meaning "stored".
+    async_insert lets ClickHouse merge many small inserts (the sender's) into
+    few parts; wait_for_async_insert keeps "returned" meaning "stored".
     """
     if rows:
         await execute(

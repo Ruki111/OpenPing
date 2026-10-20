@@ -542,11 +542,11 @@ sequenceDiagram
     API->>MQ: Persistent envelope, mandatory publish
     MQ-->>API: Publisher confirmation
     API-->>Meta: 200 received + receipt_id
-    MQ->>Worker: Delivery (prefetch 4)
-    Worker->>CH: Archive exact bytes and await confirmation
-    Worker->>PG: Receipt + per-element progress
-    Worker->>CH: Content/events for valid elements
-    Worker->>PG: Commit visible projection and progress
+    MQ->>Worker: Deliveries (prefetch 500, taken as one batch)
+    Worker->>CH: Archive the batch's exact bytes (one insert)
+    Worker->>PG: Receipts + attempt count (one transaction)
+    Worker->>CH: Status rows for the whole batch (one insert)
+    Worker->>PG: Commit projection and progress (one transaction)
     Worker-->>MQ: ACK after completion or durable quarantine
 ```
 
@@ -568,7 +568,7 @@ receipt
   entry[0] / change[1]              -> RETRY, temporary dependency error
 ```
 
-Each element has its own session/receipt lock and savepoint. Completed progress is committed. Scope must match the envelope's trusted WABA and, for message/status families, number. Unsupported families and malformed elements are quarantined while valid neighbors continue.
+The webhooks waiting in the queue, up to 500, are processed together: the batch's receipts are locked in id order in one transaction, each element runs in its own savepoint, and the batch's status rows go to ClickHouse in one insert before the commit. If the batch as a whole fails, it is retried one webhook at a time so a single bad delivery is requeued alone. Scope must match the envelope's trusted WABA and, for message/status families, number. Unsupported families and malformed elements are quarantined while valid neighbors continue.
 
 Value/type/key errors are quarantined directly. Other element failures retry; after ten receipt processing attempts an unresolved failing element is quarantined. Failures before receipt-attempt bookkeeping, such as an unavailable archive/database, can continue broker redelivery rather than reaching that ten-attempt limit.
 
@@ -1032,7 +1032,7 @@ API lifespan starts four top-level background tasks: broadcast consumer, contact
 | Two media loops | Incoming retrieval; sleep while media is disabled |
 | One maintenance loop | Bounded cleanup, then broadcast route backfill, approximately every 60 seconds |
 
-Webhook ingress uses RabbitMQ prefetch 4. These are bounded local concurrency defaults, not a cluster-wide four-delivery/two-media limit.
+Webhook ingress uses RabbitMQ prefetch 500, consumed as batches. These are bounded local concurrency defaults, not a cluster-wide four-delivery/two-media limit.
 
 ### 18.2 PostgreSQL job claims
 
@@ -1276,7 +1276,7 @@ The retained run used a 1,000-recipient synthetic campaign, a 10 ms mocked provi
 | Maximum sampled webhook backlog | 20 |
 | Remaining send jobs at finish | 0 |
 | Peak Python-process RSS | 123.54 MiB |
-| Configured concurrency boundaries | Webhook prefetch 4; two media workers; 72-message normal broadcast slice |
+| Configured concurrency boundaries | Webhook prefetch 500 (batches); two media workers; 72-message normal broadcast slice |
 | Production capacity validated | **False** |
 
 These small sample counts, mocked latency and Python-only memory figure must remain attached to the results. They exclude browser polling delay, real provider variance, and PostgreSQL/ClickHouse/RabbitMQ memory. They do not demonstrate 1,000/s sends, 3,300 events/s ingestion, six-million-recipient mixed operation or 500 simultaneous agents.
