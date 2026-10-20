@@ -32,71 +32,39 @@ The [shared inbox companion](inbox.md) documents the newer shared sender budget,
 
 ### The whole system
 
-```mermaid
-flowchart TD
-    U(["👤 User<br/>frontend · localhost:3000"])
-    API["<b>API process (FastAPI)</b><br/>POST /uploads · POST /broadcasts<br/>GET /broadcasts/{id} · POST /webhooks/whatsapp"]
-    MQ[/"<b>RabbitMQ</b><br/>queue import · queue send.&lt;number&gt;"/]
-    IW[["<b>Import worker</b> — worker.py, its own process<br/>one batch of 5,000 rows at a time"]]
-    BW[["<b>Broadcast worker</b><br/>500 contacts per chunk<br/>paced to the number's Meta limit"]]
-    PG[("<b>PostgreSQL</b> — what we decided<br/>contacts · uploads<br/>broadcasts · opt_outs")]
-    RD[("<b>Redis</b> — who is in each upload<br/>until its broadcasts are done")]
-    CH[("<b>ClickHouse</b> — what happened<br/>message_events")]
-    META{{"<b>Meta</b><br/>WhatsApp Cloud API"}}
-
-    U -->|"1. send a file's rows (read in the browser)<br/>2. create a broadcast<br/>6. watch the dashboard"| API
-    API -->|"each batch of rows,<br/>one job per broadcast run"| MQ
-    MQ -->|batch of rows| IW
-    MQ -->|send job| BW
-    IW -->|new contacts| PG
-    IW -->|"who is in the file,<br/>with its columns"| RD
-    BW <-->|"progress, contacts,<br/>opt-outs"| PG
-    BW <-->|"the next 500,<br/>their fields"| RD
-    BW -->|"3. send template<br/>+ callback 'broadcast:contact'"| META
-    BW -->|"4. result per contact"| CH
-    META -->|"5. status webhooks<br/>sent · delivered · read · failed"| API
-    API -->|"webhook rows,<br/>dashboard counts"| CH
-    API -->|"broadcast rows,<br/>dashboard pages"| PG
-```
-
-### One message, start to finish
+Three rows, each read left to right: uploading a file, sending a broadcast to it, then Meta's reports and the dashboard. The API never talks to the workers; it puts jobs on RabbitMQ, which hands them out.
 
 ```mermaid
-sequenceDiagram
-    autonumber
-    actor User
-    participant API as API (FastAPI)
-    participant PG as PostgreSQL
-    participant MQ as RabbitMQ
-    participant W as Broadcast worker
-    participant Meta as Meta
-    participant CH as ClickHouse
-
-    User->>API: POST /broadcasts (upload 77, template, variables)
-    API->>PG: broadcasts row: QUEUED, total, taken_through = 0
-    API->>MQ: job {broadcast_id: 501} on send.<number>
-    API-->>User: "Sending to 5,000,000 contacts"
-    MQ->>W: job 501
-    W->>PG: claim: QUEUED → SENDING (lease + heartbeat)
-    W->>Meta: this number's throughput? (STANDARD = 80/s)
-    Note over W: send at 72/s, 18 at a time
-    loop every 500 contacts until none are left
-        W->>PG: take next 500: move taken_through, set in_flight (compare-and-set)
-        W->>PG: read their fields, check opt_outs
-        W->>Meta: send template, callback "501:9001" (paced)
-        Meta-->>W: accepted, wamid.A
-        W->>CH: results every 100, as they come back
-        W->>PG: clear in_flight, rate-limited go to retry (compare-and-set)
+flowchart TB
+    subgraph L1["1. UPLOAD A FILE: the browser reads it, so the file never reaches the server"]
+        direction LR
+        U1(["👤 Browser<br/>reads the CSV / Excel"]) -->|"rows,<br/>5,000 at a time"| A1["<b>API</b><br/>only queues"]
+        A1 -->|"each batch"| Q1[/"<b>RabbitMQ</b><br/>queue import"/]
+        Q1 -->|"one batch<br/>at a time"| IW[["<b>Import worker</b>"]]
+        IW -->|"new numbers<br/>become contacts"| P1[("<b>PostgreSQL</b>")]
+        IW -->|"every number +<br/>its row's columns"| R1[("<b>Redis</b><br/>the upload's list")]
     end
-    W->>PG: COMPLETED
-    Meta->>API: webhook: wamid.A delivered, callback "501:9001"
-    API->>CH: row 501 · 9001 · DELIVERED
-    Meta->>API: webhook: wamid.A read, callback "501:9001"
-    API->>CH: row 501 · 9001 · READ
-    User->>API: GET /broadcasts/501
-    API->>PG: page of upload 77's contacts
-    API->>CH: strongest status per contact, and counts
-    API-->>User: READ 1 · DELIVERED 0 · … and the recipient list
+
+    subgraph L2["2. SEND A BROADCAST: one send job, the worker does the rest"]
+        direction LR
+        U2(["👤 User<br/>presses Send"]) --> A2["<b>API</b>"]
+        A2 -->|"send job:<br/>broadcast id"| Q2[/"<b>RabbitMQ</b><br/>queue send.&lt;number&gt;"/]
+        Q2 -->|"one broadcast per<br/>number at a time"| BW[["<b>Broadcast worker</b><br/>500 at a time"]]
+        R2[("<b>Redis</b><br/>the upload's list")] -->|"next 500 +<br/>their columns"| BW
+        P2[("<b>PostgreSQL</b>")] <-->|"numbers, opt-outs,<br/>progress"| BW
+        BW -->|"messages, paced to<br/>the number's limit"| M2{{"<b>Meta</b><br/>WhatsApp"}}
+        BW -->|"result per<br/>contact"| C2[("<b>ClickHouse</b>")]
+    end
+
+    subgraph L3["3. META REPORTS BACK, AND THE DASHBOARD"]
+        direction LR
+        M3{{"<b>Meta</b><br/>WhatsApp"}} -->|"delivered · read<br/>· failed"| A3["<b>API</b>"]
+        A3 -->|"one row<br/>per status"| C3[("<b>ClickHouse</b>")]
+        C3 -->|"counts"| A4["<b>API</b>"]
+        A4 -->|"READ · DELIVERED<br/>· FAILED"| U3(["👤 Dashboard"])
+    end
+
+    L1 ~~~ L2 ~~~ L3
 ```
 
 ### What a crash does
@@ -112,9 +80,10 @@ flowchart TD
     F -.-> H["If Meta did get it, its webhook<br/>(with callback data) turns<br/>UNKNOWN into SENT / DELIVERED"]
 ```
 
-Three stores, one queue:
+Four stores, one of them a queue:
 
 - **PostgreSQL** holds what we decided: contacts, files, broadcasts and their progress.
+- **Redis** holds who is in each upload, with their row from the file, until its broadcasts are done.
 - **ClickHouse** holds what happened: one row per thing that happened to a message. It is only ever appended to.
 - **RabbitMQ** holds the work: each batch of an upload's rows until it's saved, and one job per broadcast run.
 
