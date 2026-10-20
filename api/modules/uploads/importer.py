@@ -45,9 +45,9 @@ CHUNK = 5000
 # (worker died, broker lost it, publish failed): it is queued again.
 STALE = timedelta(minutes=5)
 CHECK_SECONDS = 60
-# An upload's audience is kept this long after it, or the last broadcast
-# using it, last changed: time to Resume a finished broadcast's UNKNOWNs.
-KEEP_AUDIENCE = timedelta(days=7)
+# An upload no broadcast has used yet keeps its audience this long after
+# its import, to be sent to. One whose broadcasts are done loses it at once.
+KEEP_UNUSED = timedelta(days=7)
 
 
 def file_path(upload_id: int, file_name: str) -> Path:
@@ -191,16 +191,16 @@ async def requeue_stale() -> int:
     return len(stale)
 
 
-# DONE uploads no broadcast still needs: none of their broadcasts can send
-# again (COMPLETED or CANCELLED; PAUSED and FAILED can Resume), and nothing
-# about them changed for KEEP_AUDIENCE.
+# DONE uploads no broadcast needs any more: every broadcast on them is
+# COMPLETED or CANCELLED (PAUSED and FAILED can Resume), or none was ever
+# created and the import finished KEEP_UNUSED ago.
 _UNNEEDED = text("""
     SELECT u.id FROM uploads u
     WHERE u.status = 'DONE'
       AND NOT EXISTS (SELECT 1 FROM broadcasts b
                       WHERE b.upload_id = u.id AND b.status NOT IN ('COMPLETED', 'CANCELLED'))
-      AND greatest(u.updated_at, (SELECT max(b.updated_at) FROM broadcasts b WHERE b.upload_id = u.id))
-          < now() - make_interval(secs => :keep)
+      AND (EXISTS (SELECT 1 FROM broadcasts b WHERE b.upload_id = u.id)
+           OR u.updated_at < now() - make_interval(secs => :keep))
 """)
 
 
@@ -208,7 +208,7 @@ async def cleanup() -> int:
     """Delete the audience of uploads nobody needs; they become EXPIRED."""
     expired = 0
     async with AsyncSession(engine) as session:
-        for upload_id in (await session.execute(_UNNEEDED, {"keep": KEEP_AUDIENCE.total_seconds()})).scalars().all():
+        for upload_id in (await session.execute(_UNNEEDED, {"keep": KEEP_UNUSED.total_seconds()})).scalars().all():
             # Locked, then checked again in a new statement: a broadcast being
             # created on this upload holds the same lock (controller.py), so
             # it either commits first and is seen here, or waits and then
@@ -216,7 +216,7 @@ async def cleanup() -> int:
             await session.execute(select(Upload.id).where(Upload.id == upload_id).with_for_update())
             still = (await session.execute(
                 text(_UNNEEDED.text + " AND u.id = :id"),
-                {"keep": KEEP_AUDIENCE.total_seconds(), "id": upload_id},
+                {"keep": KEEP_UNUSED.total_seconds(), "id": upload_id},
             )).first()
             if still:
                 await session.execute(

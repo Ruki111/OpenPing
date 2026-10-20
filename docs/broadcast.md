@@ -226,7 +226,8 @@ The table is created on API startup (`init_clickhouse`). If ClickHouse is down a
 `<db>` is the PostgreSQL database name, so the tests (`openping_tests`) and the app never share keys.
 
 - **This is the only copy.** Redis runs with `--maxmemory-policy noeviction` (a full Redis refuses writes rather than silently dropping a list) and `--appendonly yes --appendfsync everysec` (on disk within a second). See `docker-compose.yml`.
-- **Deleted once nobody needs it.** Every minute the import worker looks for `DONE` uploads whose broadcasts are all `COMPLETED` or `CANCELLED` (`PAUSED` and `FAILED` can still Resume), with nothing about them changed for 7 days (time to Resume a finished broadcast's UNKNOWNs). It deletes their keys and marks them `EXPIRED`. Creating a broadcast locks the upload row, so it can't race this.
+- **Deleted as soon as its campaigns are done.** Every minute the import worker looks for `DONE` uploads whose broadcasts are all `COMPLETED` or `CANCELLED` (`PAUSED` and `FAILED` can still Resume, so they keep it). It deletes their keys and marks them `EXPIRED`. An upload no broadcast has used yet keeps its list for 7 days after its import (`KEEP_UNUSED`). Creating a broadcast locks the upload row, so it can't race this.
+- **So a finished broadcast can't be resumed**, and its UNKNOWNs can't be resent: both need the list. Upload the file again and create a new broadcast.
 - **After that:** the broadcast's recipients page and CSV come from ClickHouse, which has a row for everyone that was taken, with the contact's own name. Sending to the upload again, or resuming the broadcast, says "upload the file again".
 - **Lost anyway** (Redis wiped while the upload is still `DONE`): the broadcast is `FAILED` with "contact list is missing", never `COMPLETED` with nobody sent.
 - **Redis down:** a starting broadcast waits and retries, like ClickHouse; creating a broadcast answers 503; an import stops and is picked up again as stuck.

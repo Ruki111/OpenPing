@@ -1,7 +1,8 @@
 """An upload's audience lives in Redis until no broadcast needs it.
 
 Checks that a broadcast sends from the Redis list, that cleanup deletes the
-list only once every broadcast on the upload is finished and quiet, that an
+list as soon as every broadcast on the upload is done (an unused upload after
+7 days), that an
 EXPIRED upload can't be sent to or resumed while its finished broadcast still
 lists its recipients (from ClickHouse), and that a list lost from Redis fails
 the broadcast instead of completing it with nobody sent.
@@ -75,9 +76,7 @@ async def run() -> int:
                 detail = (await client.get(f"/broadcasts/{bid}")).json()
                 check("it sends to everyone on the list", detail["counts"] == {"SENT": len(ids)}, detail["counts"])
 
-                # Kept while it might still be needed.
-                await importer.cleanup()
-                check("a just-finished broadcast keeps its list (Resume within 7 days)", await audience.exists(upload_id))
+                # Kept while a broadcast on it can still send.
                 paused = (await create(upload_id=upload_id)).json()["broadcast"]["id"]
                 await sql("UPDATE broadcasts SET status = 'PAUSED' WHERE id = :b", b=paused)
                 await age(upload_id)
@@ -86,13 +85,25 @@ async def run() -> int:
                       await audience.exists(upload_id)
                       and (await sql("SELECT status FROM uploads WHERE id = :u", u=upload_id)).scalar_one() == "DONE")
 
-                # Deleted once every broadcast is finished and quiet.
-                await sql("UPDATE broadcasts SET status = 'CANCELLED' WHERE id = :b", b=paused)
-                await age(upload_id)
-                check("cleanup expires it once nobody needs it", await importer.cleanup() >= 1)
+                # Deleted as soon as every broadcast on it is done.
+                await sql("UPDATE broadcasts SET status = 'CANCELLED', updated_at = now() WHERE id = :b", b=paused)
+                check("cleanup expires it as soon as its broadcasts are done", await importer.cleanup() >= 1)
                 check("its list is gone from Redis and the upload is EXPIRED",
                       not await audience.exists(upload_id)
                       and (await sql("SELECT status FROM uploads WHERE id = :u", u=upload_id)).scalar_one() == "EXPIRED")
+
+                # An upload nobody has sent to yet: kept for 7 days.
+                unused = (await sql(
+                    "INSERT INTO uploads (file_name, uploaded_by, status, columns, rows_done, contacts, invalid_rows, "
+                    "new_contacts, created_at, updated_at) VALUES ('unused.csv', :o, 'DONE', '[\"name\"]', 1, 1, 0, 0, "
+                    "now(), now()) RETURNING id", o=owner_id)).scalar_one()
+                await audience.add(unused, [(ids[0], {"name": "Unused"})])
+                await importer.cleanup()
+                check("an upload not used yet keeps its list", await audience.exists(unused))
+                await age(unused)
+                await importer.cleanup()
+                check("and loses it 7 days after its import", not await audience.exists(unused))
+
                 detail = (await client.get(f"/broadcasts/{bid}")).json()
                 check("the finished broadcast still lists its recipients, from ClickHouse",
                       sorted(r["contact_id"] for r in detail["recipients"]) == sorted(ids)
