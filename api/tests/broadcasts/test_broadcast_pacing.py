@@ -15,7 +15,7 @@ from modules.contacts.model import Contact
 from modules.environment_variable_settings import settings
 from modules.templates.model import utcnow
 from modules.whatsapp import client as whatsapp
-from test_broadcasts_api import (
+from tests.broadcasts.test_broadcasts_api import (
     PASSWORD, RUN, USER, VARIABLES, SendStub, cleanup, drain, drop_clickhouse, seed,
     skip_rabbitmq, use_clickhouse,
 )

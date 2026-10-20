@@ -30,7 +30,7 @@ from modules.webhooks import worker as ingress
 from modules.whatsapp import client as whatsapp
 from modules.whatsapp.model import WhatsAppConnection
 from modules.uploads.model import Upload
-from test_broadcasts_api import seed, use_clickhouse, drop_clickhouse, UNLIMITED, VARIABLES
+from tests.broadcasts.test_broadcasts_api import seed, use_clickhouse, drop_clickhouse, UNLIMITED, VARIABLES
 
 
 def percentiles(values):

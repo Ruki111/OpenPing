@@ -14,7 +14,7 @@ from modules.broadcasts import sender
 from modules.environment_variable_settings import settings
 from modules.whatsapp import client as whatsapp
 from modules.broadcasts.controller import delivery_outcome
-from test_broadcasts_api import (
+from tests.broadcasts.test_broadcasts_api import (
     PASSWORD, RUN, USER, VARIABLES, SendStub, cleanup, drain, post_webhook,
     seed, skip_rabbitmq, webhook_statuses,
 )

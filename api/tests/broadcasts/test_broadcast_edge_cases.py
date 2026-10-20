@@ -14,7 +14,7 @@ from modules.db.session import engine
 from modules.environment_variable_settings import settings
 from modules.whatsapp import client as whatsapp
 from modules.contacts.model import Contact
-from test_broadcasts_api import (
+from tests.broadcasts.test_broadcasts_api import (
     PASSWORD, RUN, USER, VARIABLES, SendStub, cleanup, drain, post_webhook,
     seed, skip_rabbitmq, use_clickhouse, drop_clickhouse, webhook_statuses,
 )

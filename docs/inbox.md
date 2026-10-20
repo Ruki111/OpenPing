@@ -1033,7 +1033,7 @@ a separate frontend origin. The webhook-only Caddy hostname intentionally
 exposes neither the inbox HTTP API nor this socket. PostgreSQL LISTEN requires
 a session connection, not a transaction-pooled connection.
 
-Transport checks: `api/test_inbox_websocket.py` uses a fresh
+Transport checks: `api/tests/inbox/test_inbox_websocket.py` uses a fresh
 `openping_tests_ws_*` database; `pnpm --dir frontend test:inbox-live` covers
 browser connection, heartbeat, visibility, and reconnect behavior.
 
@@ -1311,12 +1311,12 @@ The harnesses enforce specific test database names and deliberately reset those 
 
 ```bash
 DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/openping_tests_inbox \
-  api/.venv/bin/python api/test_inbox.py
+  PYTHONPATH=api api/.venv/bin/python -m tests.inbox.test_inbox
 DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/openping_tests_inbox_load \
   api/.venv/bin/python api/benchmark_inbox.py --contacts 1000
 ```
 
-See [test_inbox.py](../api/test_inbox.py) and [benchmark_inbox.py](../api/benchmark_inbox.py) for isolation, dependency setup and report behavior. Increase dataset size only with measured resource budgets and preserve machine/service configuration with results. The checks above were run for the implementation; this documentation update does not claim a new runtime test run.
+See [test_inbox.py](../api/tests/inbox/test_inbox.py) and [benchmark_inbox.py](../api/benchmark_inbox.py) for isolation, dependency setup and report behavior. Increase dataset size only with measured resource budgets and preserve machine/service configuration with results. The checks above were run for the implementation; this documentation update does not claim a new runtime test run.
 
 ### 22.4 Live account exchange (20 October 2026)
 
@@ -1387,7 +1387,7 @@ Fixed during this pass: a broadcast paused mid-chunk recorded contacts stopped b
 | Shared browser API base URL | [api.ts](../frontend/src/lib/api.ts) |
 | Dashboard navigation | [app-sidebar.tsx](../frontend/src/components/app-sidebar.tsx) |
 | Development and webhook deployment volumes | [docker-compose.yml](../docker-compose.yml), [compose.webhook.yml](../deployment/compose.webhook.yml) |
-| Integration checks and synthetic benchmark | [test_inbox.py](../api/test_inbox.py), [benchmark_inbox.py](../api/benchmark_inbox.py) |
+| Integration checks and synthetic benchmark | [test_inbox.py](../api/tests/inbox/test_inbox.py), [benchmark_inbox.py](../api/benchmark_inbox.py) |
 
 ## 24. What remains to complete the inbox
 

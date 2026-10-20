@@ -1,5 +1,5 @@
 """Check schema persistence and idempotency; drops/recreates its own openping_tests ClickHouse
-database. Run: .venv/bin/python test_clickhouse_schema.py."""
+database. Run: .venv/bin/python -m tests.analytics.test_clickhouse_schema."""
 
 import asyncio
 

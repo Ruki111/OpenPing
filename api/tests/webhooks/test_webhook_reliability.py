@@ -21,7 +21,7 @@ from modules.analytics import clickhouse
 from modules.db.session import engine
 from modules.environment_variable_settings import settings
 from modules.whatsapp import client as whatsapp
-from test_broadcasts_api import (
+from tests.broadcasts.test_broadcasts_api import (
     PASSWORD, RUN, USER, VARIABLES, SendStub, cleanup, drain, seed,
     skip_rabbitmq, use_clickhouse, drop_clickhouse, webhook_statuses, drain_webhooks, queue_envelope,
 )

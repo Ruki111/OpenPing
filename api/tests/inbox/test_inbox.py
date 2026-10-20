@@ -1,7 +1,7 @@
 """Inbox integration checks. Real isolated PostgreSQL/ClickHouse/RabbitMQ; Meta blocked.
 
 DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/openping_tests_inbox \
-  .venv/bin/python test_inbox.py
+  .venv/bin/python -m tests.inbox.test_inbox
 
 Never uses production tables, queue, files or credentials. No live WhatsApp sends.
 """
@@ -33,7 +33,7 @@ from modules.templates.model import utcnow
 from modules.webhooks import worker as ingress
 from modules.whatsapp import client as whatsapp
 from modules.whatsapp.model import WhatsAppConnection
-from test_broadcasts_api import seed, UNLIMITED, use_clickhouse, drop_clickhouse
+from tests.broadcasts.test_broadcasts_api import seed, UNLIMITED, use_clickhouse, drop_clickhouse
 
 
 async def run():

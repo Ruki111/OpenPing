@@ -1,5 +1,5 @@
 """Check send-time payloads against Meta's OpenAPI shapes (business-messaging-api_v23.0.yaml).
-Run: PYTHONPATH=. python test_broadcast_payload.py."""
+Run: python -m tests.broadcasts.test_broadcast_payload."""
 
 import sys
 from types import SimpleNamespace

@@ -1,5 +1,5 @@
 """Check idempotent creates and per-number sending exclusion. Run against openping_tests using
-DATABASE_URL and .venv/bin/python test_duplicate_sends.py."""
+DATABASE_URL and .venv/bin/python -m tests.broadcasts.test_duplicate_sends."""
 
 import asyncio
 
@@ -8,7 +8,7 @@ from sqlalchemy import text
 
 from modules.environment_variable_settings import settings
 from modules.uploads import audience
-from test_broadcasts_api import PASSWORD, RUN, USER, VARIABLES, cleanup, seed, skip_rabbitmq
+from tests.broadcasts.test_broadcasts_api import PASSWORD, RUN, USER, VARIABLES, cleanup, seed, skip_rabbitmq
 
 
 async def run() -> int:

@@ -142,11 +142,12 @@ To run offline API checks, install Python 3.12+ and uv, then:
 ```bash
 cd api
 uv sync --frozen
-uv run python test_meta_payload.py
-uv run python test_broadcast_payload.py
-uv run python test_contacts_parser.py
+uv run python -m tests.templates.test_meta_payload
+uv run python -m tests.broadcasts.test_broadcast_payload
+uv run python -m tests.contacts.test_contacts_parser
 ```
 
+Tests are grouped by feature under [`api/tests/`](api/tests/README.md).
 Integration suites also exercise PostgreSQL, RabbitMQ, Redis, and ClickHouse.
 Use isolated test databases and the instructions in each suite; never point
 them at production data. The [API guide](api/README.md) describes additional

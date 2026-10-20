@@ -6,7 +6,7 @@ that marketing templates take the Marketing Messages edge, and that a delivery
 status webhook lands on the right recipient and only ever moves them forward.
 
     docker compose up -d db
-    PYTHONPATH=. .venv/bin/python test_broadcasts_api.py
+    .venv/bin/python -m tests.broadcasts.test_broadcasts_api
 
 Skips with exit 0 only if the database is unreachable. Rows it creates are
 removed at the end.

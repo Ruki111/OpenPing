@@ -6,7 +6,7 @@ confirmed it, and that identity survives the middleware. The Graph API is
 stubbed — no network, no WABA needed.
 
     docker compose up -d db
-    PYTHONPATH=. .venv/bin/python test_templates_api.py
+    .venv/bin/python -m tests.templates.test_templates_api
 
 Skips with exit 0 only if the database is unreachable. Rows it creates are
 removed at the end; the account it creates has a per-run random password and

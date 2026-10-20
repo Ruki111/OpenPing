@@ -13,7 +13,7 @@ from modules.contacts.parser import normalize_phone
 from modules.environment_variable_settings import settings
 from modules.user.model import User
 from modules.user_roles.service import get_or_create_admin_role
-from test_broadcasts_api import PASSWORD, USER, cleanup, seed, skip_rabbitmq
+from tests.broadcasts.test_broadcasts_api import PASSWORD, USER, cleanup, seed, skip_rabbitmq
 
 ADA = "919876543210"  # seeded by test_broadcasts_api.seed()
 

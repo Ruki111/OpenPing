@@ -1,5 +1,5 @@
-"""Check browser sheet rows become contacts correctly. Run: PYTHONPATH=. .venv/bin/python
-test_contacts_parser.py."""
+"""Check browser sheet rows become contacts correctly. Run: .venv/bin/python -m
+tests.contacts.test_contacts_parser."""
 
 import sys
 

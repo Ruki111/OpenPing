@@ -522,24 +522,27 @@ default, and the API refuses to boot with verification on but no `SMTP_HOST` /
 
 ### Tests
 
+Tests live under [`tests/`](tests/README.md), grouped by feature. Run them as
+modules from `api/`, for example `uv run python -m tests.templates.test_meta_payload`.
+
 Run database-backed suites against a separate test database while the API
 is running. Its consumers otherwise compete with test workers for queued
 rows, even when the test process stubs its own Graph client.
 Run suites sequentially if they share one test database.
 
 ```
-PYTHONPATH=. .venv/bin/python test_meta_payload.py      # no dependencies
-PYTHONPATH=. .venv/bin/python test_contacts_parser.py   # no dependencies
-PYTHONPATH=. .venv/bin/python test_whatsapp_connection.py # offline source and onboarding checks
+.venv/bin/python -m tests.templates.test_meta_payload      # no dependencies
+.venv/bin/python -m tests.contacts.test_contacts_parser   # no dependencies
+.venv/bin/python -m tests.whatsapp.test_whatsapp_connection # offline source and onboarding checks
 docker compose up -d db
-PYTHONPATH=. .venv/bin/python test_templates_api.py     # skips without a database
-PYTHONPATH=. .venv/bin/python test_broadcast_payload.py # no dependencies
-PYTHONPATH=. .venv/bin/python test_broadcast_media.py   # offline upload API + multipart contract
-PYTHONPATH=. .venv/bin/python test_webhook_logging.py   # keeps handshake tokens out of access logs
-PYTHONPATH=. .venv/bin/python test_broadcasts_api.py   # skips without a database
+.venv/bin/python -m tests.templates.test_templates_api     # skips without a database
+.venv/bin/python -m tests.broadcasts.test_broadcast_payload # no dependencies
+.venv/bin/python -m tests.broadcasts.test_broadcast_media   # offline upload API + multipart contract
+.venv/bin/python -m tests.webhooks.test_webhook_logging   # keeps handshake tokens out of access logs
+.venv/bin/python -m tests.broadcasts.test_broadcasts_api   # skips without a database
 # Requires DATABASE_URL pointing to an isolated openping_tests database:
-PYTHONPATH=. .venv/bin/python test_broadcast_edge_cases.py
-PYTHONPATH=. .venv/bin/python test_webhook_reliability.py --report /tmp/webhook-reliability.json
+.venv/bin/python -m tests.broadcasts.test_broadcast_edge_cases
+.venv/bin/python -m tests.webhooks.test_webhook_reliability --report /tmp/webhook-reliability.json
 ```
 
 The edge-case suite includes early delivery/failure callbacks, reordered and

@@ -1,5 +1,5 @@
 """Check template mapper round trips to prevent phantom sync drift for every template type. Run:
-python test_meta_payload.py."""
+python -m tests.templates.test_meta_payload."""
 
 import sys
 

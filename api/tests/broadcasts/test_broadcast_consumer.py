@@ -10,7 +10,7 @@ are dead-lettered; a dead broker does not fail publishing loudly.
 
     docker compose up -d db rabbitmq
     DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/openping_tests \
-        PYTHONPATH=. .venv/bin/python test_broadcast_consumer.py
+        .venv/bin/python -m tests.broadcasts.test_broadcast_consumer
 
 Refuses any database but openping_tests: its worker process runs the real
 consume loop, which would pick up any unfinished broadcast it finds.
@@ -365,8 +365,8 @@ async def test_scheduler(user_id, template_id, stub) -> None:
 async def start_worker() -> subprocess.Popen:
     """A separate worker process running the real consume + scheduler loop."""
     child = subprocess.Popen(
-        [sys.executable, __file__, "worker"],
-        env={**os.environ, "CONSUMER_TEST_RUN": RUN, "PYTHONPATH": "."},
+        [sys.executable, "-m", "tests.broadcasts.test_broadcast_consumer", "worker"],
+        env={**os.environ, "CONSUMER_TEST_RUN": RUN},
     )
     await asyncio.sleep(3)  # let it connect and consume
     return child

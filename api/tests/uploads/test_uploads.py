@@ -9,7 +9,7 @@ from sqlalchemy import text
 
 from modules.environment_variable_settings import settings
 from modules.uploads import audience
-from test_broadcasts_api import PASSWORD, RUN, USER, cleanup, drop_audiences, seed, send_sheet, skip_rabbitmq
+from tests.broadcasts.test_broadcasts_api import PASSWORD, RUN, USER, cleanup, drop_audiences, seed, send_sheet, skip_rabbitmq
 
 ADA = "919876543210"  # seeded by test_broadcasts_api.seed()
 _BASE = int(RUN, 16) % 900_000 + 100_000  # numbers unique to this run
