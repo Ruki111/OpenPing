@@ -264,14 +264,14 @@ def csv_bytes(sheet: list[list[str]]) -> bytes:
 async def post_file(client, name: str, content: bytes, mapping=None):
     """What the contacts page does: the file itself as the request body."""
     params = {"file_name": name} | ({"mapping": json.dumps(mapping)} if mapping else {})
-    return await client.post("/uploads", params=params, content=content)
+    return await client.post("/contacts/uploads", params=params, content=content)
 
 
 async def send_sheet(client, name: str, sheet: list[list[str]], mapping=None) -> dict:
     """Upload a sheet as a CSV file; the upload as it stands once every row is queued."""
     response = await post_file(client, name, csv_bytes(sheet), mapping)
     assert response.status_code == 200, response.text
-    return (await client.get(f"/uploads/{response.json()['upload']['id']}")).json()["upload"]
+    return (await client.get(f"/contacts/uploads/{response.json()['upload']['id']}")).json()["upload"]
 
 
 async def use_clickhouse(database: str) -> None:

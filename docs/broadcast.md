@@ -61,9 +61,9 @@ sequenceDiagram
     participant W as Import worker
     participant P as PostgreSQL
     participant R as Redis
-    B->>A: POST /uploads/headers (the file's start)
+    B->>A: POST /contacts/uploads/headers (the file's start)
     A-->>B: Header row, to map columns
-    B->>A: POST /uploads?file_name&mapping (the file as the body)
+    B->>A: POST /contacts/uploads?file_name&mapping (the file as the body)
     A->>P: Create IMPORTING upload
     loop Numbered batches of up to 5,000 rows, read as the file arrives
         A->>Q: Publish batch with confirmation

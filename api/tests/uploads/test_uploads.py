@@ -60,7 +60,7 @@ async def run() -> int:
             assert (await client.post("/auth/login", json={"email": USER["email"], "password": PASSWORD})).status_code == 200
 
             async def summary(upload_id: int) -> dict:
-                return (await client.get(f"/uploads/{upload_id}")).json()["upload"]
+                return (await client.get(f"/contacts/uploads/{upload_id}")).json()["upload"]
 
             async def age(upload_id: int):
                 """As if the upload started, and last moved, two hours ago."""
@@ -87,9 +87,9 @@ async def run() -> int:
             check("and no upload is created", (await sql("SELECT count(*) FROM uploads")).scalar_one() == before)
 
             # 2. The header row alone, for mapping columns.
-            response = await client.post("/uploads/headers", params={"file_name": "people.csv"},
+            response = await client.post("/contacts/uploads/headers", params={"file_name": "people.csv"},
                                          content=csv_bytes(sheet(3)))
-            check("POST /uploads/headers returns the header row",
+            check("POST /contacts/uploads/headers returns the header row",
                   response.json() == {"headers": ["Full Name", "Mobile", "Coupon"]}, response.text)
 
             # 3. 3 new + Ada + a repeat + a bad row; the blank row is skipped.
@@ -138,7 +138,7 @@ async def run() -> int:
             with patch.object(importer, "CHUNK", 2), \
                     patch.object(importer, "publish", AsyncMock(side_effect=[None, ConnectionError("broker down")])):
                 response = await post_file(client, "queue-down.csv", csv_bytes(sheet(3, start=200)), MAPPING)
-            latest = (await client.get("/uploads")).json()["uploads"][0]
+            latest = (await client.get("/contacts/uploads")).json()["uploads"][0]
             check("queue down: 503 to retry, and the upload FAILED",
                   response.status_code == 503 and latest["file_name"] == "queue-down.csv"
                   and latest["status"] == "FAILED", (response.status_code, latest["status"]))
@@ -150,7 +150,7 @@ async def run() -> int:
 
             with patch.object(importer, "CHUNK", 2), patch.object(reader, "MAX_CSV", 60):
                 response = await post_file(client, "big.csv", pieces(csv_bytes(sheet(5, start=250))), MAPPING)
-            latest = (await client.get("/uploads")).json()["uploads"][0]
+            latest = (await client.get("/contacts/uploads")).json()["uploads"][0]
             check("too big, found partway: 400, FAILED, nothing kept",
                   response.status_code == 400 and "at most" in response.text and latest["status"] == "FAILED"
                   and not await audience.exists(latest["id"]), (response.status_code, latest["status"]))
@@ -225,8 +225,8 @@ async def run() -> int:
 
                     await broadcast_queue.close()
 
-            listed = (await client.get("/uploads")).json()["uploads"]
-            check("GET /uploads lists them newest first", listed[0]["id"] == queued["id"])
+            listed = (await client.get("/contacts/uploads")).json()["uploads"]
+            check("GET /contacts/uploads lists them newest first", listed[0]["id"] == queued["id"])
     finally:
         await drop_audiences(owner_id)
         await sql("DELETE FROM uploads WHERE uploaded_by = :o", o=owner_id)
