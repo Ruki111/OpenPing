@@ -48,20 +48,22 @@ _limiters: dict[str, "RateLimiter"] = {}
 
 
 class RateLimiter:
-    """At most `rate` acquisitions per second, evenly spaced.
+    """Evenly spaced acquisitions; numbered senders share a PostgreSQL budget.
 
-    ponytail: per process and per number. Only one broadcast sends per
-    number at a time across all processes (the lease and the per-number
-    queue), so that's enough; a shared limiter (Redis) would be needed only
-    if two processes ever sent for one number at once.
+    A number-less instance is a local limiter for standalone callers/tests.
     """
 
-    def __init__(self, rate: float) -> None:
+    def __init__(self, rate: float, number: str | None = None) -> None:
         self.rate = rate
+        self.number = number
         self._next = 0.0
         self._lock = asyncio.Lock()
 
     async def acquire(self) -> None:
+        if self.number:
+            from modules.inbox.coordinator import acquire
+            await acquire(self.number, self.rate)
+            return
         async with self._lock:
             now = time.monotonic()
             wait = self._next - now
@@ -128,7 +130,7 @@ async def pace(phone_number_id: str) -> Pace:
     rate, concurrency = choose(limits, settings.broadcast_rate_limit, settings.broadcast_concurrency)
     limiter = _limiters.get(phone_number_id)
     if limiter is None or limiter.rate != rate:
-        limiter = _limiters[phone_number_id] = RateLimiter(rate)
+        limiter = _limiters[phone_number_id] = RateLimiter(rate, phone_number_id)
     return Pace(limits=limits, rate=rate, concurrency=concurrency, limiter=limiter)
 
 

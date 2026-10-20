@@ -389,3 +389,13 @@ async def upload_template_sample(
     if not handle:
         raise MetaApiError(502, {"error": {"message": "Meta returned no media handle"}})
     return handle
+
+
+async def send_message(payload: dict, *, phone_number_id: str, client=None, access_token=None) -> dict:
+    return await _request("POST", f"{phone_number_id}/messages", json=payload,
+                          client=client, access_token=access_token, timeout=httpx.Timeout(15))
+
+
+async def mark_message_read(wamid: str, *, phone_number_id: str, access_token=None) -> dict:
+    return await _request("POST", f"{phone_number_id}/messages", json={
+        "messaging_product": "whatsapp", "status": "read", "message_id": wamid}, access_token=access_token)

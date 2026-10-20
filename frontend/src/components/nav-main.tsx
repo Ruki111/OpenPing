@@ -36,10 +36,9 @@ export function NavMain({
               size="icon"
               className="size-8 group-data-[collapsible=icon]:opacity-0"
               variant="outline"
+              asChild
             >
-              <MailIcon
-              />
-              <span className="sr-only">Inbox</span>
+              <Link to="/dashboard/inbox"><MailIcon /><span className="sr-only">Inbox</span></Link>
             </Button>
           </SidebarMenuItem>
         </SidebarMenu>

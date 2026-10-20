@@ -14,6 +14,10 @@ engine = create_async_engine(settings.database_url, echo=False)
 # added to an existing model need a nudge. Kept idempotent and additive —
 # swap this for Alembic once migrations need to do more than ADD COLUMN.
 _COLUMN_ADDITIONS = (
+    "ALTER TABLE broadcasts ADD COLUMN IF NOT EXISTS lease_generation INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE inbox_jobs ADD COLUMN IF NOT EXISTS generation INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE webhook_receipts ADD COLUMN IF NOT EXISTS waba_id VARCHAR NOT NULL DEFAULT ''",
+    "ALTER TABLE webhook_receipts ADD COLUMN IF NOT EXISTS phone_number_id VARCHAR NOT NULL DEFAULT ''",
     "ALTER TABLE templates ADD COLUMN IF NOT EXISTS status VARCHAR NOT NULL DEFAULT 'DRAFT'",
     "ALTER TABLE templates ADD COLUMN IF NOT EXISTS meta_template_id VARCHAR",
     "ALTER TABLE templates ADD COLUMN IF NOT EXISTS waba_id VARCHAR",
@@ -140,6 +144,8 @@ async def init_db() -> None:
     from modules.user import model  # noqa: F401
     from modules.user_roles import model as user_roles_model  # noqa: F401
     from modules.whatsapp import model as whatsapp_model  # noqa: F401
+
+    from modules.inbox import model as inbox_model  # noqa: F401
 
     async with engine.begin() as conn:
         # Serialize create_all across processes; its existence check races.

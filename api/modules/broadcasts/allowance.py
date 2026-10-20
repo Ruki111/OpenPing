@@ -25,6 +25,7 @@ from dataclasses import dataclass
 
 import httpx
 
+from modules.environment_variable_settings import settings
 from modules.analytics import clickhouse
 from modules.broadcasts import pacing
 
@@ -33,9 +34,13 @@ logger = logging.getLogger(__name__)
 _TIER = re.compile(r"TIER_(\d+)(K?)")
 
 _USED = """
-    SELECT uniqExact(contact_id) FROM message_events
-    WHERE status = 'ACCEPTED' AND broadcast_id != 0
-      AND received_ts > now64(3) - INTERVAL 24 HOUR
+    SELECT uniqExact(identity) FROM (
+        SELECT concat('contact:', toString(contact_id)) AS identity FROM message_events
+        WHERE status = 'ACCEPTED' AND broadcast_id != 0 AND received_ts > now64(3) - INTERVAL 24 HOUR
+        UNION ALL
+        SELECT if(isNotNull(contact_id), concat('contact:', toString(assumeNotNull(contact_id))), concat('phone:', destination)) AS identity
+        FROM inbox_template_usage WHERE waba_id = {waba:String} AND created_at > now64(3) - INTERVAL 24 HOUR
+    )
 """
 
 
@@ -82,7 +87,7 @@ class Allowance:
 
 
 async def used_last_24h() -> int:
-    return int((await clickhouse.execute(_USED, timeout=60)).strip() or 0)
+    return int((await clickhouse.execute(_USED, timeout=60, params={"waba": settings.meta_waba_id})).strip() or 0)
 
 
 async def check(phone_number_id: str, needed: int) -> Allowance:

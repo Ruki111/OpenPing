@@ -26,7 +26,7 @@ from modules.environment_variable_settings import settings
 from modules.whatsapp import client as whatsapp
 from test_broadcasts_api import (
     PASSWORD, RUN, USER, VARIABLES, SendStub, cleanup, drain, seed,
-    skip_rabbitmq, use_clickhouse, drop_clickhouse, webhook_statuses,
+    skip_rabbitmq, use_clickhouse, drop_clickhouse, webhook_statuses, drain_webhooks,
 )
 
 
@@ -69,9 +69,12 @@ async def run(report: Path | None = None) -> int:
     def event(mid: str, state: str, **extra) -> dict:
         return {"id": mid, "status": state, "timestamp": "1792368000", **extra}
 
-    async def post(client, payload):
+    async def post(client, payload, *, process=True):
         raw = encoded(payload)
-        return await client.post("/webhooks/whatsapp", content=raw, headers=headers(raw))
+        response = await client.post("/webhooks/whatsapp", content=raw, headers=headers(raw))
+        if process:
+            await drain_webhooks()
+        return response
 
     async def receipt(mid: str):
         """The strongest status ClickHouse holds for a wamid, or None."""
@@ -170,8 +173,13 @@ async def run(report: Path | None = None) -> int:
                 retry_payload = webhook_statuses(event(retry_mid, "delivered"))
                 with patch.object(controller.clickhouse, "insert", new_callable=AsyncMock,
                                   side_effect=httpx.ConnectError("synthetic ClickHouse outage")):
-                    response = await post(client, retry_payload)
-                check("ClickHouse down returns 503 and stores no status", response.status_code == 503 and await receipt(retry_mid) is None)
+                    response = await post(client, retry_payload, process=False)
+                    try:
+                        await drain_webhooks()
+                        raise AssertionError("Expected archive failure")
+                    except httpx.ConnectError:
+                        pass
+                check("ClickHouse outage buffers confirmed work without losing statuses", response.status_code == 200 and await receipt(retry_mid) is None)
                 response = await post(client, retry_payload)
                 check("redelivery after temporary failure persists the receipt", response.status_code == 200 and (await receipt(retry_mid))["status"] == "DELIVERED")
 
@@ -179,8 +187,13 @@ async def run(report: Path | None = None) -> int:
                 commit_payload = webhook_statuses(event(commit_mid, "read"))
                 with patch.object(AsyncSession, "commit", new_callable=AsyncMock,
                                   side_effect=IntegrityError("test", {}, Exception("synthetic commit integrity failure"))):
-                    response = await post(client, commit_payload)
-                check("commit integrity failure rolls back and requests provider retry", response.status_code == 503 and await receipt(commit_mid) is None)
+                    response = await post(client, commit_payload, process=False)
+                    try:
+                        await drain_webhooks()
+                        raise AssertionError("Expected commit failure")
+                    except IntegrityError:
+                        pass
+                check("commit failure retains confirmed work for worker retry", response.status_code == 200 and await receipt(commit_mid) is None)
                 response = await post(client, commit_payload)
                 check("redelivery after failed commit persists exactly one receipt", response.status_code == 200 and (await receipt(commit_mid))["status"] == "READ" and await count_receipts(commit_mid) == 1)
 

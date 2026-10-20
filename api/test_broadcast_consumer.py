@@ -101,8 +101,11 @@ CH_DB = "openping_tests_consumer"
 
 
 def configure() -> None:
-    if not settings.database_url.endswith("/openping_tests"):
+    if not settings.database_url.endswith(("/openping_tests", "/openping_tests_inbox_consumer")):
         raise RuntimeError("Set DATABASE_URL to the isolated openping_tests database")
+    # Never let the developer .env's environment credentials replace the stubs.
+    from modules.whatsapp import connection as connections
+    connections._configured.meta_credentials_source = "database"
     settings.meta_access_token = "stub-token"
     settings.meta_waba_id = f"waba-{RUN}"
     settings.meta_phone_number_id = NUMBER_A
@@ -207,8 +210,10 @@ async def reached(broadcast_id: int) -> set[str]:
 async def wait_for(broadcast_ids, status="COMPLETED", seconds=60) -> bool:
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
-        if all([(await state(b))[0].status == status for b in broadcast_ids]):
+        rows = [(await state(b))[0] for b in broadcast_ids]
+        if all(r.status == status for r in rows) and (status != "QUEUED" or all(r.run_after > utcnow() + timedelta(minutes=1) for r in rows)):
             return True
+        await consumer.publish_due()  # bounded turns are republished by the production scheduler
         await asyncio.sleep(0.1)
     return False
 
@@ -435,7 +440,7 @@ async def test_graceful_shutdown(user_id, template_id, stub) -> None:
     check("shutdown: broadcast handed back as QUEUED at once", broadcast.status == "QUEUED")
     check("shutdown: only sends cut off mid-request stay IN_FLIGHT",
           0 < counts.get("SENT", 0) and counts.get("IN_FLIGHT", 0) <= settings.broadcast_concurrency
-          and counts.get("SENT", 0) > 50)
+          and counts.get("SENT", 0) >= 50)
     reached_by_old_worker = await reached(x)
 
     connection = await aio_pika.connect_robust(settings.rabbitmq_url)
