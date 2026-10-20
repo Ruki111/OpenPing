@@ -12,6 +12,7 @@ import httpx
 from sqlalchemy import text
 from sqlmodel.ext.asyncio.session import AsyncSession
 
+from modules.broadcasts import sender
 from modules.db.session import engine
 from modules.environment_variable_settings import settings
 from modules.whatsapp import client as whatsapp
@@ -172,6 +173,7 @@ async def run():
                     for contact in contacts:
                         await session.refresh(contact)
                     mixed_contacts = [contact.id for contact in contacts]
+                sender._CHUNK = 50  # so 80 contacts are two chunks
                 response = await client.post("/broadcasts", json={
                     "name": "Mixed results across chunks", "template_id": template_id,
                     "contact_ids": mixed_contacts, "variables": VARIABLES,

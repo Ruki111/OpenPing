@@ -51,7 +51,7 @@ NUMBER_A = f"pnid-a-{RUN}"
 NUMBER_B = f"pnid-b-{RUN}"
 # Sends take long enough that overlapping broadcasts would be visible.
 SEND_SECONDS = 0.03
-RECIPIENTS = 120  # three chunks of 50
+RECIPIENTS = 120  # three chunks of 50 (sender._CHUNK is set to 50 below)
 
 COMPONENTS = {
     "type": "STANDARD", "header": None,
@@ -107,6 +107,8 @@ def configure() -> None:
     # The sender records outcomes in ClickHouse; never into the dev database.
     # Set here so the crash-test child process writes to it too.
     clickhouse.DATABASE = CH_DB
+    # Small chunks, so these broadcasts cross chunk boundaries.
+    sender._CHUNK = 50
 
 
 async def seed() -> tuple[int, int]:

@@ -48,9 +48,12 @@ from modules.whatsapp.connection import configuration_error
 
 logger = logging.getLogger(__name__)
 
-# Contacts taken per pass. Also how far a send runs on after Pause or Cancel,
-# and the most a crash can leave UNKNOWN, so kept small.
-_CHUNK = 50
+# Contacts taken per pass: one compare-and-set to take them and one to clear
+# them, so bigger chunks mean less bookkeeping per message (at 1,000 messages
+# a second, chunks of 50 would be 20 round trips a second). Also how far a
+# send runs on after Pause or Cancel (about 6 s at 80 a second), and the most
+# a crash can leave UNKNOWN.
+_CHUNK = 500
 # A SENDING broadcast whose heartbeat is older than this belongs to a process
 # that died. A background task beats every HEARTBEAT however long a chunk
 # takes, so the lease only has to outlast a few missed beats — it is how long
