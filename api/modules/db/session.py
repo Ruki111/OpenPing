@@ -13,17 +13,19 @@ engine = create_async_engine(settings.database_url, echo=False)
 # create_all omits new columns on existing tables; apply idempotent additive migrations here.
 _COLUMN_ADDITIONS = (
     "ALTER TABLE broadcasts ADD COLUMN IF NOT EXISTS lease_generation INTEGER NOT NULL DEFAULT 0",
-    "ALTER TABLE inbox_jobs ADD COLUMN IF NOT EXISTS generation INTEGER NOT NULL DEFAULT 0",
-    # Webhooks aren't recorded any more: replay jobs are gone with the archive they read.
+    # Webhooks aren't recorded any more.
     "DROP TABLE IF EXISTS webhook_receipts",
-    "DELETE FROM inbox_jobs WHERE kind = 'replay'",
     # Broadcasts record their own routes as they send; old history isn't indexed.
     "DROP TABLE IF EXISTS inbox_route_backfill",
     # A conversation's ID is derived from its identity; the alias row only repeated it.
     "DROP TABLE IF EXISTS inbox_identity_aliases",
     # Inbox statuses carry their attempt in the callback data; nothing waits to be matched.
     "DROP TABLE IF EXISTS inbox_pending_statuses",
-    "DELETE FROM inbox_jobs WHERE kind = 'correlate'",
+    # Unfinished work is found from the rows themselves: QUEUED/STAGING intents and PENDING
+    # assets. A queued read acknowledgement is dropped with the table.
+    "ALTER TABLE inbox_media_assets ADD COLUMN IF NOT EXISTS attempts INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE inbox_media_assets ADD COLUMN IF NOT EXISTS due_at TIMESTAMPTZ NOT NULL DEFAULT NOW()",
+    "DROP TABLE IF EXISTS inbox_jobs",
     "ALTER TABLE templates ADD COLUMN IF NOT EXISTS status VARCHAR NOT NULL DEFAULT 'DRAFT'",
     "ALTER TABLE templates ADD COLUMN IF NOT EXISTS meta_template_id VARCHAR",
     "ALTER TABLE templates ADD COLUMN IF NOT EXISTS waba_id VARCHAR",

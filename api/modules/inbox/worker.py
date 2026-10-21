@@ -1,10 +1,10 @@
-"""Recoverable background work; PostgreSQL is the durable scheduler/outbox."""
+"""Background work, found from the rows that are still unfinished: QUEUED or STAGING intents and
+PENDING assets. There is no separate job table."""
 import asyncio
 from datetime import timedelta
 import logging
 
-import httpx
-from sqlalchemy import delete, update
+from sqlalchemy import delete
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -12,72 +12,98 @@ from modules.db.session import engine
 from modules.environment_variable_settings import settings
 from modules.inbox import sender, storage
 from modules.inbox.coordinator import sender_turn
-from modules.inbox.model import Change, Conversation, Job, MediaAsset, MessageKey, SendIntent
-from modules.inbox.service import active_scope, changed, enqueue, lock, project
+from modules.inbox.model import Change, Conversation, MediaAsset, MessageKey, SendIntent
+from modules.inbox.service import active_scope, changed, lock, project
 from modules.templates.model import utcnow
 from modules.whatsapp import client as whatsapp
 
 logger = logging.getLogger(__name__)
 
 
-async def claim(kind=None):
-    async with AsyncSession(engine, expire_on_commit=False) as session:
-        query = select(Job).where(Job.state.in_(["PENDING", "RUNNING"]), Job.due_at <= utcnow())
-        if kind:
-            query = query.where(Job.kind.in_(kind))
-        row = (await session.exec(query.order_by(Job.due_at, Job.id).limit(1).with_for_update(skip_locked=True))).first()
-        if not row:
-            return None
-        row.state, row.attempts, row.generation = "RUNNING", row.attempts + 1, row.generation + 1
-        row.due_at = utcnow() + timedelta(minutes=5)
-        session.add(row)
-        await session.commit()
-        return row
-
-
-async def finish(job, *, error=None, retry=False, delay=None):
+async def send_due():
+    """Each number's due replies, under its sender turn. True if any finished."""
+    if not settings.inbox_replies_enabled:
+        return False
     async with AsyncSession(engine) as session:
-        await session.execute(update(Job).where(Job.id == job.id, Job.generation == job.generation, Job.state == "RUNNING").values(
-            state="PENDING" if retry else "FAILED" if error else "DONE",
-            due_at=utcnow() + timedelta(seconds=delay if delay is not None else min(300, 2 ** min(job.attempts, 8))), error=error))
-        await session.commit()
+        numbers = (await session.exec(select(MessageKey.phone_number_id).distinct()
+            .join(SendIntent, SendIntent.message_id == MessageKey.id)
+            .where(SendIntent.state.in_(["QUEUED", "IN_FLIGHT"]), SendIntent.due_at <= utcnow()))).all()
+    worked = False
+    for number in numbers:
+        async with sender_turn(number) as held:
+            if held:
+                worked = await sender.service_interactive(number) > 0 or worked
+    return worked
 
 
-async def run_job(job):
-    if job.kind == "send":
-        if not settings.inbox_replies_enabled:
-            return False
-        async with sender_turn(job.scope) as held:
-            if not held:
-                return False
-            async with httpx.AsyncClient(timeout=30) as client:
-                return await sender.dispatch(job.reference, client=client)
-    if job.kind == "stage":
+async def repair_staging():
+    """Finish replies whose request died after storing their content; a client retry with the
+    same key would do the same. Without content there is nothing to send, so they wait."""
+    async with AsyncSession(engine) as session:
+        ids = (await session.exec(select(SendIntent.id).where(SendIntent.state == "STAGING",
+            SendIntent.created_at < utcnow() - timedelta(minutes=1)).order_by(SendIntent.created_at.desc()).limit(100))).all()
+    for intent_id in ids:
         async with AsyncSession(engine, expire_on_commit=False) as session:
-            intent = await session.get(SendIntent, job.reference)
-            if intent.state != "STAGING":
-                return True
+            intent = await session.get(SendIntent, intent_id)
             key = await session.get(MessageKey, intent.message_id)
             await lock(session, "send-message", key.id)
             await session.refresh(intent)
             if intent.state != "STAGING":
-                return True
+                continue
             c = await session.get(Conversation, key.conversation_id)
-            content = (await storage.contents(c, [key.id])).get(key.id)
-            if not content:
-                return False  # Safe staging repair cannot invent the missing request.
+            if not (await storage.contents(c, [key.id])).get(key.id):
+                continue
             await project(session, key)
             intent.state = "QUEUED"
             session.add(intent)
-            await enqueue(session, "send", intent.id, key.phone_number_id)
             await session.commit()
-        return True
-    if job.kind == "read":
+
+
+async def download_due():
+    """Claim one due incoming download. The claim pushes due_at out five minutes, so a worker
+    that dies mid-download leaves it for another to pick up."""
+    from modules.inbox.media import retrieve
+    async with AsyncSession(engine, expire_on_commit=False) as session:
+        asset = (await session.exec(select(MediaAsset).where(MediaAsset.state == "PENDING", MediaAsset.due_at <= utcnow())
+            .order_by(MediaAsset.due_at).limit(1).with_for_update(skip_locked=True))).first()
+        if not asset:
+            return False
+        asset.attempts += 1
+        asset.due_at = utcnow() + timedelta(minutes=5)
+        session.add(asset)
+        await session.commit()
+    try:
+        values, retry = await retrieve(asset), False
+    except asyncio.CancelledError:
+        raise
+    except Exception as error:
+        permanent = isinstance(error, ValueError) or (isinstance(error, whatsapp.MetaApiError) and error.status_code in {400, 404, 410})
+        retry = not permanent and asset.attempts < 10
+        logger.warning("Download of asset %s failed (%s), retry=%s", asset.id, type(error).__name__, retry)
+        values = {"due_at": utcnow() + timedelta(seconds=min(300, 2 ** asset.attempts))} if retry else {"state": "FAILED"}
+    async with AsyncSession(engine) as session:
+        asset = (await session.exec(select(MediaAsset).where(MediaAsset.id == asset.id).with_for_update())).one()
+        if asset.state != "PENDING":
+            return True
+        for name, value in values.items():
+            setattr(asset, name, value)
+        session.add(asset)
+        if asset.message_id and not retry:
+            key = await session.get(MessageKey, asset.message_id)
+            c = (await session.exec(select(Conversation).where(Conversation.id == key.conversation_id).with_for_update())).one()
+            await changed(session, c, "media", key.id)
+        await session.commit()
+    return True
+
+
+async def acknowledge_read(cid):
+    """Blue ticks for the newest message the team has read. Best effort: a failure is only logged."""
+    try:
         async with AsyncSession(engine) as session:
-            c = await session.get(Conversation, job.reference)
+            c = await session.get(Conversation, cid)
             waba, number, connection = await active_scope(session)
             if not c or (c.waba_id, c.phone_number_id) != (waba, number):
-                return True
+                return
             key = (await session.exec(select(MessageKey).where(MessageKey.conversation_id == c.id,
                 MessageKey.direction == "IN", MessageKey.projected == True, MessageKey.expired == False,
                 MessageKey.seq <= c.read_seq, MessageKey.wamid.is_not(None)).order_by(MessageKey.seq.desc()).limit(1))).first()
@@ -85,75 +111,8 @@ async def run_job(job):
                 from modules.whatsapp.connection import uses_environment
                 token = connection.access_token if connection and not uses_environment() else settings.meta_access_token
                 await whatsapp.mark_message_read(key.wamid, phone_number_id=c.phone_number_id, access_token=token)
-        return True
-    if job.kind == "media":
-        from modules.inbox.media import retrieve
-        async with AsyncSession(engine, expire_on_commit=False) as session:
-            asset = await session.get(MediaAsset, job.reference)
-            if not asset or asset.state in {"READY", "EXPIRED"}:
-                return True
-        values = await retrieve(asset)
-        async with AsyncSession(engine) as session:
-            asset = await session.get(MediaAsset, job.reference)
-            if asset.state == "EXPIRED":
-                return True
-            for key, value in values.items():
-                setattr(asset, key, value)
-            session.add(asset)
-            if asset.message_id:
-                key = await session.get(MessageKey, asset.message_id)
-                c = (await session.exec(select(Conversation).where(Conversation.id == key.conversation_id).with_for_update())).one()
-                await changed(session, c, "media", key.id)
-            await session.commit()
-        return True
-    raise ValueError("Unknown job family")
-
-
-async def tick(kinds=None):
-    job = await claim(kinds)
-    if not job:
-        return False
-    try:
-        done = await run_job(job)
-        await finish(job, retry=not done, delay=0.1 if not done and job.kind in {"send", "stage"} else None)
-    except asyncio.CancelledError:
-        # Lease expiry recovers it. A committed send attempt becomes UNKNOWN.
-        raise
     except Exception as error:
-        permanent = isinstance(error, ValueError) or (isinstance(error, whatsapp.MetaApiError) and error.status_code in {400, 404, 410})
-        retry = not permanent and (job.attempts < 10 or job.kind in {"send", "stage"})
-        if permanent and job.kind == "send":
-            # A preparation rejection has no provider attempt. A recording error
-            # after an attempt remains ambiguous and must never become resendable.
-            async with AsyncSession(engine, expire_on_commit=False) as session:
-                intent = await session.get(SendIntent, job.reference)
-                if intent:
-                    key = await session.get(MessageKey, intent.message_id)
-                    await lock(session, "send-message", key.id)
-                    await session.refresh(intent)
-                    if intent.state in {"QUEUED", "IN_FLIGHT"}:
-                        state = "UNKNOWN" if intent.attempt_id else "FAILED"
-                        await storage.event(key, intent.attempt_id or "", "job-failure-" + job.id,
-                            {"status": state, "error": "Attachment preparation or send bookkeeping failed: " + type(error).__name__})
-                        intent.state = state
-                        session.add(intent)
-                        c = await session.get(Conversation, key.conversation_id)
-                        await changed(session, c, "status", key.id)
-                        await session.commit()
-        logger.warning("Inbox job %s failed (%s), retry=%s", job.id, type(error).__name__, retry)
-        await finish(job, error=type(error).__name__, retry=retry)
-        if job.kind == "media" and not retry:
-            async with AsyncSession(engine) as session:
-                asset = await session.get(MediaAsset, job.reference)
-                if asset and asset.state != "EXPIRED":
-                    asset.state = "FAILED"
-                    session.add(asset)
-                    if asset.message_id:
-                        key = await session.get(MessageKey, asset.message_id)
-                        c = (await session.exec(select(Conversation).where(Conversation.id == key.conversation_id).with_for_update())).one()
-                        await changed(session, c, "media", key.id)
-                    await session.commit()
-    return True
+        logger.warning("Read acknowledgement for conversation %s failed (%s)", cid, type(error).__name__)
 
 
 async def cleanup():
@@ -175,8 +134,6 @@ async def cleanup():
             session.add(asset)
         old_changes = select(Change.id).where(Change.created_at < utcnow() - timedelta(days=7)).limit(1000)
         await session.execute(delete(Change).where(Change.id.in_(old_changes)))
-        old_jobs = select(Job.id).where(Job.state == "DONE", Job.due_at < utcnow() - timedelta(days=7)).limit(1000)
-        await session.execute(delete(Job).where(Job.id.in_(old_jobs)))
         from modules.inbox.model import ProviderRoute
         old_routes = select(ProviderRoute.id).where(ProviderRoute.created_at < text("now() - interval '13 months'")).limit(1000)
         await session.execute(delete(ProviderRoute).where(ProviderRoute.id.in_(old_routes)))
@@ -199,13 +156,13 @@ def or_expired_assets():
                and_(MediaAsset.message_id.is_(None), MediaAsset.created_at < utcnow() - timedelta(days=1)))
 
 
-async def loop(kinds):
+async def loop(work, enabled=lambda: True):
     while True:
-        if kinds == ["media"] and not settings.inbox_media_enabled:
+        if not enabled():
             await asyncio.sleep(1)
             continue
         try:
-            worked = await tick(kinds)
+            worked = await work()
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -218,6 +175,7 @@ async def maintenance():
     while True:
         try:
             await cleanup()
+            await repair_staging()
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -227,8 +185,7 @@ async def maintenance():
 
 async def run_forever():
     async with asyncio.TaskGroup() as tasks:
-        tasks.create_task(loop(["send"]))
-        tasks.create_task(loop(["read", "stage"]))
+        tasks.create_task(loop(send_due))
         for _ in range(2):
-            tasks.create_task(loop(["media"]))
+            tasks.create_task(loop(download_due, lambda: settings.inbox_media_enabled))
         tasks.create_task(maintenance())

@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 import httpx
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field as PydanticField, model_validator
 from sqlalchemy import and_, func, or_
 from sqlmodel import select
@@ -17,7 +17,7 @@ from modules.contacts.model import Contact
 from modules.inbox.service import inbox_session
 from modules.environment_variable_settings import settings
 from modules.inbox import sender, storage
-from modules.inbox.model import Change, Conversation, Job, MediaAsset, MessageKey, ProviderRoute, SendIntent
+from modules.inbox.model import Change, Conversation, MediaAsset, MessageKey, ProviderRoute, SendIntent
 from modules.inbox.service import active_scope, changed, conversation_for, scoped_conversation
 from modules.middlewares.context import current_user_id
 from modules.templates.model import utcnow
@@ -225,7 +225,7 @@ async def changes(cid: str, request: Request, after_revision: int = Query(defaul
 
 
 @router.post("/conversations/{cid}/read")
-async def read(cid: str, body: ReadBody, session: AsyncSession = Depends(inbox_session)):
+async def read(cid: str, body: ReadBody, background: BackgroundTasks, session: AsyncSession = Depends(inbox_session)):
     c = await scoped_conversation(session, cid, for_update=True)
     through = min(body.through_seq, c.next_seq)
     if through > c.read_seq:
@@ -233,12 +233,9 @@ async def read(cid: str, body: ReadBody, session: AsyncSession = Depends(inbox_s
         c.unread_count = (await session.exec(select(func.count()).select_from(MessageKey).where(
             MessageKey.conversation_id == cid, MessageKey.projected == True, MessageKey.direction == "IN", MessageKey.seq > through))).one()
         await changed(session, c, "read")
-        from sqlalchemy.dialects.postgresql import insert
-        from modules.inbox.service import stable
-        await session.execute(insert(Job).values(id=stable("job", "read", cid), kind="read", reference=cid,
-            scope=c.phone_number_id, state="PENDING", attempts=0, due_at=utcnow()).on_conflict_do_update(
-                index_elements=["kind", "reference"], set_={"state": "PENDING", "due_at": utcnow(), "attempts": 0, "generation": Job.generation + 1}))
         await session.commit()
+        from modules.inbox.worker import acknowledge_read
+        background.add_task(acknowledge_read, cid)
         await session.refresh(c)
     return conversation_json(c)
 

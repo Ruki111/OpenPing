@@ -210,6 +210,26 @@ async def run():
                 check("late SENT never regresses READ", await state(mid) == "READ")
                 changes = (await client.get(f"/inbox/conversations/{cid}/changes?after_revision=0")).json()
                 check("changes refresh the existing bubble's READ state", any(m["id"] == mid and m["state"] == "READ" for m in changes["messages"]))
+                # The send loop finds due replies from their intents.
+                response = await client.post(f"/inbox/conversations/{cid}/messages", json={"type": "text", "text": "Sent by the loop"}, headers={"Idempotency-Key": str(uuid4())})
+                looped = response.json()["message_id"]
+                await jobs.send_due()
+                check("the send loop sends a queued reply", await state(looped) == "READ")
+                # A request that dies after storing its content is finished by staging repair.
+                repair_key = str(uuid4())
+                with patch.object(sender, "project", side_effect=RuntimeError("crash after content")):
+                    try:
+                        await client.post(f"/inbox/conversations/{cid}/messages", json={"type": "text", "text": "Repaired"}, headers={"Idempotency-Key": repair_key})
+                    except RuntimeError:
+                        pass
+                async with AsyncSession(engine, expire_on_commit=False) as session:
+                    staged = (await session.exec(select(SendIntent).where(SendIntent.request_key == repair_key))).one()
+                    staged.created_at = utcnow() - timedelta(minutes=2)
+                    session.add(staged); await session.commit()
+                await jobs.repair_staging()
+                repaired = await state(staged.message_id)
+                await jobs.send_due()
+                check("staging repair queues a reply whose request died after storing content", repaired == "QUEUED" and await state(staged.message_id) == "READ")
                 missing_key = await client.post(f"/inbox/conversations/{cid}/messages", json=body)
                 check("idempotency key is required", missing_key.status_code == 422)
                 async with AsyncSession(engine, expire_on_commit=False) as session:
@@ -303,7 +323,7 @@ async def run():
                 transport = httpx.MockTransport(lambda request: httpx.Response(200, content=pdf))
                 with patch.object(whatsapp, "_request", new_callable=AsyncMock, return_value={"url": "https://lookaside.fbsbx.com/private", "mime_type": "application/pdf", "file_size": len(pdf), "sha256": pdf_hash}), \
                      patch("modules.inbox.media.httpx.AsyncClient", side_effect=lambda **kwargs: original_client(transport=transport, **kwargs)):
-                    await jobs.tick(["media"])
+                    await jobs.download_due()
                 response = await client.get(f"/inbox/media/{incoming_aid}")
                 check("incoming attachment streams to the durable private volume", response.status_code == 200 and response.content == pdf)
                 changed_media = (await client.get(f"/inbox/conversations/{cid}/changes?after_revision=0")).json()
@@ -312,7 +332,7 @@ async def run():
                 await process(payload(bad_media))
                 with patch.object(whatsapp, "_request", new_callable=AsyncMock, return_value={"url": "https://lookaside.fbsbx.com/private", "mime_type": "application/pdf", "file_size": len(pdf)}), \
                      patch("modules.inbox.media.httpx.AsyncClient", side_effect=lambda **kwargs: original_client(transport=transport, **kwargs)):
-                    await jobs.tick(["media"])
+                    await jobs.download_due()
                 async with AsyncSession(engine) as session:
                     bad_key = (await session.exec(select(MessageKey).where(MessageKey.wamid == "wamid.bad-media"))).one()
                     bad_asset = (await session.exec(select(MediaAsset).where(MediaAsset.message_id == bad_key.id))).one()

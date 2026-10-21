@@ -264,10 +264,9 @@ async def provider_upload(asset, *, client=None, access_token=None):
 
 @router.post("/{asset_id}/retry", status_code=202)
 async def retry_download(asset_id: str, session: AsyncSession = Depends(inbox_session)):
-    from sqlalchemy.dialects.postgresql import insert
     from sqlmodel import select
-    from modules.inbox.model import Conversation, Job, MessageKey
-    from modules.inbox.service import changed, stable
+    from modules.inbox.model import Conversation, MessageKey
+    from modules.inbox.service import changed
     from modules.templates.model import utcnow
     asset = (await session.exec(select(MediaAsset).where(MediaAsset.id == asset_id).with_for_update())).first()
     waba, number, _ = await active_scope(session)
@@ -275,11 +274,8 @@ async def retry_download(asset_id: str, session: AsyncSession = Depends(inbox_se
         raise HTTPException(404, "Attachment not found")
     if asset.state != "FAILED" or not asset.provider_id:
         raise HTTPException(409, "Only failed incoming downloads can be retried")
-    asset.state = "PENDING"
+    asset.state, asset.attempts, asset.due_at = "PENDING", 0, utcnow()
     session.add(asset)
-    await session.execute(insert(Job).values(id=stable("job", "media", asset.id), kind="media", reference=asset.id,
-        scope=asset.phone_number_id, state="PENDING", attempts=0, generation=0, due_at=utcnow()).on_conflict_do_update(
-            index_elements=["kind", "reference"], set_={"state": "PENDING", "attempts": 0, "due_at": utcnow(), "generation": Job.generation + 1}))
     if asset.message_id:
         key = await session.get(MessageKey, asset.message_id)
         c = (await session.exec(select(Conversation).where(Conversation.id == key.conversation_id).with_for_update())).one()

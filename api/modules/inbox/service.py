@@ -13,7 +13,7 @@ from sqlmodel import select
 from modules.contacts.model import Contact
 from modules.environment_variable_settings import settings
 from modules.inbox import storage
-from modules.inbox.model import Change, Conversation, Job, MediaAsset, MessageKey
+from modules.inbox.model import Change, Conversation, MediaAsset, MessageKey
 from modules.templates.model import utcnow
 from modules.whatsapp.connection import get_connection, uses_environment
 
@@ -148,11 +148,6 @@ async def project(session, key, *, incoming_at=None):
     await changed(session, conversation, "message", key.id)
 
 
-async def enqueue(session, kind, reference, scope=""):
-    await session.execute(insert(Job).values(id=stable("job", kind, reference), kind=kind,
-        reference=reference, scope=scope, state="PENDING", attempts=0, due_at=utcnow()).on_conflict_do_nothing())
-
-
 async def inbound(session, waba, number, value, message, received_at):
     kind = message.get("type", "unknown")
     if kind in MEDIA_TYPES | {"text", "button", "interactive", "location", "reaction", "system", "order"} and not isinstance(message.get(kind), dict):
@@ -193,7 +188,6 @@ async def inbound(session, waba, number, value, message, received_at):
                 provider_id=str(meta["id"]), object_key=asset_id, mime=str(meta.get("mime_type", "")),
                 kind=kind, filename=str(meta.get("filename", "attachment"))[:256],
                 checksum=str(meta["sha256"]) if meta.get("sha256") else None))
-            await enqueue(session, "media", asset_id, number)
     await storage.content(key, payload)
     await project(session, key, incoming_at=key.provider_at if kind not in {"system", "reaction", "unknown", "unsupported"} else None)
     if kind == "reaction":

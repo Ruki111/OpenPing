@@ -16,7 +16,7 @@ from modules.db.session import engine
 from modules.environment_variable_settings import settings
 from modules.inbox import storage
 from modules.inbox.model import Conversation, MediaAsset, MessageKey, ProviderRoute, SendAttempt, SendIntent
-from modules.inbox.service import active_scope, changed, enqueue, lock, project, scoped_conversation, stable
+from modules.inbox.service import active_scope, changed, lock, project, scoped_conversation, stable
 from modules.templates.model import Template, utcnow
 from modules.whatsapp import client as whatsapp
 
@@ -117,7 +117,6 @@ async def stage(session, cid, actor, request_key, body):
         await session.flush()
         existing = SendIntent(message_id=key.id, sent_by=actor, request_key=request_key, payload_hash=digest)
         session.add(existing)
-        await enqueue(session, "stage", existing.id, key.phone_number_id)
         await session.commit()
     # Resumable STAGING: the same key/body can safely repeat this insert.
     await lock(session, "send-message", key.id)
@@ -155,7 +154,6 @@ async def stage(session, cid, actor, request_key, body):
         # Reusing an attachment retains it for the new message's own horizon.
         asset.created_at = max(asset.created_at, key.created_at)
         session.add(asset)
-    await enqueue(session, "send", existing.id, key.phone_number_id)
     await session.commit()
     return key, existing
 
@@ -264,6 +262,10 @@ async def dispatch(intent_id, *, client=None):
             older_key.conversation_id == key.conversation_id, older.state.in_(["STAGING", "QUEUED", "IN_FLIGHT"]),
             older.created_at < intent.created_at).limit(1))).first()
         if predecessor:
+            # Step aside so the number's other conversations aren't held behind this one.
+            intent.due_at = utcnow() + timedelta(seconds=1)
+            session.add(intent)
+            await session.commit()
             return False
         content = (await storage.contents(conversation, [key.id])).get(key.id)
         if not content:
@@ -376,17 +378,45 @@ async def dispatch(intent_id, *, client=None):
 
 
 async def service_interactive(number, *, limit=4):
-    """Called with the sender turn held; bounded priority service before a campaign slice."""
+    """Called with the sender turn held: the due replies on this number, oldest first. Returns
+    how many finished."""
     if not settings.inbox_replies_enabled:
-        return
+        return 0
     async with AsyncSession(engine) as session:
         rows = (await session.exec(select(SendIntent.id).join(MessageKey, MessageKey.id == SendIntent.message_id)
             .where(MessageKey.phone_number_id == number, SendIntent.state.in_(["QUEUED", "IN_FLIGHT"]),
                    SendIntent.due_at <= utcnow()).order_by(SendIntent.created_at, SendIntent.id).limit(limit))).all()
+    done = 0
     async with httpx.AsyncClient(timeout=30) as client:
         for intent_id in rows:
             try:
-                await dispatch(intent_id, client=client)
-            except Exception:
-                import logging
-                logging.getLogger(__name__).exception("Interactive dispatch deferred for intent %s", intent_id)
+                done += await dispatch(intent_id, client=client)
+            except Exception as error:
+                await deferred(intent_id, error)
+    return done
+
+
+async def deferred(intent_id, error):
+    """A dispatch raised. A preparation rejection has no provider attempt and fails; a recording
+    error after an attempt stays UNKNOWN, never resendable. Anything else is tried again later."""
+    import logging
+    permanent = isinstance(error, ValueError) or (isinstance(error, whatsapp.MetaApiError) and error.status_code in {400, 404, 410})
+    logging.getLogger(__name__).warning("Dispatch of intent %s failed (%s), permanent=%s", intent_id, type(error).__name__, permanent)
+    async with AsyncSession(engine, expire_on_commit=False) as session:
+        intent = await session.get(SendIntent, intent_id)
+        key = await session.get(MessageKey, intent.message_id)
+        await lock(session, "send-message", key.id)
+        await session.refresh(intent)
+        if intent.state not in {"QUEUED", "IN_FLIGHT"}:
+            return
+        if permanent:
+            intent.state = "UNKNOWN" if intent.attempt_id else "FAILED"
+            await storage.event(key, intent.attempt_id or "", stable("dispatch-failure", intent.id),
+                {"status": intent.state, "error": "Attachment preparation or send bookkeeping failed: " + type(error).__name__})
+            c = (await session.exec(select(Conversation).where(Conversation.id == key.conversation_id).with_for_update())).one()
+            await changed(session, c, "status", key.id)
+        else:
+            # ponytail: fixed delay; an interrupted IN_FLIGHT attempt becomes UNKNOWN on the next try.
+            intent.due_at = utcnow() + timedelta(seconds=30)
+        session.add(intent)
+        await session.commit()
