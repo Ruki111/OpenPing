@@ -23,6 +23,8 @@ _COLUMN_ADDITIONS = (
     "DELETE FROM inbox_pending_statuses WHERE item = '{}'",
     "DROP TABLE IF EXISTS webhook_receipts",
     "DELETE FROM inbox_jobs WHERE kind = 'replay'",
+    # Broadcasts record their own routes as they send; old history isn't indexed.
+    "DROP TABLE IF EXISTS inbox_route_backfill",
     "ALTER TABLE templates ADD COLUMN IF NOT EXISTS status VARCHAR NOT NULL DEFAULT 'DRAFT'",
     "ALTER TABLE templates ADD COLUMN IF NOT EXISTS meta_template_id VARCHAR",
     "ALTER TABLE templates ADD COLUMN IF NOT EXISTS waba_id VARCHAR",

@@ -232,8 +232,6 @@ async def maintenance():
     while True:
         try:
             await cleanup()
-            from modules.inbox import backfill
-            await backfill.tick()
         except asyncio.CancelledError:
             raise
         except Exception:

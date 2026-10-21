@@ -345,11 +345,7 @@ This is separate from the session-level sender advisory lock: the advisory lock 
 
 `id`, `waba_id`, `phone`, nullable `provider_at` and `suppressed` track keyword-event order. `(waba_id, phone)` is unique. Actual suppression is enforced through existing `opt_outs`; this clock prevents a late/replayed older START from removing a newer STOP.
 
-### 4.15 `inbox_route_backfill`
-
-One checkpoint row, normally ID `1`: `through_broadcast` fixes the initial upper broadcast-ID boundary; `broadcast_id`, `contact_id`, `wamid` record the last tuple processed; `done` stops further scanning. Each maintenance pass indexes at most 500 retained historical route rows.
-
-### 4.16 Existing tables the inbox reuses
+### 4.15 Existing tables the inbox reuses
 
 | Table | Inbox role |
 | --- | --- |
@@ -864,9 +860,7 @@ The current UI's outgoing quote display is simpler than the resolved incoming qu
 
 ### 15.2 Broadcast reply context
 
-`inbox_provider_routes` is the reverse index from scoped provider ID to either an inbox attempt or a broadcast/contact. New handling populates it, and maintenance incrementally indexes retained legacy broadcast events without rewriting `message_events`.
-
-Backfill captures the maximum broadcast ID as a high-water mark, reads up to 500 grouped provider IDs per pass, and persists a `(broadcast_id, contact_id, wamid)` cursor. Only events within 13 months and with a known business number are eligible. The singleton cursor survives restart; it is not a continuous full-history rescan.
+`inbox_provider_routes` is the reverse index from scoped provider ID to either an inbox attempt or a broadcast/contact. A broadcast send writes its route when it records the message event. Broadcasts sent before routes existed are not indexed, so a reply to one shows the generic original-unavailable label.
 
 If an incoming context matches a broadcast, the thread can show its campaign name **only to its owner**, with matching WABA. Shared inbox membership does not reveal another user's private campaign metadata. Other users see a generic original-unavailable label.
 
@@ -1006,7 +1000,7 @@ API lifespan starts four top-level background tasks: broadcast consumer, contact
 | One send loop | `send` jobs; per-number coordination required |
 | One combined control loop | `read`, `stage`, `correlate` jobs |
 | Two media loops | Incoming retrieval; sleep while media is disabled |
-| One maintenance loop | Bounded cleanup, then broadcast route backfill, approximately every 60 seconds |
+| One maintenance loop | Bounded cleanup, approximately every 60 seconds |
 
 Webhook ingress uses RabbitMQ prefetch 500, consumed as batches. These are bounded local concurrency defaults, not a cluster-wide four-delivery/two-media limit.
 
@@ -1024,7 +1018,7 @@ Worked loops wait about 50 ms; idle loops wait about 500 ms. Disabled media loop
 
 Most nonpermanent job exceptions retry while attempts are below ten. Send/stage bookkeeping failures can continue retrying beyond ten; this is not permission for a second ambiguous provider send. Permanent send preparation failures become FAILED if no attempt exists, or UNKNOWN if an attempt already exists. Non-retryable media failures become FAILED on the asset and publish a revision.
 
-Unmatched-status correlation fails its job after ten misses and keeps the pending-status row. A newly learned provider route can rearm correlation later. Maintenance failure in cleanup can skip backfill for that pass because they run sequentially inside one maintenance try block.
+Unmatched-status correlation fails its job after ten misses and keeps the pending-status row. A newly learned provider route can rearm correlation later.
 
 | Interruption point | Recovery behavior |
 | --- | --- |
@@ -1136,7 +1130,7 @@ The normal startup sequence is:
 2. Initialize existing and inbox ClickHouse tables without deleting broadcast history. Failure is logged and does not fail the whole API startup.
 3. Load/validate the selected WhatsApp connection and perform existing sender-number backfill.
 4. Start broadcast, import, inbox and webhook tasks.
-5. Serve the API and frontend; maintenance handles incremental route backfill and retention.
+5. Serve the API and frontend; maintenance handles retention.
 
 This is the repository's startup schema workflow, not a newly introduced independently versioned migration service. Review backups/schema changes before production rollout. Preservation of broadcast history is a required regression boundary.
 
@@ -1300,7 +1294,6 @@ Fixed during this pass: a broadcast paused mid-chunk recorded contacts stopped b
 | PostgreSQL scheduling, read acknowledgements, repair and cleanup | [inbox/worker.py](../api/modules/inbox/worker.py) |
 | Private file storage, upload/download, media validation/retrieval | [inbox/media.py](../api/modules/inbox/media.py) |
 | Multipart parsing admission and byte bounds | [inbox/upload_guard.py](../api/modules/inbox/upload_guard.py) |
-| Historical broadcast provider-ID indexing | [inbox/backfill.py](../api/modules/inbox/backfill.py) |
 | Inbox API and history hydration | [inbox/route.py](../api/modules/inbox/route.py) |
 | WebSocket delivery across workers | [inbox/realtime.py](../api/modules/inbox/realtime.py), [browser connection](../frontend/src/lib/inbox-live.ts) |
 | Signed webhook intake and publication | [webhooks/controller.py](../api/modules/webhooks/controller.py) |
@@ -1363,7 +1356,6 @@ The code covers the three milestone areas, but the following work prevents calli
 ### 24.4 Finish retained context and UI recovery
 
 - [ ] Store immutable actual-sent snapshots for future broadcasts so quoted historical text can be exact. Preserve honest unavailable labels for older unsnapshotted sends.
-- [ ] Expose route-backfill progress and verify its high-water/cursor behavior over large multi-scope retained history.
 - [x] Reset expired revision cursors and drain `has_more` pages on catch-up.
 - [ ] Expand real-browser reconnect/focus/read race coverage.
 - [ ] Preserve text/template/quote/attachment drafts consistently; paginate/search contact and template selectors and surface fetch errors.
@@ -1379,7 +1371,7 @@ The code covers the three milestone areas, but the following work prevents calli
 - [ ] Test concurrent cleanup/download/upload/retry and storage-outage races; publish expiration changes to open threads and add a continuation cursor for orphan scans. Validate long-media download/range behavior and disk-full admission.
 - [ ] Add stronger document/container validation, malware inspection and global upload/storage quotas if required by the deployment's accepted file policy. Current prefix checks are not those features.
 - [ ] Define minimal-tombstone, metadata-compaction, erasure and backup retention policies for keys, attempts, hashes, receipt metadata, consent and resolved pending statuses. Preserve deduplication and unresolved raw references while reducing retained personal data.
-- [ ] Provide a job/attempt recovery console, queue-age and failure alerts, storage/TTL/backfill monitoring, and per-number latency/throttle visibility.
+- [ ] Provide a job/attempt recovery console, queue-age and failure alerts, storage/TTL monitoring, and per-number latency/throttle visibility.
 
 **Exit evidence:** restore/failure drills, predictable cleanup over a large directory/dataset, usable incident tooling and an agreed retention/erasure policy.
 
