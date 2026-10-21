@@ -194,12 +194,7 @@ async def run():
                 async with AsyncSession(engine) as session:
                     check("foreign WABA payload is skipped", not (await session.exec(select(MessageKey).where(MessageKey.wamid == "wamid.foreign"))).first())
                 body = {"type": "text", "text": "Reply once"}
-                key = str(uuid4())
-                responses = await asyncio.gather(*[client.post(f"/inbox/conversations/{cid}/messages", json=body, headers={"Idempotency-Key": key}) for _ in range(3)])
-                check("concurrent identical keys reserve one intent", all(r.status_code == 202 for r in responses) and len({r.json()["message_id"] for r in responses}) == 1)
-                mid = responses[0].json()["message_id"]
-                changed_body = await client.post(f"/inbox/conversations/{cid}/messages", json={**body, "text": "Changed"}, headers={"Idempotency-Key": key})
-                check("altered body with same key is a 409", changed_body.status_code == 409)
+                mid = (await client.post(f"/inbox/conversations/{cid}/messages", json=body)).json()["message_id"]
                 await asyncio.gather(dispatch(mid), dispatch(mid))
                 check("concurrent dispatch makes one provider call", len(send_calls) == 1)
                 check("early READ survives a later acceptance response", await state(mid) == "READ")
@@ -211,51 +206,57 @@ async def run():
                 changes = (await client.get(f"/inbox/conversations/{cid}/messages")).json()
                 check("a reload shows the existing bubble's READ state", any(m["id"] == mid and m["state"] == "READ" for m in changes["messages"]))
                 # The send loop finds due replies from their intents.
-                response = await client.post(f"/inbox/conversations/{cid}/messages", json={"type": "text", "text": "Sent by the loop"}, headers={"Idempotency-Key": str(uuid4())})
+                response = await client.post(f"/inbox/conversations/{cid}/messages", json={"type": "text", "text": "Sent by the loop"})
                 looped = response.json()["message_id"]
                 await jobs.send_due()
                 check("the send loop sends a queued reply", await state(looped) == "READ")
                 # A request that dies after storing its content is finished by staging repair.
-                repair_key = str(uuid4())
                 with patch.object(sender, "project", side_effect=RuntimeError("crash after content")):
                     try:
-                        await client.post(f"/inbox/conversations/{cid}/messages", json={"type": "text", "text": "Repaired"}, headers={"Idempotency-Key": repair_key})
+                        await client.post(f"/inbox/conversations/{cid}/messages", json={"type": "text", "text": "Repaired"})
                     except RuntimeError:
                         pass
                 async with AsyncSession(engine, expire_on_commit=False) as session:
-                    staged = (await session.exec(select(SendIntent).where(SendIntent.request_key == repair_key))).one()
+                    staged = (await session.exec(select(SendIntent).where(SendIntent.state == "STAGING").order_by(SendIntent.created_at.desc()))).first()
                     staged.created_at = utcnow() - timedelta(minutes=2)
                     session.add(staged); await session.commit()
                 await jobs.repair_staging()
                 repaired = await state(staged.message_id)
                 await jobs.send_due()
                 check("staging repair queues a reply whose request died after storing content", repaired == "QUEUED" and await state(staged.message_id) == "READ")
-                missing_key = await client.post(f"/inbox/conversations/{cid}/messages", json=body)
-                check("idempotency key is required", missing_key.status_code == 422)
+                with patch.object(storage, "content", side_effect=httpx.ConnectError("CH down")):
+                    lost = await client.post(f"/inbox/conversations/{cid}/messages", json={"type": "text", "text": "Lost"})
+                async with AsyncSession(engine, expire_on_commit=False) as session:
+                    staged = (await session.exec(select(SendIntent).where(SendIntent.state == "STAGING").order_by(SendIntent.created_at.desc()))).first()
+                    staged.created_at = utcnow() - timedelta(minutes=2)
+                    session.add(staged); await session.commit()
+                await jobs.repair_staging()
+                async with AsyncSession(engine) as session:
+                    check("staging repair fails a reply whose content never arrived", lost.status_code == 503 and (await session.get(SendIntent, staged.id)).state == "FAILED")
                 async with AsyncSession(engine, expire_on_commit=False) as session:
                     c = await session.get(Conversation, cid)
                     c.last_inbound_at = utcnow() - timedelta(hours=25)
                     session.add(c); await session.commit()
-                response = await client.post(f"/inbox/conversations/{cid}/messages", json=body, headers={"Idempotency-Key": str(uuid4())})
+                response = await client.post(f"/inbox/conversations/{cid}/messages", json=body)
                 check("closed service window rejects text", response.status_code == 409)
                 response = await client.post(f"/inbox/conversations/{cid}/messages", json={"type": "template", "template_id": template_id,
-                    "variables": {"body": {"1": "Ada"}}}, headers={"Idempotency-Key": str(uuid4())})
+                    "variables": {"body": {"1": "Ada"}}})
                 async with AsyncSession(engine) as session:
                     stuck = (await session.exec(select(SendIntent).join(MessageKey, MessageKey.id == SendIntent.message_id).where(
                         MessageKey.conversation_id == cid, SendIntent.state == "STAGING"))).all()
                 check("template with missing values is 422 and leaves no STAGING reservation", response.status_code == 422 and not stuck)
                 response = await client.post(f"/inbox/conversations/{cid}/messages", json={"type": "template", "template_id": template_id,
-                    "variables": {"body": {"1": "Ada", "2": "50%"}, "buttons": {"0": "SAVE50"}}}, headers={"Idempotency-Key": str(uuid4())})
+                    "variables": {"body": {"1": "Ada", "2": "50%"}, "buttons": {"0": "SAVE50"}}})
                 check("approved template can be queued outside service window", response.status_code == 202)
                 await dispatch(response.json()["message_id"])
                 await process(payload(message(body="Window reopened")))
-                response = await client.post(f"/inbox/conversations/{cid}/messages", json={"type": "text", "text": "Ambiguous"}, headers={"Idempotency-Key": str(uuid4())})
+                response = await client.post(f"/inbox/conversations/{cid}/messages", json={"type": "text", "text": "Ambiguous"})
                 unknown = response.json()["message_id"]
                 with patch.object(whatsapp, "send_message", side_effect=whatsapp.MetaApiError(502, {"error": {"message": "lost response"}})) as mock:
                     await dispatch(unknown); await dispatch(unknown)
                     check("ambiguous outcome is UNKNOWN and is never resent", await state(unknown) == "UNKNOWN" and mock.call_count == 1)
                 # Committed attempt interrupted before receiving any response.
-                response = await client.post(f"/inbox/conversations/{cid}/messages", json=body, headers={"Idempotency-Key": str(uuid4())})
+                response = await client.post(f"/inbox/conversations/{cid}/messages", json=body)
                 interrupted = response.json()["message_id"]
                 async with AsyncSession(engine) as session:
                     intent = (await session.exec(select(SendIntent).where(SendIntent.message_id == interrupted))).one()
@@ -270,7 +271,7 @@ async def run():
                 async def early_unmatched(body, **kwargs):
                     await process(payload(statuses=[{"id": "wamid.no-callback", "status": "read", "timestamp": "1"}]))
                     return {"messages": [{"id": "wamid.no-callback"}]}
-                response = await client.post(f"/inbox/conversations/{cid}/messages", json=body, headers={"Idempotency-Key": str(uuid4())})
+                response = await client.post(f"/inbox/conversations/{cid}/messages", json=body)
                 no_callback = response.json()["message_id"]
                 with patch.object(whatsapp, "send_message", side_effect=early_unmatched):
                     await dispatch(no_callback)
@@ -284,7 +285,7 @@ async def run():
                 response = await client.post("/inbox/media?kind=document", files={"file": ("private.pdf", pdf, "application/pdf")})
                 check("bounded attachment upload succeeds", response.status_code == 201)
                 aid = response.json()["id"]
-                invalid_attachment = await client.post(f"/inbox/conversations/{cid}/messages", json={"type": "text", "text": "Invalid asset reference", "asset_id": aid}, headers={"Idempotency-Key": str(uuid4())})
+                invalid_attachment = await client.post(f"/inbox/conversations/{cid}/messages", json={"type": "text", "text": "Invalid asset reference", "asset_id": aid})
                 check("media references cannot bypass attachment validation through text", invalid_attachment.status_code == 422)
                 response = await client.get(f"/inbox/media/{aid}")
                 check("authenticated private file survives a new storage instance", response.content == pdf and response.headers.get("x-content-type-options") == "nosniff")
@@ -307,7 +308,7 @@ async def run():
                                        "12-bit": jpeg(12, 3), "no-frame": b"\xff\xd8\xff\xda\x00\x02\xff\xd9"}.items()}
                 check("JPEG upload accepts 8-bit RGB only (CMYK, gray, 12-bit, frameless rejected)",
                       uploads == {"rgb": 201, "progressive": 201, "cmyk": 422, "gray": 422, "12-bit": 422, "no-frame": 422})
-                outgoing_attachment = await client.post(f"/inbox/conversations/{cid}/messages", json={"type": "document", "asset_id": aid, "text": "Here is the file"}, headers={"Idempotency-Key": str(uuid4())})
+                outgoing_attachment = await client.post(f"/inbox/conversations/{cid}/messages", json={"type": "document", "asset_id": aid, "text": "Here is the file"})
                 with patch.object(whatsapp, "_request", new_callable=AsyncMock, return_value={"id": "uploaded-document"}):
                     await dispatch(outgoing_attachment.json()["message_id"])
                 check("outgoing attachment uses an uploaded provider ID and keeps READ", await state(outgoing_attachment.json()["message_id"]) == "READ" and send_calls[-1]["document"] == {"caption": "Here is the file", "id": "uploaded-document"})
@@ -340,7 +341,7 @@ async def run():
                     bad_aid = bad_asset.id
                 check("failed attachment can be explicitly retried", (await client.post(f"/inbox/media/{bad_aid}/retry")).status_code == 202)
                 # Recheck the window at dispatch, after a reply was valid at admission.
-                response = await client.post(f"/inbox/conversations/{cid}/messages", json=body, headers={"Idempotency-Key": str(uuid4())})
+                response = await client.post(f"/inbox/conversations/{cid}/messages", json=body)
                 late_window = response.json()["message_id"]
                 async with AsyncSession(engine) as session:
                     c = await session.get(Conversation, cid)
@@ -351,7 +352,7 @@ async def run():
                 check("window is checked again at dispatch without contacting Meta", await state(late_window) == "FAILED" and len(send_calls) == calls_before)
                 await process(payload(message(body="Fresh window")))
                 # An explicit throttle is eligible for a new attempt; ambiguous outcomes never are.
-                response = await client.post(f"/inbox/conversations/{cid}/messages", json=body, headers={"Idempotency-Key": str(uuid4())})
+                response = await client.post(f"/inbox/conversations/{cid}/messages", json=body)
                 throttled = response.json()["message_id"]
                 with patch.object(whatsapp, "send_message", side_effect=whatsapp.MetaApiError(429, {"error": {"code": 130429, "message": "explicit throttle"}})) as mock:
                     await dispatch(throttled)
@@ -378,7 +379,7 @@ async def run():
                 now = int(utcnow().timestamp())
                 await process(payload(message(body="STOP", timestamp=now - 1)))
                 await process(payload(message(body="START", timestamp=now - 60)))
-                response = await client.post(f"/inbox/conversations/{cid}/messages", json=body, headers={"Idempotency-Key": str(uuid4())})
+                response = await client.post(f"/inbox/conversations/{cid}/messages", json=body)
                 check("reordered START cannot clear newer suppression", response.status_code == 409)
                 await process(payload(message(body="START", timestamp=now)))
                 # Meta delivering the same webhook again changes nothing.
