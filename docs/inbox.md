@@ -41,7 +41,7 @@ All logged-in users share the active business number's conversations and its loc
 | Area | Current implementation | Boundary or unfinished part |
 | --- | --- | --- |
 | Receive text | Verify and durably queue deliveries, archive bytes, store content and project one message | Requires a configured webhook/app secret and working consumers |
-| Shared conversations | One conversation for a scoped identity alias; link a shared contact when possible | Phone and opaque aliases are not automatically reconciled into one identity |
+| Shared conversations | One conversation per sender identity within the business number; link a shared contact when possible | A phone and an opaque identity for the same customer are not reconciled into one conversation |
 | Phone-less senders | Keep their opaque sender string and message with no invented contact number | Outbound opaque addressing is rejected |
 | Other inbound content | Media metadata, buttons, interactive responses, location, contact-card/order/system summaries and unknown-type placeholders | Many structured types have a summary rather than a full interactive renderer |
 | Shared unread | Transactional display sequence, shared read watermark and unread counter | There is no per-agent unread state or assignment workflow |
@@ -141,7 +141,7 @@ There is no atomic transaction across PostgreSQL, ClickHouse, RabbitMQ, the file
 
 | Data | Authoritative location | How it is referenced |
 | --- | --- | --- |
-| Customer phone/profile and conversation association | PostgreSQL | Conversation UUID and scoped identity alias |
+| Customer phone/profile and conversation association | PostgreSQL | Conversation UUID, derived from the scoped sender identity |
 | Contact name/phone/provenance | Existing PostgreSQL `contacts` | Nullable `inbox_conversations.contact_id` |
 | Exact inbound message element | ClickHouse `inbox_content.payload.raw` | Scope + conversation UUID + internal message UUID |
 | Inbound display summary | ClickHouse `inbox_content.payload.text` | Same content key |
@@ -174,7 +174,6 @@ UUID-like identifiers are stored as strings by the current models. Some IDs are 
 ```mermaid
 erDiagram
     CONTACTS o|--o{ INBOX_CONVERSATIONS : "optional contact"
-    INBOX_CONVERSATIONS ||--o{ INBOX_IDENTITY_ALIASES : "identity aliases"
     INBOX_CONVERSATIONS ||--o{ INBOX_MESSAGE_KEYS : "ordered messages"
     INBOX_CONVERSATIONS ||--o{ INBOX_CHANGES : "revision feed"
     INBOX_MESSAGE_KEYS ||--o| INBOX_SEND_INTENTS : "outgoing intent"
@@ -188,7 +187,7 @@ erDiagram
     INBOX_JOBS }o--o| INBOX_MEDIA_ASSETS : "polymorphic download reference"
 ```
 
-This is a logical relationship diagram. Actual foreign keys are declared for conversation/contact, alias/conversation, key/conversation, change/conversation, intent/message, intent/user, and attempt/intent. Job references, asset/message links, provider routes and several snapshot references are application-managed strings/IDs.
+This is a logical relationship diagram. Actual foreign keys are declared for conversation/contact, key/conversation, change/conversation, intent/message, intent/user, and attempt/intent. Job references, asset/message links, provider routes and several snapshot references are application-managed strings/IDs.
 
 ### 4.2 `inbox_conversations`
 
@@ -196,7 +195,7 @@ One row per current scoped customer thread. There is no message body here.
 
 | Columns | Meaning |
 | --- | --- |
-| `id` | Internal conversation UUID; creation uses a deterministic business-scope/alias key |
+| `id` | Internal conversation UUID, derived from `(waba_id, phone_number_id, kind, value)` of the sender identity (`phone` or `opaque`). Finding a sender's conversation is a primary-key lookup; a transaction advisory lock on the identity serializes its creation |
 | `connection_id` | Connection-row ID at creation, if available; an informational snapshot, not the uniqueness key |
 | `waba_id`, `phone_number_id` | Business scope used to filter access |
 | `contact_id` | Nullable shared contact FK; contact deletion sets this reference to null |
@@ -210,17 +209,6 @@ One row per current scoped customer thread. There is no message body here.
 | `revision` | Monotonic change counter, incremented in PostgreSQL |
 
 The list index covers `(waba_id, phone_number_id, last_activity_at, id)`. The API orders activity and ID descending. Name/phone substring search has no dedicated inbox search index in this model.
-
-### 4.3 `inbox_identity_aliases`
-
-| Columns | Meaning |
-| --- | --- |
-| `id` | Alias-row UUID |
-| `waba_id`, `phone_number_id` | Business scope |
-| `kind`, `value` | Currently `phone` or `opaque`, and the actual identity value |
-| `conversation_id` | Conversation FK, indexed |
-
-Unique `(waba_id, phone_number_id, kind, value)` prevents two concurrent writers creating separate threads for the same alias. This is not yet a complete identity-merge system: an independently received phone alias and opaque alias are not automatically linked.
 
 ### 4.4 `inbox_message_keys`
 
@@ -449,7 +437,7 @@ Every worker/API process accessing media must see the same volume. The current `
 
 ### 7.1 Business scope and one shared conversation
 
-The durable business boundary is `(waba_id, phone_number_id)`, not the user viewing the screen and not a particular connection-row ID. Identity aliases are unique within that boundary. Conversation IDs are deterministic UUIDs derived from the scope and initial identity. Reconnecting the same business/number can reuse its conversations; changing the active business makes the previous scope inaccessible through ordinary inbox endpoints.
+The durable business boundary is `(waba_id, phone_number_id)`, not the user viewing the screen and not a particular connection-row ID. Conversation IDs are deterministic UUIDs derived from the scope and sender identity, so one identity has one conversation within that boundary. Reconnecting the same business/number can reuse its conversations; changing the active business makes the previous scope inaccessible through ordinary inbox endpoints.
 
 All authenticated users see the same active-business conversations and unread state. There is no per-agent inbox, assignment or private unread table. `sent_by` records who requested an outgoing message; it does not make that conversation private.
 
@@ -468,7 +456,7 @@ For a valid phone:
 5. If no actor is available, keep the conversation's phone and message; leave `contact_id` empty rather than dropping the message.
 6. A later inbound from a phone whose conversation is still unlinked repeats steps 2–4, so senders first seen before an actor was configured are linked on their next message.
 
-An opaque sender can have an identity alias and conversation without a phone/contact. Its raw sender value is preserved. Sending to that conversation is rejected until a usable destination exists. Verified linking of phone and alternate opaque identities, alias merging and identity-change reconciliation are future work.
+An opaque sender gets a conversation without a phone/contact. Its raw sender value is preserved. Sending to that conversation is rejected until a usable destination exists. Verified linking of phone and alternate opaque identities and identity-change reconciliation are future work.
 
 ### 7.3 Provider time and the reply window
 
@@ -1344,7 +1332,7 @@ The code covers the three milestone areas, but the following work prevents calli
 ### 24.3 Complete identity, window, consent and reaction rules
 
 - [ ] Define a verified allowlist of inbound user-interaction types that open/extend the window. Unknown future kinds should not gain permission accidentally.
-- [ ] Reconcile verified phone/opaque aliases and identity changes without inventing numbers or merging unrelated customers.
+- [ ] Reconcile verified phone/opaque identities and identity changes without inventing numbers or merging unrelated customers.
 - [ ] Align consent sender normalization, including leading `+`; define operator resolution for uncertain timestamp order while preserving manual suppression.
 - [ ] Audit every webhook family and template handler for business-scope isolation, including reconnect/replay cases.
 - [ ] Fix outgoing reaction eligibility for outgoing targets, establish a reliable timestamp basis, and validate provider rules for age, emoji/removal and target availability.

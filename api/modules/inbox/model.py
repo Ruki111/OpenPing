@@ -35,17 +35,6 @@ class Conversation(SQLModel, table=True):
     revision: int = 0
 
 
-class IdentityAlias(SQLModel, table=True):
-    __tablename__ = "inbox_identity_aliases"
-    __table_args__ = (UniqueConstraint("waba_id", "phone_number_id", "kind", "value"),)
-    id: str = Field(default_factory=uid, primary_key=True)
-    waba_id: str
-    phone_number_id: str
-    kind: str
-    value: str
-    conversation_id: str = Field(foreign_key="inbox_conversations.id", index=True)
-
-
 class MessageKey(SQLModel, table=True):
     __tablename__ = "inbox_message_keys"
     __table_args__ = (UniqueConstraint("waba_id", "phone_number_id", "wamid"), Index("ix_inbox_thread_seq", "conversation_id", "seq"), Index("ix_inbox_message_expiry", "expired", "created_at"))

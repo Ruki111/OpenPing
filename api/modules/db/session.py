@@ -25,6 +25,8 @@ _COLUMN_ADDITIONS = (
     "DELETE FROM inbox_jobs WHERE kind = 'replay'",
     # Broadcasts record their own routes as they send; old history isn't indexed.
     "DROP TABLE IF EXISTS inbox_route_backfill",
+    # A conversation's ID is derived from its identity; the alias row only repeated it.
+    "DROP TABLE IF EXISTS inbox_identity_aliases",
     "ALTER TABLE templates ADD COLUMN IF NOT EXISTS status VARCHAR NOT NULL DEFAULT 'DRAFT'",
     "ALTER TABLE templates ADD COLUMN IF NOT EXISTS meta_template_id VARCHAR",
     "ALTER TABLE templates ADD COLUMN IF NOT EXISTS waba_id VARCHAR",
