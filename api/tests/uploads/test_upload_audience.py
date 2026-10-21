@@ -84,8 +84,8 @@ async def run() -> int:
 
                 # An upload nobody has sent to yet: kept for 7 days.
                 unused = (await sql(
-                    "INSERT INTO uploads (file_name, uploaded_by, status, columns, rows_done, contacts, invalid_rows, "
-                    "new_contacts, created_at, updated_at) VALUES ('unused.csv', :o, 'DONE', '[\"name\"]', 1, 1, 0, 0, "
+                    "INSERT INTO uploads (file_name, uploaded_by, status, columns, rows_done, contacts, "
+                    "created_at, updated_at) VALUES ('unused.csv', :o, 'DONE', '[\"name\"]', 1, 1, "
                     "now(), now()) RETURNING id", o=owner_id)).scalar_one()
                 await audience.add(unused, [(ids[0], {"name": "Unused"})])
                 await importer.cleanup()

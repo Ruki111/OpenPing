@@ -54,32 +54,34 @@ async def create_upload(request: Request, file_name: str, mapping: str | None, s
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(error)) from error
     upload = Upload(
         file_name=file_name, uploaded_by=current_user_id(request),
-        headers=headers, column_mapping=column_mapping, columns=columns,
+        columns=columns,
     )
     session.add(upload)
     await session.commit()
     await session.refresh(upload)
 
+    # Each batch carries how to read its rows, so the upload row needn't.
+    job = {"upload_id": upload.id, "headers": headers, "mapping": column_mapping}
     total, number, batch = 0, 0, []
     try:
         async for row in rows:
             batch.append(row)
             if len(batch) == importer.CHUNK:
-                await importer.publish({"upload_id": upload.id, "batch": number, "rows": batch})
+                await importer.publish({**job, "batch": number, "rows": batch})
                 total, number, batch = total + len(batch), number + 1, []
         if batch:
-            await importer.publish({"upload_id": upload.id, "batch": number, "rows": batch})
+            await importer.publish({**job, "batch": number, "rows": batch})
             total += len(batch)
     except reader.FileError as error:
-        await importer.fail(upload.id, str(error))
+        await importer.fail(upload.id)
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(error)) from error
     except ClientDisconnect:
-        await importer.fail(upload.id, "The upload stopped before the end of the file; upload it again")
+        await importer.fail(upload.id)
         raise
     except Exception as error:
         # RabbitMQ or Redis down partway: the rows already queued are only part of the file.
         logger.exception("Upload %s: could not queue its rows", upload.id)
-        await importer.fail(upload.id, "Could not queue the rows; upload the file again")
+        await importer.fail(upload.id)
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Could not queue the rows; try again"
         ) from error

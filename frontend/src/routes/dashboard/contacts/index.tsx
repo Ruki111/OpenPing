@@ -152,12 +152,16 @@ function ContactsPage() {
       }
       if (upload.status === "FAILED") {
         setResult("");
-        setError(upload.error ?? "The import failed");
+        // rows_total is only set once the whole file arrived.
+        setError(
+          upload.rows_total == null
+            ? "The upload stopped before the end of the file; upload it again"
+            : "No valid contacts found in file",
+        );
         return;
       }
       setResult(
-        `${upload.file_name}: ${upload.rows_done} rows, ${upload.new_contacts} new contacts, ` +
-          `${upload.contacts - upload.new_contacts} already saved, ${upload.invalid_rows} without a usable number.`,
+        `${upload.file_name}: ${upload.rows_done} rows, ${upload.contacts} contacts imported.`,
       );
       setRefreshKey((k) => k + 1); // reload the table below
     } catch (error) {
