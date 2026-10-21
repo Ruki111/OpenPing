@@ -228,6 +228,6 @@ async def send(cid: str, body: SendBody, request: Request, session: AsyncSession
     try:
         key, intent = await sender.stage(session, cid, current_user_id(request), body.model_dump())
     except (httpx.HTTPError, RuntimeError) as error:
-        raise HTTPException(503, "Reply staging is incomplete. It will be finished in the background.") from error
+        raise HTTPException(503, "Reply staging is incomplete. Check the thread before sending again.") from error
     return {"message_id": key.id, "state": intent.state}
 

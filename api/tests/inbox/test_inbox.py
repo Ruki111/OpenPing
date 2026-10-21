@@ -217,13 +217,22 @@ async def run():
                     except RuntimeError:
                         pass
                 async with AsyncSession(engine, expire_on_commit=False) as session:
-                    staged = (await session.exec(select(SendIntent).where(SendIntent.state == "STAGING"))).one()
+                    staged = (await session.exec(select(SendIntent).where(SendIntent.state == "STAGING").order_by(SendIntent.created_at.desc()))).first()
                     staged.created_at = utcnow() - timedelta(minutes=2)
                     session.add(staged); await session.commit()
                 await jobs.repair_staging()
                 repaired = await state(staged.message_id)
                 await jobs.send_due()
                 check("staging repair queues a reply whose request died after storing content", repaired == "QUEUED" and await state(staged.message_id) == "READ")
+                with patch.object(storage, "content", side_effect=httpx.ConnectError("CH down")):
+                    lost = await client.post(f"/inbox/conversations/{cid}/messages", json={"type": "text", "text": "Lost"})
+                async with AsyncSession(engine, expire_on_commit=False) as session:
+                    staged = (await session.exec(select(SendIntent).where(SendIntent.state == "STAGING").order_by(SendIntent.created_at.desc()))).first()
+                    staged.created_at = utcnow() - timedelta(minutes=2)
+                    session.add(staged); await session.commit()
+                await jobs.repair_staging()
+                async with AsyncSession(engine) as session:
+                    check("staging repair fails a reply whose content never arrived", lost.status_code == 503 and (await session.get(SendIntent, staged.id)).state == "FAILED")
                 async with AsyncSession(engine, expire_on_commit=False) as session:
                     c = await session.get(Conversation, cid)
                     c.last_inbound_at = utcnow() - timedelta(hours=25)

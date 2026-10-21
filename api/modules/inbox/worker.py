@@ -37,8 +37,8 @@ async def send_due():
 
 
 async def repair_staging():
-    """Finish replies whose request died after storing their content; a client retry with the
-    same key would do the same. Without content there is nothing to send, so they wait."""
+    """Settle replies whose request died mid-stage. With stored content they are queued; without it
+    nothing can supply it, so they fail rather than block the conversation's later replies."""
     async with AsyncSession(engine) as session:
         ids = (await session.exec(select(SendIntent.id).where(SendIntent.state == "STAGING",
             SendIntent.created_at < utcnow() - timedelta(minutes=1)).order_by(SendIntent.created_at.desc()).limit(100))).all()
@@ -51,10 +51,11 @@ async def repair_staging():
             if intent.state != "STAGING":
                 continue
             c = await session.get(Conversation, key.conversation_id)
-            if not (await storage.contents(c, [key.id])).get(key.id):
-                continue
-            await project(session, key)
-            intent.state = "QUEUED"
+            if (await storage.contents(c, [key.id])).get(key.id):
+                await project(session, key)
+                intent.state = "QUEUED"
+            else:
+                intent.state = "FAILED"
             session.add(intent)
             await session.commit()
 

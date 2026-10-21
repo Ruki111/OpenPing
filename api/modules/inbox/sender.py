@@ -92,7 +92,7 @@ async def stage(session, cid, actor, body):
         raise HTTPException(409, "Replies are not enabled for this deployment")
     conversation = await scoped_conversation(session, cid)
     await validate(session, conversation, body)
-    await build_dispatch(session, conversation, body)  # reject bad template values before reserving
+    dispatch = await build_dispatch(session, conversation, body)  # reject bad template values before reserving
     if body.get("resend_of"):
         previous = await session.get(MessageKey, body["resend_of"])
         intent = (await session.exec(select(SendIntent).where(SendIntent.message_id == body["resend_of"]))).first()
@@ -104,21 +104,11 @@ async def stage(session, cid, actor, body):
     existing = SendIntent(message_id=key.id, sent_by=actor)
     session.add(existing)
     await session.commit()
-    # A request that dies after storing content is finished by repair_staging.
+    # A request that dies here is settled by repair_staging: queued if its content was stored, else failed.
     await lock(session, "send-message", key.id)
     await session.refresh(existing)
     if existing.state != "STAGING":
         return key, existing
-    try:
-        await validate(session, conversation, body)
-        dispatch = await build_dispatch(session, conversation, body)
-    except HTTPException:
-        # Definite rejection before content or send: a STAGING row here would block
-        # the conversation FIFO forever, since stage repair cannot invent content.
-        existing.state = "FAILED"
-        session.add(existing)
-        await session.commit()
-        raise
     display_text = body.get("text", "")
     if body["type"] == "template":
         template = await session.get(Template, body["template_id"])

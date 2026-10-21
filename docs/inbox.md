@@ -571,15 +571,15 @@ sequenceDiagram
     CH-->>API: Confirmed
     API->>PG: Commit projected bubble, QUEUED intent
     API-->>UI: 202 message_id + state
-    opt Crash after content write, before projection
+    opt Crash before projection
         Repair->>CH: Read content by stable message ID
-        Repair->>PG: Project once and enqueue send
+        Repair->>PG: Project and enqueue send, or FAILED if no content
     end
 ```
 
 Before anything is reserved, the request is validated and its dispatch prepared, so missing template values or other request errors return 422/409 without writing rows. Staging then commits the intent and key. The content snapshot then goes to ClickHouse before the bubble is projected/queued. A media asset is linked to the message and its retention timestamp refreshed in the normal completion path.
 
-If the HTTP request fails mid-stage, maintenance finishes a `STAGING` intent older than a minute when its content exists. If validation fails after the reservation (for example the template stops being approved in between), the intent is marked `FAILED` before the error is returned: nothing was staged or sent, and a STAGING row would otherwise block the conversation's FIFO indefinitely. If the content never arrived because of a crash, repair cannot invent the missing request; the intent remains STAGING; maintenance checks it again each minute. There is no abandoned-stage cancellation UI yet. The repair path also does not currently repeat the normal media-link/retention update, a gap that needs fixing.
+If the HTTP request fails mid-stage, maintenance settles a `STAGING` intent older than a minute: it is queued when its content exists and marked `FAILED` when it does not, so it cannot block the conversation's later replies. The repair path also does not currently repeat the normal media-link/retention update, a gap that needs fixing.
 
 For templates, the staged dispatch includes the prepared template components and the visible text after variable filling. The sender compares this against a freshly prepared template at dispatch and fails locally if the approved content has changed. The final wire request later adds the callback token and provider media ID, so the stored prepared dispatch is not a separate byte-for-byte final HTTP request archive.
 
