@@ -1,5 +1,4 @@
 """Durable intents. Committed attempts are never repeated after uncertain outcomes."""
-import hashlib
 import json
 from datetime import timedelta
 
@@ -88,37 +87,24 @@ async def build_dispatch(session, conversation, body):
     return payload
 
 
-async def stage(session, cid, actor, request_key, body):
-    if not request_key or len(request_key) > 200:
-        raise HTTPException(422, "A nonempty Idempotency-Key of at most 200 characters is required")
-    canonical = json.dumps({"conversation": cid, "body": body}, sort_keys=True, separators=(",", ":"))
-    digest = hashlib.sha256(canonical.encode()).hexdigest()
-    await lock(session, "request", actor, request_key)
-    existing = (await session.exec(select(SendIntent).where(SendIntent.sent_by == actor, SendIntent.request_key == request_key))).first()
+async def stage(session, cid, actor, body):
+    if not settings.inbox_replies_enabled:
+        raise HTTPException(409, "Replies are not enabled for this deployment")
     conversation = await scoped_conversation(session, cid)
-    if existing:
-        if existing.payload_hash != digest:
-            raise HTTPException(409, "Idempotency-Key already used with a different request")
-        key = await session.get(MessageKey, existing.message_id)
-        if existing.state != "STAGING":
-            return key, existing
-    else:
-        if not settings.inbox_replies_enabled:
-            raise HTTPException(409, "Replies are not enabled for this deployment")
-        await validate(session, conversation, body)
-        await build_dispatch(session, conversation, body)  # reject bad template values before reserving
-        if body.get("resend_of"):
-            previous = await session.get(MessageKey, body["resend_of"])
-            intent = (await session.exec(select(SendIntent).where(SendIntent.message_id == body["resend_of"]))).first()
-            if not previous or previous.conversation_id != cid or not intent or intent.state != "UNKNOWN" or not body.get("confirm_duplicate_risk"):
-                raise HTTPException(409, "An unknown resend requires explicit duplicate-risk confirmation")
-        key = MessageKey(conversation_id=cid, waba_id=conversation.waba_id, phone_number_id=conversation.phone_number_id, direction="OUT")
-        session.add(key)
-        await session.flush()
-        existing = SendIntent(message_id=key.id, sent_by=actor, request_key=request_key, payload_hash=digest)
-        session.add(existing)
-        await session.commit()
-    # Resumable STAGING: the same key/body can safely repeat this insert.
+    await validate(session, conversation, body)
+    await build_dispatch(session, conversation, body)  # reject bad template values before reserving
+    if body.get("resend_of"):
+        previous = await session.get(MessageKey, body["resend_of"])
+        intent = (await session.exec(select(SendIntent).where(SendIntent.message_id == body["resend_of"]))).first()
+        if not previous or previous.conversation_id != cid or not intent or intent.state != "UNKNOWN" or not body.get("confirm_duplicate_risk"):
+            raise HTTPException(409, "An unknown resend requires explicit duplicate-risk confirmation")
+    key = MessageKey(conversation_id=cid, waba_id=conversation.waba_id, phone_number_id=conversation.phone_number_id, direction="OUT")
+    session.add(key)
+    await session.flush()
+    existing = SendIntent(message_id=key.id, sent_by=actor)
+    session.add(existing)
+    await session.commit()
+    # A request that dies after storing content is finished by repair_staging.
     await lock(session, "send-message", key.id)
     await session.refresh(existing)
     if existing.state != "STAGING":

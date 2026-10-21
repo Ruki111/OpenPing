@@ -25,7 +25,6 @@ type Message = {
 };
 type Thread = { conversation: Conversation; messages: Message[]; revision: number; through_seq: number; before_seq: number | null };
 type Template = { id: number; name: string; language: string };
-type Pending = { key: string; body: Record<string, unknown> };
 const INBOX_CHANGED = "openping:inbox-changed";
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
@@ -69,8 +68,6 @@ function Inbox() {
   const [sendError, setSendError] = useState("");
   const [draft, setDraft] = useState("");
   const drafts = useRef(new Map<string, string>());
-  const pending = useRef(new Map<string, Pending>());
-  const [retryPending, setRetryPending] = useState(false);
   const [sending, setSending] = useState(false);
   const [quote, setQuote] = useState<Message | null>(null);
   const [templates, setTemplates] = useState<Template[]>([]);
@@ -179,7 +176,7 @@ function Inbox() {
     selectedRef.current = cid;
     threadRef.current = null;
     setThread(null); setThreadError(""); setSendError(""); setQuote(null); setAsset(null); setTemplateId("");
-    setDraft(cid ? drafts.current.get(cid) ?? "" : ""); setRetryPending(cid ? pending.current.has(cid) : false);
+    setDraft(cid ? drafts.current.get(cid) ?? "" : "");
     setSelected(cid);
   }
 
@@ -203,22 +200,18 @@ function Inbox() {
     const cid = selected;
     setSending(true); setSendError("");
     try {
-      let attempt = pending.current.get(cid);
-      if (!attempt) {
-        const body: Record<string, unknown> = reaction !== undefined
-          ? { type: "reaction", reply_to: resend?.id, emoji: reaction }
-          : templateId ? { type: "template", template_id: Number(templateId), variables: JSON.parse(variables), reply_to: quote?.id }
-          : asset ? { type: asset.kind, asset_id: asset.id, text: draft, reply_to: quote?.id }
-          : { type: "text", text: resend?.content.text ?? draft, reply_to: quote?.id };
-        if (resend && reaction === undefined) { body.resend_of = resend.id; body.confirm_duplicate_risk = true; }
-        attempt = { key: crypto.randomUUID(), body }; pending.current.set(cid, attempt);
-      }
-      await api(`/inbox/conversations/${cid}/messages`, { ...json(attempt.body), headers: { "Content-Type": "application/json", "Idempotency-Key": attempt.key } });
-      pending.current.delete(cid); drafts.current.delete(cid);
-      if (selectedRef.current === cid) { setDraft(""); setQuote(null); setAsset(null); setRetryPending(false); }
+      const body: Record<string, unknown> = reaction !== undefined
+        ? { type: "reaction", reply_to: resend?.id, emoji: reaction }
+        : templateId ? { type: "template", template_id: Number(templateId), variables: JSON.parse(variables), reply_to: quote?.id }
+        : asset ? { type: asset.kind, asset_id: asset.id, text: draft, reply_to: quote?.id }
+        : { type: "text", text: resend?.content.text ?? draft, reply_to: quote?.id };
+      if (resend && reaction === undefined) { body.resend_of = resend.id; body.confirm_duplicate_risk = true; }
+      await api(`/inbox/conversations/${cid}/messages`, json(body));
+      drafts.current.delete(cid);
+      if (selectedRef.current === cid) { setDraft(""); setQuote(null); setAsset(null); }
       window.dispatchEvent(new Event(INBOX_CHANGED));
     } catch (e) {
-      if (selectedRef.current === cid) { setSendError((e as Error).message); setRetryPending(pending.current.has(cid)); }
+      if (selectedRef.current === cid) setSendError((e as Error).message);
     } finally { setSending(false); }
   }
 
@@ -283,12 +276,12 @@ function Inbox() {
             {sendError && <p role="alert" className="text-sm text-destructive">{sendError}</p>}
             {quote && <div className="flex items-center justify-between rounded bg-muted p-2 text-xs"><span className="truncate">Replying to: {quote.content.text}</span><button onClick={() => setQuote(null)} aria-label="Remove quote"><X size={14} /></button></div>}
             {asset && <p className="flex items-center justify-between text-xs">Attachment: {asset.filename}<button onClick={() => setAsset(null)} aria-label="Remove attachment"><X size={14} /></button></p>}
-            <select aria-label="Approved template" value={templateId} disabled={sending || retryPending} onChange={(e) => setTemplateId(e.target.value)} className="w-full rounded-md border bg-background p-2 text-sm"><option value="">{thread.conversation.can_reply ? "Free-form reply (or choose a template)" : "Choose an approved template"}</option>{templates.map((t) => <option key={t.id} value={t.id}>{t.name} · {t.language}</option>)}</select>
-            {templateId && <details><summary className="cursor-pointer text-xs">Template variable values</summary><textarea aria-label="Template variables as JSON" className="mt-1 w-full rounded border p-2 font-mono text-xs" value={variables} onChange={(e) => setVariables(e.target.value)} placeholder={'{"body":{"1":"value"}}'} disabled={sending || retryPending} /></details>}
-            {!templateId && <textarea aria-label="Reply text" placeholder="Write a reply…" rows={2} maxLength={4096} value={draft} disabled={sending || retryPending} onChange={(e) => { setDraft(e.target.value); if (selected) drafts.current.set(selected, e.target.value); }} className="w-full resize-none rounded-md border bg-background p-2 text-sm" />}
+            <select aria-label="Approved template" value={templateId} disabled={sending} onChange={(e) => setTemplateId(e.target.value)} className="w-full rounded-md border bg-background p-2 text-sm"><option value="">{thread.conversation.can_reply ? "Free-form reply (or choose a template)" : "Choose an approved template"}</option>{templates.map((t) => <option key={t.id} value={t.id}>{t.name} · {t.language}</option>)}</select>
+            {templateId && <details><summary className="cursor-pointer text-xs">Template variable values</summary><textarea aria-label="Template variables as JSON" className="mt-1 w-full rounded border p-2 font-mono text-xs" value={variables} onChange={(e) => setVariables(e.target.value)} placeholder={'{"body":{"1":"value"}}'} disabled={sending} /></details>}
+            {!templateId && <textarea aria-label="Reply text" placeholder="Write a reply…" rows={2} maxLength={4096} value={draft} disabled={sending} onChange={(e) => { setDraft(e.target.value); if (selected) drafts.current.set(selected, e.target.value); }} className="w-full resize-none rounded-md border bg-background p-2 text-sm" />}
             <div className="flex items-center justify-between gap-2">
-              {thread.conversation.media_enabled && <label className="cursor-pointer text-sm"><input type="file" className="sr-only" disabled={uploading || sending || retryPending} onChange={(e) => { const file = e.target.files?.[0]; if (file) void attach(file); e.target.value = ""; }} /><span className="flex items-center gap-1"><Paperclip size={16} />{uploading ? "Uploading…" : "Attach"}</span></label>}
-              <div className="ml-auto flex gap-2">{retryPending && <Button variant="ghost" size="sm" onClick={() => { if (selected && window.confirm("Discard this local retry? The server may already have queued it. Check the thread before sending a new message.")) { pending.current.delete(selected); setRetryPending(false); } }}>Discard retry</Button>}<Button size="sm" disabled={sending || uploading || !thread.conversation.replies_enabled || !thread.conversation.phone || (!retryPending && (!templateId && (!thread.conversation.can_reply || (!draft.trim() && !asset))))} onClick={() => { void submit(); }}><Send className="size-4" />{sending ? "Submitting…" : retryPending ? "Retry same request" : "Send"}</Button></div>
+              {thread.conversation.media_enabled && <label className="cursor-pointer text-sm"><input type="file" className="sr-only" disabled={uploading || sending} onChange={(e) => { const file = e.target.files?.[0]; if (file) void attach(file); e.target.value = ""; }} /><span className="flex items-center gap-1"><Paperclip size={16} />{uploading ? "Uploading…" : "Attach"}</span></label>}
+              <div className="ml-auto flex gap-2"><Button size="sm" disabled={sending || uploading || !thread.conversation.replies_enabled || !thread.conversation.phone || (!templateId && (!thread.conversation.can_reply || (!draft.trim() && !asset)))} onClick={() => { void submit(); }}><Send className="size-4" />{sending ? "Submitting…" : "Send"}</Button></div>
             </div>
           </div>}
         </>}

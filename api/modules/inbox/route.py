@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 import httpx
 from typing import Literal
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field as PydanticField, model_validator
 from sqlalchemy import and_, func, or_
 from sqlmodel import select
@@ -224,11 +224,10 @@ async def read(cid: str, body: ReadBody, background: BackgroundTasks, session: A
 
 
 @router.post("/conversations/{cid}/messages", status_code=202)
-async def send(cid: str, body: SendBody, request: Request, idempotency_key: str | None = Header(default=None),
-               session: AsyncSession = Depends(inbox_session)):
+async def send(cid: str, body: SendBody, request: Request, session: AsyncSession = Depends(inbox_session)):
     try:
-        key, intent = await sender.stage(session, cid, current_user_id(request), idempotency_key, body.model_dump())
+        key, intent = await sender.stage(session, cid, current_user_id(request), body.model_dump())
     except (httpx.HTTPError, RuntimeError) as error:
-        raise HTTPException(503, "Reply staging is incomplete. Retry with the same Idempotency-Key.") from error
+        raise HTTPException(503, "Reply staging is incomplete. It will be finished in the background.") from error
     return {"message_id": key.id, "state": intent.state}
 

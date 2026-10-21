@@ -28,6 +28,9 @@ _COLUMN_ADDITIONS = (
     "DROP TABLE IF EXISTS inbox_jobs",
     # A browser that reconnects reloads the latest messages; there is no change log to replay.
     "DROP TABLE IF EXISTS inbox_changes",
+    # Replies are not deduplicated by a client key.
+    "ALTER TABLE inbox_send_intents DROP COLUMN IF EXISTS request_key",
+    "ALTER TABLE inbox_send_intents DROP COLUMN IF EXISTS payload_hash",
     "ALTER TABLE templates ADD COLUMN IF NOT EXISTS status VARCHAR NOT NULL DEFAULT 'DRAFT'",
     "ALTER TABLE templates ADD COLUMN IF NOT EXISTS meta_template_id VARCHAR",
     "ALTER TABLE templates ADD COLUMN IF NOT EXISTS waba_id VARCHAR",

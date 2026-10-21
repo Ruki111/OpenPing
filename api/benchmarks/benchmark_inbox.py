@@ -141,7 +141,7 @@ async def run(count, report):
                         await asyncio.sleep(.25)
                         label = f"Interactive {i}"
                         submitted[label] = time.perf_counter()
-                        response = await client.post(f"/inbox/conversations/{cid}/messages", json={"type": "text", "text": label}, headers={"Idempotency-Key": str(uuid4())})
+                        response = await client.post(f"/inbox/conversations/{cid}/messages", json={"type": "text", "text": label})
                         assert response.status_code == 202, response.text
                         for path in ("/inbox/conversations", f"/inbox/conversations/{cid}/messages"):
                             before = time.perf_counter()

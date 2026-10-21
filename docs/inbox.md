@@ -45,7 +45,7 @@ All logged-in users share the active business number's conversations and its loc
 | Phone-less senders | Keep their opaque sender string and message with no invented contact number | Outbound opaque addressing is rejected |
 | Other inbound content | Media metadata, buttons, interactive responses, location, contact-card/order/system summaries and unknown-type placeholders | Many structured types have a summary rather than a full interactive renderer |
 | Shared unread | Transactional display sequence, shared read watermark and unread counter | There is no per-agent unread state or assignment workflow |
-| Text/template replies | Required idempotency key, staged content, durable intent and committed attempt | `INBOX_REPLIES_ENABLED=false` by default; live validation remains required |
+| Text/template replies | Staged content, durable intent and committed attempt | `INBOX_REPLIES_ENABLED=false` by default; live validation remains required |
 | Reply permission | Active sender, suppression, local 24-hour window and template checks | This is an application gate, not a complete consent/pricing/capability engine |
 | Delivery | Separate accepted/sent/delivered/read/failed/unknown states; statuses matched by callback data or provider ID | Not every possible provider status has a dedicated UI state |
 | Scheduling | Shared PostgreSQL sender turn and rate budget; bounded broadcast turns | Tests use the same budget but are still synchronous, rather than durable inbox intents |
@@ -75,7 +75,7 @@ flowchart TB
 
     subgraph L2["2. AN AGENT REPLIES: saved first, sent later by the send loop"]
         direction LR
-        U2(["👤 Agent<br/>presses Send"]) -->|"reply +<br/>Idempotency-Key"| A2["<b>API</b>"]
+        U2(["👤 Agent<br/>presses Send"]) -->|"reply"| A2["<b>API</b>"]
         A2 -->|"content<br/>snapshot"| C2[("<b>ClickHouse</b>")]
         A2 -->|"QUEUED<br/>intent"| P2[("<b>PostgreSQL</b><br/>inbox_send_intents")]
         P2 -->|"due intents"| S2[["<b>Send loop</b><br/>per-number turn"]]
@@ -232,14 +232,12 @@ The ClickHouse content address is derived from this row's scope, conversation an
 | Columns | Meaning |
 | --- | --- |
 | `id`, `message_id` | Intent UUID and unique message FK |
-| `sent_by` | Actor FK, used as the idempotency namespace |
-| `request_key` | Required client key, at most 200 characters |
-| `payload_hash` | SHA-256 of canonical conversation + validated request body |
+| `sent_by` | Actor FK |
 | `state` | Staging/queue/attempt/delivery coordination state |
 | `attempt_id` | Current attempt reference; application-managed |
 | `due_at`, `created_at` | Dispatch eligibility and reservation time |
 
-Unique `(sent_by, request_key)` means the same actor/key returns the same logical message. A changed conversation or body with the same key is a conflict. Different actors do not share one idempotency namespace. `(state, due_at)` supports due-work lookup.
+`(state, due_at)` supports due-work lookup. Replies are not deduplicated: each submission is a new message.
 
 ### 4.5 `inbox_send_attempts`
 
@@ -550,19 +548,11 @@ The provider read acknowledgement is separate: after the commit, a background ta
 
 ## 11. Creating an outgoing reply
 
-### 11.1 Request validation and idempotency
+### 11.1 Request validation
 
-The reply endpoint requires a nonempty `Idempotency-Key` of at most 200 characters. It validates a typed body with unknown fields forbidden. Supported types are text, template, image, audio, video, document, sticker and reaction, subject to feature gates.
+The reply endpoint validates a typed body with unknown fields forbidden. Supported types are text, template, image, audio, video, document, sticker and reaction, subject to feature gates.
 
 Text is nonempty and at most 4,096 characters. Image/video/document captions are at most 1,024 characters; audio/sticker/reaction/template messages do not accept text captions. Template variables must satisfy the existing broadcast-variable schema, be finite JSON and fit the 16,384-character serialized bound. Attachments require an asset; reactions require a target. These are implemented input checks, not a claim that every account/provider contract has been live-certified.
-
-The server hashes the canonical validated request plus conversation ID. A transaction advisory lock and unique `(sent_by, request_key)` coordinate simultaneous requests:
-
-| Submission | Result |
-| --- | --- |
-| Same actor, same key, same normalized request/conversation | Existing message/intent; no second automatic send |
-| Same actor/key, different request | 409 conflict |
-| Different key or actor | A distinct logical request; not automatically deduplicated by matching text |
 
 Before staging, checks include active scope/configuration, destination, suppression, feature flag, local reply window or approved same-WABA template, scoped quote target and usable attachment. The same relevant conditions are rechecked at dispatch.
 
@@ -575,7 +565,7 @@ sequenceDiagram
     participant PG as PostgreSQL
     participant CH as ClickHouse
     participant Repair as Stage repair worker
-    UI->>API: Reply + Idempotency-Key
+    UI->>API: Reply
     API->>PG: Commit OUT key, STAGING intent
     API->>CH: Store content + prepared dispatch snapshot
     CH-->>API: Confirmed
@@ -589,13 +579,13 @@ sequenceDiagram
 
 Before anything is reserved, the request is validated and its dispatch prepared, so missing template values or other request errors return 422/409 without writing rows. Staging then commits the intent and key. The content snapshot then goes to ClickHouse before the bubble is projected/queued. A media asset is linked to the message and its retention timestamp refreshed in the normal completion path.
 
-If the HTTP request fails mid-stage, the caller must retry the same body/key. Maintenance finishes a `STAGING` intent older than a minute when its content exists. If validation fails after the reservation (for example the template stops being approved in between), the intent is marked `FAILED` before the error is returned: nothing was staged or sent, and a STAGING row would otherwise block the conversation's FIFO indefinitely. If the content never arrived because of a crash, repair cannot invent the missing request; the intent can remain STAGING until a client retry; maintenance checks it again each minute. There is no abandoned-stage cancellation UI yet. The repair path also does not currently repeat the normal media-link/retention update, a gap that needs fixing.
+If the HTTP request fails mid-stage, maintenance finishes a `STAGING` intent older than a minute when its content exists. If validation fails after the reservation (for example the template stops being approved in between), the intent is marked `FAILED` before the error is returned: nothing was staged or sent, and a STAGING row would otherwise block the conversation's FIFO indefinitely. If the content never arrived because of a crash, repair cannot invent the missing request; the intent remains STAGING; maintenance checks it again each minute. There is no abandoned-stage cancellation UI yet. The repair path also does not currently repeat the normal media-link/retention update, a gap that needs fixing.
 
 For templates, the staged dispatch includes the prepared template components and the visible text after variable filling. The sender compares this against a freshly prepared template at dispatch and fails locally if the approved content has changed. The final wire request later adds the callback token and provider media ID, so the stored prepared dispatch is not a separate byte-for-byte final HTTP request archive.
 
 ### 11.3 UNKNOWN and operator resends
 
-The browser keeps an in-memory request/key pair for a failed network submission. Retrying reuses it; choosing to discard it warns that the message may already be queued. These maps do not survive a page reload.
+After a failed submission the draft stays in the composer. Sending again creates a new message, so a request that reached the server before the error can be sent twice.
 
 An UNKNOWN provider outcome is never automatically retried as a new send. An operator may intentionally create a **separate** message using `resend_of` and `confirm_duplicate_risk=true`; the server validates that the original is UNKNOWN and belongs to the same conversation. The current UI offers this for text. The original remains part of the record.
 
@@ -706,7 +696,7 @@ This is a **message-count bound**, not a guaranteed one-second wall-clock latenc
 
 Between normal slices, a campaign remains queued with its persisted run time/progress and sender hold, rather than allowing another campaign to overtake it. Chat can still be serviced between turns. Claims increment a lease generation; campaign progress uses generation comparisons, heartbeats run every 15 seconds with a 60-second lease, and `_send_one` checks ownership/suppression again after pacing before its provider call.
 
-Template tests use the same number turn/budget and return a busy response if unavailable. They retain their synchronous API; they are not durable inbox send intents and do not acquire chat-request idempotency semantics. Existing broadcast recovery/history are preserved rather than rewritten into chat messages.
+Template tests use the same number turn/budget and return a busy response if unavailable. They retain their synchronous API; they are not durable inbox send intents. Existing broadcast recovery/history are preserved rather than rewritten into chat messages.
 
 ### 13.3 Daily template audience accounting
 
@@ -830,7 +820,7 @@ Paths below are API paths. By default the frontend calls them through its `/api`
 | `POST /inbox/conversations` | `{ "contact_id": 123 }` | Start/reuse a shared-contact conversation; does not open the 24-hour window |
 | `GET /inbox/conversations/{cid}/messages` | `before_seq` ≥ 1; limit default 50, max 100 | Ascending page of latest eligible keys, hydrated content/events/media/quotes, conversation, `before_seq`, `through_seq`, revision |
 | `POST /inbox/conversations/{cid}/read` | `{ "through_seq": 12 }`, nonnegative | Advance shared watermark, recount unread, coalesce provider-read work |
-| `POST /inbox/conversations/{cid}/messages` | Typed send body + required `Idempotency-Key` | 202 with stable `message_id` and current intent state |
+| `POST /inbox/conversations/{cid}/messages` | Typed send body | 202 with stable `message_id` and current intent state |
 | `POST /inbox/media?kind=image` | Multipart `file` | 201 with READY private asset UUID; feature-gated |
 | `GET /inbox/media/{asset_id}` | Asset UUID | Scoped authenticated file response |
 | `POST /inbox/media/{asset_id}/retry` | Failed incoming asset UUID | 202, reset/requeue media work and publish revision |
@@ -844,7 +834,6 @@ A representative text submission is:
 ```http
 POST /inbox/conversations/<conversation-id>/messages
 Content-Type: application/json
-Idempotency-Key: <unique-client-request-key>
 Cookie: <application session cookie>
 
 {"type":"text","text":"Thanks, we received your request.","reply_to":"<optional-message-id>"}
@@ -915,7 +904,7 @@ the browser reloads the latest page to get the changed bubbles.
 | Healthy connection | 60-second HTTP sweep catches changes outside the notification path |
 | Shared mark-read | Visible selected thread near the bottom, with a 250 ms settling delay |
 
-Sending still uses the idempotent HTTP POST endpoint. WhatsApp delivery uses
+Sending still uses the HTTP POST endpoint. WhatsApp delivery uses
 Meta HTTP APIs and webhooks; the WebSocket is between the browser and OpenPing.
 The UI shows Live, Connecting, Reconnecting, or Offline. Mark-read still uses
 visibility/bottom heuristics rather than exact per-bubble viewport observation.
@@ -996,7 +985,7 @@ Each pass considers up to 200 message keys, 100 assets, 1,000 changes and 1,000 
 
 Cleanup does not currently emit conversation revisions for key/asset expiration. An already loaded bubble can therefore show its old content/state until it is rehydrated; the download endpoint still enforces EXPIRED. Expiration refresh needs explicit coverage alongside media-completion refresh.
 
-Minimal keys, idempotency hashes, attempts, conversations and consent clocks do not all have a complete deletion/compaction policy. Their growth and personal-data footprint require explicit decisions. The system has no complete conversation-erasure endpoint or defined backup erasure workflow. A 13-month TTL is not an immediate legal-erasure guarantee.
+Minimal keys, intents, attempts, conversations and consent clocks do not all have a complete deletion/compaction policy. Their growth and personal-data footprint require explicit decisions. The system has no complete conversation-erasure endpoint or defined backup erasure workflow. A 13-month TTL is not an immediate legal-erasure guarantee.
 
 ## 20. Permissions and failure behavior
 
@@ -1147,7 +1136,7 @@ Inbox checks use isolated PostgreSQL, ClickHouse and RabbitMQ, temporary private
 - Signed acceptance, byte preservation, broker failure, duplicate/restarted delivery and one visible bubble/unread increment.
 - Partial malformed batches, existing contact-name preservation, new contact provenance, opaque senders, invalid future time and foreign scope.
 - Shared monotonic read behavior and later-arrival protection.
-- Required/concurrent idempotency keys, body conflicts, concurrent dispatch and a single automatic provider request.
+- Concurrent dispatch and a single automatic provider request.
 - Early READ, later SENT, reverse-ID matching, existing-bubble revisions and retry-attempt correlation.
 - Closed-window text rejection, approved-template fallback, dispatch-time recheck, eligible definite retries and UNKNOWN recovery without resending.
 - Bounded private upload/download, MIME spoof rejection, incoming streaming, checksum failures/retry and media revision refresh.
@@ -1204,7 +1193,6 @@ Run against the development Compose stack with `META_CREDENTIALS_SOURCE=environm
 | Enable media + recreate API | Pending asset downloaded on first attempt: `READY`, 211,629 bytes, valid 1280×720 JPEG; `media` revision published so the open thread re-renders the image |
 | Download | 401 without login; 200 `image/jpeg` directly and through the frontend `/api` proxy |
 | Enable replies; quoted text reply to the image | 202 `QUEUED` → `IN_FLIGHT` → `ACCEPTED` → `DELIVERED` within ~6 s; payload carried `context.message_id` of the quoted wamid |
-| Same `Idempotency-Key` resubmitted / key omitted | Same `message_id`, still one send attempt / 422 |
 | Outgoing image: text bytes named `.png` | 422 at upload |
 | Outgoing image: 16-bit RGB PNG (before fix) | Upload 201, Meta `ACCEPTED`, then failure callback `131053 Media upload error` ("supported are … 8 bit/channels"); bubble `FAILED` |
 | Outgoing image: same 16-bit PNG (after fix) | 422 "PNG images must be 8-bit RGB or RGBA for WhatsApp" before any provider call |
