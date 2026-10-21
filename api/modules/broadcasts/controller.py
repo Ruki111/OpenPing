@@ -267,7 +267,7 @@ async def _opted_out(session: AsyncSession, waba_id: str | None, phones) -> set[
         (
             await session.exec(
                 select(OptOut.phone).where(
-                    OptOut.waba_id == waba_id, OptOut.phone.in_(list(phones))
+                    OptOut.waba_id == waba_id, OptOut.phone.in_(list(phones)), OptOut.suppressed
                 )
             )
         ).all()
@@ -296,7 +296,7 @@ async def _created_by(session: AsyncSession, owner_id: int, key: str) -> dict | 
 # checked against the upload; fine while opt-outs number in the thousands.
 _OPTED_OUT_IDS = text("""
     SELECT c.id FROM opt_outs o JOIN contacts c ON c.phone_digits = o.phone
-    WHERE o.waba_id = :waba
+    WHERE o.waba_id = :waba AND o.suppressed
 """)
 
 

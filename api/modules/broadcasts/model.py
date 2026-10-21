@@ -82,7 +82,7 @@ class Broadcast(SQLModel, table=True):
 
 
 class OptOut(SQLModel, table=True):
-    """WABA-wide suppression keyed by phone number so a STOP applies across contact lists."""
+    """A phone's consent per WABA, so a STOP applies across contact lists. Only suppressed rows block."""
 
     __tablename__ = "opt_outs"
     __table_args__ = (UniqueConstraint("waba_id", "phone"),)
@@ -93,6 +93,11 @@ class OptOut(SQLModel, table=True):
     phone: str = Field(index=True)
     # "keyword" (a STOP reply) or "manual" (toggled in the contacts list).
     source: str = "keyword"
+    suppressed: bool = True
+    # Provider time of the latest STOP/START; a delayed older keyword can't override it.
+    keyword_at: Optional[datetime] = Field(
+        default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
+    )
     created_at: datetime = Field(
         default_factory=utcnow, sa_column=Column(DateTime(timezone=True), nullable=False)
     )

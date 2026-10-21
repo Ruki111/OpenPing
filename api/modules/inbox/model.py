@@ -50,16 +50,6 @@ class MessageKey(SQLModel, table=True):
     created_at: datetime = timefield()
 
 
-class ConsentClock(SQLModel, table=True):
-    __tablename__ = "inbox_consent_clocks"
-    __table_args__ = (UniqueConstraint("waba_id", "phone"),)
-    id: str = Field(default_factory=uid, primary_key=True)
-    waba_id: str
-    phone: str
-    provider_at: datetime | None = timefield(True)
-    suppressed: bool = True
-
-
 class SendIntent(SQLModel, table=True):
     __tablename__ = "inbox_send_intents"
     __table_args__ = (Index("ix_inbox_send_due", "state", "due_at"),)
