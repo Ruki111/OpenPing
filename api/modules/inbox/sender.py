@@ -15,7 +15,7 @@ from modules.contacts.model import Contact
 from modules.db.session import engine
 from modules.environment_variable_settings import settings
 from modules.inbox import storage
-from modules.inbox.model import Conversation, Job, MediaAsset, MessageKey, PendingStatus, ProviderRoute, SendAttempt, SendIntent
+from modules.inbox.model import Conversation, MediaAsset, MessageKey, ProviderRoute, SendAttempt, SendIntent
 from modules.inbox.service import active_scope, changed, enqueue, lock, project, scoped_conversation, stable
 from modules.templates.model import Template, utcnow
 from modules.whatsapp import client as whatsapp
@@ -175,11 +175,6 @@ async def route(session, key, attempt_id, wamid):
     if key.wamid is None or intent.attempt_id == attempt_id:
         key.wamid = wamid
     session.add(key)
-    from sqlalchemy import update
-    pending = select(PendingStatus.id).where(PendingStatus.waba_id == key.waba_id,
-        PendingStatus.phone_number_id == key.phone_number_id, PendingStatus.wamid == wamid, PendingStatus.resolved == False)
-    await session.execute(update(Job).where(Job.kind == "correlate", Job.reference.in_(pending), Job.state != "DONE").values(
-        state="PENDING", due_at=utcnow(), generation=Job.generation + 1))
 
 
 async def apply_status(session, waba, number, item, received_at):

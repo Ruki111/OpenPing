@@ -19,8 +19,8 @@ from modules.broadcasts.model import OptOut
 from modules.broadcasts.queue import get_channel
 from modules.db.session import engine
 from modules.environment_variable_settings import settings
-from modules.inbox.model import ConsentClock, PendingStatus
-from modules.inbox.service import enqueue, inbound, lock, provider_time, stable
+from modules.inbox.model import ConsentClock
+from modules.inbox.service import inbound, lock, provider_time
 from modules.templates.model import utcnow
 
 logger = logging.getLogger(__name__)
@@ -170,12 +170,10 @@ async def process_batch(envelopes):
                                 rows = [{**r, "_waba": waba} for r in controller._status_rows({"metadata": {"phone_number_id": number}, "statuses": [item]})]
                                 rows = await controller._own_broadcasts(session, rows)
                                 await index_broadcast_status(session, waba, number, item, rows)
-                                if not controller._callback(item)[0] and item.get("id"):
-                                    # The status itself is kept until its send response names it.
-                                    pid = stable("pending-status", receipt_id, path)
-                                    await session.execute(insert(PendingStatus).values(id=pid, item=item, received_at=received_at,
-                                        waba_id=waba, phone_number_id=number, wamid=str(item["id"]), resolved=False).on_conflict_do_nothing())
-                                    await enqueue(session, "correlate", pid, number)
+                                if not controller._callback(item)[0]:
+                                    # Inbox sends carry their attempt in the callback data, so this
+                                    # is a message OpenPing didn't send.
+                                    logger.info("Webhook %s element %s: status for an unknown message skipped", receipt_id, path)
                         elif family in controller.TEMPLATE_FIELDS:
                             await controller._handle_change(session, family, value, budget)
                         else:

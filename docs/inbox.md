@@ -47,7 +47,7 @@ All logged-in users share the active business number's conversations and its loc
 | Shared unread | Transactional display sequence, shared read watermark and unread counter | There is no per-agent unread state or assignment workflow |
 | Text/template replies | Required idempotency key, staged content, durable intent and committed attempt | `INBOX_REPLIES_ENABLED=false` by default; live validation remains required |
 | Reply permission | Active sender, suppression, local 24-hour window and template checks | This is an application gate, not a complete consent/pricing/capability engine |
-| Delivery | Separate accepted/sent/delivered/read/failed/unknown states; early callback correlation | Not every possible provider status has a dedicated UI state |
+| Delivery | Separate accepted/sent/delivered/read/failed/unknown states; statuses matched by callback data or provider ID | Not every possible provider status has a dedicated UI state |
 | Scheduling | Shared PostgreSQL sender turn and rate budget; bounded broadcast turns | Tests use the same budget but are still synchronous, rather than durable inbox intents |
 | Attachments | Private upload/download, streamed incoming transfer, checksums/type/codec checks, retry and failure display | Media is off by default; local-volume storage supports one shared host |
 | Reactions | Incoming target-bubble updates; gated outgoing payload and a thumbs-up UI action | Version rules, target eligibility and a full reaction model need completion |
@@ -88,7 +88,7 @@ flowchart TB
         P3[("<b>PostgreSQL</b><br/>inbox_jobs")] -->|"media jobs"| MW[["<b>Media worker</b>"]]
         MW <-->|"fresh URL,<br/>file bytes"| M3{{"<b>Meta</b><br/>WhatsApp"}}
         MW -->|"checked file"| F3[("<b>Private volume</b><br/>attachments")]
-        P3 -->|"read / stage /<br/>correlate jobs"| CW[["<b>Control loop</b>"]]
+        P3 -->|"read / stage<br/>jobs"| CW[["<b>Control loop</b>"]]
         CW -->|"read<br/>acknowledgement"| M3
     end
 
@@ -117,7 +117,7 @@ Delivered/read/failed reports for replies come back through step 1, like any oth
 Two different work mechanisms are in use:
 
 - **RabbitMQ** carries accepted raw webhook envelopes and existing broadcast/import jobs.
-- **`inbox_jobs` in PostgreSQL** is the durable inbox scheduler. Chat sends, attachment downloads, read acknowledgements, staging repair and unmatched-status correlation are polled from this table. There is no dedicated RabbitMQ chat-send queue in the current implementation.
+- **`inbox_jobs` in PostgreSQL** is the durable inbox scheduler. Chat sends, attachment downloads, read acknowledgements and staging repair are polled from this table. There is no dedicated RabbitMQ chat-send queue in the current implementation.
 
 The workers run as asynchronous tasks inside each API process. They are not separate services in Compose. PostgreSQL claims, generations and sender locks coordinate competing API processes; each process still has its own worker/transfer limits.
 
@@ -182,7 +182,6 @@ erDiagram
     INBOX_MESSAGE_KEYS o|--o{ INBOX_PROVIDER_ROUTES : "logical provider lookup"
     INBOX_SEND_ATTEMPTS o|--o{ INBOX_PROVIDER_ROUTES : "logical attempt lookup"
     BROADCASTS o|--o{ INBOX_PROVIDER_ROUTES : "logical campaign lookup"
-    INBOX_JOBS }o--o| INBOX_PENDING_STATUSES : "polymorphic correlate reference"
     INBOX_JOBS }o--o| INBOX_SEND_INTENTS : "polymorphic stage or send reference"
     INBOX_JOBS }o--o| INBOX_MEDIA_ASSETS : "polymorphic download reference"
 ```
@@ -298,18 +297,6 @@ There are no file bytes in this row. A cleanup index covers state/time. An outgo
 | `created_at` | Route retention time |
 
 Unique `(waba_id, phone_number_id, wamid)` prevents cross-scope matching. The references are application-managed. The same route cannot be silently reassigned to a different inbox message/attempt.
-
-### 4.10 `inbox_pending_statuses`
-
-| Columns | Meaning |
-| --- | --- |
-| `id` | Deterministic UUID from the webhook's queue id and the element's path |
-| `item` | The status element itself, as Meta sent it |
-| `received_at` | When its webhook arrived |
-| `waba_id`, `phone_number_id`, `wamid` | Scope and provider ID awaiting correlation |
-| `resolved` | Whether it was eventually attached to an inbox attempt; resolved rows are deleted by maintenance |
-
-The row holds the only copy of the status until it is applied. `wamid` is indexed.
 
 ### 4.11 `inbox_changes`
 
@@ -480,7 +467,7 @@ After verification the endpoint publishes an envelope containing:
 
 | Envelope field | Purpose |
 | --- | --- |
-| Queue id (UUID) | Identifies this delivery across retries; seeds pending-status ids |
+| Queue id (UUID) | Identifies this delivery across retries |
 | `received_at` | Server receipt time used for validation/retention |
 | SHA-256 digest | Detects envelope corruption |
 | Base64 body | Preserves the exact signed bytes |
@@ -542,7 +529,7 @@ For a known expired key, replay must not restore old content or create a new bub
 
 ### 9.3 Delivery, template and consent handling
 
-Statuses first try inbox-attempt correlation. Otherwise the worker preserves broadcast delivery handling in the existing `message_events` storage and records scoped provider routes. A broadcast status does not create an inbox conversation by itself. Unmatched eligible message identifiers get a pending-status record holding the status element, and a correlation job.
+Statuses first try inbox-attempt correlation. Otherwise the worker preserves broadcast delivery handling in the existing `message_events` storage and records scoped provider routes. A broadcast status does not create an inbox conversation by itself. A status matching neither an inbox attempt nor a broadcast is for a message OpenPing didn't send; it is logged and skipped.
 
 Template status, quality, category and component changes still call the existing template handlers. Component fetching has a five-request budget per processing attempt and a five-second timeout; inability to fetch safely leaves retryable work. The existing template handlers' lookup by Meta template ID needs a further all-family scope audit; the document does not claim every template handler performs an additional WABA predicate.
 
@@ -686,7 +673,7 @@ STAGING < QUEUED < IN_FLIGHT < UNKNOWN < ACCEPTED < SENT < FAILED < DELIVERED < 
 
 FAILED ranks above SENT, while an actual later DELIVERED/READ can correct a failure summary. This is an evidence precedence rule, not the chronological order of every send. Older attempts' failures do not overwrite a newer attempt; delivered/read evidence from an older attempt can still matter to the logical message. More permutations across retries remain to be verified.
 
-Callbacks validate conversation/message/attempt membership, scope and recipient when supplied. The callback namespace can correlate a receipt before the HTTP response. Otherwise a scoped `(WABA, number, wamid)` route is used. Unmatched callbacks retain their raw receipt via pending-status records; creating the route can rearm correlation. `PLAYED` is preserved as an event but is not promoted to READ by the status rank.
+Callbacks validate conversation/message/attempt membership, scope and recipient when supplied. The attempt row is committed before the message POST, so callback data matches a receipt even when it arrives before the HTTP response. Without callback data a scoped `(WABA, number, wamid)` route is used; a status with neither is logged and skipped. `PLAYED` is preserved as an event but is not promoted to READ by the status rank.
 
 ### 12.3 Definite rejection versus uncertain acceptance
 
@@ -986,7 +973,7 @@ API lifespan starts four top-level background tasks: broadcast consumer, contact
 | Loop | Work |
 | --- | --- |
 | One send loop | `send` jobs; per-number coordination required |
-| One combined control loop | `read`, `stage`, `correlate` jobs |
+| One combined control loop | `read`, `stage` jobs |
 | Two media loops | Incoming retrieval; sleep while media is disabled |
 | One maintenance loop | Bounded cleanup, approximately every 60 seconds |
 
@@ -1005,8 +992,6 @@ Inbox jobs currently have no lease heartbeat. Generation protection on job compl
 Worked loops wait about 50 ms; idle loops wait about 500 ms. Disabled media loops sleep one second. A send/stage operation returning unfinished is deferred by 100 ms; ordinary unfinished work uses exponential delay, whose current formula tops out at 256 seconds.
 
 Most nonpermanent job exceptions retry while attempts are below ten. Send/stage bookkeeping failures can continue retrying beyond ten; this is not permission for a second ambiguous provider send. Permanent send preparation failures become FAILED if no attempt exists, or UNKNOWN if an attempt already exists. Non-retryable media failures become FAILED on the asset and publish a revision.
-
-Unmatched-status correlation fails its job after ten misses and keeps the pending-status row. A newly learned provider route can rearm correlation later.
 
 | Interruption point | Recovery behavior |
 | --- | --- |
@@ -1032,7 +1017,6 @@ These are the intended implemented boundaries. They do not replace testing actua
 | Message keys | Mark expired after 13 calendar months; retain rows | Tombstones prevent old provider IDs from creating new bubbles on replay |
 | Linked attachment bytes | Delete after asset retention anchor exceeds 13 calendar months; mark EXPIRED | Normal outgoing linking refreshes anchor; lifecycle races need tests |
 | Unlinked uploads | Delete after one day | Prevent abandoned uploads remaining for 13 months |
-| Resolved pending statuses | Deleted by maintenance | Unresolved ones stay until correlated |
 | Change feed | Delete rows older than seven days | Old clients need reset/refetch |
 | DONE jobs | Delete eligible rows older than seven days by `due_at` | Failed/pending jobs survive |
 | Provider routes | Delete after 13 calendar months | Minimal message-key tombstones remain |
@@ -1046,7 +1030,7 @@ Each pass considers up to 200 message keys, 100 assets, 1,000 changes, 1,000 don
 
 Cleanup does not currently emit conversation revisions for key/asset expiration. An already loaded bubble can therefore show its old content/state until it is rehydrated; the download endpoint still enforces EXPIRED. Expiration refresh needs explicit coverage alongside media-completion refresh.
 
-Minimal keys, idempotency hashes, attempts, conversations and consent clocks do not all have a complete deletion/compaction policy. Their growth and personal-data footprint require explicit decisions. The system has no complete conversation-erasure endpoint or defined backup erasure workflow. A 13-month TTL is not an immediate legal-erasure guarantee, and unresolved pending statuses can outlive the normal message window.
+Minimal keys, idempotency hashes, attempts, conversations and consent clocks do not all have a complete deletion/compaction policy. Their growth and personal-data footprint require explicit decisions. The system has no complete conversation-erasure endpoint or defined backup erasure workflow. A 13-month TTL is not an immediate legal-erasure guarantee.
 
 ## 20. Permissions and failure behavior
 
@@ -1193,7 +1177,7 @@ Inbox checks use isolated PostgreSQL, ClickHouse and RabbitMQ, temporary private
 - Partial malformed batches, existing contact-name preservation, new contact provenance, opaque senders, invalid future time and foreign scope.
 - Shared monotonic read behavior and later-arrival protection.
 - Required/concurrent idempotency keys, body conflicts, concurrent dispatch and a single automatic provider request.
-- Early READ, later SENT, reverse-ID correlation, existing-bubble revisions and retry-attempt correlation.
+- Early READ, later SENT, reverse-ID matching, existing-bubble revisions and retry-attempt correlation.
 - Closed-window text rejection, approved-template fallback, dispatch-time recheck, eligible definite retries and UNKNOWN recovery without resending.
 - Bounded private upload/download, MIME spoof rejection, incoming streaming, checksum failures/retry and media revision refresh.
 - Reaction target refresh, suppression ordering, connection changes, replay deduplication, scoped broadcast context/private campaign metadata.
@@ -1358,7 +1342,7 @@ The code covers the three milestone areas, but the following work prevents calli
 - [ ] Add an object-storage implementation before distributing API/workers across hosts with separate disks. Verify backup/restore of files and metadata together.
 - [ ] Test concurrent cleanup/download/upload/retry and storage-outage races; publish expiration changes to open threads and add a continuation cursor for orphan scans. Validate long-media download/range behavior and disk-full admission.
 - [ ] Add stronger document/container validation, malware inspection and global upload/storage quotas if required by the deployment's accepted file policy. Current prefix checks are not those features.
-- [ ] Define minimal-tombstone, metadata-compaction, erasure and backup retention policies for keys, attempts, hashes, receipt metadata, consent and resolved pending statuses. Preserve deduplication and unresolved raw references while reducing retained personal data.
+- [ ] Define minimal-tombstone, metadata-compaction, erasure and backup retention policies for keys, attempts, hashes, receipt metadata and consent. Preserve deduplication while reducing retained personal data.
 - [ ] Provide a job/attempt recovery console, queue-age and failure alerts, storage/TTL monitoring, and per-number latency/throttle visibility.
 
 **Exit evidence:** restore/failure drills, predictable cleanup over a large directory/dataset, usable incident tooling and an agreed retention/erasure policy.
