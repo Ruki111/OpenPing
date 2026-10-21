@@ -368,7 +368,7 @@ async def run():
                 async with AsyncSession(engine) as session:
                     count = (await session.exec(select(MessageKey).where(MessageKey.wamid == "wamid.signed"))).all()
                     check("a duplicate webhook creates no duplicate inbound or automatic send", len(count) == 1 and len(send_calls) == before)
-                # Retained legacy history is indexed without manufacturing original text.
+                # A broadcast send records its route; a reply quoting it shows no invented text.
                 from modules.broadcasts.model import Broadcast
                 from modules.broadcasts import sender as legacy_sender
                 async with AsyncSession(engine, expire_on_commit=False) as session:
@@ -376,11 +376,9 @@ async def run():
                         name="Private legacy campaign", template_id=template_id, template_name="legacy", language="en", category="UTILITY", status="COMPLETED")
                     session.add(legacy); await session.commit()
                     legacy_id = legacy.id
-                await clickhouse.insert("message_events", [{"broadcast_id": legacy_id, "contact_id": contacts[0], "message_id": "wamid.legacy-quote",
+                await legacy_sender._record([{"broadcast_id": legacy_id, "contact_id": contacts[0], "message_id": "wamid.legacy-quote",
                     "status": "ACCEPTED", "status_rank": 0, "source": "api", "phone_number_id": settings.meta_phone_number_id,
                     "event_ts": utcnow(), "received_ts": utcnow(), "error_code": None, "error": None, "pricing_category": None}])
-                from modules.inbox import backfill
-                await backfill.tick()
                 await process(payload(message("wamid.legacy-reply", body="About that campaign", context={"id": "wamid.legacy-quote"})))
                 page = (await client.get(f"/inbox/conversations/{cid}/messages")).json()
                 quoted = next(m for m in page["messages"] if m["wamid"] == "wamid.legacy-reply")

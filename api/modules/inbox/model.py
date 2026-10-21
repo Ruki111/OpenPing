@@ -170,13 +170,3 @@ class PendingStatus(SQLModel, table=True):
     phone_number_id: str
     wamid: str = Field(index=True)
     resolved: bool = False
-
-
-class RouteBackfill(SQLModel, table=True):
-    __tablename__ = "inbox_route_backfill"
-    id: int = Field(default=1, primary_key=True)
-    through_broadcast: int
-    broadcast_id: int = 0
-    contact_id: int = 0
-    wamid: str = ""
-    done: bool = False
