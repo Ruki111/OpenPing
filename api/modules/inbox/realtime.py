@@ -19,7 +19,7 @@ from modules.user.model import User
 from modules.user_roles.model import Role
 
 logger = logging.getLogger(__name__)
-CHANNEL = "openping_inbox_changes"
+CHANNEL = "openping_inbox"
 AUTH_INTERVAL = 15
 router = APIRouter(prefix="/inbox", tags=["inbox"])
 

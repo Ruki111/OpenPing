@@ -124,7 +124,7 @@ async def changed(session, conversation, kind, message_id=None):
         .values(revision=Conversation.revision + 1).returning(Conversation.revision))).scalar_one()
     set_committed_value(conversation, "revision", revision)
     # PostgreSQL delivers NOTIFY only after commit, including changes made by other API workers.
-    await session.execute(text("SELECT pg_notify('openping_inbox_changes', :scope)"),
+    await session.execute(text("SELECT pg_notify('openping_inbox', :scope)"),
                           {"scope": json.dumps([conversation.waba_id, conversation.phone_number_id])})
 
 

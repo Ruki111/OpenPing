@@ -217,7 +217,7 @@ async def run():
 
         async with AsyncSession(engine) as session:
             await session.exec(text("SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
-                                    "WHERE datname = current_database() AND query LIKE 'LISTEN %openping_inbox_changes%'"))
+                                    "WHERE datname = current_database() AND query LIKE 'LISTEN %openping_inbox%'"))
         await wait_until(lambda: not realtime.notifications.available and not second.available)
         await wait_until(lambda: realtime.notifications.available and second.available)
         check("lost PostgreSQL listener connections recover automatically")
