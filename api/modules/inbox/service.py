@@ -13,7 +13,7 @@ from sqlmodel import select
 from modules.contacts.model import Contact
 from modules.environment_variable_settings import settings
 from modules.inbox import storage
-from modules.inbox.model import Change, Conversation, IdentityAlias, Job, MediaAsset, MessageKey
+from modules.inbox.model import Change, Conversation, Job, MediaAsset, MessageKey
 from modules.templates.model import utcnow
 from modules.whatsapp.connection import get_connection, uses_environment
 
@@ -84,24 +84,20 @@ async def conversation_for(session, waba, number, identity, profile_name="", *, 
     if not value or len(value) > 256:
         raise ValueError("Missing or invalid sender identity")
     await lock(session, "identity", waba, number, kind, value)
-    alias = (await session.exec(select(IdentityAlias).where(
-        IdentityAlias.waba_id == waba, IdentityAlias.phone_number_id == number,
-        IdentityAlias.kind == kind, IdentityAlias.value == value))).first()
+    # The ID is derived from the identity, so it is the lookup.
+    cid = stable("conversation", waba, number, kind, value)
+    conversation = await session.get(Conversation, cid)
     connection = await get_connection(session)
-    if alias:
-        conversation = await session.get(Conversation, alias.conversation_id)
+    if conversation:
         if phone and conversation.contact_id is None:
             # First seen while linking was unavailable (e.g. no actor configured).
             conversation.contact_id = await contact_for(session, connection, phone, profile_name)
         return conversation
     contact_id = await contact_for(session, connection, phone, profile_name) if phone else None
-    conversation = Conversation(id=stable("conversation", waba, number, kind, value), waba_id=waba, phone_number_id=number, contact_id=contact_id,
+    conversation = Conversation(id=cid, waba_id=waba, phone_number_id=number, contact_id=contact_id,
                                 phone=phone, profile_name=profile_name[:256],
                                 connection_id=connection.id if connection else None)
     session.add(conversation)
-    await session.flush()
-    session.add(IdentityAlias(waba_id=waba, phone_number_id=number, kind=kind,
-                              value=value, conversation_id=conversation.id))
     await session.flush()
     return conversation
 

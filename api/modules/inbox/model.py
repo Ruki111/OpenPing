@@ -3,7 +3,6 @@ from datetime import datetime
 from uuid import uuid4
 
 from sqlalchemy import Column, DateTime, Index, UniqueConstraint
-from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
 from modules.templates.model import utcnow
 
@@ -33,17 +32,6 @@ class Conversation(SQLModel, table=True):
     read_seq: int = 0
     unread_count: int = 0
     revision: int = 0
-
-
-class IdentityAlias(SQLModel, table=True):
-    __tablename__ = "inbox_identity_aliases"
-    __table_args__ = (UniqueConstraint("waba_id", "phone_number_id", "kind", "value"),)
-    id: str = Field(default_factory=uid, primary_key=True)
-    waba_id: str
-    phone_number_id: str
-    kind: str
-    value: str
-    conversation_id: str = Field(foreign_key="inbox_conversations.id", index=True)
 
 
 class MessageKey(SQLModel, table=True):
@@ -158,15 +146,3 @@ class SenderBudget(SQLModel, table=True):
     phone_number_id: str = Field(primary_key=True)
     next_at: datetime = timefield()
     blocked_until: datetime | None = timefield(True)
-
-
-class PendingStatus(SQLModel, table=True):
-    """A status callback that arrived before its send response, kept until it can be applied."""
-    __tablename__ = "inbox_pending_statuses"
-    id: str = Field(primary_key=True)
-    item: dict = Field(sa_column=Column(JSONB, nullable=False))
-    received_at: datetime = timefield()
-    waba_id: str
-    phone_number_id: str
-    wamid: str = Field(index=True)
-    resolved: bool = False
