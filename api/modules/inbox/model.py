@@ -95,20 +95,6 @@ class SendAttempt(SQLModel, table=True):
     finished_at: datetime | None = timefield(True)
 
 
-class Job(SQLModel, table=True):
-    __tablename__ = "inbox_jobs"
-    id: str = Field(default_factory=uid, primary_key=True)
-    kind: str
-    reference: str
-    scope: str = ""
-    state: str = Field(default="PENDING", index=True)
-    attempts: int = 0
-    due_at: datetime = timefield()
-    error: str | None = None
-    generation: int = 0
-    __table_args__ = (UniqueConstraint("kind", "reference"), Index("ix_inbox_jobs_due", "state", "due_at"))
-
-
 class MediaAsset(SQLModel, table=True):
     __tablename__ = "inbox_media_assets"
     __table_args__ = (Index("ix_inbox_media_cleanup", "state", "created_at"),)
@@ -125,6 +111,9 @@ class MediaAsset(SQLModel, table=True):
     size: int | None = None
     state: str = "PENDING"
     created_at: datetime = timefield()
+    # An incoming download's tries and when the next may start.
+    attempts: int = 0
+    due_at: datetime = timefield()
 
 
 class ProviderRoute(SQLModel, table=True):

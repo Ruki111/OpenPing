@@ -24,7 +24,7 @@ from modules.contacts.model import Contact
 from modules.db.session import engine, init_db
 from modules.environment_variable_settings import settings
 from modules.inbox import worker as jobs
-from modules.inbox.model import Job
+from modules.inbox.model import SendIntent
 from modules.templates.model import utcnow
 from modules.webhooks import worker as ingress
 from modules.whatsapp import client as whatsapp
@@ -45,6 +45,8 @@ async def run(count, report):
     import main
     settings.meta_waba_id, settings.meta_phone_number_id = "load-waba", "load-number"
     settings.meta_access_token, settings.meta_app_secret = "stub-only", "stub-only-secret"
+    from modules.whatsapp import connection as connections
+    connections._configured.meta_credentials_source = "database"  # the seeded connection row, never the developer .env
     settings.jwt_secret_key = "load-only-secret-with-at-least-32-bytes"
     settings.inbox_replies_enabled = True
     settings.broadcast_rate_limit = 0
@@ -128,11 +130,11 @@ async def run(count, report):
                             if row.status == "COMPLETED":
                                 completed.set()
                             elif row.status not in {"SENDING", "QUEUED"}:
-                                raise AssertionError(f"Campaign failed: {row.status} {row.error}")
+                                raise AssertionError(f"Campaign failed: {row.status}")
                         await asyncio.sleep(.05)
                 async def chats():
                     while not completed.is_set():
-                        await jobs.tick(["send"])
+                        await jobs.send_due()
                         await asyncio.sleep(.05)
                 async def interact():
                     for i in range(8):
@@ -147,13 +149,13 @@ async def run(count, report):
                             assert r.status_code == 200, r.text
                             reads.append(time.perf_counter() - before)
                 await asyncio.wait_for(asyncio.gather(campaign(), chats(), interact()), timeout=max(180, count / 10))
-                while await jobs.tick(["send"]):
+                while await jobs.send_due():
                     pass
                 elapsed = time.perf_counter() - start
                 assert calls == count, (calls, count)
                 assert len(chat_times) == 8, len(chat_times)
                 async with AsyncSession(engine) as session:
-                    pending = len((await session.exec(select(Job).where(Job.state == "PENDING", Job.kind == "send"))).all())
+                    pending = len((await session.exec(select(SendIntent).where(SendIntent.state == "QUEUED"))).all())
                 sent = await clickhouse.execute("SELECT count(), uniqExact(contact_id) FROM message_events FINAL WHERE broadcast_id = {bid:UInt64} AND status = 'ACCEPTED'", params={"bid": bid})
                 total, distinct = map(int, sent.split())
                 assert total == distinct == count, (total, distinct, count)
