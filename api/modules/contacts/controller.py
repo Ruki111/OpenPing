@@ -9,6 +9,7 @@ from modules.broadcasts.payload import phone_digits
 from modules.contacts.model import Contact
 from modules.contacts.parser import normalize_phone
 from modules.contacts.schemas import ContactCreate
+from modules.inbox.service import lock
 from modules.middlewares import current_user_id
 from modules.templates.controller import _active_waba_id
 from modules.templates.model import utcnow
@@ -87,6 +88,8 @@ async def set_opt_out(
         )
 
     waba_id = _active_waba_id()
+    # Same lock as a STOP/START webhook, which reads then writes this row.
+    await lock(session, "consent", waba_id, phone)
     if opted_out:
         await session.execute(
             insert(OptOut)
