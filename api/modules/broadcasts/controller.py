@@ -795,7 +795,6 @@ async def retry_broadcast(
     phone_number_id = broadcast.phone_number_id or settings.meta_phone_number_id
     broadcast.status = "QUEUED"
     broadcast.run_after = utcnow()
-    broadcast.error = None
     broadcast.updated_at = utcnow()
     session.add(broadcast)
     await session.commit()

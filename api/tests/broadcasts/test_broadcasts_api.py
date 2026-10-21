@@ -652,8 +652,6 @@ async def broadcast_flow(client, stub, template_id, contact_ids, fail) -> None:
     run_after = datetime.fromisoformat(detail["broadcast"]["run_after"])
     if run_after <= datetime.now(timezone.utc):
         fail(f"a throttled broadcast should retry later, run_after={run_after}")
-    if "retried automatically" not in (detail["broadcast"]["error"] or ""):
-        fail(f"the backoff is not explained: {detail['broadcast']['error']!r}")
 
     # And Resume actually finishes it once the limit has passed.
     stub.calls.clear()

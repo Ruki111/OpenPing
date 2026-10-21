@@ -42,7 +42,7 @@ type Broadcast = {
   language: string;
   status: string;
   total: number;
-  error: string | null;
+  sender_hold: boolean;
   run_after: string;
   created_at: string;
   completed_at: string | null;
@@ -167,7 +167,7 @@ function BroadcastPage() {
   const status = broadcast?.status ?? "";
   const idle = !!broadcast && status !== "SENDING" && status !== "CANCELLED";
   const scheduled =
-    broadcast && status === "QUEUED" && !broadcast.error &&
+    broadcast && status === "QUEUED" && !broadcast.sender_hold &&
     new Date(broadcast.run_after) > new Date();
 
   return (
@@ -239,9 +239,6 @@ function BroadcastPage() {
           </div>
         </CardHeader>
         <CardContent className="grid gap-3">
-          {broadcast?.error ? (
-            <p className="text-sm text-destructive">{broadcast.error}</p>
-          ) : null}
           <DeliveryBar counts={counts} total={broadcast?.total ?? 0} />
           <p className="text-xs text-muted-foreground">
             <strong>Sent</strong> means Meta accepted the message.{" "}

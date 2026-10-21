@@ -286,8 +286,7 @@ async def test_different_numbers(user_id, template_id, stub) -> None:
         for broadcast_id, number in ((a, NUMBER_A), (b, NUMBER_B), (stranger, f"pnid-x-{RUN}")):
             await queue.publish_broadcast(broadcast_id, number)
         check("different numbers: both complete", await wait_for([a, b]))
-        check("number outside the WABA: fails without sending", await wait_for([stranger], "FAILED", 10)
-              and "Cannot send from number" in ((await state(stranger))[0].error or ""))
+        check("number outside the WABA: fails without sending", await wait_for([stranger], "FAILED", 10))
     finally:
         await connection.close()
     (as_, ae), (bs, be) = stub.window(f"3{RUN_N}1"), stub.window(f"3{RUN_N}2")

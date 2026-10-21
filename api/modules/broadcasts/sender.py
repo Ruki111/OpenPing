@@ -90,7 +90,7 @@ def sender_free(now: datetime):
         other.id != Broadcast.id,
         or_(
             and_(other.status == "SENDING", other.updated_at >= now - LEASE),
-            # Rate-limit backoff retains the number so this broadcast resumes before queued
+            # Backoffs and daily-limit waits retain the number so this broadcast resumes before queued
             # campaigns.
             and_(other.status == "QUEUED", other.sender_hold),
         ),
@@ -217,9 +217,11 @@ async def _send_one(run: _Run, target: _Target) -> None:
     )
 
 
-async def _finish(session: AsyncSession, broadcast_id: int, **values) -> None:
+async def _finish(session: AsyncSession, broadcast_id: int, reason: str | None = None, **values) -> None:
     """Write the end state only while held and SENDING, preserving concurrent operator
-    Pause/Cancel actions."""
+    Pause/Cancel actions. The reason goes to the log, not the row."""
+    if reason:
+        logger.warning("Broadcast %s -> %s: %s", broadcast_id, values.get("status"), reason)
     await session.execute(
         update(Broadcast)
         .where(Broadcast.id == broadcast_id, Broadcast.status == "SENDING",
@@ -484,7 +486,7 @@ async def _run_broadcast(broadcast_id: int, *, sliced: bool = False) -> bool:
         claimed = await session.execute(
             update(Broadcast)
             .where(Broadcast.id == broadcast_id, claimable(now), sender_free(now))
-            .values(status="SENDING", error=None, sender_hold=False, updated_at=utcnow(), lease_generation=Broadcast.lease_generation + 1)
+            .values(status="SENDING", sender_hold=False, updated_at=utcnow(), lease_generation=Broadcast.lease_generation + 1)
             .returning(Broadcast.lease_generation)
         )
         generation = claimed.scalar_one_or_none()
@@ -510,7 +512,7 @@ async def _run_claimed(session: AsyncSession, broadcast_id: int, *, sliced: bool
     if broadcast.upload_id is None:
         await _finish(
             session, broadcast_id, status="FAILED", completed_at=utcnow(),
-            error="This broadcast is from before uploads and can't be resumed; create a new one.",
+            reason="This broadcast is from before uploads and can't be resumed; create a new one.",
         )
         return
     from modules.whatsapp.connection import get_connection, load_into_settings, uses_environment
@@ -525,7 +527,7 @@ async def _run_claimed(session: AsyncSession, broadcast_id: int, *, sliced: bool
             broadcast_id,
             status="FAILED",
             completed_at=utcnow(),
-            error=(
+            reason=(
                 "The template was deleted before the broadcast started"
                 if template is None
                 else f"The template is {template.status.lower()} at Meta, so nothing was sent"
@@ -539,7 +541,7 @@ async def _run_claimed(session: AsyncSession, broadcast_id: int, *, sliced: bool
             broadcast_id,
             status="FAILED",
             completed_at=utcnow(),
-            error=config_error or "WhatsApp sending is not configured. Reconnect, then press Resume.",
+            reason=config_error or "WhatsApp sending is not configured. Reconnect, then press Resume.",
         )
         return
 
@@ -548,7 +550,7 @@ async def _run_claimed(session: AsyncSession, broadcast_id: int, *, sliced: bool
     ):
         await _finish(
             session, broadcast_id, status="FAILED", completed_at=utcnow(),
-            error="The active WhatsApp Business Account changed. Reconnect the original account before resuming this broadcast.",
+            reason="The active WhatsApp Business Account changed. Reconnect the original account before resuming this broadcast.",
         )
         return
 
@@ -565,7 +567,7 @@ async def _run_claimed(session: AsyncSession, broadcast_id: int, *, sliced: bool
         except whatsapp.MetaApiError as error:
             await _finish(
                 session, broadcast_id, status="FAILED", completed_at=utcnow(),
-                error=f"Cannot send from number {phone_number_id}: {error.message}",
+                reason=f"Cannot send from number {phone_number_id}: {error.message}",
             )
             return
 
@@ -575,7 +577,7 @@ async def _run_claimed(session: AsyncSession, broadcast_id: int, *, sliced: bool
         retry_at = utcnow() + CLICKHOUSE_BACKOFF
         await _finish(
             session, broadcast_id, status="QUEUED", run_after=retry_at, sender_hold=True,
-            error=f"ClickHouse is unavailable; sending resumes automatically at {retry_at:%H:%M} UTC.",
+            reason=f"ClickHouse is unavailable; sending resumes automatically at {retry_at:%H:%M} UTC.",
         )
         return
 
@@ -590,13 +592,13 @@ async def _run_claimed(session: AsyncSession, broadcast_id: int, *, sliced: bool
         logger.warning("Broadcast %s: Redis unavailable: %s", broadcast_id, error)
         await _finish(
             session, broadcast_id, status="QUEUED", run_after=retry_at, sender_hold=True,
-            error=f"The contact list store (Redis) is unavailable; sending resumes automatically at {retry_at:%H:%M} UTC.",
+            reason=f"The contact list store (Redis) is unavailable; sending resumes automatically at {retry_at:%H:%M} UTC.",
         )
         return
     if not kept:
         await _finish(
             session, broadcast_id, status="FAILED", completed_at=utcnow(),
-            error="This broadcast's contact list is missing (cleared, or lost from Redis). "
+            reason="This broadcast's contact list is missing (cleared, or lost from Redis). "
             "Upload the file again and create a new broadcast.",
         )
         return
@@ -608,13 +610,13 @@ async def _run_claimed(session: AsyncSession, broadcast_id: int, *, sliced: bool
         budget = room.available
         logger.info("Broadcast %s: %s Sending to %d, skipping the rest.", broadcast_id, room.message, budget)
     elif room.status == "over":
-        await _finish(session, broadcast_id, status="PAUSED", error=room.message)
+        await _finish(session, broadcast_id, status="PAUSED", reason=room.message)
         return
     elif room.status == "wait":
         retry_at = utcnow() + ALLOWANCE_RECHECK
         await _finish(
-            session, broadcast_id, status="QUEUED", run_after=retry_at,
-            error=f"Waiting for Meta's daily limit. {room.message} Checking again at {retry_at:%H:%M} UTC.",
+            session, broadcast_id, status="QUEUED", run_after=retry_at, sender_hold=True,
+            reason=f"Waiting for Meta's daily limit. {room.message} Checking again at {retry_at:%H:%M} UTC.",
         )
         return
     elif room.status == "unknown":
@@ -650,7 +652,7 @@ async def _run_claimed(session: AsyncSession, broadcast_id: int, *, sliced: bool
                     if not await _recover(session, broadcast):
                         await _finish(
                             session, broadcast_id, status="FAILED", completed_at=utcnow(),
-                            error="ClickHouse is unavailable, so an interrupted send couldn't be checked. "
+                            reason="ClickHouse is unavailable, so an interrupted send couldn't be checked. "
                             "Press Resume once it is back.",
                         )
                         return
@@ -660,12 +662,12 @@ async def _run_claimed(session: AsyncSession, broadcast_id: int, *, sliced: bool
                     if not await _skip_rest(session, broadcast):
                         await _finish(
                             session, broadcast_id, status="FAILED", completed_at=utcnow(),
-                            error="ClickHouse is unavailable, so skipped contacts could not be recorded. "
+                            reason="ClickHouse is unavailable, so skipped contacts could not be recorded. "
                             "Press Resume once it is back.",
                         )
                         return
                     await _finish(session, broadcast_id, status="COMPLETED", completed_at=utcnow(),
-                                  error="Meta's daily limit was reached; the remaining contacts were skipped.")
+                                  reason="Meta's daily limit was reached; the remaining contacts were skipped.")
                     return
 
                 # Take the next contacts before sending them. Retries first:
@@ -684,7 +686,7 @@ async def _run_claimed(session: AsyncSession, broadcast_id: int, *, sliced: bool
                     targets = await _load(session, broadcast.upload_id, after=broadcast.taken_through,
                                           limit=limit if budget is None else min(limit, budget))
                     if not targets:
-                        await _finish(session, broadcast_id, status="COMPLETED", completed_at=utcnow(), error=None)
+                        await _finish(session, broadcast_id, status="COMPLETED", completed_at=utcnow())
                         return
                     ids = [t.contact.id for t in targets]
                     taken = await _cas(session, _TAKE_NEXT, id=broadcast_id, old=broadcast.taken_through,
@@ -715,7 +717,7 @@ async def _run_claimed(session: AsyncSession, broadcast_id: int, *, sliced: bool
                     # Meta's webhooks still record what was sent.
                     await _finish(
                         session, broadcast_id, status="FAILED", completed_at=utcnow(),
-                        error="ClickHouse is unavailable, so send results could not be recorded. "
+                        reason="ClickHouse is unavailable, so send results could not be recorded. "
                         "Press Resume once it is back.",
                     )
                     return
@@ -730,7 +732,7 @@ async def _run_claimed(session: AsyncSession, broadcast_id: int, *, sliced: bool
                 if account:
                     await _finish(
                         session, broadcast_id, status="PAUSED",
-                        error=f"Meta refused the send: {account.error}. Fix it, then press Resume.",
+                        reason=f"Meta refused the send: {account.error}. Fix it, then press Resume.",
                     )
                     return
                 if throttled:  # "stopped" ones: the loop's status check returns
@@ -739,7 +741,7 @@ async def _run_claimed(session: AsyncSession, broadcast_id: int, *, sliced: bool
                     logger.warning("Broadcast %s backing off: Meta rate-limited the send", broadcast_id)
                     await _finish(
                         session, broadcast_id, status="QUEUED", run_after=retry_at, sender_hold=True,
-                        error=(
+                        reason=(
                             f"Meta rate-limited the send. {len(again)} contacts will be retried "
                             f"automatically at {retry_at:%H:%M} UTC."
                         ),
@@ -759,5 +761,5 @@ async def _run_claimed(session: AsyncSession, broadcast_id: int, *, sliced: bool
         await session.rollback()
         await _finish(
             session, broadcast_id, status="FAILED", completed_at=utcnow(),
-            error="The send stopped part way through. Nobody was messaged twice — press Resume to continue.",
+            reason="The send stopped part way through. Nobody was messaged twice — press Resume to continue.",
         )

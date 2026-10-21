@@ -37,14 +37,14 @@ export const BROADCAST_STATUS_STYLES: Record<string, string> = {
   CANCELLED: "border-transparent bg-zinc-100 text-zinc-500",
 };
 
-// QUEUED includes due jobs, future schedules, and rate-limit backoff (with error set).
+// QUEUED includes due jobs, future schedules, and backoffs (sender_hold set).
 export function broadcastStatusLabel(b: {
   status: string;
   run_after: string;
-  error: string | null;
+  sender_hold: boolean;
 }): string {
   if (b.status === "QUEUED" && new Date(b.run_after) > new Date()) {
-    return b.error ? "WAITING" : "SCHEDULED";
+    return b.sender_hold ? "WAITING" : "SCHEDULED";
   }
   if (b.status === "COMPLETED") return "SEND FINISHED";
   return b.status;
