@@ -519,7 +519,7 @@ The ingress consumer reconnects to RabbitMQ as needed and processes envelopes in
 
 The webhooks waiting in the queue, up to 500, are processed together in one transaction: each element runs in its own savepoint, and the batch's status rows go to ClickHouse in one insert before the commit. If the batch as a whole fails, it is retried one webhook at a time so a single bad delivery is requeued alone. Scope must match the envelope's trusted WABA and, for message/status families, number.
 
-Value/type/key errors (malformed elements, unsupported families, foreign scope) are logged and skipped while valid neighbors commit. Any other element failure marks its webhook for retry: it is published again with `attempts` incremented, then the original is acknowledged. The whole webhook is reprocessed; its committed elements are no-ops. After ten tries it is dropped with an error log. Requeue delay is approximately two seconds; broker reconnect delay is approximately three seconds.
+Value/type/key errors (malformed elements, unsupported families, foreign scope) are logged and skipped while valid neighbors commit. Any other element failure marks its webhook for retry: it is published again with `attempts` incremented, then the original is acknowledged. The whole webhook is reprocessed; its committed elements are no-ops. After ten tries it is dropped with an error log. A batch failing as a whole (PostgreSQL or ClickHouse unavailable) is nacked and requeued without counting a try, so an outage of any length loses nothing. Requeue delay is approximately two seconds; broker reconnect delay is approximately three seconds.
 
 ### 9.2 One message, one projection
 
