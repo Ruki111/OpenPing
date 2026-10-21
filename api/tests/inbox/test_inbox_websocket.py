@@ -4,12 +4,10 @@ import asyncio
 from contextlib import suppress
 from datetime import timedelta
 import socket
-from unittest.mock import AsyncMock, patch
 
-import httpx
 import jwt
 from fastapi import FastAPI
-from sqlalchemy import delete, text, update
+from sqlalchemy import text, update
 from sqlalchemy.engine import make_url
 from sqlmodel.ext.asyncio.session import AsyncSession
 import uvicorn
@@ -20,7 +18,7 @@ from modules.auth.security import create_access_token, create_email_verification
 from modules.db.session import engine, init_db
 from modules.environment_variable_settings import settings
 from modules.inbox import realtime, route
-from modules.inbox.model import Change, Conversation
+from modules.inbox.model import Conversation
 from modules.inbox.service import changed
 from modules.middlewares.auth import AuthenticationMiddleware
 from modules.templates.model import utcnow
@@ -194,25 +192,10 @@ async def run():
                 assert error.code == 1013
             check("notification-source loss closes sockets for reconnect/fallback")
 
-        async with AsyncSession(engine) as session:
-            await changed(session, await session.get(Conversation, cid), "offline-change")
-            await session.commit()
         listener = asyncio.create_task(realtime.notifications.run())
         await wait_until(lambda: realtime.notifications.available)
         async with connect(url, origin="https://app.test", additional_headers=headers) as ws:
             assert await event(ws) == {"type": "ready"}
-            async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{port}", headers=headers) as client:
-                with patch.object(route, "hydrate", new=AsyncMock(return_value=[])):
-                    result = (await client.get(f"/inbox/conversations/{cid}/changes?after_revision=1&limit=2")).json()
-                    assert result["has_more"] and result["revision"] == 3
-                    result = (await client.get(f"/inbox/conversations/{cid}/changes?after_revision=3")).json()
-                    assert result["revision"] == 6 and not result["has_more"]
-                    check("durable cursor catches up across pages after disconnect")
-                    async with AsyncSession(engine) as session:
-                        await session.exec(delete(Change).where(Change.conversation_id == cid))
-                        await session.commit()
-                    result = (await client.get(f"/inbox/conversations/{cid}/changes?after_revision=1")).json()
-                    check("fully expired cursor resets instead of silently missing changes", result["reset"])
 
             async with AsyncSession(engine) as session:
                 await session.exec(update(WhatsAppConnection).values(connected_by=None))

@@ -53,7 +53,7 @@ All logged-in users share the active business number's conversations and its loc
 | Reactions | Incoming target-bubble updates; gated outgoing payload and a thumbs-up UI action | Version rules, target eligibility and a full reaction model need completion |
 | Quoted replies | Validate a local target, send its wamid, resolve incoming context | Legacy broadcast text was not snapshotted and cannot be reconstructed exactly |
 | Recovery | Idempotent handlers; a failing webhook is requeued up to ten times, malformed elements are logged and skipped | No raw-webhook inspection or replay; a dropped webhook survives only in the logs |
-| Refresh | Authenticated WebSocket invalidations plus durable revision catch-up | HTTP fallback and a 60-second reconciliation sweep remain; large-scale browser coverage is still needed |
+| Refresh | Authenticated WebSocket invalidations; the browser reloads the latest page | A status change on a message older than the latest page shows after reopening the conversation; HTTP fallback and a 60-second reconciliation sweep remain; large-scale browser coverage is still needed |
 | Retention | 13-month content/media policy; processed raw cleanup after seven days | Full erasure, backups and several lifecycle races still need work |
 
 An incoming delivery report alone does **not** create a customer conversation. A thread appears when an inbound message is projected or an agent explicitly starts a conversation with a shared contact. A broadcast does not copy every recipient into chat history.
@@ -133,7 +133,7 @@ flowchart LR
     F --> G["Worker acknowledges RabbitMQ"]
 ```
 
-HTTP acceptance means the broker confirmed the delivery. It does not mean the content is already visible. Browser visibility follows worker processing, WebSocket notification, and revision hydration.
+HTTP acceptance means the broker confirmed the delivery. It does not mean the content is already visible. Browser visibility follows worker processing, WebSocket notification, and a reload of the latest page.
 
 There is no atomic transaction across PostgreSQL, ClickHouse, RabbitMQ, the filesystem and Meta. Stable logical IDs, conditional projection, committed attempts and retryable references bridge those boundaries. The system aims to prevent duplicate automatic sends; it cannot promise an exactly-once transaction with Meta.
 
@@ -175,7 +175,6 @@ UUID-like identifiers are stored as strings by the current models. Some IDs are 
 erDiagram
     CONTACTS o|--o{ INBOX_CONVERSATIONS : "optional contact"
     INBOX_CONVERSATIONS ||--o{ INBOX_MESSAGE_KEYS : "ordered messages"
-    INBOX_CONVERSATIONS ||--o{ INBOX_CHANGES : "revision feed"
     INBOX_MESSAGE_KEYS ||--o| INBOX_SEND_INTENTS : "outgoing intent"
     INBOX_SEND_INTENTS ||--o{ INBOX_SEND_ATTEMPTS : "provider attempts"
     INBOX_MESSAGE_KEYS o|--o{ INBOX_MEDIA_ASSETS : "optional owning message"
@@ -282,29 +281,17 @@ There are no file bytes in this row. A cleanup index covers state/time. An outgo
 
 Unique `(waba_id, phone_number_id, wamid)` prevents cross-scope matching. The references are application-managed. The same route cannot be silently reassigned to a different inbox message/attempt.
 
-### 4.8 `inbox_changes`
-
-| Columns | Meaning |
-| --- | --- |
-| `id`, `conversation_id` | Change UUID and indexed conversation FK |
-| `revision` | Revision allocated by a database-side increment under the conversation row lock |
-| `message_id` | Optional affected message reference |
-| `kind` | Current writers use `message`, `status`, `read`, `media` and `reaction` |
-| `created_at` | Seven-day change-feed retention anchor |
-
-Unique `(conversation_id, revision)` ensures one change per revision. There is no content in the change row: the API rehydrates the affected keys from the other stores.
-
-### 4.9 `inbox_sender_budgets`
+### 4.8 `inbox_sender_budgets`
 
 `phone_number_id` is the primary key. `next_at` reserves the next paced send slot; nullable `blocked_until` applies a number-wide throttle deadline. A row lock serializes reservations across processes.
 
 This is separate from the session-level sender advisory lock: the advisory lock decides whose turn it is, while this row decides when the next request may start.
 
-### 4.10 `inbox_consent_clocks`
+### 4.9 `inbox_consent_clocks`
 
 `id`, `waba_id`, `phone`, nullable `provider_at` and `suppressed` track keyword-event order. `(waba_id, phone)` is unique. Actual suppression is enforced through existing `opt_outs`; this clock prevents a late/replayed older START from removing a newer STOP.
 
-### 4.11 Existing tables the inbox reuses
+### 4.10 Existing tables the inbox reuses
 
 | Table | Inbox role |
 | --- | --- |
@@ -504,7 +491,7 @@ For a message element the receiver:
 4. Validates known structures and prepares a readable summary plus raw element.
 5. For incoming media, reserves a `PENDING` asset in the same element transaction; the media loop downloads it.
 6. Confirms the ClickHouse content write.
-7. Locks the conversation, assigns its next sequence, marks the key projected, updates activity/window, increments shared unread once and adds a revision/change record.
+7. Locks the conversation, assigns its next sequence, marks the key projected, updates activity/window, increments shared unread once and bumps the revision.
 8. Applies consent changes where relevant and commits element progress.
 
 The key reservation at step 3 is inside the PostgreSQL element transaction; it is not independently committed before ClickHouse. If ClickHouse succeeds and PostgreSQL rolls back, the retry uses the same deterministic IDs. Repeated physical ClickHouse rows do not make duplicate PostgreSQL bubbles or unread increments. A new delivery carrying the same scoped `wamid` also resolves to the existing key.
@@ -531,7 +518,7 @@ The consent clock uses validated provider time to prevent an older START undoing
 
 Every projected message receives a strictly increasing sequence within its conversation under a row lock. Both incoming and outgoing messages occupy this sequence. It reflects durable local projection order, not a promise that delayed provider timestamps are displayed chronologically. Provider and creation times are retained separately.
 
-`last_activity_at` is a local activity timestamp used to sort the conversation list. `last_message_id` points at the latest projected message. Status/media changes publish revisions so the existing bubble can update without requiring a new message sequence.
+`last_activity_at` is a local activity timestamp used to sort the conversation list. `last_message_id` points at the latest projected message. Status/media changes bump the revision and notify browsers, which reload the latest page so the existing bubble updates.
 
 ### 10.2 Shared read watermark
 
@@ -559,9 +546,7 @@ The provider read acknowledgement is separate: after the commit, a background ta
 
 ### 10.3 Conversation revisions
 
-`changed()` flushes pending work, atomically increments the database revision with `UPDATE ... RETURNING`, and inserts a unique `(conversation_id, revision)` change in the same transaction. Message, status, media, reaction and read changes can therefore be fetched through one cursor.
-
-`GET .../changes` returns rehydrated affected messages, allowing a later READ or completed download to replace the same bubble. The change feed is retained for seven days. A cursor ahead of the conversation or before the first retained revision requests a full reset. A client behind the current revision also resets when all retained changes have expired.
+`changed()` flushes pending work, atomically increments the database revision with `UPDATE ... RETURNING`, and sends a PostgreSQL notification that is delivered after commit. Nothing records what changed: a notified or reconnecting browser reloads the latest page of messages and merges it into what it already shows. A status change on a message older than that page shows after the conversation is reopened.
 
 ## 11. Creating an outgoing reply
 
@@ -844,7 +829,6 @@ Paths below are API paths. By default the frontend calls them through its `/api`
 | `GET /inbox/conversations` | `q` ≤ 200 characters; `unread`; optional cursor; `limit` default 50, max 100 | Active-scope metadata, preview, flags, next cursor; can return metadata when history is unavailable |
 | `POST /inbox/conversations` | `{ "contact_id": 123 }` | Start/reuse a shared-contact conversation; does not open the 24-hour window |
 | `GET /inbox/conversations/{cid}/messages` | `before_seq` ≥ 1; limit default 50, max 100 | Ascending page of latest eligible keys, hydrated content/events/media/quotes, conversation, `before_seq`, `through_seq`, revision |
-| `GET /inbox/conversations/{cid}/changes` | `after_revision` ≥ 0; limit default 100, max 200 | Changed bubbles and conversation metadata; `reset` or `has_more` |
 | `POST /inbox/conversations/{cid}/read` | `{ "through_seq": 12 }`, nonnegative | Advance shared watermark, recount unread, coalesce provider-read work |
 | `POST /inbox/conversations/{cid}/messages` | Typed send body + required `Idempotency-Key` | 202 with stable `message_id` and current intent state |
 | `POST /inbox/media?kind=image` | Multipart `file` | 201 with READY private asset UUID; feature-gated |
@@ -909,7 +893,7 @@ Text drafts and pending request/key pairs live in component `useRef` maps by con
 
 UNKNOWN text messages offer an explicit duplicate-risk confirmation before making a separate resend request. Media retry only works for the failed incoming-download state accepted by the server; the current generic failed-media action needs clearer UI eligibility. Detailed nested provider errors are not consistently surfaced.
 
-### 17.3 Live updates and revision recovery
+### 17.3 Live updates and reconnects
 
 `WS /inbox/live` uses the existing HTTP-only session cookie. The handshake
 checks Origin and account access; active sockets recheck JWT expiry, account
@@ -919,13 +903,12 @@ existence, and the connected WABA/number every 15 seconds.
 the conversation revision. Each API process has one dedicated LISTEN
 connection and fans out invalidations only to sockets in that WABA/number.
 Notifications contain no message content. A bounded queue coalesces bursts;
-the durable revision feed supplies the actual changed bubbles.
+the browser reloads the latest page to get the changed bubbles.
 
 | Concern | Behavior |
 | --- | --- |
 | New messages, statuses, media, reactions, shared read | Socket invalidation refreshes the list and selected thread |
-| Initial connection / reconnect | `ready` triggers reconciliation using the saved revision |
-| Backlog | Drain `has_more` pages in bounded passes; reset to a fresh page if the cursor expired |
+| Initial connection / reconnect | `ready` reloads the latest page; if it doesn't join what is shown, it replaces it |
 | Live transport | Heartbeats every 15 seconds; browser reconnects with backoff up to 30 seconds plus jitter |
 | Hidden / offline tab | Close the socket; reconnect and reconcile on return |
 | WebSocket unavailable | List/thread HTTP fallback at 10/3 seconds, backing off on failures |
@@ -1002,7 +985,6 @@ These are the intended implemented boundaries. They do not replace testing actua
 | Message keys | Mark expired after 13 calendar months; retain rows | Tombstones prevent old provider IDs from creating new bubbles on replay |
 | Linked attachment bytes | Delete after asset retention anchor exceeds 13 calendar months; mark EXPIRED | Normal outgoing linking refreshes anchor; lifecycle races need tests |
 | Unlinked uploads | Delete after one day | Prevent abandoned uploads remaining for 13 months |
-| Change feed | Delete rows older than seven days | Old clients need reset/refetch |
 | Provider routes | Delete after 13 calendar months | Minimal message-key tombstones remain |
 | Orphan private files | Delete objects older than one day with no asset row | Bounded scan currently lacks a continuation cursor |
 

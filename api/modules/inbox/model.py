@@ -50,17 +50,6 @@ class MessageKey(SQLModel, table=True):
     created_at: datetime = timefield()
 
 
-class Change(SQLModel, table=True):
-    __tablename__ = "inbox_changes"
-    __table_args__ = (UniqueConstraint("conversation_id", "revision"),)
-    id: str = Field(default_factory=uid, primary_key=True)
-    conversation_id: str = Field(foreign_key="inbox_conversations.id", index=True)
-    revision: int
-    message_id: str | None = None
-    kind: str
-    created_at: datetime = timefield()
-
-
 class ConsentClock(SQLModel, table=True):
     __tablename__ = "inbox_consent_clocks"
     __table_args__ = (UniqueConstraint("waba_id", "phone"),)

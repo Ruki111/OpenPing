@@ -208,8 +208,8 @@ async def run():
                     wamid = keyrow.wamid
                 await process(payload(statuses=[{"id": wamid, "status": "sent", "timestamp": "1"}]))
                 check("late SENT never regresses READ", await state(mid) == "READ")
-                changes = (await client.get(f"/inbox/conversations/{cid}/changes?after_revision=0")).json()
-                check("changes refresh the existing bubble's READ state", any(m["id"] == mid and m["state"] == "READ" for m in changes["messages"]))
+                changes = (await client.get(f"/inbox/conversations/{cid}/messages")).json()
+                check("a reload shows the existing bubble's READ state", any(m["id"] == mid and m["state"] == "READ" for m in changes["messages"]))
                 # The send loop finds due replies from their intents.
                 response = await client.post(f"/inbox/conversations/{cid}/messages", json={"type": "text", "text": "Sent by the loop"}, headers={"Idempotency-Key": str(uuid4())})
                 looped = response.json()["message_id"]
@@ -277,7 +277,7 @@ async def run():
                 check("an early status without callback data is skipped", await state(no_callback) == "ACCEPTED")
                 reaction_target = "wamid.signed"
                 await process(payload(message("wamid.reaction", type="reaction", reaction={"message_id": reaction_target, "emoji": "👍"})))
-                reaction_page = (await client.get(f"/inbox/conversations/{cid}/changes?after_revision=0")).json()
+                reaction_page = (await client.get(f"/inbox/conversations/{cid}/messages")).json()
                 check("incoming reactions refresh the target bubble", any(m.get("wamid") == reaction_target and (m.get("reaction") or {}).get("emoji") == "👍" for m in reaction_page["messages"]))
                 # Private media persists independent of worker/API object lifetimes.
                 pdf = b"%PDF-1.4\nprivate fixture\n%%EOF"
@@ -326,8 +326,8 @@ async def run():
                     await jobs.download_due()
                 response = await client.get(f"/inbox/media/{incoming_aid}")
                 check("incoming attachment streams to the durable private volume", response.status_code == 200 and response.content == pdf)
-                changed_media = (await client.get(f"/inbox/conversations/{cid}/changes?after_revision=0")).json()
-                check("completed download refreshes an existing bubble by revision", any(m.get("media", {}).get("state") == "READY" for m in changed_media["messages"] if m.get("media")))
+                changed_media = (await client.get(f"/inbox/conversations/{cid}/messages")).json()
+                check("a reload shows the completed download", any(m.get("media", {}).get("state") == "READY" for m in changed_media["messages"] if m.get("media")))
                 bad_media = message("wamid.bad-media", type="document", document={"id": "provider-bad-hash", "mime_type": "application/pdf", "sha256": "0" * 64})
                 await process(payload(bad_media))
                 with patch.object(whatsapp, "_request", new_callable=AsyncMock, return_value={"url": "https://lookaside.fbsbx.com/private", "mime_type": "application/pdf", "file_size": len(pdf)}), \
