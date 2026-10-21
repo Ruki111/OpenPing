@@ -17,7 +17,7 @@ from modules.contacts.model import Contact
 from modules.inbox.service import inbox_session
 from modules.environment_variable_settings import settings
 from modules.inbox import sender, storage
-from modules.inbox.model import Change, Conversation, MediaAsset, MessageKey, ProviderRoute, SendIntent
+from modules.inbox.model import Conversation, MediaAsset, MessageKey, ProviderRoute, SendIntent
 from modules.inbox.service import active_scope, changed, conversation_for, scoped_conversation
 from modules.middlewares.context import current_user_id
 from modules.templates.model import utcnow
@@ -205,23 +205,6 @@ async def messages(cid: str, request: Request, before_seq: int | None = Query(de
     return {"conversation": conversation_json(c), "messages": await hydrate(session, c, page, current_user_id(request)),
             "before_seq": page[0].seq if len(keys) > limit else None, "through_seq": page[-1].seq if page else 0,
             "revision": c.revision}
-
-
-@router.get("/conversations/{cid}/changes")
-async def changes(cid: str, request: Request, after_revision: int = Query(default=0, ge=0),
-                  limit: int = Query(default=100, ge=1, le=200), session: AsyncSession = Depends(inbox_session)):
-    c = await scoped_conversation(session, cid)
-    first = (await session.exec(select(func.min(Change.revision)).where(Change.conversation_id == cid))).one()
-    if after_revision > c.revision or (first and after_revision < first - 1) or (first is None and after_revision < c.revision):
-        return {"reset": True, "revision": c.revision, "messages": [], "conversation": conversation_json(c)}
-    rows = (await session.exec(select(Change).where(Change.conversation_id == cid,
-        Change.revision > after_revision).order_by(Change.revision).limit(limit))).all()
-    ids = {r.message_id for r in rows if r.message_id}
-    keys = (await session.exec(select(MessageKey).where(MessageKey.id.in_(ids), MessageKey.conversation_id == cid,
-        MessageKey.projected == True).order_by(MessageKey.seq))).all() if ids else []
-    return {"reset": False, "revision": rows[-1].revision if rows else after_revision,
-            "has_more": len(rows) == limit, "messages": await hydrate(session, c, keys, current_user_id(request)),
-            "conversation": conversation_json(c)}
 
 
 @router.post("/conversations/{cid}/read")

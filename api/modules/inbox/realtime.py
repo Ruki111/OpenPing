@@ -1,4 +1,4 @@
-"""Cross-worker commit notifications; durable revisions remain the source of inbox changes."""
+"""Cross-worker commit notifications; a notified browser reloads the latest messages."""
 import asyncio
 import json
 import logging
@@ -44,7 +44,7 @@ class InboxNotifications:
         groups = [self.listeners.get(scope, set())] if scope else list(self.listeners.values())
         for listeners in groups:
             for queue in listeners:
-                # Notifications invalidate the scope; coalescing cannot lose durable changes.
+                # Notifications only say "reload"; coalescing them loses nothing.
                 if queue.full():
                     queue.get_nowait()
                 queue.put_nowait({"type": kind})

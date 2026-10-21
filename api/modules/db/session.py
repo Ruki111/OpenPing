@@ -26,6 +26,8 @@ _COLUMN_ADDITIONS = (
     "ALTER TABLE inbox_media_assets ADD COLUMN IF NOT EXISTS attempts INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE inbox_media_assets ADD COLUMN IF NOT EXISTS due_at TIMESTAMPTZ NOT NULL DEFAULT NOW()",
     "DROP TABLE IF EXISTS inbox_jobs",
+    # A browser that reconnects reloads the latest messages; there is no change log to replay.
+    "DROP TABLE IF EXISTS inbox_changes",
     "ALTER TABLE templates ADD COLUMN IF NOT EXISTS status VARCHAR NOT NULL DEFAULT 'DRAFT'",
     "ALTER TABLE templates ADD COLUMN IF NOT EXISTS meta_template_id VARCHAR",
     "ALTER TABLE templates ADD COLUMN IF NOT EXISTS waba_id VARCHAR",

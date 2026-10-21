@@ -142,30 +142,16 @@ function Inbox() {
       active = true;
       dirty = false;
       try {
+        // Reload the latest page and keep any older pages already scrolled in.
+        const data = await api<Thread>(`/inbox/conversations/${cid}/messages`);
+        if (stopped || selectedRef.current !== cid) return;
         const current = threadRef.current;
-        if (!current || current.conversation.id !== cid) {
-          const data = await api<Thread>(`/inbox/conversations/${cid}/messages`);
-          if (stopped || selectedRef.current !== cid) return;
-          threadRef.current = data; setThread(data);
-          requestAnimationFrame(() => scroll.current?.scrollTo({ top: scroll.current.scrollHeight }));
-        } else {
-          let page = current;
-          // Drain the durable cursor, including changes missed while disconnected.
-          for (let pages = 0; pages < 10; pages++) {
-            const data = await api<{ reset: boolean; has_more?: boolean; revision: number; messages: Message[]; conversation: Conversation }>(`/inbox/conversations/${cid}/changes?after_revision=${page.revision}`);
-            if (stopped || selectedRef.current !== cid) return;
-            if (data.reset) { threadRef.current = null; dirty = true; break; }
-            const nearBottom = !scroll.current || scroll.current.scrollHeight - scroll.current.scrollTop - scroll.current.clientHeight < 120;
-            const messages = merge(page.messages, data.messages);
-            const updated = { ...page, conversation: data.conversation, revision: data.revision, messages,
-              through_seq: messages.at(-1)?.seq ?? page.through_seq };
-            threadRef.current = updated; setThread(updated);
-            page = updated;
-            if (nearBottom) requestAnimationFrame(() => scroll.current?.scrollTo({ top: scroll.current.scrollHeight }));
-            if (!data.has_more) break;
-            if (pages === 9) dirty = true;
-          }
-        }
+        const nearBottom = !scroll.current || scroll.current.scrollHeight - scroll.current.scrollTop - scroll.current.clientHeight < 120;
+        // ponytail: a status change on a message older than the latest page shows after reopening the conversation.
+        const joined = current && current.conversation.id === cid && (data.before_seq === null || (data.messages[0]?.seq ?? 0) <= current.through_seq + 1);
+        const updated = joined ? { ...data, messages: merge(current.messages, data.messages), before_seq: current.before_seq } : data;
+        threadRef.current = updated; setThread(updated);
+        if (!joined || nearBottom) requestAnimationFrame(() => scroll.current?.scrollTo({ top: scroll.current.scrollHeight }));
         failures = 0; setThreadError("");
       } catch (e) { if (!stopped) setThreadError((e as Error).message); failures++; }
       finally {

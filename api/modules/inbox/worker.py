@@ -12,7 +12,7 @@ from modules.db.session import engine
 from modules.environment_variable_settings import settings
 from modules.inbox import sender, storage
 from modules.inbox.coordinator import sender_turn
-from modules.inbox.model import Change, Conversation, MediaAsset, MessageKey, SendIntent
+from modules.inbox.model import Conversation, MediaAsset, MessageKey, SendIntent
 from modules.inbox.service import active_scope, changed, lock, project
 from modules.templates.model import utcnow
 from modules.whatsapp import client as whatsapp
@@ -132,8 +132,6 @@ async def cleanup():
             LocalObjects().path(asset.object_key).unlink(missing_ok=True)
             asset.state = "EXPIRED"
             session.add(asset)
-        old_changes = select(Change.id).where(Change.created_at < utcnow() - timedelta(days=7)).limit(1000)
-        await session.execute(delete(Change).where(Change.id.in_(old_changes)))
         from modules.inbox.model import ProviderRoute
         old_routes = select(ProviderRoute.id).where(ProviderRoute.created_at < text("now() - interval '13 months'")).limit(1000)
         await session.execute(delete(ProviderRoute).where(ProviderRoute.id.in_(old_routes)))

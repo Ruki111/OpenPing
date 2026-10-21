@@ -13,7 +13,7 @@ from sqlmodel import select
 from modules.contacts.model import Contact
 from modules.environment_variable_settings import settings
 from modules.inbox import storage
-from modules.inbox.model import Change, Conversation, MediaAsset, MessageKey
+from modules.inbox.model import Conversation, MediaAsset, MessageKey
 from modules.templates.model import utcnow
 from modules.whatsapp.connection import get_connection, uses_environment
 
@@ -123,8 +123,6 @@ async def changed(session, conversation, kind, message_id=None):
     revision = (await session.execute(update(Conversation).where(Conversation.id == conversation.id)
         .values(revision=Conversation.revision + 1).returning(Conversation.revision))).scalar_one()
     set_committed_value(conversation, "revision", revision)
-    session.add(Change(conversation_id=conversation.id, revision=revision,
-                       kind=kind, message_id=message_id))
     # PostgreSQL delivers NOTIFY only after commit, including changes made by other API workers.
     await session.execute(text("SELECT pg_notify('openping_inbox_changes', :scope)"),
                           {"scope": json.dumps([conversation.waba_id, conversation.phone_number_id])})
