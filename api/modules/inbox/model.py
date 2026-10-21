@@ -3,7 +3,6 @@ from datetime import datetime
 from uuid import uuid4
 
 from sqlalchemy import Column, DateTime, Index, UniqueConstraint
-from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
 from modules.templates.model import utcnow
 
@@ -147,15 +146,3 @@ class SenderBudget(SQLModel, table=True):
     phone_number_id: str = Field(primary_key=True)
     next_at: datetime = timefield()
     blocked_until: datetime | None = timefield(True)
-
-
-class PendingStatus(SQLModel, table=True):
-    """A status callback that arrived before its send response, kept until it can be applied."""
-    __tablename__ = "inbox_pending_statuses"
-    id: str = Field(primary_key=True)
-    item: dict = Field(sa_column=Column(JSONB, nullable=False))
-    received_at: datetime = timefield()
-    waba_id: str
-    phone_number_id: str
-    wamid: str = Field(index=True)
-    resolved: bool = False

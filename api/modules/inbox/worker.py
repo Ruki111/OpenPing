@@ -12,7 +12,7 @@ from modules.db.session import engine
 from modules.environment_variable_settings import settings
 from modules.inbox import sender, storage
 from modules.inbox.coordinator import sender_turn
-from modules.inbox.model import Change, Conversation, Job, MediaAsset, MessageKey, PendingStatus, SendIntent
+from modules.inbox.model import Change, Conversation, Job, MediaAsset, MessageKey, SendIntent
 from modules.inbox.service import active_scope, changed, enqueue, lock, project
 from modules.templates.model import utcnow
 from modules.whatsapp import client as whatsapp
@@ -72,19 +72,6 @@ async def run_job(job):
             await enqueue(session, "send", intent.id, key.phone_number_id)
             await session.commit()
         return True
-    if job.kind == "correlate":
-        async with AsyncSession(engine, expire_on_commit=False) as session:
-            pending = await session.get(PendingStatus, job.reference)
-            if not pending or pending.resolved:
-                return True
-            if not await sender.apply_status(session, pending.waba_id, pending.phone_number_id, pending.item, pending.received_at):
-                if job.attempts >= 10:
-                    raise ValueError("Unmatched provider identifier")  # the job is FAILED, the row kept
-                return False
-            pending.resolved = True
-            session.add(pending)
-            await session.commit()
-            return True
     if job.kind == "read":
         async with AsyncSession(engine) as session:
             c = await session.get(Conversation, job.reference)
@@ -188,7 +175,6 @@ async def cleanup():
             session.add(asset)
         old_changes = select(Change.id).where(Change.created_at < utcnow() - timedelta(days=7)).limit(1000)
         await session.execute(delete(Change).where(Change.id.in_(old_changes)))
-        await session.execute(delete(PendingStatus).where(PendingStatus.resolved == True))
         old_jobs = select(Job.id).where(Job.state == "DONE", Job.due_at < utcnow() - timedelta(days=7)).limit(1000)
         await session.execute(delete(Job).where(Job.id.in_(old_jobs)))
         from modules.inbox.model import ProviderRoute
@@ -242,7 +228,7 @@ async def maintenance():
 async def run_forever():
     async with asyncio.TaskGroup() as tasks:
         tasks.create_task(loop(["send"]))
-        tasks.create_task(loop(["read", "stage", "correlate"]))
+        tasks.create_task(loop(["read", "stage"]))
         for _ in range(2):
             tasks.create_task(loop(["media"]))
         tasks.create_task(maintenance())

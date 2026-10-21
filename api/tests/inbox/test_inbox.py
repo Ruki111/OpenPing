@@ -246,7 +246,7 @@ async def run():
                 before = len(send_calls)
                 await dispatch(interrupted)
                 check("committed interrupted attempt recovers UNKNOWN without HTTP", await state(interrupted) == "UNKNOWN" and len(send_calls) == before)
-                # A status without callback data arrives before the provider response.
+                # A status without callback data, before the provider response, is skipped.
                 async def early_unmatched(body, **kwargs):
                     await process(payload(statuses=[{"id": "wamid.no-callback", "status": "read", "timestamp": "1"}]))
                     return {"messages": [{"id": "wamid.no-callback"}]}
@@ -254,8 +254,7 @@ async def run():
                 no_callback = response.json()["message_id"]
                 with patch.object(whatsapp, "send_message", side_effect=early_unmatched):
                     await dispatch(no_callback)
-                await jobs.tick(["correlate"])
-                check("early callback without opaque data reconciles by scoped wamid", await state(no_callback) == "READ")
+                check("an early status without callback data is skipped", await state(no_callback) == "ACCEPTED")
                 reaction_target = "wamid.signed"
                 await process(payload(message("wamid.reaction", type="reaction", reaction={"message_id": reaction_target, "emoji": "👍"})))
                 reaction_page = (await client.get(f"/inbox/conversations/{cid}/changes?after_revision=0")).json()
