@@ -3,7 +3,7 @@ DATABASE_URL naming an openping_tests database."""
 
 import asyncio
 import time
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -150,10 +150,10 @@ async def run() -> int:
                           response.text[:300])
                     await drain()
                     detail = (await client.get(f"/broadcasts/{waiting}")).json()
-                    check("and it waits instead of sending, saying why and when it checks again",
+                    check("and it waits instead of sending, checking again later",
                           len(stub.calls) == calls and detail["broadcast"]["status"] == "QUEUED"
-                          and "Waiting for Meta's daily limit" in (detail["broadcast"]["error"] or "")
-                          and "are left and this broadcast needs 40" in detail["broadcast"]["error"], detail["broadcast"])
+                          and datetime.fromisoformat(detail["broadcast"]["run_after"]) > datetime.now(timezone.utc),
+                          detail["broadcast"])
                     # Each recheck while there's still no room: waits again, sends nothing.
                     for _ in range(3):
                         async with engine.begin() as conn:
@@ -168,10 +168,10 @@ async def run() -> int:
                     await drain()
                     await drain()  # a later pass finds nothing left to send
                 detail = (await client.get(f"/broadcasts/{waiting}")).json()
-                check("once there's room it sends, everyone exactly once, and the wait note is cleared",
+                check("once there's room it sends, everyone exactly once",
                       detail["counts"] == {"SENT": N} and len(stub.calls) - calls == N
-                      and detail["broadcast"]["status"] == "COMPLETED" and not detail["broadcast"]["error"],
-                      (detail["counts"], len(stub.calls) - calls, detail["broadcast"]["status"], detail["broadcast"]["error"]))
+                      and detail["broadcast"]["status"] == "COMPLETED",
+                      (detail["counts"], len(stub.calls) - calls, detail["broadcast"]["status"]))
 
                 # The limit dropped between create and send: paused, not sent.
                 later = (utcnow() + timedelta(hours=1)).isoformat()
@@ -186,9 +186,8 @@ async def run() -> int:
                         await conn.execute(text("UPDATE broadcasts SET run_after = now() WHERE id = :b"), {"b": scheduled})
                     await drain()
                 detail = (await client.get(f"/broadcasts/{scheduled}")).json()
-                check("checked again when it starts: over the limit now, so PAUSED with the reason",
-                      len(stub.calls) == calls and detail["broadcast"]["status"] == "PAUSED"
-                      and "Split it" in (detail["broadcast"]["error"] or ""), detail["broadcast"])
+                check("checked again when it starts: over the limit now, so PAUSED",
+                      len(stub.calls) == calls and detail["broadcast"]["status"] == "PAUSED", detail["broadcast"])
 
                 # Meta's limit unreadable: sent anyway, and the response says so.
                 pacing._limits.clear()
@@ -219,7 +218,7 @@ async def run() -> int:
                 check(f"skip: room for {fits} today, so {fits} sent and the rest SKIPPED, then COMPLETED",
                       sent == fits and detail["counts"] == {"SENT": fits, "SKIPPED": N - fits}
                       and detail["broadcast"]["status"] == "COMPLETED" and "skipped" in message,
-                      (sent, detail["counts"], detail["broadcast"]["status"], detail["broadcast"]["error"], message))
+                      (sent, detail["counts"], detail["broadcast"]["status"], message))
                 message, detail, sent = await skipping("TIER_30", "Over")
                 check("skip: over the full limit is created, not refused; nothing left today, so all SKIPPED",
                       sent == 0 and detail["counts"] == {"SKIPPED": N} and detail["broadcast"]["status"] == "COMPLETED",

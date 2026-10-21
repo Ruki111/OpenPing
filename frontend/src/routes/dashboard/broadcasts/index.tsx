@@ -39,7 +39,7 @@ type Broadcast = {
   language: string;
   status: string;
   total: number;
-  error: string | null;
+  sender_hold: boolean;
   run_after: string;
   created_at: string;
   counts: Counts;
@@ -128,17 +128,12 @@ function BroadcastsPage() {
                         </Badge>
                       </TableCell>
                       <TableCell>
-                        <span className="flex flex-col gap-0.5">
-                          <Badge
-                            variant="outline"
-                            className={BROADCAST_STATUS_STYLES[b.status] ?? ""}
-                          >
-                            {broadcastStatusLabel(b)}
-                          </Badge>
-                          {b.error ? (
-                            <span className="text-xs text-destructive">{b.error}</span>
-                          ) : null}
-                        </span>
+                        <Badge
+                          variant="outline"
+                          className={BROADCAST_STATUS_STYLES[b.status] ?? ""}
+                        >
+                          {broadcastStatusLabel(b)}
+                        </Badge>
                       </TableCell>
                       <TableCell>{b.total}</TableCell>
                       <TableCell>

@@ -49,8 +49,8 @@ class Broadcast(SQLModel, table=True):
     published_at: Optional[datetime] = Field(
         default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
     )
-    # Set while QUEUED in a rate-limit backoff: the number stays this
-    # broadcast's, so nothing queued behind it starts first. Cleared on claim.
+    # Set while QUEUED in a backoff or a daily-limit wait: the number stays
+    # this broadcast's, so nothing queued behind it starts first. Cleared on claim.
     sender_hold: bool = Field(default=False)
     # Over Meta's daily limit: "wait" until there is room for everyone, or "skip": send to as many
     # as fit now and mark the rest SKIPPED.
@@ -66,7 +66,6 @@ class Broadcast(SQLModel, table=True):
     in_flight: list = Field(default_factory=list, sa_column=Column(JSONB, nullable=False, server_default="[]"))
     # Contacts Meta refused with a rate limit: not sent, so sent again first.
     retry: list = Field(default_factory=list, sa_column=Column(JSONB, nullable=False, server_default="[]"))
-    error: Optional[str] = None
     # Unique per-owner create key; repeated POSTs return the existing broadcast to prevent duplicate
     # sends.
     request_key: Optional[str] = None

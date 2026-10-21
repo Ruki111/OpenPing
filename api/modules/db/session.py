@@ -29,6 +29,8 @@ _COLUMN_ADDITIONS = (
     # send list is gone. See docs/Messaging/upload-based-sending.md.
     "DROP TABLE IF EXISTS broadcast_recipients",
     "ALTER TABLE broadcasts DROP COLUMN IF EXISTS closed_out_at",
+    # Why a broadcast stopped is logged by the sender, not stored.
+    "ALTER TABLE broadcasts DROP COLUMN IF EXISTS error",
     "ALTER TABLE broadcasts ADD COLUMN IF NOT EXISTS upload_id INTEGER REFERENCES uploads (id)",
     "CREATE INDEX IF NOT EXISTS ix_broadcasts_upload_id ON broadcasts (upload_id)",
     "ALTER TABLE broadcasts ADD COLUMN IF NOT EXISTS taken_through INTEGER NOT NULL DEFAULT 0",

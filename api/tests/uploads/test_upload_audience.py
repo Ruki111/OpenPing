@@ -113,7 +113,7 @@ async def run() -> int:
                 await drain()
                 detail = (await client.get(f"/broadcasts/{lost['id']}")).json()["broadcast"]
                 check("a list lost from Redis fails the broadcast instead of completing it",
-                      detail["status"] == "FAILED" and "contact list is missing" in (detail["error"] or "")
+                      detail["status"] == "FAILED"
                       and len(stub.calls) == calls, detail)
     finally:
         await cleanup(owner_id)
