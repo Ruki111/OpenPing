@@ -121,7 +121,7 @@ async def consent(session, waba, message, received_at):
 
 # Webhooks taken from the queue at a time. A batch is whatever is waiting,
 # so a quiet queue still answers each webhook at once.
-BATCH = 500
+BATCH = settings.webhook_batch_size
 
 
 async def process(envelope):
@@ -192,49 +192,62 @@ async def process_batch(envelopes):
     return retry
 
 
-# A webhook still failing after this many tries is dropped, loudly.
+# A webhook whose parts still fail after this many tries is dropped, loudly. Outages don't count.
 MAX_ATTEMPTS = 10
 
 
 async def _failed(messages):
-    """The messages to requeue."""
+    """(counted, uncounted): webhooks to retry. A part failing, or an envelope that can't be read,
+    counts toward MAX_ATTEMPTS; a batch failing on its own (the database or ClickHouse down)
+    doesn't, so an outage of any length loses nothing."""
     try:
         envelopes = [json.loads(m.body) for m in messages]
         retry = set(await process_batch(envelopes))
-        return [m for m, envelope in zip(messages, envelopes) if envelope["id"] in retry]
+        return [m for m, envelope in zip(messages, envelopes) if envelope["id"] in retry], []
     except asyncio.CancelledError:
         raise
-    except Exception:
+    except Exception as error:
         if len(messages) == 1:
-            logger.exception("Webhook processing failed; retaining broker delivery")
-            return messages
+            if isinstance(error, (ValueError, KeyError, TypeError)):
+                logger.warning("Webhook envelope unreadable: %s", error)
+                return messages, []
+            logger.exception("Webhook processing failed; retrying without counting")
+            return [], messages
         # One bad webhook must not hold back the rest: settle them one by one.
         logger.warning("Webhook batch of %d failed; processing one by one", len(messages))
-        return [m for message in messages for m in await _failed([message])]
+        counted, uncounted = [], []
+        for message in messages:
+            c, u = await _failed([message])
+            counted += c
+            uncounted += u
+        return counted, uncounted
 
 
 async def on_messages(messages):
-    failed = await _failed(messages)
+    counted, uncounted = await _failed(messages)
     for message in messages:
-        if message not in failed:
+        if message not in counted and message not in uncounted:
             await message.ack()
-    if failed:
-        await asyncio.sleep(2)
-        for message in failed:
-            try:
-                envelope = json.loads(message.body)
-                envelope["attempts"] = envelope.get("attempts", 0) + 1
-            except (ValueError, AttributeError):
-                logger.error("Unreadable webhook message %r; dropping it", message.body[:200])
-                await message.ack()
-                continue
-            if envelope["attempts"] >= MAX_ATTEMPTS:
-                logger.error("Webhook %s failed %d times; dropping it", envelope.get("id"), envelope["attempts"])
-                await message.ack()
-                continue
-            # Requeued as a new message carrying the count; a crash before the ack only repeats it.
-            await _send(envelope)
+    if not counted and not uncounted:
+        return
+    await asyncio.sleep(2)
+    for message in uncounted:
+        await message.nack(requeue=True)
+    for message in counted:
+        try:
+            envelope = json.loads(message.body)
+            envelope["attempts"] = envelope.get("attempts", 0) + 1
+        except (ValueError, AttributeError):
+            logger.error("Unreadable webhook message %r; dropping it", message.body[:200])
             await message.ack()
+            continue
+        if envelope["attempts"] >= MAX_ATTEMPTS:
+            logger.error("Webhook %s failed %d times; dropping it", envelope.get("id"), envelope["attempts"])
+            await message.ack()
+            continue
+        # Requeued as a new message carrying the count; a crash before the ack only repeats it.
+        await _send(envelope)
+        await message.ack()
 
 
 async def run_forever():

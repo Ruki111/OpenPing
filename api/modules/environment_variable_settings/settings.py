@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import model_validator
+from pydantic import PositiveInt, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _DEFAULT_JWT_SECRET = "change-me"
@@ -67,6 +67,15 @@ class Settings(BaseSettings):
     webhook_max_bytes: int = 4 * 1024 * 1024
     webhook_queue_max_bytes: int = 1024 * 1024 * 1024
     inbox_broadcast_slice_seconds: float = 1.0
+    # Batch sizes. Read once at startup; restart to change.
+    # Rows per queued contact-import batch.
+    import_chunk_size: PositiveInt = 5000
+    # Contacts a broadcast takes per chunk; also how many a crash can leave UNKNOWN.
+    broadcast_chunk_size: PositiveInt = 500
+    # Due broadcasts the scheduler publishes per tick.
+    broadcast_scheduler_batch: PositiveInt = 500
+    # Webhooks the worker takes from RabbitMQ at once (its prefetch).
+    webhook_batch_size: PositiveInt = 500
 
     @model_validator(mode="after")
     def validate_cookie_settings(self) -> "Settings":

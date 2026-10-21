@@ -213,10 +213,13 @@ async def run(report: Path | None = None) -> int:
 
                 class Delivery:
                     def __init__(self, envelope):
-                        self.body, self.acked = json.dumps(envelope).encode(), False
+                        self.body, self.acked, self.nacked = json.dumps(envelope).encode(), False, False
 
                     async def ack(self):
                         self.acked = True
+
+                    async def nack(self, requeue):
+                        self.nacked = requeue
 
                 def resending():
                     """Capture what the worker queues again instead of RabbitMQ."""
@@ -272,10 +275,10 @@ async def run(report: Path | None = None) -> int:
                 with patch.object(clickhouse, "insert", statuses_down), patch.object(worker.asyncio, "sleep", AsyncMock()), holding:
                     await worker.on_messages(batch)
                 lost = [await receipt(m) for m in mids]
-                again = [Delivery(e) for e in resent]
+                again = [Delivery(json.loads(d.body)) for d in batch]
                 await worker.on_messages(again)
-                check("ClickHouse down for a batch: all requeued, then each stored once",
-                      len(resent) == 2 and all(d.acked for d in batch) and lost == [None, None]
+                check("ClickHouse down for a batch: all requeued without counting a try, then each stored once",
+                      resent == [] and all(d.nacked and not d.acked for d in batch) and lost == [None, None]
                       and all(d.acked for d in again) and [await count_receipts(m) for m in mids] == [1, 1])
 
                 late_bid, late_mid = await campaign(client)

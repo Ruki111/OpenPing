@@ -25,7 +25,7 @@ from modules.uploads.model import Upload
 logger = logging.getLogger(__name__)
 
 QUEUE = "import"
-CHUNK = 5000
+CHUNK = settings.import_chunk_size
 # An upload whose request died mid-file (an API restart) fails after this. Fully queued uploads
 # survive any worker downtime.
 ABANDONED = timedelta(hours=1)

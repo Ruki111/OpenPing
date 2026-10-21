@@ -158,6 +158,9 @@ prevent competing workers from taking the same recipients.
 | Daily allowance exhausted (`on_limit: skip`) | Send to as many as fit now, then record the rest `SKIPPED` and complete |
 | `BROADCAST_RATE_LIMIT` / `BROADCAST_CONCURRENCY` | Lower sending rate or cap in-flight calls; `0` selects automatically |
 | `INBOX_BROADCAST_SLICE_SECONDS` | Bounds normal campaign slices; defaults to one second |
+| `BROADCAST_CHUNK_SIZE` | Contacts taken per chunk (default 500); also the most a crash can leave UNKNOWN |
+| `BROADCAST_SCHEDULER_BATCH` | Due broadcasts published per scheduler tick (default 500) |
+| `IMPORT_CHUNK_SIZE` | Contact-import rows per queued batch (default 5000) |
 
 Daily usage includes accepted broadcasts and inbox templates recorded by
 OpenPing. Overlapping recipients can overcount; activity outside OpenPing is
