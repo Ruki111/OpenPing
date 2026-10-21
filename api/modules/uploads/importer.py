@@ -38,7 +38,7 @@ KEEP_UNUSED = timedelta(days=7)
 
 
 async def publish(job: dict) -> None:
-    """Queue a batch: {upload_id, batch, rows}. Raises if RabbitMQ doesn't
+    """Queue a batch: {upload_id, batch, rows, headers, mapping}. Raises if RabbitMQ doesn't
     have it: the upload fails and is sent again."""
     channel = await get_channel()
     await channel.declare_queue(QUEUE, durable=True)
@@ -53,22 +53,24 @@ async def publish(job: dict) -> None:
 
 async def handle(job: dict) -> None:
     """One batch from the queue."""
-    await import_batch(job["upload_id"], job["batch"], job["rows"])
+    await import_batch(job["upload_id"], job["batch"], job["rows"], job["headers"], job["mapping"])
 
 
-async def import_batch(upload_id: int, number: int, rows: list[list[str]]) -> None:
+async def import_batch(
+    upload_id: int, number: int, rows: list[list[str]], headers: list[str], mapping: dict | None
+) -> None:
     async with AsyncSession(engine) as session:
         upload = await session.get(Upload, upload_id)
     if upload is None or upload.status != "IMPORTING" or number in upload.batches_done:
         return
-    batch = read_rows(upload.headers, rows, upload.column_mapping)
+    batch = read_rows(headers, rows, mapping)
     valid = [row for row in batch if row]
-    created, size = [], 0
+    size = 0
     if valid:
         # Committed before the audience is written, so Redis never holds the
         # id of a contact that was rolled back.
         async with AsyncSession(engine) as session:
-            created = await insert_new(
+            await insert_new(
                 session,
                 [{k: v for k, v in row.items() if k != "fields"} for row in valid],
                 upload.uploaded_by,
@@ -89,12 +91,7 @@ async def import_batch(upload_id: int, number: int, rows: list[list[str]]) -> No
             .where(Upload.id == upload.id, Upload.status == "IMPORTING", not_(Upload.batches_done.any(number)))
             .values(
                 batches_done=func.array_append(Upload.batches_done, number),
-                # Blank rows count as rows, not as invalid ones.
                 rows_done=Upload.rows_done + len(rows),
-                invalid_rows=Upload.invalid_rows + len(batch) - len(valid),
-                # ponytail: a batch redelivered after a crash finds its new
-                # contacts already there, so this can undercount; display only.
-                new_contacts=Upload.new_contacts + len(created),
                 # The audience only grows; batches saved side by side can
                 # finish in either order.
                 contacts=func.greatest(Upload.contacts, size),
@@ -121,17 +118,12 @@ async def set_total(upload_id: int, rows_total: int) -> None:
 async def _finish_if_complete(upload_id: int) -> None:
     """DONE once every row of the file is saved, or FAILED if none was
     usable. Only one caller can make the change."""
-    empty = Upload.contacts == 0
     async with AsyncSession(engine) as session:
         finished = (await session.execute(
             update(Upload)
             .where(Upload.id == upload_id, Upload.status == "IMPORTING",
                    Upload.rows_total.is_not(None), Upload.rows_done >= Upload.rows_total)
-            .values(
-                status=case((empty, "FAILED"), else_="DONE"),
-                error=case((empty, "No valid contacts found in file"), else_=None),
-                updated_at=utcnow(),
-            )
+            .values(status=case((Upload.contacts == 0, "FAILED"), else_="DONE"), updated_at=utcnow())
             .returning(Upload.status)
         )).scalar_one_or_none()
         await session.commit()
@@ -144,13 +136,13 @@ async def _finish_if_complete(upload_id: int) -> None:
         await audience.drop(upload_id)
 
 
-async def fail(upload_id: int, error: str) -> None:
+async def fail(upload_id: int) -> None:
     """The file couldn't be read to the end: FAILED, and what was saved of it dropped. Batches
     still queued are skipped."""
     async with AsyncSession(engine) as session:
         await session.execute(
             update(Upload).where(Upload.id == upload_id, Upload.status == "IMPORTING")
-            .values(status="FAILED", error=error, updated_at=utcnow())
+            .values(status="FAILED", updated_at=utcnow())
         )
         await session.commit()
     await audience.drop(upload_id)
@@ -164,8 +156,7 @@ async def fail_abandoned() -> int:
             update(Upload)
             .where(Upload.status == "IMPORTING", Upload.rows_total.is_(None),
                    Upload.created_at < utcnow() - ABANDONED)
-            .values(status="FAILED", error="The upload stopped before the end of the file; upload it again",
-                    updated_at=utcnow())
+            .values(status="FAILED", updated_at=utcnow())
             .returning(Upload.id)
         )).scalars().all()
         await session.commit()
@@ -215,8 +206,8 @@ async def _on_message(message: aio_pika.abc.AbstractIncomingMessage) -> None:
     try:
         job = json.loads(message.body)
         int(job["upload_id"])
-        # Anything but a batch (an old {"upload_id"} job, say) would fail forever.
-        if "batch" not in job or "rows" not in job:
+        # Anything but a batch (an old job without headers, say) would fail forever.
+        if not {"batch", "rows", "headers", "mapping"} <= job.keys():
             raise KeyError("batch")
     except (ValueError, KeyError, TypeError):
         logger.error("Unreadable import job %r; dropping it", message.body[:200])

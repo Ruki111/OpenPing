@@ -68,7 +68,7 @@ async def run() -> int:
                           "updated_at = now() - interval '2 hours' WHERE id = :u", u=upload_id)
 
             def counts(u: dict) -> tuple:
-                return u["status"], u["rows_done"], u["invalid_rows"], u["new_contacts"], u["contacts"]
+                return u["status"], u["rows_done"], u["contacts"]
 
             def held_publish():
                 """Queue into a list, as RabbitMQ would hold batches with no worker running."""
@@ -95,8 +95,8 @@ async def run() -> int:
             # 3. 3 new + Ada + a repeat + a bad row; the blank row is skipped.
             with patch.object(importer, "CHUNK", 2):
                 done = await send_sheet(client, "people.csv", sheet(3), MAPPING)
-            check("summary: DONE, 6 rows, 1 invalid, 3 new contacts, 4 contacts",
-                  counts(done) == ("DONE", 6, 1, 3, 4), counts(done))
+            check("summary: DONE, 6 rows, 4 contacts",
+                  counts(done) == ("DONE", 6, 4), counts(done))
             ada = (await sql("SELECT name FROM contacts WHERE id = :i", i=ada_id)).scalar_one()
             check("an existing contact is unchanged", ada == "Ada Lovelace", ada)
             members = await audience.page(done["id"], limit=100)
@@ -117,7 +117,7 @@ async def run() -> int:
             book.save(saved)
             response = await post_file(client, "people.xlsx", saved.getvalue(), MAPPING)
             excel = response.json()["upload"]
-            check("an .xlsx file: DONE, 2 new contacts", counts(excel) == ("DONE", 2, 0, 2, 2), counts(excel))
+            check("an .xlsx file: DONE, 2 contacts", counts(excel) == ("DONE", 2, 2), counts(excel))
 
             # 5. The worker saves batches in any order, and a batch delivered twice counts once.
             held, holding = held_publish()
@@ -129,10 +129,10 @@ async def run() -> int:
                 await importer.handle(held[number])
             halfway = await summary(mixed["id"])
             check("batches out of order and one twice: counted once, still IMPORTING",
-                  counts(halfway) == ("IMPORTING", 6, 0, 5, 6), counts(halfway))
+                  counts(halfway) == ("IMPORTING", 6, 6), counts(halfway))
             await asyncio.gather(importer.handle(held[3]), importer.handle(held[3]))
             check("the last batch, saved twice at once: DONE with one import's totals",
-                  counts(await summary(mixed["id"])) == ("DONE", 8, 1, 5, 6), counts(await summary(mixed["id"])))
+                  counts(await summary(mixed["id"])) == ("DONE", 8, 6), counts(await summary(mixed["id"])))
 
             # 6. RabbitMQ refuses a batch partway: 503, and the upload fails rather than stay half-done.
             with patch.object(importer, "CHUNK", 2), \
@@ -158,12 +158,12 @@ async def run() -> int:
             # 8. Nothing valid: FAILED with a reason, and its list dropped.
             failed = await send_sheet(client, "empty.csv", [["Full Name", "Mobile"], ["Nobody", "12"]], MAPPING)
             check("no valid rows: FAILED with a reason",
-                  failed["status"] == "FAILED" and "No valid contacts" in (failed["error"] or ""), failed)
+                  failed["status"] == "FAILED" and failed["rows_total"] is not None and failed["contacts"] == 0, failed)
 
             # 9. The request died mid-file (an API restart): FAILED after an hour.
             async def started() -> int:
-                return (await sql("INSERT INTO uploads (file_name, uploaded_by, status, rows_done, invalid_rows, new_contacts, "
-                                  "contacts, created_at, updated_at) VALUES ('left.csv', :o, 'IMPORTING', 0, 0, 0, 0, "
+                return (await sql("INSERT INTO uploads (file_name, uploaded_by, status, rows_done, "
+                                  "contacts, created_at, updated_at) VALUES ('left.csv', :o, 'IMPORTING', 0, 0, "
                                   "now(), now()) RETURNING id", o=owner_id)).scalar_one()
 
             left = await started()
@@ -173,7 +173,7 @@ async def run() -> int:
             check("an abandoned one fails", await importer.fail_abandoned() >= 1)
             gone = await summary(left)
             check("with a reason, and its list is dropped",
-                  gone["status"] == "FAILED" and "upload it again" in gone["error"] and not await audience.exists(left),
+                  gone["status"] == "FAILED" and gone["rows_total"] is None and not await audience.exists(left),
                   gone)
 
             # 10. The worker down for two hours: batches wait, nothing is failed or lost.
@@ -187,7 +187,7 @@ async def run() -> int:
             for job in held:
                 await importer.handle(job)
             check("the worker back: every held batch saved, DONE",
-                  counts(await summary(sent["id"])) == ("DONE", 6, 1, 3, 4), counts(await summary(sent["id"])))
+                  counts(await summary(sent["id"])) == ("DONE", 6, 4), counts(await summary(sent["id"])))
 
             # 11. The real queue and worker; the first try at a batch fails.
             importer.publish = real_publish
@@ -215,7 +215,7 @@ async def run() -> int:
                             break
                         await asyncio.sleep(0.1)
                     check("RabbitMQ kept the batches through a 2h outage; a failed one retried: DONE",
-                          counts(queued) == ("DONE", 5, 1, 2, 3) and tries == 3, (counts(queued), tries))
+                          counts(queued) == ("DONE", 5, 3) and tries == 3, (counts(queued), tries))
                 finally:
                     worker.cancel()
                     await asyncio.gather(worker, return_exceptions=True)

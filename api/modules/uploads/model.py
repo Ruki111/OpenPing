@@ -17,17 +17,14 @@ class Upload(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     file_name: str
     uploaded_by: int = Field(foreign_key="users.id")
-    # The file's header row: what each row's cells are.
-    headers: list = Field(default_factory=list, sa_column=Column(JSONB, nullable=False, server_default="[]"))
-    # Our field -> the file's header, as chosen at upload; None = aliases.
-    column_mapping: Optional[dict] = Field(default=None, sa_column=Column(JSONB))
     # The keys every row's fields can have (the file's other columns, plus
     # "name"): what a template variable can be filled from.
     columns: list = Field(default_factory=list, sa_column=Column(JSONB, nullable=False, server_default="[]"))
     # IMPORTING, then DONE or FAILED. DONE becomes EXPIRED once its contacts
     # are deleted from Redis (importer.cleanup): it can't be sent to again.
+    # FAILED with no rows_total: the file stopped arriving; with one: no
+    # valid contacts in it.
     status: str = "IMPORTING"
-    error: Optional[str] = None
     # Rows saved so far, and the numbers of the batches they came in (the
     # worker skips a batch already here, so a repeat counts nothing).
     rows_done: int = 0
@@ -37,8 +34,6 @@ class Upload(SQLModel, table=True):
     # How many rows the file has, once the API has queued them all. DONE
     # when rows_done reaches it.
     rows_total: Optional[int] = None
-    invalid_rows: int = 0
-    new_contacts: int = 0
     # Distinct contacts in the upload: a number twice in the file counts once.
     contacts: int = 0
     created_at: datetime = Field(

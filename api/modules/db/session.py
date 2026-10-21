@@ -35,9 +35,14 @@ _COLUMN_ADDITIONS = (
     "ALTER TABLE broadcasts ADD COLUMN IF NOT EXISTS in_flight JSONB NOT NULL DEFAULT '[]'",
     "ALTER TABLE broadcasts ADD COLUMN IF NOT EXISTS retry JSONB NOT NULL DEFAULT '[]'",
     "ALTER TABLE uploads ADD COLUMN IF NOT EXISTS columns JSONB NOT NULL DEFAULT '[]'",
-    "ALTER TABLE uploads ADD COLUMN IF NOT EXISTS headers JSONB NOT NULL DEFAULT '[]'",
     "ALTER TABLE uploads ADD COLUMN IF NOT EXISTS batches_done INTEGER[] NOT NULL DEFAULT '{}'",
     "ALTER TABLE uploads ADD COLUMN IF NOT EXISTS rows_total INTEGER",
+    # How to read the rows travels in each queued batch; the rest was display only.
+    "ALTER TABLE uploads DROP COLUMN IF EXISTS headers",
+    "ALTER TABLE uploads DROP COLUMN IF EXISTS column_mapping",
+    "ALTER TABLE uploads DROP COLUMN IF EXISTS error",
+    "ALTER TABLE uploads DROP COLUMN IF EXISTS invalid_rows",
+    "ALTER TABLE uploads DROP COLUMN IF EXISTS new_contacts",
     # An upload's contacts live in Redis now (uploads/audience.py). Uploads
     # whose list was only here can't send any more.
     "UPDATE uploads SET status = 'EXPIRED' WHERE status = 'DONE' AND to_regclass('upload_contacts') IS NOT NULL",
