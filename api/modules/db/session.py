@@ -21,13 +21,16 @@ _COLUMN_ADDITIONS = (
     "DROP TABLE IF EXISTS inbox_identity_aliases",
     # Inbox statuses carry their attempt in the callback data; nothing waits to be matched.
     "DROP TABLE IF EXISTS inbox_pending_statuses",
-    # Unfinished work is found from the rows themselves: QUEUED/STAGING intents and PENDING
-    # assets. A queued read acknowledgement is dropped with the table.
+    # Unfinished downloads are found from PENDING assets. A queued read acknowledgement is
+    # dropped with the table.
     "ALTER TABLE inbox_media_assets ADD COLUMN IF NOT EXISTS attempts INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE inbox_media_assets ADD COLUMN IF NOT EXISTS due_at TIMESTAMPTZ NOT NULL DEFAULT NOW()",
     "DROP TABLE IF EXISTS inbox_jobs",
     # A browser that reconnects reloads the latest messages; there is no change log to replay.
     "DROP TABLE IF EXISTS inbox_changes",
+    # Replies are held in Redis while sending; the outcome is in ClickHouse.
+    "DROP TABLE IF EXISTS inbox_send_attempts",
+    "DROP TABLE IF EXISTS inbox_send_intents",
     "ALTER TABLE templates ADD COLUMN IF NOT EXISTS status VARCHAR NOT NULL DEFAULT 'DRAFT'",
     "ALTER TABLE templates ADD COLUMN IF NOT EXISTS meta_template_id VARCHAR",
     "ALTER TABLE templates ADD COLUMN IF NOT EXISTS waba_id VARCHAR",

@@ -27,8 +27,8 @@ from modules.auth.security import create_access_token
 from modules.broadcasts import queue as broadcast_queue
 from modules.db.session import engine, init_db
 from modules.environment_variable_settings import settings
-from modules.inbox import sender, storage, worker as jobs
-from modules.inbox.model import Conversation, MediaAsset, MessageKey, SendAttempt, SendIntent
+from modules.inbox import live, sender, storage, worker as jobs
+from modules.inbox.model import Conversation, MediaAsset, MessageKey
 from modules.templates.model import utcnow
 from modules.webhooks import worker as ingress
 from modules.whatsapp import client as whatsapp
@@ -59,6 +59,9 @@ async def run():
         tables = ", ".join(f'"{t.name}"' for t in SQLModel.metadata.sorted_tables)
         await conn.execute(text(f"TRUNCATE {tables} RESTART IDENTITY CASCADE"))
     await use_clickhouse("openping_tests_inbox")
+    from modules.uploads.audience import _redis
+    async for name in _redis().scan_iter(match=live._prefix() + ":*"):
+        await _redis().delete(name)
     actor, template_id, contacts = await seed()
     async with AsyncSession(engine, expire_on_commit=False) as session:
         connection = WhatsAppConnection(waba_id=settings.meta_waba_id, phone_number_id=settings.meta_phone_number_id,
@@ -100,13 +103,15 @@ async def run():
 
     async def state(mid):
         async with AsyncSession(engine) as session:
-            return (await session.exec(select(SendIntent).where(SendIntent.message_id == mid))).one().state
+            key = await session.get(MessageKey, mid)
+            return await sender.state_of(session, await session.get(Conversation, key.conversation_id), key)
+
+    async def message_key(mid):
+        async with AsyncSession(engine) as session:
+            return await session.get(MessageKey, mid)
 
     async def dispatch(mid):
-        async with AsyncSession(engine) as session:
-            intent = (await session.exec(select(SendIntent).where(SendIntent.message_id == mid))).one()
-            iid = intent.id
-        return await sender.dispatch(iid)
+        return await sender.dispatch(mid)
 
     send_calls = []
     async def meta_send(body, **kwargs):
@@ -210,7 +215,7 @@ async def run():
                 check("late SENT never regresses READ", await state(mid) == "READ")
                 changes = (await client.get(f"/inbox/conversations/{cid}/messages")).json()
                 check("a reload shows the existing bubble's READ state", any(m["id"] == mid and m["state"] == "READ" for m in changes["messages"]))
-                # The send loop finds due replies from their intents.
+                # The send loop finds due replies in Redis.
                 response = await client.post(f"/inbox/conversations/{cid}/messages", json={"type": "text", "text": "Sent by the loop"}, headers={"Idempotency-Key": str(uuid4())})
                 looped = response.json()["message_id"]
                 await jobs.send_due()
@@ -222,14 +227,10 @@ async def run():
                         await client.post(f"/inbox/conversations/{cid}/messages", json={"type": "text", "text": "Repaired"}, headers={"Idempotency-Key": repair_key})
                     except RuntimeError:
                         pass
-                async with AsyncSession(engine, expire_on_commit=False) as session:
-                    staged = (await session.exec(select(SendIntent).where(SendIntent.request_key == repair_key))).one()
-                    staged.created_at = utcnow() - timedelta(minutes=2)
-                    session.add(staged); await session.commit()
-                await jobs.repair_staging()
-                repaired = await state(staged.message_id)
+                staged = (await live.request(actor, repair_key))[0]
+                await live.schedule(await message_key(staged), utcnow())  # as if its minute had passed
                 await jobs.send_due()
-                check("staging repair queues a reply whose request died after storing content", repaired == "QUEUED" and await state(staged.message_id) == "READ")
+                check("the send loop finishes a reply whose request died after storing content", await state(staged) == "READ")
                 missing_key = await client.post(f"/inbox/conversations/{cid}/messages", json=body)
                 check("idempotency key is required", missing_key.status_code == 422)
                 async with AsyncSession(engine, expire_on_commit=False) as session:
@@ -238,12 +239,10 @@ async def run():
                     session.add(c); await session.commit()
                 response = await client.post(f"/inbox/conversations/{cid}/messages", json=body, headers={"Idempotency-Key": str(uuid4())})
                 check("closed service window rejects text", response.status_code == 409)
+                rejected_key = str(uuid4())
                 response = await client.post(f"/inbox/conversations/{cid}/messages", json={"type": "template", "template_id": template_id,
-                    "variables": {"body": {"1": "Ada"}}}, headers={"Idempotency-Key": str(uuid4())})
-                async with AsyncSession(engine) as session:
-                    stuck = (await session.exec(select(SendIntent).join(MessageKey, MessageKey.id == SendIntent.message_id).where(
-                        MessageKey.conversation_id == cid, SendIntent.state == "STAGING"))).all()
-                check("template with missing values is 422 and leaves no STAGING reservation", response.status_code == 422 and not stuck)
+                    "variables": {"body": {"1": "Ada"}}}, headers={"Idempotency-Key": rejected_key})
+                check("template with missing values is 422 and leaves no STAGING reservation", response.status_code == 422 and not await live.request(actor, rejected_key))
                 response = await client.post(f"/inbox/conversations/{cid}/messages", json={"type": "template", "template_id": template_id,
                     "variables": {"body": {"1": "Ada", "2": "50%"}, "buttons": {"0": "SAVE50"}}}, headers={"Idempotency-Key": str(uuid4())})
                 check("approved template can be queued outside service window", response.status_code == 202)
@@ -257,12 +256,7 @@ async def run():
                 # Committed attempt interrupted before receiving any response.
                 response = await client.post(f"/inbox/conversations/{cid}/messages", json=body, headers={"Idempotency-Key": str(uuid4())})
                 interrupted = response.json()["message_id"]
-                async with AsyncSession(engine) as session:
-                    intent = (await session.exec(select(SendIntent).where(SendIntent.message_id == interrupted))).one()
-                    attempt = SendAttempt(intent_id=intent.id)
-                    session.add(attempt); await session.flush()
-                    intent.state, intent.attempt_id = "IN_FLIGHT", attempt.id
-                    session.add(intent); await session.commit()
+                await live.update(await message_key(interrupted), state="IN_FLIGHT", attempt=str(uuid4()))
                 before = len(send_calls)
                 await dispatch(interrupted)
                 check("committed interrupted attempt recovers UNKNOWN without HTTP", await state(interrupted) == "UNKNOWN" and len(send_calls) == before)
@@ -356,10 +350,7 @@ async def run():
                 with patch.object(whatsapp, "send_message", side_effect=whatsapp.MetaApiError(429, {"error": {"code": 130429, "message": "explicit throttle"}})) as mock:
                     await dispatch(throttled)
                     check("only explicit eligible rejections schedule another attempt", await state(throttled) == "QUEUED" and mock.call_count == 1)
-                async with AsyncSession(engine) as session:
-                    intent = (await session.exec(select(SendIntent).where(SendIntent.message_id == throttled))).one()
-                    intent.due_at = utcnow()
-                    session.add(intent); await session.commit()
+                await live.schedule(await message_key(throttled), utcnow())
                 await dispatch(throttled)
                 check("a retry keeps its rejected attempt and correlates the new READ", await state(throttled) == "READ")
                 old_waba, old_number = settings.meta_waba_id, settings.meta_phone_number_id

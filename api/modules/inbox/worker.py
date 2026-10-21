@@ -1,5 +1,4 @@
-"""Background work, found from the rows that are still unfinished: QUEUED or STAGING intents and
-PENDING assets. There is no separate job table."""
+"""Background work: replies waiting in Redis and PENDING assets. There is no separate job table."""
 import asyncio
 from datetime import timedelta
 import logging
@@ -10,10 +9,10 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from modules.db.session import engine
 from modules.environment_variable_settings import settings
-from modules.inbox import sender, storage
+from modules.inbox import live, sender
 from modules.inbox.coordinator import sender_turn
-from modules.inbox.model import Conversation, MediaAsset, MessageKey, SendIntent
-from modules.inbox.service import active_scope, changed, lock, project
+from modules.inbox.model import Conversation, MediaAsset, MessageKey
+from modules.inbox.service import active_scope, changed
 from modules.templates.model import utcnow
 from modules.whatsapp import client as whatsapp
 
@@ -24,39 +23,12 @@ async def send_due():
     """Each number's due replies, under its sender turn. True if any finished."""
     if not settings.inbox_replies_enabled:
         return False
-    async with AsyncSession(engine) as session:
-        numbers = (await session.exec(select(MessageKey.phone_number_id).distinct()
-            .join(SendIntent, SendIntent.message_id == MessageKey.id)
-            .where(SendIntent.state.in_(["QUEUED", "IN_FLIGHT"]), SendIntent.due_at <= utcnow()))).all()
     worked = False
-    for number in numbers:
+    for number in await live.numbers():
         async with sender_turn(number) as held:
             if held:
                 worked = await sender.service_interactive(number) > 0 or worked
     return worked
-
-
-async def repair_staging():
-    """Finish replies whose request died after storing their content; a client retry with the
-    same key would do the same. Without content there is nothing to send, so they wait."""
-    async with AsyncSession(engine) as session:
-        ids = (await session.exec(select(SendIntent.id).where(SendIntent.state == "STAGING",
-            SendIntent.created_at < utcnow() - timedelta(minutes=1)).order_by(SendIntent.created_at.desc()).limit(100))).all()
-    for intent_id in ids:
-        async with AsyncSession(engine, expire_on_commit=False) as session:
-            intent = await session.get(SendIntent, intent_id)
-            key = await session.get(MessageKey, intent.message_id)
-            await lock(session, "send-message", key.id)
-            await session.refresh(intent)
-            if intent.state != "STAGING":
-                continue
-            c = await session.get(Conversation, key.conversation_id)
-            if not (await storage.contents(c, [key.id])).get(key.id):
-                continue
-            await project(session, key)
-            intent.state = "QUEUED"
-            session.add(intent)
-            await session.commit()
 
 
 async def download_due():
@@ -173,7 +145,6 @@ async def maintenance():
     while True:
         try:
             await cleanup()
-            await repair_staging()
         except asyncio.CancelledError:
             raise
         except Exception:

@@ -13,7 +13,7 @@ from uuid import uuid4
 import httpx
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
-from sqlmodel import SQLModel, select
+from sqlmodel import SQLModel
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from modules.analytics import clickhouse
@@ -24,7 +24,7 @@ from modules.contacts.model import Contact
 from modules.db.session import engine, init_db
 from modules.environment_variable_settings import settings
 from modules.inbox import worker as jobs
-from modules.inbox.model import SendIntent
+from modules.inbox import live
 from modules.templates.model import utcnow
 from modules.webhooks import worker as ingress
 from modules.whatsapp import client as whatsapp
@@ -57,6 +57,9 @@ async def run(count, report):
         tables = ", ".join(f'"{t.name}"' for t in SQLModel.metadata.sorted_tables)
         await conn.execute(text(f"TRUNCATE {tables} RESTART IDENTITY CASCADE"))
     await use_clickhouse("openping_tests_inbox_load")
+    from modules.uploads.audience import _redis
+    async for name in _redis().scan_iter(match=live._prefix() + ":*"):
+        await _redis().delete(name)
     actor, template_id, _ = await seed()
     async with AsyncSession(engine, expire_on_commit=False) as session:
         session.add(WhatsAppConnection(waba_id=settings.meta_waba_id, phone_number_id=settings.meta_phone_number_id,
@@ -154,8 +157,7 @@ async def run(count, report):
                 elapsed = time.perf_counter() - start
                 assert calls == count, (calls, count)
                 assert len(chat_times) == 8, len(chat_times)
-                async with AsyncSession(engine) as session:
-                    pending = len((await session.exec(select(SendIntent).where(SendIntent.state == "QUEUED"))).all())
+                pending = len(await live.due(settings.meta_phone_number_id, 1000))
                 sent = await clickhouse.execute("SELECT count(), uniqExact(contact_id) FROM message_events FINAL WHERE broadcast_id = {bid:UInt64} AND status = 'ACCEPTED'", params={"bid": bid})
                 total, distinct = map(int, sent.split())
                 assert total == distinct == count, (total, distinct, count)

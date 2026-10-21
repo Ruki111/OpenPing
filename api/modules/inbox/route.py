@@ -16,8 +16,8 @@ from modules.broadcasts.model import Broadcast
 from modules.contacts.model import Contact
 from modules.inbox.service import inbox_session
 from modules.environment_variable_settings import settings
-from modules.inbox import sender, storage
-from modules.inbox.model import Conversation, MediaAsset, MessageKey, ProviderRoute, SendIntent
+from modules.inbox import live, sender, storage
+from modules.inbox.model import Conversation, MediaAsset, MessageKey, ProviderRoute
 from modules.inbox.service import active_scope, changed, conversation_for, scoped_conversation
 from modules.middlewares.context import current_user_id
 from modules.templates.model import utcnow
@@ -103,8 +103,8 @@ async def hydrate(session, c, keys, actor=None):
     event_rows = list(map(json.loads, events.splitlines()))
     event_map = {r["message_id"]: json.loads(r["event_payload"]) if r["event_payload"] else None for r in event_rows}
     reactions = {r["message_id"]: json.loads(r["reaction"]) if r["reaction"] else None for r in event_rows}
-    intents = (await session.exec(select(SendIntent).where(SendIntent.message_id.in_([k.id for k in keys])))).all() if keys else []
-    states = {i.message_id: i.state for i in intents}
+    # While sending, Redis has the state; afterwards it is the best status recorded.
+    states = await live.states([k.id for k in keys])
     refs = {body.get("asset_id") for body in bodies.values() if body.get("asset_id")}
     assets = (await session.exec(select(MediaAsset).where(MediaAsset.waba_id == c.waba_id, MediaAsset.phone_number_id == c.phone_number_id,
         or_(MediaAsset.message_id.in_([k.id for k in keys]), MediaAsset.id.in_(refs))))).all() if keys else []
@@ -139,7 +139,7 @@ async def hydrate(session, c, keys, actor=None):
         result.append({"id": key.id, "seq": key.seq, "direction": key.direction, "wamid": key.wamid,
             "created_at": key.created_at, "provider_at": key.provider_at,
             "content": content or {"type": "expired", "text": "Message content has expired or is unavailable"},
-            "state": states.get(key.id), "event": event_map.get(key.id), "reaction": reactions.get(key.id), "media": media.get(key.id), "quote": quote})
+            "state": states.get(key.id) or (event_map.get(key.id) or {}).get("status", "").upper() or None, "event": event_map.get(key.id), "reaction": reactions.get(key.id), "media": media.get(key.id), "quote": quote})
     return result
 
 
@@ -227,8 +227,8 @@ async def read(cid: str, body: ReadBody, background: BackgroundTasks, session: A
 async def send(cid: str, body: SendBody, request: Request, idempotency_key: str | None = Header(default=None),
                session: AsyncSession = Depends(inbox_session)):
     try:
-        key, intent = await sender.stage(session, cid, current_user_id(request), idempotency_key, body.model_dump())
+        key, state = await sender.stage(session, cid, current_user_id(request), idempotency_key, body.model_dump())
     except (httpx.HTTPError, RuntimeError) as error:
         raise HTTPException(503, "Reply staging is incomplete. Retry with the same Idempotency-Key.") from error
-    return {"message_id": key.id, "state": intent.state}
+    return {"message_id": key.id, "state": state}
 

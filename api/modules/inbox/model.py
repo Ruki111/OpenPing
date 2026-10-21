@@ -60,30 +60,6 @@ class ConsentClock(SQLModel, table=True):
     suppressed: bool = True
 
 
-class SendIntent(SQLModel, table=True):
-    __tablename__ = "inbox_send_intents"
-    __table_args__ = (UniqueConstraint("sent_by", "request_key"), Index("ix_inbox_send_due", "state", "due_at"))
-    id: str = Field(default_factory=uid, primary_key=True)
-    message_id: str = Field(foreign_key="inbox_message_keys.id", unique=True)
-    sent_by: int = Field(foreign_key="users.id")
-    request_key: str
-    payload_hash: str
-    state: str = "STAGING"
-    attempt_id: str | None = None
-    due_at: datetime = timefield()
-    created_at: datetime = timefield()
-
-
-class SendAttempt(SQLModel, table=True):
-    __tablename__ = "inbox_send_attempts"
-    id: str = Field(default_factory=uid, primary_key=True)
-    intent_id: str = Field(foreign_key="inbox_send_intents.id", index=True)
-    state: str = "IN_FLIGHT"
-    wamid: str | None = None
-    started_at: datetime = timefield()
-    finished_at: datetime | None = timefield(True)
-
-
 class MediaAsset(SQLModel, table=True):
     __tablename__ = "inbox_media_assets"
     __table_args__ = (Index("ix_inbox_media_cleanup", "state", "created_at"),)

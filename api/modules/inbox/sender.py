@@ -1,4 +1,4 @@
-"""Durable intents. Committed attempts are never repeated after uncertain outcomes."""
+"""Replies, held in Redis while sending. Committed attempts are never repeated after uncertain outcomes."""
 import hashlib
 import json
 from datetime import timedelta
@@ -14,14 +14,11 @@ from modules.broadcasts.payload import MissingValue, build_components
 from modules.contacts.model import Contact
 from modules.db.session import engine
 from modules.environment_variable_settings import settings
-from modules.inbox import storage
-from modules.inbox.model import Conversation, MediaAsset, MessageKey, ProviderRoute, SendAttempt, SendIntent
+from modules.inbox import live, storage
+from modules.inbox.model import Conversation, MediaAsset, MessageKey, ProviderRoute, uid
 from modules.inbox.service import active_scope, changed, lock, project, scoped_conversation, stable
 from modules.templates.model import Template, utcnow
 from modules.whatsapp import client as whatsapp
-
-RANK = {"STAGING": 0, "QUEUED": 1, "IN_FLIGHT": 2, "UNKNOWN": 3, "ACCEPTED": 4, "SENT": 5, "FAILED": 6, "DELIVERED": 7, "READ": 8}
-
 
 async def validate(session, conversation, body):
     kind = body["type"]
@@ -89,19 +86,18 @@ async def build_dispatch(session, conversation, body):
 
 
 async def stage(session, cid, actor, request_key, body):
+    """The message and its state: STAGING or QUEUED, or None once the reply is finished."""
     if not request_key or len(request_key) > 200:
         raise HTTPException(422, "A nonempty Idempotency-Key of at most 200 characters is required")
     canonical = json.dumps({"conversation": cid, "body": body}, sort_keys=True, separators=(",", ":"))
     digest = hashlib.sha256(canonical.encode()).hexdigest()
     await lock(session, "request", actor, request_key)
-    existing = (await session.exec(select(SendIntent).where(SendIntent.sent_by == actor, SendIntent.request_key == request_key))).first()
+    existing = await live.request(actor, request_key)
     conversation = await scoped_conversation(session, cid)
     if existing:
-        if existing.payload_hash != digest:
+        if existing[1] != digest:
             raise HTTPException(409, "Idempotency-Key already used with a different request")
-        key = await session.get(MessageKey, existing.message_id)
-        if existing.state != "STAGING":
-            return key, existing
+        key = await session.get(MessageKey, existing[0])
     else:
         if not settings.inbox_replies_enabled:
             raise HTTPException(409, "Replies are not enabled for this deployment")
@@ -109,29 +105,24 @@ async def stage(session, cid, actor, request_key, body):
         await build_dispatch(session, conversation, body)  # reject bad template values before reserving
         if body.get("resend_of"):
             previous = await session.get(MessageKey, body["resend_of"])
-            intent = (await session.exec(select(SendIntent).where(SendIntent.message_id == body["resend_of"]))).first()
-            if not previous or previous.conversation_id != cid or not intent or intent.state != "UNKNOWN" or not body.get("confirm_duplicate_risk"):
+            if not previous or previous.conversation_id != cid or not body.get("confirm_duplicate_risk") \
+                    or (await state_of(session, conversation, previous)) != "UNKNOWN":
                 raise HTTPException(409, "An unknown resend requires explicit duplicate-risk confirmation")
         key = MessageKey(conversation_id=cid, waba_id=conversation.waba_id, phone_number_id=conversation.phone_number_id, direction="OUT")
         session.add(key)
-        await session.flush()
-        existing = SendIntent(message_id=key.id, sent_by=actor, request_key=request_key, payload_hash=digest)
-        session.add(existing)
         await session.commit()
+        await live.reserve(actor, request_key, digest, key)
     # Resumable STAGING: the same key/body can safely repeat this insert.
     await lock(session, "send-message", key.id)
-    await session.refresh(existing)
-    if existing.state != "STAGING":
-        return key, existing
+    state = (await live.get(key)).get("state")
+    if state != "STAGING":
+        return key, state
     try:
         await validate(session, conversation, body)
         dispatch = await build_dispatch(session, conversation, body)
     except HTTPException:
-        # Definite rejection before content or send: a STAGING row here would block
-        # the conversation FIFO forever, since stage repair cannot invent content.
-        existing.state = "FAILED"
-        session.add(existing)
-        await session.commit()
+        # Definite rejection before content or send; nothing was shown.
+        await live.finish(key)
         raise
     display_text = body.get("text", "")
     if body["type"] == "template":
@@ -145,8 +136,6 @@ async def stage(session, cid, actor, request_key, body):
                 "request": body, "dispatch": dispatch, "reply_to": body.get("reply_to"), "asset_id": body.get("asset_id")}
     await storage.content(key, snapshot)
     await project(session, key)
-    existing.state = "QUEUED"
-    session.add(existing)
     if body.get("asset_id"):
         asset = await session.get(MediaAsset, body["asset_id"])
         if asset.message_id is None:
@@ -155,7 +144,18 @@ async def stage(session, cid, actor, request_key, body):
         asset.created_at = max(asset.created_at, key.created_at)
         session.add(asset)
     await session.commit()
-    return key, existing
+    await queue(key)
+    return key, "QUEUED"
+
+
+async def queue(key):
+    await live.update(key, state="QUEUED")
+    await live.schedule(key, utcnow())
+
+
+async def state_of(session, conversation, key):
+    from modules.inbox.route import hydrate
+    return (await hydrate(session, conversation, [key], None))[0]["state"]
 
 
 async def route(session, key, attempt_id, wamid):
@@ -166,59 +166,46 @@ async def route(session, key, attempt_id, wamid):
         ProviderRoute.phone_number_id == key.phone_number_id, ProviderRoute.wamid == wamid))).one()
     if existing.message_id != key.id or existing.attempt_id != attempt_id:
         raise ValueError("Provider identifier conflicts with a different attempt")
-    attempt = await session.get(SendAttempt, attempt_id)
-    if attempt.wamid and attempt.wamid != wamid:
-        raise ValueError("Attempt already has a different provider identifier")
-    intent = await session.get(SendIntent, attempt.intent_id)
-    if key.wamid is None or intent.attempt_id == attempt_id:
-        key.wamid = wamid
-    session.add(key)
 
 
 async def apply_status(session, waba, number, item, received_at):
     callback = str(item.get("biz_opaque_callback_data", ""))
-    key, attempt = None, None
+    key, attempt_id = None, None
     if callback.startswith("inbox:v1:"):
         parts = callback.split(":")
         if len(parts) != 5:
             raise ValueError("Invalid inbox callback")
-        _, _, cid, mid, aid = parts
-        key, attempt = await session.get(MessageKey, mid), await session.get(SendAttempt, aid)
-        if not key or not attempt:
+        _, _, cid, mid, attempt_id = parts
+        key = await session.get(MessageKey, mid)
+        if not key:
             raise ValueError("Unknown inbox callback")
-        intent = await session.get(SendIntent, attempt.intent_id)
-        if key.conversation_id != cid or intent.message_id != mid or key.waba_id != waba or key.phone_number_id != number:
+        if key.conversation_id != cid or key.waba_id != waba or key.phone_number_id != number:
             raise ValueError("Foreign inbox callback")
     else:
         found = (await session.exec(select(ProviderRoute).where(ProviderRoute.waba_id == waba,
             ProviderRoute.phone_number_id == number, ProviderRoute.wamid == str(item.get("id", ""))))).first()
         if found and found.message_id and found.attempt_id:
-            key, attempt = await session.get(MessageKey, found.message_id), await session.get(SendAttempt, found.attempt_id)
-    if not key or not attempt:
+            key, attempt_id = await session.get(MessageKey, found.message_id), found.attempt_id
+    if not key:
         return False
     if key.expired:
         return True
     await lock(session, "send-message", key.id)
-    await session.refresh(attempt)
-    intent = await session.get(SendIntent, attempt.intent_id)
-    await session.refresh(intent)
+    await session.refresh(key)
     wamid = item.get("id")
     if not isinstance(wamid, str) or not wamid:
         raise ValueError("Status lacks provider identifier")
     conversation = await session.get(Conversation, key.conversation_id)
     if item.get("recipient_id") and str(item["recipient_id"]) != conversation.phone:
         raise ValueError("Status recipient does not match its conversation")
-    await route(session, key, attempt.id, wamid)
-    attempt.wamid = wamid
-    state = str(item.get("status", "")).upper()
+    await route(session, key, attempt_id, wamid)
+    if key.wamid is None:
+        key.wamid = wamid
+        session.add(key)
     event_id = stable("status", waba, number, json.dumps(item, sort_keys=True))
-    await storage.event(key, attempt.id, event_id, item, created_at=received_at)
-    if state in {"SENT", "FAILED", "DELIVERED", "READ"} and RANK[state] > RANK.get(attempt.state, 0):
-        attempt.state = state
-        if intent.attempt_id == attempt.id or state in {"DELIVERED", "READ"}:
-            intent.state = state
-        session.add(attempt)
-        session.add(intent)
+    # The bubble shows the best status recorded; a late SENT can't undo a READ.
+    await storage.event(key, attempt_id, event_id, item, created_at=received_at)
+    if str(item.get("status", "")).upper() in {"SENT", "FAILED", "DELIVERED", "READ"}:
         conversation = (await session.exec(select(Conversation).where(Conversation.id == key.conversation_id).with_for_update())).one()
         await changed(session, conversation, "status", key.id)
     return True
@@ -232,41 +219,42 @@ async def index_broadcast_status(session, waba, number, item, rows):
                 contact_id=row["contact_id"], created_at=utcnow()).on_conflict_do_nothing())
 
 
-async def dispatch(intent_id, *, client=None):
-    """Caller owns the number's sender turn. At most one automatic HTTP call."""
+async def dispatch(mid, *, client=None):
+    """Caller owns the number's sender turn. At most one automatic HTTP call. True once finished."""
     async with AsyncSession(engine, expire_on_commit=False) as session:
-        intent = await session.get(SendIntent, intent_id)
-        if intent is None:
+        key = await session.get(MessageKey, mid)
+        if key is None:
             return True
-        key = await session.get(MessageKey, intent.message_id)
         await lock(session, "send-message", key.id)
-        await session.refresh(intent)
+        reply = await live.get(key)
         conversation = await session.get(Conversation, key.conversation_id)
-        if intent.state == "IN_FLIGHT":
-            attempt = await session.get(SendAttempt, intent.attempt_id)
-            # This is a recovered committed attempt, never a reason to send again.
-            if attempt.state == "IN_FLIGHT":
-                attempt.state, intent.state = "UNKNOWN", "UNKNOWN"
-                await storage.event(key, attempt.id, stable("recovery", attempt.id), {"status": "UNKNOWN", "error": "Interrupted attempt; Meta may have received it. Automatic retry is disabled."})
-                session.add(attempt)
-                session.add(intent)
-                conversation = (await session.exec(select(Conversation).where(Conversation.id == conversation.id).with_for_update())).one()
-                await changed(session, conversation, "status", key.id)
-                await session.commit()
+        if not reply:
+            await live.finish(key)
             return True
-        if intent.state != "QUEUED" or intent.due_at > utcnow():
-            return intent.state != "QUEUED"
-        from sqlalchemy.orm import aliased
-        older, older_key = aliased(SendIntent), aliased(MessageKey)
-        predecessor = (await session.exec(select(older.id).join(older_key, older_key.id == older.message_id).where(
-            older_key.conversation_id == key.conversation_id, older.state.in_(["STAGING", "QUEUED", "IN_FLIGHT"]),
-            older.created_at < intent.created_at).limit(1))).first()
-        if predecessor:
-            # Step aside so the number's other conversations aren't held behind this one.
-            intent.due_at = utcnow() + timedelta(seconds=1)
-            session.add(intent)
+
+        async def finish(status, error, attempt_id=""):
+            await storage.event(key, attempt_id, stable("local-failure", key.id), {"status": status, "error": error})
+            await live.finish(key)
+            locked = (await session.exec(select(Conversation).where(Conversation.id == conversation.id).with_for_update())).one()
+            await changed(session, locked, "status", key.id)
             await session.commit()
+            return True
+
+        if reply["state"] == "IN_FLIGHT":
+            # This is a recovered committed attempt, never a reason to send again.
+            return await finish("UNKNOWN", "Interrupted attempt; Meta may have received it. Automatic retry is disabled.", reply["attempt"])
+        if reply["due"] is not None and reply["due"] > utcnow().timestamp():
             return False
+        if reply["state"] == "STAGING":
+            # The request died after reserving; finish it as a client retry would.
+            if not (await storage.contents(conversation, [key.id])).get(key.id):
+                # ponytail: without content there is nothing to send; the bubble was never shown.
+                await live.finish(key)
+                return True
+            await project(session, key)
+            await session.commit()
+            await queue(key)
+        # ponytail: replies leave oldest first per number; a retried reply can be overtaken by a later one.
         content = (await storage.contents(conversation, [key.id])).get(key.id)
         if not content:
             raise RuntimeError("Dispatch content is unavailable")
@@ -278,21 +266,13 @@ async def dispatch(intent_id, *, client=None):
                 if current != content["dispatch"]:
                     raise HTTPException(409, "Template changed after this reply was queued")
         except HTTPException as error:
-            await storage.event(key, "", stable("local-failure", key.id), {"status": "FAILED", "error": error.detail})
-            intent.state = "FAILED"
-            session.add(intent)
-            conversation = (await session.exec(select(Conversation).where(Conversation.id == conversation.id).with_for_update())).one()
-            await changed(session, conversation, "status", key.id)
-            await session.commit()
-            return True
+            return await finish("FAILED", error.detail)
         business_initiated = content["type"] == "template" and (conversation.last_inbound_at is None or conversation.last_inbound_at <= utcnow() - timedelta(hours=24))
         if business_initiated:
             from modules.broadcasts import allowance
             room = await allowance.check(key.phone_number_id, 1)
             if room.status in {"wait", "over"}:
-                intent.due_at = utcnow() + timedelta(hours=1)
-                session.add(intent)
-                await session.commit()
+                await live.schedule(key, utcnow() + timedelta(hours=1))
                 return False
         _, _, connection = await active_scope(session)
         from modules.whatsapp.connection import uses_environment
@@ -312,22 +292,14 @@ async def dispatch(intent_id, *, client=None):
         try:
             await validate(session, conversation, content["request"])
         except HTTPException as error:
-            await storage.event(key, "", stable("local-failure", key.id), {"status": "FAILED", "error": error.detail})
-            intent.state = "FAILED"
-            session.add(intent)
-            await changed(session, conversation, "status", key.id)
-            await session.commit()
-            return True
-        attempt = SendAttempt(intent_id=intent.id)
-        session.add(attempt)
-        await session.flush()
-        intent.attempt_id, intent.state = attempt.id, "IN_FLIGHT"
-        session.add(intent)
+            return await finish("FAILED", error.detail)
+        aid, tries, started_at = uid(), reply["tries"] + 1, utcnow()
+        # Saved before the external call, so a crash leaves it UNKNOWN rather than sending again.
+        await live.update(key, state="IN_FLIGHT", attempt=aid, tries=tries)
         conversation = (await session.exec(select(Conversation).where(Conversation.id == conversation.id).with_for_update())).one()
         await changed(session, conversation, "status", key.id)
-        payload["biz_opaque_callback_data"] = f"inbox:v1:{conversation.id}:{key.id}:{attempt.id}"
-        await session.commit()  # Before the external call, including its callback route.
-        aid, mid = attempt.id, key.id
+        payload["biz_opaque_callback_data"] = f"inbox:v1:{conversation.id}:{key.id}:{aid}"
+        await session.commit()
     state, response, retry_eligible, number_throttle = "UNKNOWN", {}, False, False
     try:
         response = await whatsapp.send_message(payload, phone_number_id=key.phone_number_id, client=client, access_token=token)
@@ -342,39 +314,34 @@ async def dispatch(intent_id, *, client=None):
         number_throttle = retry_eligible and error.code != 131056
     except Exception as error:
         response = {"error": type(error).__name__}
+    retry = retry_eligible and tries < 5
     async with AsyncSession(engine, expire_on_commit=False) as session:
-        await lock(session, "send-message", mid)
-        key = await session.get(MessageKey, mid)
-        attempt = await session.get(SendAttempt, aid)
-        intent = await session.get(SendIntent, attempt.intent_id)
-        await storage.event(key, aid, stable("outcome", aid), {"status": state, "response": response})
+        await lock(session, "send-message", key.id)
+        key = await session.get(MessageKey, key.id)
+        # A rejection that will be retried isn't shown as FAILED.
+        await storage.event(key, aid, stable("outcome", aid), {"status": "RETRYING" if retry else state, "response": response})
         if state == "ACCEPTED" and business_initiated:
             from modules.analytics import clickhouse
-            conversation = await session.get(Conversation, key.conversation_id)
             await clickhouse.insert("inbox_template_usage", [{"message_id": key.id, "waba_id": key.waba_id,
                 "phone_number_id": key.phone_number_id, "contact_id": conversation.contact_id,
-                "destination": conversation.phone, "created_at": attempt.started_at}])
+                "destination": conversation.phone, "created_at": started_at}])
         if state == "ACCEPTED":
             await route(session, key, aid, wamid)
-            attempt.wamid = wamid
-        if RANK[state] > RANK[attempt.state]:
-            attempt.state = state
-        attempt.finished_at = utcnow()
-        intent.state = attempt.state
-        if retry_eligible and attempt.state == "FAILED":
-            from sqlalchemy import func
-            count = (await session.exec(select(func.count()).select_from(SendAttempt).where(SendAttempt.intent_id == intent.id))).one()
-            if count < 5:
-                intent.state, intent.due_at = "QUEUED", utcnow() + timedelta(seconds=min(120, 2 ** count * 5))
-        session.add(attempt)
-        session.add(intent)
+            key.wamid = wamid
+            session.add(key)
+        if retry:
+            due = utcnow() + timedelta(seconds=min(120, 2 ** tries * 5))
+            await live.update(key, state="QUEUED")
+            await live.schedule(key, due)
+        else:
+            await live.finish(key)
         conversation = (await session.exec(select(Conversation).where(Conversation.id == key.conversation_id).with_for_update())).one()
         await changed(session, conversation, "status", key.id)
         await session.commit()
-    if number_throttle and intent.state == "QUEUED":
+    if retry and number_throttle:
         from modules.inbox.coordinator import block
-        await block(key.phone_number_id, intent.due_at)
-    return intent.state != "QUEUED"
+        await block(key.phone_number_id, due)
+    return not retry
 
 
 async def service_interactive(number, *, limit=4):
@@ -382,41 +349,36 @@ async def service_interactive(number, *, limit=4):
     how many finished."""
     if not settings.inbox_replies_enabled:
         return 0
-    async with AsyncSession(engine) as session:
-        rows = (await session.exec(select(SendIntent.id).join(MessageKey, MessageKey.id == SendIntent.message_id)
-            .where(MessageKey.phone_number_id == number, SendIntent.state.in_(["QUEUED", "IN_FLIGHT"]),
-                   SendIntent.due_at <= utcnow()).order_by(SendIntent.created_at, SendIntent.id).limit(limit))).all()
     done = 0
     async with httpx.AsyncClient(timeout=30) as client:
-        for intent_id in rows:
+        for mid in await live.due(number, limit):
             try:
-                done += await dispatch(intent_id, client=client)
+                done += await dispatch(mid, client=client)
             except Exception as error:
-                await deferred(intent_id, error)
+                await deferred(mid, error)
     return done
 
 
-async def deferred(intent_id, error):
+async def deferred(mid, error):
     """A dispatch raised. A preparation rejection has no provider attempt and fails; a recording
     error after an attempt stays UNKNOWN, never resendable. Anything else is tried again later."""
     import logging
     permanent = isinstance(error, ValueError) or (isinstance(error, whatsapp.MetaApiError) and error.status_code in {400, 404, 410})
-    logging.getLogger(__name__).warning("Dispatch of intent %s failed (%s), permanent=%s", intent_id, type(error).__name__, permanent)
+    logging.getLogger(__name__).warning("Dispatch of message %s failed (%s), permanent=%s", mid, type(error).__name__, permanent)
     async with AsyncSession(engine, expire_on_commit=False) as session:
-        intent = await session.get(SendIntent, intent_id)
-        key = await session.get(MessageKey, intent.message_id)
+        key = await session.get(MessageKey, mid)
         await lock(session, "send-message", key.id)
-        await session.refresh(intent)
-        if intent.state not in {"QUEUED", "IN_FLIGHT"}:
+        reply = await live.get(key)
+        if reply.get("state") not in {"QUEUED", "IN_FLIGHT", "STAGING"}:
             return
         if permanent:
-            intent.state = "UNKNOWN" if intent.attempt_id else "FAILED"
-            await storage.event(key, intent.attempt_id or "", stable("dispatch-failure", intent.id),
-                {"status": intent.state, "error": "Attachment preparation or send bookkeeping failed: " + type(error).__name__})
+            state = "UNKNOWN" if reply.get("attempt") else "FAILED"
+            await storage.event(key, reply.get("attempt", ""), stable("dispatch-failure", key.id),
+                {"status": state, "error": "Attachment preparation or send bookkeeping failed: " + type(error).__name__})
+            await live.finish(key)
             c = (await session.exec(select(Conversation).where(Conversation.id == key.conversation_id).with_for_update())).one()
             await changed(session, c, "status", key.id)
+            await session.commit()
         else:
             # ponytail: fixed delay; an interrupted IN_FLIGHT attempt becomes UNKNOWN on the next try.
-            intent.due_at = utcnow() + timedelta(seconds=30)
-        session.add(intent)
-        await session.commit()
+            await live.schedule(key, utcnow() + timedelta(seconds=30))
