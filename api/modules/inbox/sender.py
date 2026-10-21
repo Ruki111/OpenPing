@@ -30,7 +30,7 @@ async def validate(session, conversation, body):
         raise HTTPException(409, "The original sender connection is unavailable")
     if not conversation.phone:
         raise HTTPException(409, "Replying to this phone-less identity is not yet supported")
-    if (await session.exec(select(OptOut.id).where(OptOut.waba_id == conversation.waba_id, OptOut.phone == conversation.phone))).first():
+    if (await session.exec(select(OptOut.id).where(OptOut.waba_id == conversation.waba_id, OptOut.phone == conversation.phone, OptOut.suppressed))).first():
         raise HTTPException(409, "This destination is suppressed. A customer inquiry does not remove an opt-out.")
     if kind != "template" and (conversation.last_inbound_at is None or conversation.last_inbound_at <= utcnow() - timedelta(hours=24)):
         raise HTTPException(409, "The 24-hour reply window is closed. Choose an approved template.")

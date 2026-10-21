@@ -31,6 +31,15 @@ _COLUMN_ADDITIONS = (
     # Replies are not deduplicated by a client key.
     "ALTER TABLE inbox_send_intents DROP COLUMN IF EXISTS request_key",
     "ALTER TABLE inbox_send_intents DROP COLUMN IF EXISTS payload_hash",
+    # Consent lives in opt_outs: a START keeps its row, unsuppressed, with the keyword's time.
+    "ALTER TABLE opt_outs ADD COLUMN IF NOT EXISTS suppressed BOOLEAN NOT NULL DEFAULT TRUE",
+    "ALTER TABLE opt_outs ADD COLUMN IF NOT EXISTS keyword_at TIMESTAMPTZ",
+    """DO $$ BEGIN IF to_regclass('inbox_consent_clocks') IS NOT NULL THEN
+        INSERT INTO opt_outs (waba_id, phone, source, suppressed, keyword_at, created_at)
+        SELECT waba_id, phone, 'keyword', FALSE, COALESCE(provider_at, NOW()), NOW() FROM inbox_consent_clocks
+        ON CONFLICT (waba_id, phone) DO UPDATE SET keyword_at = EXCLUDED.keyword_at;
+        DROP TABLE inbox_consent_clocks;
+    END IF; END $$""",
     "ALTER TABLE templates ADD COLUMN IF NOT EXISTS status VARCHAR NOT NULL DEFAULT 'DRAFT'",
     "ALTER TABLE templates ADD COLUMN IF NOT EXISTS meta_template_id VARCHAR",
     "ALTER TABLE templates ADD COLUMN IF NOT EXISTS waba_id VARCHAR",

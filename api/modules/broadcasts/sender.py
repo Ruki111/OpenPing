@@ -169,7 +169,7 @@ async def _send_one(run: _Run, target: _Target) -> None:
         async with AsyncSession(engine) as check_session:
             current = (await check_session.exec(select(Broadcast.status, Broadcast.lease_generation)
                 .where(Broadcast.id == broadcast.id))).first()
-            suppressed = (await check_session.exec(select(OptOut.id).where(OptOut.waba_id == broadcast.waba_id, OptOut.phone == target.phone))).first()
+            suppressed = (await check_session.exec(select(OptOut.id).where(OptOut.waba_id == broadcast.waba_id, OptOut.phone == target.phone, OptOut.suppressed))).first()
             if suppressed:
                 target.row = _event(broadcast, contact_id, "SKIPPED", error="Opted out before dispatch")
                 return
@@ -704,6 +704,7 @@ async def _run_claimed(session: AsyncSession, broadcast_id: int, *, sliced: bool
                         select(OptOut.phone).where(
                             OptOut.waba_id == broadcast.waba_id,
                             OptOut.phone.in_([t.phone for t in targets]),
+                            OptOut.suppressed,
                         )
                     )).all()
                 )

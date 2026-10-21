@@ -9,8 +9,6 @@ from datetime import datetime
 from uuid import uuid4
 
 import aio_pika
-from sqlalchemy import delete
-from sqlalchemy.dialects.postgresql import insert
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -19,7 +17,6 @@ from modules.broadcasts.model import OptOut
 from modules.broadcasts.queue import get_channel
 from modules.db.session import engine
 from modules.environment_variable_settings import settings
-from modules.inbox.model import ConsentClock
 from modules.inbox.service import inbound, lock, provider_time
 from modules.templates.model import utcnow
 
@@ -100,23 +97,25 @@ async def consent(session, waba, message, received_at):
     if words not in _OPT_IN_WORDS | _OPT_OUT_WORDS or not isinstance(identity, str) or not identity.isascii() or not identity.isdigit():
         return
     await lock(session, "consent", waba, identity)
-    clock = (await session.exec(select(ConsentClock).where(ConsentClock.waba_id == waba, ConsentClock.phone == identity))).first()
+    row = (await session.exec(select(OptOut).where(OptOut.waba_id == waba, OptOut.phone == identity))).first()
     when = provider_time(message.get("timestamp"), received_at)
     suppress = words in _OPT_OUT_WORDS
-    # Unknown order is conservative; same-time STOP dominates START.
-    if not suppress and (when is None or (clock and (clock.provider_at is None or when <= clock.provider_at))):
+    # An unknown time can block but never unblock; a same-time STOP dominates START.
+    if when is None:
+        if not suppress:
+            return
+        when = received_at
+    if row and row.keyword_at and (when < row.keyword_at or (when == row.keyword_at and not suppress)):
         return
-    if suppress and clock and when and clock.provider_at and when < clock.provider_at:
-        return
-    if clock is None:
-        clock = ConsentClock(waba_id=waba, phone=identity)
-    clock.provider_at, clock.suppressed = when, suppress
-    session.add(clock)
-    if suppress:
-        await session.execute(insert(OptOut).values(waba_id=waba, phone=identity, source="keyword", created_at=utcnow()).on_conflict_do_nothing())
-    else:
+    if row is None:
+        row = OptOut(waba_id=waba, phone=identity, source="keyword", suppressed=False)
+    row.keyword_at = when
+    if suppress and not row.suppressed:
+        row.source, row.suppressed = "keyword", True
+    elif not suppress and row.source == "keyword":
         # A keyword START cannot clear a manual suppression.
-        await session.execute(delete(OptOut).where(OptOut.waba_id == waba, OptOut.phone == identity, OptOut.source == "keyword"))
+        row.suppressed = False
+    session.add(row)
 
 
 # Webhooks taken from the queue at a time. A batch is whatever is waiting,

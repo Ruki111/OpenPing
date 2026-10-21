@@ -285,18 +285,14 @@ Unique `(waba_id, phone_number_id, wamid)` prevents cross-scope matching. The re
 
 This is separate from the session-level sender advisory lock: the advisory lock decides whose turn it is, while this row decides when the next request may start.
 
-### 4.9 `inbox_consent_clocks`
-
-`id`, `waba_id`, `phone`, nullable `provider_at` and `suppressed` track keyword-event order. `(waba_id, phone)` is unique. Actual suppression is enforced through existing `opt_outs`; this clock prevents a late/replayed older START from removing a newer STOP.
-
-### 4.10 Existing tables the inbox reuses
+### 4.9 Existing tables the inbox reuses
 
 | Table | Inbox role |
 | --- | --- |
 | `contacts` | Global normalized phone identity and original creator/name |
 | `whatsapp_connections` | Deployment-wide WABA, business phone-number ID, credentials and connecting actor |
 | `templates` | Approval, language, name and components used to prepare/recheck template replies |
-| `opt_outs` | WABA + destination suppression, including existing manual suppression |
+| `opt_outs` | One consent row per WABA + phone. Only `suppressed` rows block; `keyword_at` (the latest STOP/START's provider time) stops a delayed older keyword overriding a newer one. A keyword START cannot clear a manual suppression |
 | `broadcasts` | Owner/WABA/number verification for quotes and statuses; slice progress and lease generation |
 | `users`, `roles` | Authentication, sending actor and operator permission |
 | `uploads` (and the upload's list in Redis) | Existing broadcast audience path; inbox does not create a new campaign recipient table |
@@ -508,7 +504,7 @@ Consent commands are exact, case-normalized whole phrases:
 | --- | --- |
 | `STOP`, `STOP PROMOTIONS`, `UNSUBSCRIBE`, `OPT OUT` | `START`, `SUBSCRIBE` |
 
-The consent clock uses validated provider time to prevent an older START undoing a newer STOP. An invalid-time START is ignored; uncertain ordering is handled conservatively. START does not remove a manually imposed opt-out. Ordinary inbound questions do not clear suppression. The current consent parser requires an ASCII-digit sender; aligning its handling of a leading `+` with the conversation normalizer remains work.
+`opt_outs.keyword_at` keeps the latest keyword's validated provider time to prevent an older START undoing a newer STOP. An invalid-time START is ignored; an invalid-time STOP still applies, timed at receipt. START does not remove a manually imposed opt-out. Ordinary inbound questions do not clear suppression. The current consent parser requires an ASCII-digit sender; aligning its handling of a leading `+` with the conversation normalizer remains work.
 
 ## 10. Message order, shared unread and revisions
 
@@ -985,7 +981,7 @@ Each pass considers up to 200 message keys, 100 assets, 1,000 changes and 1,000 
 
 Cleanup does not currently emit conversation revisions for key/asset expiration. An already loaded bubble can therefore show its old content/state until it is rehydrated; the download endpoint still enforces EXPIRED. Expiration refresh needs explicit coverage alongside media-completion refresh.
 
-Minimal keys, intents, attempts, conversations and consent clocks do not all have a complete deletion/compaction policy. Their growth and personal-data footprint require explicit decisions. The system has no complete conversation-erasure endpoint or defined backup erasure workflow. A 13-month TTL is not an immediate legal-erasure guarantee.
+Minimal keys, intents, attempts, conversations and consent rows do not all have a complete deletion/compaction policy. Their growth and personal-data footprint require explicit decisions. The system has no complete conversation-erasure endpoint or defined backup erasure workflow. A 13-month TTL is not an immediate legal-erasure guarantee.
 
 ## 20. Permissions and failure behavior
 

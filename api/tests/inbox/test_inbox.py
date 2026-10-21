@@ -382,6 +382,11 @@ async def run():
                 response = await client.post(f"/inbox/conversations/{cid}/messages", json=body)
                 check("reordered START cannot clear newer suppression", response.status_code == 409)
                 await process(payload(message(body="START", timestamp=now)))
+                await process(payload(message(body="STOP", timestamp=now - 30)))
+                from modules.broadcasts.model import OptOut
+                async with AsyncSession(engine) as session:
+                    consent = (await session.exec(select(OptOut).where(OptOut.phone == "919876543210"))).one()
+                check("a delayed older STOP cannot override the newer START", not consent.suppressed)
                 # Meta delivering the same webhook again changes nothing.
                 before = len(send_calls)
                 await process(payload(fixture))

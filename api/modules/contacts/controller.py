@@ -1,5 +1,5 @@
 from fastapi import HTTPException, Request, status
-from sqlalchemy import delete, func, or_, text
+from sqlalchemy import func, or_, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -9,6 +9,7 @@ from modules.broadcasts.payload import phone_digits
 from modules.contacts.model import Contact
 from modules.contacts.parser import normalize_phone
 from modules.contacts.schemas import ContactCreate
+from modules.inbox.service import lock
 from modules.middlewares import current_user_id
 from modules.templates.controller import _active_waba_id
 from modules.templates.model import utcnow
@@ -57,6 +58,7 @@ async def list_contacts(
                     select(OptOut.phone).where(
                         OptOut.waba_id == _active_waba_id(),
                         OptOut.phone.in_(list(phones.values())),
+                        OptOut.suppressed,
                     )
                 )
             ).all()
@@ -86,15 +88,22 @@ async def set_opt_out(
         )
 
     waba_id = _active_waba_id()
+    # Same lock as a STOP/START webhook, which reads then writes this row.
+    await lock(session, "consent", waba_id, phone)
     if opted_out:
         await session.execute(
             insert(OptOut)
             .values(waba_id=waba_id, phone=phone, source="manual", created_at=utcnow())
-            .on_conflict_do_nothing(index_elements=["waba_id", "phone"])
+            .on_conflict_do_update(
+                index_elements=["waba_id", "phone"], set_={"source": "manual", "suppressed": True}
+            )
         )
     else:
+        # Keep the row: its keyword time still outranks a delayed older STOP.
         await session.execute(
-            delete(OptOut).where(OptOut.waba_id == waba_id, OptOut.phone == phone)
+            update(OptOut)
+            .where(OptOut.waba_id == waba_id, OptOut.phone == phone)
+            .values(suppressed=False)
         )
     await session.commit()
     return {"message": "Opted out" if opted_out else "Opted back in", "opted_out": opted_out}
