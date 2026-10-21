@@ -207,7 +207,7 @@ One row per current scoped customer thread. There is no message body here.
 
 The list index covers `(waba_id, phone_number_id, last_activity_at, id)`. The API orders activity and ID descending. Name/phone substring search has no dedicated inbox search index in this model.
 
-### 4.4 `inbox_message_keys`
+### 4.3 `inbox_message_keys`
 
 One operational row per logical bubble, retained as a tombstone after content expiry.
 
@@ -228,7 +228,7 @@ Unique `(waba_id, phone_number_id, wamid)` handles provider-ID deduplication whe
 
 The ClickHouse content address is derived from this row's scope, conversation and internal message ID. There is no separate body/content-reference blob in PostgreSQL.
 
-### 4.5 `inbox_send_intents`
+### 4.4 `inbox_send_intents`
 
 | Columns | Meaning |
 | --- | --- |
@@ -242,7 +242,7 @@ The ClickHouse content address is derived from this row's scope, conversation an
 
 Unique `(sent_by, request_key)` means the same actor/key returns the same logical message. A changed conversation or body with the same key is a conflict. Different actors do not share one idempotency namespace. `(state, due_at)` supports due-work lookup.
 
-### 4.6 `inbox_send_attempts`
+### 4.5 `inbox_send_attempts`
 
 | Columns | Meaning |
 | --- | --- |
@@ -254,7 +254,7 @@ Unique `(sent_by, request_key)` means the same actor/key returns the same logica
 
 A retry creates a new attempt and preserves the rejected attempt. Full provider responses and errors are ClickHouse events. An attempt row is not proof of transmission: a crash immediately after its commit can still leave an ambiguous outcome.
 
-### 4.8 `inbox_media_assets`
+### 4.6 `inbox_media_assets`
 
 | Columns | Meaning |
 | --- | --- |
@@ -271,7 +271,7 @@ A retry creates a new attempt and preserves the rejected attempt. Full provider 
 
 There are no file bytes in this row. A cleanup index covers state/time. An outgoing upload can initially have no message association; normal staging associates it with a message.
 
-### 4.9 `inbox_provider_routes`
+### 4.7 `inbox_provider_routes`
 
 | Columns | Meaning |
 | --- | --- |
@@ -282,7 +282,7 @@ There are no file bytes in this row. A cleanup index covers state/time. An outgo
 
 Unique `(waba_id, phone_number_id, wamid)` prevents cross-scope matching. The references are application-managed. The same route cannot be silently reassigned to a different inbox message/attempt.
 
-### 4.11 `inbox_changes`
+### 4.8 `inbox_changes`
 
 | Columns | Meaning |
 | --- | --- |
@@ -294,17 +294,17 @@ Unique `(waba_id, phone_number_id, wamid)` prevents cross-scope matching. The re
 
 Unique `(conversation_id, revision)` ensures one change per revision. There is no content in the change row: the API rehydrates the affected keys from the other stores.
 
-### 4.12 `inbox_sender_budgets`
+### 4.9 `inbox_sender_budgets`
 
 `phone_number_id` is the primary key. `next_at` reserves the next paced send slot; nullable `blocked_until` applies a number-wide throttle deadline. A row lock serializes reservations across processes.
 
 This is separate from the session-level sender advisory lock: the advisory lock decides whose turn it is, while this row decides when the next request may start.
 
-### 4.14 `inbox_consent_clocks`
+### 4.10 `inbox_consent_clocks`
 
 `id`, `waba_id`, `phone`, nullable `provider_at` and `suppressed` track keyword-event order. `(waba_id, phone)` is unique. Actual suppression is enforced through existing `opt_outs`; this clock prevents a late/replayed older START from removing a newer STOP.
 
-### 4.15 Existing tables the inbox reuses
+### 4.11 Existing tables the inbox reuses
 
 | Table | Inbox role |
 | --- | --- |
@@ -378,7 +378,7 @@ Accepted outside-window template sends add usage here. Engine: `ReplacingMergeTr
 
 The daily audience estimator unions distinct broadcast contact identities with these inbox identities. Known contacts use a contact-ID identity, otherwise a phone identity. This is conservative local accounting, not authoritative portfolio billing: it cannot see external senders, and ambiguous acceptance can leave incomplete usage evidence.
 
-### 5.5 Storage confirmation and schema lifecycle
+### 5.4 Storage confirmation and schema lifecycle
 
 Writes use `async_insert=1, wait_for_async_insert=1`; the caller waits for ClickHouse storage confirmation. UTC timestamps are serialized at millisecond precision. Query values use typed parameters rather than user text interpolated into SQL.
 
