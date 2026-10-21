@@ -742,7 +742,7 @@ flowchart LR
     T --> D
 ```
 
-The broadcast consumer runs in sliced mode. A normal slice is bounded by `min(500, max(1, int(rate × INBOX_BROADCAST_SLICE_SECONDS)))` messages. At the default one-second target and standard budget that is 72 messages. Before a campaign slice it services up to four due interactive intents when replies are enabled.
+The broadcast consumer runs in sliced mode. A normal slice is bounded by `min(BROADCAST_CHUNK_SIZE, max(1, int(rate × INBOX_BROADCAST_SLICE_SECONDS)))` messages (chunk size default 500). At the default one-second target and standard budget that is 72 messages. Before a campaign slice it services up to four due interactive intents when replies are enabled.
 
 This is a **message-count bound**, not a guaranteed one-second wall-clock latency. Provider latency, database work and retry batches can stretch the turn; existing retry batches can include up to 500 entries. The retained smoke test is evidence for one workload, not a universal interactive latency guarantee.
 
@@ -1101,6 +1101,7 @@ See [the API environment example](../api/.env.example) and [settings](../api/mod
 | `INBOX_BROADCAST_SLICE_SECONDS` | `1` | Target used to derive normal campaign slice size |
 | `WEBHOOK_MAX_BYTES` | `4194304` | Maximum signed POST body |
 | `WEBHOOK_QUEUE_MAX_BYTES` | `1073741824` | Declared ingress queue capacity |
+| `WEBHOOK_BATCH_SIZE` | `500` | Webhooks taken from RabbitMQ at once (prefetch) and processed in one transaction |
 | `BROADCAST_RATE_LIMIT`, `BROADCAST_CONCURRENCY` | `0` | Existing optional caps for sender pacing/concurrency |
 | `VITE_API_URL` | `/api` | Frontend build-time API base; defaults to the same-origin proxy |
 | Session/JWT/cookie/origin settings | Deployment-specific | Existing authentication and browser API access |

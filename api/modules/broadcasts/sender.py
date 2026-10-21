@@ -31,7 +31,7 @@ logger = logging.getLogger(__name__)
 
 # Chunk size balances bookkeeping against pause latency and the number of UNKNOWN outcomes a crash
 # can leave.
-_CHUNK = 500
+_CHUNK = settings.broadcast_chunk_size
 # Reclaim SENDING broadcasts after missed heartbeats; the lease outlasts several beats, including
 # mid-chunk.
 LEASE = timedelta(seconds=60)

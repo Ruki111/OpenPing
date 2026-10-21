@@ -121,7 +121,7 @@ async def consent(session, waba, message, received_at):
 
 # Webhooks taken from the queue at a time. A batch is whatever is waiting,
 # so a quiet queue still answers each webhook at once.
-BATCH = 500
+BATCH = settings.webhook_batch_size
 
 
 async def process(envelope):

@@ -24,7 +24,7 @@ SCHEDULER_SECONDS = 1
 # Republish stale jobs to recover broker loss or pre-claim failures; duplicate jobs are idempotent.
 REPUBLISH_AFTER = timedelta(minutes=15)
 # Per tick. Anything beyond waits for the next tick.
-_SCHEDULER_BATCH = 500
+_SCHEDULER_BATCH = settings.broadcast_scheduler_batch
 
 
 # Jobs running in this process, so shutdown can cancel them into a hand-back.
