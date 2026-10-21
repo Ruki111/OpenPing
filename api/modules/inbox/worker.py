@@ -8,12 +8,11 @@ from sqlalchemy import delete, update
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from modules.analytics import clickhouse
 from modules.db.session import engine
 from modules.environment_variable_settings import settings
 from modules.inbox import sender, storage
 from modules.inbox.coordinator import sender_turn
-from modules.inbox.model import Change, Conversation, Job, MediaAsset, MessageKey, PendingStatus, Receipt, SendIntent
+from modules.inbox.model import Change, Conversation, Job, MediaAsset, MessageKey, PendingStatus, SendIntent
 from modules.inbox.service import active_scope, changed, enqueue, lock, project
 from modules.templates.model import utcnow
 from modules.whatsapp import client as whatsapp
@@ -74,33 +73,18 @@ async def run_job(job):
             await session.commit()
         return True
     if job.kind == "correlate":
-        from modules.webhooks.worker import elements
-        import base64
-        import json
         async with AsyncSession(engine, expire_on_commit=False) as session:
             pending = await session.get(PendingStatus, job.reference)
             if not pending or pending.resolved:
                 return True
-            receipt = await session.get(Receipt, pending.receipt_id)
-            body = await storage.archive(receipt.id)
-            if body is None:
-                raise ValueError("Raw archive unavailable for unresolved status")
-            payload = json.loads(base64.b64decode(body))
-            for path, family, waba, number, value, item in elements(payload):
-                if path == pending.path and family == "statuses":
-                    if not await sender.apply_status(session, waba, number, item, receipt.received_at):
-                        if job.attempts >= 10:
-                            receipt.state = "QUARANTINED"
-                            receipt.progress = {**receipt.progress, path: {"state": "QUARANTINED", "reason": "Unmatched provider identifier; retained for reconciliation"}}
-                            session.add(receipt)
-                            await session.commit()
-                            raise ValueError("Unmatched provider identifier")
-                        return False
-                    pending.resolved = True
-                    session.add(pending)
-                    await session.commit()
-                    return True
-            raise ValueError("Unmatched callback element")
+            if not await sender.apply_status(session, pending.waba_id, pending.phone_number_id, pending.item, pending.received_at):
+                if job.attempts >= 10:
+                    raise ValueError("Unmatched provider identifier")  # the job is FAILED, the row kept
+                return False
+            pending.resolved = True
+            session.add(pending)
+            await session.commit()
+            return True
     if job.kind == "read":
         async with AsyncSession(engine) as session:
             c = await session.get(Conversation, job.reference)
@@ -134,18 +118,6 @@ async def run_job(job):
                 c = (await session.exec(select(Conversation).where(Conversation.id == key.conversation_id).with_for_update())).one()
                 await changed(session, c, "media", key.id)
             await session.commit()
-        return True
-    if job.kind == "replay":
-        from modules.webhooks.worker import process
-        async with AsyncSession(engine) as session:
-            receipt = await session.get(Receipt, job.reference)
-            if not receipt or receipt.archive_expired:
-                return True
-            body = await storage.archive(receipt.id)
-            if body is None:
-                raise ValueError("Raw archive has expired")
-            await process({"id": receipt.id, "body": body, "digest": receipt.digest, "app_ref": receipt.app_ref,
-                "received_at": receipt.received_at.isoformat(), "waba": job.scope.split("/", 1)[0], "number": job.scope.split("/", 1)[1]})
         return True
     raise ValueError("Unknown job family")
 
@@ -214,18 +186,9 @@ async def cleanup():
             LocalObjects().path(asset.object_key).unlink(missing_ok=True)
             asset.state = "EXPIRED"
             session.add(asset)
-        receipts = (await session.exec(select(Receipt).where(Receipt.state == "COMPLETE", Receipt.archive_expired == False,
-            Receipt.completed_at < utcnow() - timedelta(days=7)).limit(100).with_for_update(skip_locked=True))).all()
-        for receipt in receipts:
-            pending = (await session.exec(select(Job.id).where(Job.reference == receipt.id, Job.state != "DONE").limit(1))).first()
-            pending_status = (await session.exec(select(PendingStatus.id).where(PendingStatus.receipt_id == receipt.id, PendingStatus.resolved == False).limit(1))).first()
-            if pending or pending_status:
-                continue
-            await clickhouse.execute("ALTER TABLE webhook_archive DELETE WHERE receipt_id = {r:String} SETTINGS mutations_sync=1", params={"r": receipt.id})
-            receipt.archive_expired = True
-            session.add(receipt)
         old_changes = select(Change.id).where(Change.created_at < utcnow() - timedelta(days=7)).limit(1000)
         await session.execute(delete(Change).where(Change.id.in_(old_changes)))
+        await session.execute(delete(PendingStatus).where(PendingStatus.resolved == True))
         old_jobs = select(Job.id).where(Job.state == "DONE", Job.due_at < utcnow() - timedelta(days=7)).limit(1000)
         await session.execute(delete(Job).where(Job.id.in_(old_jobs)))
         from modules.inbox.model import ProviderRoute
@@ -281,7 +244,7 @@ async def maintenance():
 async def run_forever():
     async with asyncio.TaskGroup() as tasks:
         tasks.create_task(loop(["send"]))
-        tasks.create_task(loop(["read", "replay", "stage", "correlate"]))
+        tasks.create_task(loop(["read", "stage", "correlate"]))
         for _ in range(2):
             tasks.create_task(loop(["media"]))
         tasks.create_task(maintenance())

@@ -1,4 +1,5 @@
-"""Confirmed raw intake and resumable element-level webhook processing."""
+"""Confirmed raw intake and idempotent element-level webhook processing: handlers key on Meta's
+ids, so a retried or duplicate webhook changes nothing it already applied."""
 import asyncio
 import base64
 import hashlib
@@ -8,7 +9,7 @@ from datetime import datetime
 from uuid import uuid4
 
 import aio_pika
-from sqlalchemy import delete, update
+from sqlalchemy import delete
 from sqlalchemy.dialects.postgresql import insert
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -18,7 +19,7 @@ from modules.broadcasts.model import OptOut
 from modules.broadcasts.queue import get_channel
 from modules.db.session import engine
 from modules.environment_variable_settings import settings
-from modules.inbox.model import ConsentClock, PendingStatus, Receipt
+from modules.inbox.model import ConsentClock, PendingStatus
 from modules.inbox.service import enqueue, inbound, lock, provider_time, stable
 from modules.templates.model import utcnow
 
@@ -30,7 +31,7 @@ async def declare(channel):
     return await channel.declare_queue(QUEUE, durable=True, arguments={
         "x-queue-type": "quorum", "x-overflow": "reject-publish",
         "x-max-length-bytes": settings.webhook_queue_max_bytes,
-        # Retain failing accepted work; application handles quarantine explicitly.
+        # RabbitMQ doesn't count nack-requeues here; envelopes carry their own attempts.
         "x-delivery-limit": -1,
     })
 
@@ -42,16 +43,20 @@ async def publish(raw, *, receipt_id=None, received_at=None, waba=None, number=N
         "digest": hashlib.sha256(raw).hexdigest(), "body": base64.b64encode(raw).decode(),
         "app_ref": "meta-primary", "waba": settings.meta_waba_id if waba is None else waba, "number": settings.meta_phone_number_id if number is None else number,
     }
+    await _send(envelope)
+    return receipt_id
+
+
+async def _send(envelope):
     channel = await get_channel()
     await declare(channel)
     confirmation = await channel.default_exchange.publish(aio_pika.Message(
-        json.dumps(envelope).encode(), message_id=receipt_id, content_type="application/json",
+        json.dumps(envelope).encode(), message_id=envelope["id"], content_type="application/json",
         delivery_mode=aio_pika.DeliveryMode.PERSISTENT), routing_key=QUEUE, mandatory=True, timeout=10)
     # aio-pika raises on Nack/Reject/unroutable/timeout; disallow disabled confirms.
     from pamqp.commands import Basic
     if not isinstance(confirmation, Basic.Ack):
         raise RuntimeError("Webhook publication was not confirmed")
-    return receipt_id
 
 
 def elements(payload):
@@ -122,55 +127,29 @@ BATCH = 500
 async def process(envelope):
     """One webhook; raises if any part of it is to be retried."""
     if await process_batch([envelope]):
-        raise RuntimeError("Receipt has unresolved elements")
+        raise RuntimeError("Webhook has parts to retry")
 
 
 async def process_batch(envelopes):
-    """Archive/status writes precede one transaction; return retry receipt IDs. Exceptions
-    redeliver the whole batch safely through idempotent ClickHouse writes."""
+    """Apply every element in one transaction, a savepoint each; return the ids of webhooks to
+    retry. Malformed elements are logged and skipped; nothing else is kept about a webhook."""
     from modules.webhooks import controller
     from modules.inbox.sender import apply_status, index_broadcast_status
     work, retry = {}, []
     for envelope in envelopes:
         raw = base64.b64decode(envelope["body"], validate=True)
         if hashlib.sha256(raw).hexdigest() != envelope["digest"]:
-            raise ValueError("Raw receipt digest mismatch")
+            raise ValueError("Raw webhook digest mismatch")
         work[envelope["id"]] = (envelope, raw, datetime.fromisoformat(envelope["received_at"]))
-    async with AsyncSession(engine) as session:
-        for known in (await session.exec(select(Receipt).where(Receipt.id.in_(list(work))))).all():
-            if known.state == "COMPLETE" or known.archive_expired:
-                del work[known.id]  # A late broker delivery cannot recreate an expired archive.
-    if not work:
-        return retry
-    await clickhouse.insert("webhook_archive", [
-        {"receipt_id": rid, "received_at": received_at, "body": envelope["body"]}
-        for rid, (envelope, _, received_at) in work.items()])
-    async with AsyncSession(engine, expire_on_commit=False) as session:
-        await session.execute(insert(Receipt).values([
-            {"id": rid, "app_ref": envelope["app_ref"], "digest": envelope["digest"], "waba_id": envelope["waba"],
-             "phone_number_id": envelope["number"], "received_at": received_at, "state": "PENDING", "progress": {},
-             "attempts": 0, "archive_expired": False}
-            for rid, (envelope, _, received_at) in work.items()]).on_conflict_do_nothing())
-        await session.execute(update(Receipt).where(Receipt.id.in_(list(work))).values(attempts=Receipt.attempts + 1))
-        await session.commit()
     events = []
     async with AsyncSession(engine, expire_on_commit=False) as session:
-        receipts = (await session.exec(select(Receipt).where(Receipt.id.in_(list(work)))
-                                       .order_by(Receipt.id).with_for_update())).all()
-        for receipt in receipts:
-            if receipt.state == "COMPLETE" or receipt.archive_expired:
-                continue
-            envelope, raw, received_at = work[receipt.id]
+        for receipt_id, (envelope, raw, received_at) in work.items():
             try:
                 payload = json.loads(raw)
             except (ValueError, UnicodeDecodeError):
                 payload = None
-            progress = dict(receipt.progress)
             budget = [controller._MAX_COMPONENT_FETCHES]
             for path, family, waba, number, value, item in elements(payload):
-                if progress.get(path, {}).get("state") in {"DONE", "QUARANTINED"}:
-                    continue
-                state, reason = "DONE", None
                 try:
                     # A savepoint per element: a bad one is undone alone.
                     async with session.begin_nested():
@@ -192,8 +171,9 @@ async def process_batch(envelopes):
                                 rows = await controller._own_broadcasts(session, rows)
                                 await index_broadcast_status(session, waba, number, item, rows)
                                 if not controller._callback(item)[0] and item.get("id"):
-                                    pid = stable("pending-status", receipt.id, path)
-                                    await session.execute(insert(PendingStatus).values(id=pid, receipt_id=receipt.id, path=path,
+                                    # The status itself is kept until its send response names it.
+                                    pid = stable("pending-status", receipt_id, path)
+                                    await session.execute(insert(PendingStatus).values(id=pid, item=item, received_at=received_at,
                                         waba_id=waba, phone_number_id=number, wamid=str(item["id"]), resolved=False).on_conflict_do_nothing())
                                     await enqueue(session, "correlate", pid, number)
                         elif family in controller.TEMPLATE_FIELDS:
@@ -202,22 +182,18 @@ async def process_batch(envelopes):
                             raise ValueError("Unsupported event family")
                     events += rows
                 except (ValueError, TypeError, KeyError) as error:
-                    state, reason = "QUARANTINED", str(error)[:200]
-                except Exception as error:
-                    logger.exception("Receipt %s element %s failed", receipt.id, path)
-                    state, reason = ("QUARANTINED" if receipt.attempts >= 10 else "RETRY"), type(error).__name__
-                progress[path] = {"state": state, "reason": reason}
-            states = [p["state"] for p in progress.values()]
-            receipt.progress = progress
-            receipt.state = "RETRY" if "RETRY" in states else "QUARANTINED" if "QUARANTINED" in states else "COMPLETE"
-            if receipt.state == "COMPLETE":
-                receipt.completed_at = utcnow()
-            elif receipt.state == "RETRY":
-                retry.append(receipt.id)
-            session.add(receipt)
+                    logger.warning("Webhook %s element %s skipped: %s", receipt_id, path, str(error)[:200])
+                except Exception:
+                    logger.exception("Webhook %s element %s failed", receipt_id, path)
+                    if receipt_id not in retry:
+                        retry.append(receipt_id)
         await clickhouse.insert("message_events", events)
         await session.commit()
     return retry
+
+
+# A webhook still failing after this many tries is dropped, loudly.
+MAX_ATTEMPTS = 10
 
 
 async def _failed(messages):
@@ -245,7 +221,20 @@ async def on_messages(messages):
     if failed:
         await asyncio.sleep(2)
         for message in failed:
-            await message.nack(requeue=True)
+            try:
+                envelope = json.loads(message.body)
+                envelope["attempts"] = envelope.get("attempts", 0) + 1
+            except (ValueError, AttributeError):
+                logger.error("Unreadable webhook message %r; dropping it", message.body[:200])
+                await message.ack()
+                continue
+            if envelope["attempts"] >= MAX_ATTEMPTS:
+                logger.error("Webhook %s failed %d times; dropping it", envelope.get("id"), envelope["attempts"])
+                await message.ack()
+                continue
+            # Requeued as a new message carrying the count; a crash before the ack only repeats it.
+            await _send(envelope)
+            await message.ack()
 
 
 async def run_forever():

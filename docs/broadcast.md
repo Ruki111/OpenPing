@@ -200,15 +200,13 @@ sequenceDiagram
     participant D as Dashboard
     M->>A: POST /webhooks/whatsapp (signed raw body)
     A->>A: Verify signature and intake limits
-    A->>Q: Publish raw receipt
+    A->>Q: Publish raw webhook
     Q-->>A: Durable publisher confirmation
     A-->>M: 200 acknowledged
-    Q-->>W: Deliver receipts in batches
-    W->>C: Archive raw receipts
-    W->>P: Track receipt and element progress
+    Q-->>W: Deliver webhooks in batches
     W->>W: Match WABA, callback IDs, and provider routes
     W->>C: Append idempotent message events
-    W->>P: Commit progress; retain retry/quarantine state
+    W->>P: Commit; a webhook to retry is queued again (max 10 tries)
     W->>Q: Settle processed deliveries
     D->>A: Poll broadcast counts and recipients
     A->>C: Read each contact's strongest event
@@ -216,8 +214,8 @@ sequenceDiagram
 ```
 
 HTTP acceptance confirms queue persistence, before domain processing. Worker
-failures retry asynchronously; malformed or repeatedly failing elements can
-be quarantined. Repeated and out-of-order statuses cannot regress confirmed
+failures retry asynchronously; malformed elements are logged and skipped, and
+a webhook still failing after ten tries is dropped with an error log. Repeated and out-of-order statuses cannot regress confirmed
 delivery. A callback must match the broadcast's WABA to update its report.
 
 ## Recover after interruption

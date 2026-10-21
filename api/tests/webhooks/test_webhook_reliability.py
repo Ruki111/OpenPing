@@ -190,7 +190,8 @@ async def run(report: Path | None = None) -> int:
                         raise AssertionError("Expected commit failure")
                     except IntegrityError:
                         pass
-                check("commit failure retains confirmed work for worker retry", response.status_code == 200 and await receipt(commit_mid) is None)
+                # Status rows may already be in ClickHouse; the redelivery below rewrites them idempotently.
+                check("commit failure leaves confirmed work for worker retry", response.status_code == 200)
                 response = await post(client, commit_payload)
                 check("redelivery after failed commit persists exactly one receipt", response.status_code == 200 and (await receipt(commit_mid))["status"] == "READ" and await count_receipts(commit_mid) == 1)
 
@@ -212,13 +213,15 @@ async def run(report: Path | None = None) -> int:
 
                 class Delivery:
                     def __init__(self, envelope):
-                        self.body, self.acked, self.nacked = json.dumps(envelope).encode(), False, False
+                        self.body, self.acked = json.dumps(envelope).encode(), False
 
                     async def ack(self):
                         self.acked = True
 
-                    async def nack(self, requeue):
-                        self.nacked = requeue
+                def resending():
+                    """Capture what the worker queues again instead of RabbitMQ."""
+                    resent = []
+                    return resent, patch.object(worker, "_send", AsyncMock(side_effect=resent.append))
 
                 def deliveries(*states):
                     mids = [f"wamid.{RUN}.batch-{uuid4().hex}" for _ in states]
@@ -239,17 +242,24 @@ async def run(report: Path | None = None) -> int:
                 with patch.object(clickhouse, "insert", counted), patch.object(worker.asyncio, "sleep", AsyncMock()):
                     await worker.on_messages(batch)
                 stored = [await receipt(m) for m in mids]
-                check("a batch of three is stored with one archive and one status insert",
-                      inserts == ["webhook_archive", "message_events"] and all(d.acked for d in batch)
+                check("a batch of three is stored with one status insert",
+                      inserts == ["message_events"] and all(d.acked for d in batch)
                       and [s and s["status"] for s in stored] == ["DELIVERED", "READ", "DELIVERED"])
 
                 mids, batch = deliveries("delivered", "read")
                 batch[0].body = batch[0].body.replace(b'"digest": "', b'"digest": "0')
-                with patch.object(worker.asyncio, "sleep", AsyncMock()):
+                resent, holding = resending()
+                with patch.object(worker.asyncio, "sleep", AsyncMock()), holding:
                     await worker.on_messages(batch)
-                check("one bad webhook is requeued alone; the rest of its batch is stored",
-                      batch[0].nacked and not batch[0].acked and batch[1].acked
-                      and (await receipt(mids[1]))["status"] == "READ")
+                check("one bad webhook is requeued alone, counting the try; the rest of its batch is stored",
+                      [e["attempts"] for e in resent] == [1] and resent[0]["id"] == json.loads(batch[0].body)["id"]
+                      and all(d.acked for d in batch) and (await receipt(mids[1]))["status"] == "READ")
+
+                tired = Delivery({**json.loads(batch[0].body), "attempts": worker.MAX_ATTEMPTS - 1})
+                resent, holding = resending()
+                with patch.object(worker.asyncio, "sleep", AsyncMock()), holding:
+                    await worker.on_messages([tired])
+                check("a webhook failing its last try is dropped, not requeued", tired.acked and resent == [])
 
                 mids, batch = deliveries("delivered", "read")
 
@@ -258,13 +268,14 @@ async def run(report: Path | None = None) -> int:
                         raise httpx.ConnectError("synthetic ClickHouse outage")
                     return await real_insert(table, rows, **kwargs)
 
-                with patch.object(clickhouse, "insert", statuses_down), patch.object(worker.asyncio, "sleep", AsyncMock()):
+                resent, holding = resending()
+                with patch.object(clickhouse, "insert", statuses_down), patch.object(worker.asyncio, "sleep", AsyncMock()), holding:
                     await worker.on_messages(batch)
                 lost = [await receipt(m) for m in mids]
-                again = [Delivery(json.loads(d.body)) for d in batch]
+                again = [Delivery(e) for e in resent]
                 await worker.on_messages(again)
                 check("ClickHouse down for a batch: all requeued, then each stored once",
-                      all(d.nacked and not d.acked for d in batch) and lost == [None, None]
+                      len(resent) == 2 and all(d.acked for d in batch) and lost == [None, None]
                       and all(d.acked for d in again) and [await count_receipts(m) for m in mids] == [1, 1])
 
                 late_bid, late_mid = await campaign(client)

@@ -33,7 +33,7 @@ async def main() -> None:
     assert await clickhouse.init_clickhouse() is True
     tables = (await scalar("SELECT groupArray(name) FROM (SELECT name FROM system.tables "
                            "WHERE database = 'openping_tests' ORDER BY name)"))
-    assert tables == "['inbox_content','inbox_events','inbox_template_usage','message_events','message_events_v1','webhook_archive']", tables
+    assert tables == "['inbox_content','inbox_events','inbox_template_usage','message_events','message_events_v1']", tables
     assert await scalar("SELECT count() FROM message_events_v1") == "1"
 
     engine, sorting_key = (
