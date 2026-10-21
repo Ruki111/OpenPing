@@ -73,23 +73,6 @@ class Change(SQLModel, table=True):
     created_at: datetime = timefield()
 
 
-class Receipt(SQLModel, table=True):
-    __tablename__ = "webhook_receipts"
-    __table_args__ = (Index("ix_webhook_receipt_cleanup", "state", "archive_expired", "completed_at"),)
-    id: str = Field(primary_key=True)
-    app_ref: str
-    waba_id: str = ""
-    phone_number_id: str = ""
-    digest: str
-    received_at: datetime = timefield()
-    completed_at: datetime | None = timefield(True)
-    state: str = Field(default="PENDING", index=True)
-    progress: dict = Field(default_factory=dict, sa_column=Column(JSONB, nullable=False))
-    attempts: int = 0
-    replayed_by: int | None = None
-    archive_expired: bool = False
-
-
 class ConsentClock(SQLModel, table=True):
     __tablename__ = "inbox_consent_clocks"
     __table_args__ = (UniqueConstraint("waba_id", "phone"),)
@@ -178,11 +161,11 @@ class SenderBudget(SQLModel, table=True):
 
 
 class PendingStatus(SQLModel, table=True):
-    """A scoped route and raw reference for a callback preceding its send response."""
+    """A status callback that arrived before its send response, kept until it can be applied."""
     __tablename__ = "inbox_pending_statuses"
     id: str = Field(primary_key=True)
-    receipt_id: str = Field(foreign_key="webhook_receipts.id", index=True)
-    path: str
+    item: dict = Field(sa_column=Column(JSONB, nullable=False))
+    received_at: datetime = timefield()
     waba_id: str
     phone_number_id: str
     wamid: str = Field(index=True)

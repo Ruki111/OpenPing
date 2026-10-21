@@ -28,7 +28,7 @@ from modules.broadcasts import queue as broadcast_queue
 from modules.db.session import engine, init_db
 from modules.environment_variable_settings import settings
 from modules.inbox import sender, storage, worker as jobs
-from modules.inbox.model import Conversation, MediaAsset, MessageKey, Receipt, SendAttempt, SendIntent
+from modules.inbox.model import Conversation, MediaAsset, MessageKey, SendAttempt, SendIntent
 from modules.templates.model import utcnow
 from modules.webhooks import worker as ingress
 from modules.whatsapp import client as whatsapp
@@ -165,10 +165,10 @@ async def run():
                 read2 = await client.post(f"/inbox/conversations/{cid}/read", json={"through_seq": 0})
                 check("shared read watermark is monotonic", read2.json()["read_seq"] == rendered)
                 bad = message("wamid.malformed", text="bad shape")
-                partial = await process(payload(bad, message("wamid.neighbor", body="Valid neighbor")))
+                await process(payload(bad, message("wamid.neighbor", body="Valid neighbor")))
                 async with AsyncSession(engine) as session:
-                    receipt = await session.get(Receipt, partial["id"])
-                    check("malformed element is quarantined while its neighbor commits", receipt.state == "QUARANTINED" and any(p["state"] == "DONE" for p in receipt.progress.values()))
+                    keys = (await session.exec(select(MessageKey.wamid).where(MessageKey.wamid.in_(["wamid.malformed", "wamid.neighbor"])))).all()
+                    check("malformed element is skipped while its neighbor commits", keys == ["wamid.neighbor"])
                 opaque = await process(payload(message("wamid.opaque", phone="bsuid:abc-123")))
                 async with AsyncSession(engine) as session:
                     key = (await session.exec(select(MessageKey).where(MessageKey.wamid == "wamid.opaque"))).one()
@@ -190,9 +190,9 @@ async def run():
                 async with AsyncSession(engine) as session:
                     relinked = (await session.exec(select(Conversation).where(Conversation.phone == future_phone))).one()
                     check("an unlinked conversation links its contact on the next inbound", relinked.contact_id == contact_id)
-                foreign = await process(payload(message("wamid.foreign"), waba="foreign-waba"))
+                await process(payload(message("wamid.foreign"), waba="foreign-waba"))
                 async with AsyncSession(engine) as session:
-                    check("foreign WABA payload is quarantined", (await session.get(Receipt, foreign["id"])).state == "QUARANTINED")
+                    check("foreign WABA payload is skipped", not (await session.exec(select(MessageKey).where(MessageKey.wamid == "wamid.foreign"))).first())
                 body = {"type": "text", "text": "Reply once"}
                 key = str(uuid4())
                 responses = await asyncio.gather(*[client.post(f"/inbox/conversations/{cid}/messages", json=body, headers={"Idempotency-Key": key}) for _ in range(3)])
@@ -362,14 +362,12 @@ async def run():
                 response = await client.post(f"/inbox/conversations/{cid}/messages", json=body, headers={"Idempotency-Key": str(uuid4())})
                 check("reordered START cannot clear newer suppression", response.status_code == 409)
                 await process(payload(message(body="START", timestamp=now)))
-                # Safe replay of both incoming content and existing outgoing receipt.
+                # Meta delivering the same webhook again changes nothing.
                 before = len(send_calls)
-                replay = await client.post(f"/webhooks/events/{env['id']}/replay")
-                check("authorized raw replay is queued", replay.status_code == 202)
-                await jobs.tick(["replay"])
+                await process(payload(fixture))
                 async with AsyncSession(engine) as session:
                     count = (await session.exec(select(MessageKey).where(MessageKey.wamid == "wamid.signed"))).all()
-                    check("replay creates no duplicate inbound or automatic send", len(count) == 1 and len(send_calls) == before)
+                    check("a duplicate webhook creates no duplicate inbound or automatic send", len(count) == 1 and len(send_calls) == before)
                 # Retained legacy history is indexed without manufacturing original text.
                 from modules.broadcasts.model import Broadcast
                 from modules.broadcasts import sender as legacy_sender
@@ -412,12 +410,8 @@ async def run():
                     expiring = (await session.exec(select(MessageKey).where(MessageKey.wamid == "wamid.signed"))).one()
                     expiring.created_at = utcnow() - timedelta(days=410)
                     session.add(expiring)
-                    old_receipt = await session.get(Receipt, env["id"])
-                    old_receipt.completed_at = utcnow() - timedelta(days=8)
-                    session.add(old_receipt)
                     await session.commit()
                 await jobs.cleanup()
-                check("processed raw archives expire after seven days", (await client.get(f"/webhooks/events/{env['id']}")).status_code == 410)
                 await process(payload(fixture))
                 async with AsyncSession(engine) as session:
                     expired = (await session.exec(select(MessageKey).where(MessageKey.wamid == "wamid.signed"))).one()

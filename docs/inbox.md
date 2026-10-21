@@ -52,7 +52,7 @@ All logged-in users share the active business number's conversations and its loc
 | Attachments | Private upload/download, streamed incoming transfer, checksums/type/codec checks, retry and failure display | Media is off by default; local-volume storage supports one shared host |
 | Reactions | Incoming target-bubble updates; gated outgoing payload and a thumbs-up UI action | Version rules, target eligibility and a full reaction model need completion |
 | Quoted replies | Validate a local target, send its wamid, resolve incoming context | Legacy broadcast text was not snapshotted and cannot be reconstructed exactly |
-| Recovery | Per-element progress, quarantine, authorized raw inspection and processing replay | No general job/attempt administration dashboard or complete replay audit history |
+| Recovery | Idempotent handlers; a failing webhook is requeued up to ten times, malformed elements are logged and skipped | No raw-webhook inspection or replay; a dropped webhook survives only in the logs |
 | Refresh | Authenticated WebSocket invalidations plus durable revision catch-up | HTTP fallback and a 60-second reconciliation sweep remain; large-scale browser coverage is still needed |
 | Retention | 13-month content/media policy; processed raw cleanup after seven days | Full erasure, backups and several lifecycle races still need work |
 
@@ -67,20 +67,20 @@ flowchart TD
     Meta["Meta / WhatsApp Cloud API"]
     Ingress["Public webhook endpoint<br/>size limit + HMAC + trusted business scope"]
     Rabbit["RabbitMQ webhook.ingress.v1<br/>persistent quorum publication + confirm"]
-    Receiver["Webhook workers<br/>archive then process individual elements"]
+    Receiver["Webhook workers<br/>process individual elements"]
     PG[("PostgreSQL<br/>identities, keys, sequences, unread,<br/>intents, attempts, jobs, routes and metadata")]
-    CH[("ClickHouse<br/>message content, event payloads,<br/>raw delivery bytes and template usage")]
-    Jobs["PostgreSQL job pollers<br/>send / stage / read / media / replay / correlate"]
+    CH[("ClickHouse<br/>message content, event payloads<br/>and template usage")]
+    Jobs["PostgreSQL job pollers<br/>send / stage / read / media / correlate"]
     Sender["Per-number sender turn<br/>shared rate budget"]
     Broadcast["RabbitMQ send.NUMBER<br/>broadcast slices"]
     Files[("Private shared volume<br/>attachment bytes")]
     API["Authenticated inbox API<br/>joins operational keys with history"]
-    UI["Shared inbox UI<br/>list + thread + composer + recovery"]
+    UI["Shared inbox UI<br/>list + thread + composer"]
 
     Meta -->|signed POST| Ingress
     Ingress -->|raw envelope, mandatory publish| Rabbit
     Rabbit -->|bounded prefetch| Receiver
-    Receiver -->|original bytes, content, events| CH
+    Receiver -->|content, events| CH
     Receiver -->|transactional projection and job references| PG
     PG --> Jobs
     Jobs -->|chat dispatch| Sender
@@ -90,7 +90,6 @@ flowchart TD
     Sender --> PG
     Jobs -->|media transfer| Files
     Jobs -->|read acknowledgement| Meta
-    Jobs -->|replay reads raw archive| CH
     UI --> API
     API <--> PG
     API <--> CH
@@ -100,7 +99,7 @@ flowchart TD
 Two different work mechanisms are in use:
 
 - **RabbitMQ** carries accepted raw webhook envelopes and existing broadcast/import jobs.
-- **`inbox_jobs` in PostgreSQL** is the durable inbox scheduler. Chat sends, attachment downloads, read acknowledgements, replay, staging repair and unmatched-status correlation are polled from this table. There is no dedicated RabbitMQ chat-send queue in the current implementation.
+- **`inbox_jobs` in PostgreSQL** is the durable inbox scheduler. Chat sends, attachment downloads, read acknowledgements, staging repair and unmatched-status correlation are polled from this table. There is no dedicated RabbitMQ chat-send queue in the current implementation.
 
 The workers run as asynchronous tasks inside each API process. They are not separate services in Compose. PostgreSQL claims, generations and sender locks coordinate competing API processes; each process still has its own worker/transfer limits.
 
@@ -129,7 +128,6 @@ There is no atomic transaction across PostgreSQL, ClickHouse, RabbitMQ, the file
 | Exact inbound message element | ClickHouse `inbox_content.payload.raw` | Scope + conversation UUID + internal message UUID |
 | Inbound display summary | ClickHouse `inbox_content.payload.text` | Same content key |
 | Outgoing text/template variables and prepared dispatch snapshot | ClickHouse `inbox_content.payload` | Internal message UUID; not copied into a PostgreSQL transcript |
-| Original webhook body, including unsupported/malformed data | ClickHouse `webhook_archive.body`, Base64 encoded | Receipt UUID; digest/context/progress live in PostgreSQL |
 | Inbox status, reaction, outcome and local-error payloads | ClickHouse `inbox_events.payload` | Message/attempt/event IDs |
 | Current send coordination state | PostgreSQL send intent and attempt rows | Intent UUID, message UUID and attempt UUID |
 | Wamid lookup and broadcast reply routing | PostgreSQL message keys/provider routes | Unique WABA + business phone-number ID + wamid |
@@ -149,7 +147,7 @@ A list preview is fetched from ClickHouse in a bounded batch and truncated to 20
 
 ## 4. PostgreSQL: every inbox table
 
-Source: [inbox/model.py](../api/modules/inbox/model.py). There are **13 `inbox_*` tables plus `webhook_receipts`**, alongside the existing contact, connection, template, broadcast, user and role tables.
+Source: [inbox/model.py](../api/modules/inbox/model.py). There are **13 `inbox_*` tables**, alongside the existing contact, connection, template, broadcast, user and role tables.
 
 UUID-like identifiers are stored as strings by the current models. Some IDs are random UUID4 values; others use deterministic UUID5 generation. Not every logical reference below is a database foreign key.
 
@@ -167,13 +165,12 @@ erDiagram
     INBOX_MESSAGE_KEYS o|--o{ INBOX_PROVIDER_ROUTES : "logical provider lookup"
     INBOX_SEND_ATTEMPTS o|--o{ INBOX_PROVIDER_ROUTES : "logical attempt lookup"
     BROADCASTS o|--o{ INBOX_PROVIDER_ROUTES : "logical campaign lookup"
-    WEBHOOK_RECEIPTS ||--o{ INBOX_PENDING_STATUSES : "retained raw reference"
-    INBOX_JOBS }o--o| WEBHOOK_RECEIPTS : "polymorphic replay reference"
+    INBOX_JOBS }o--o| INBOX_PENDING_STATUSES : "polymorphic correlate reference"
     INBOX_JOBS }o--o| INBOX_SEND_INTENTS : "polymorphic stage or send reference"
     INBOX_JOBS }o--o| INBOX_MEDIA_ASSETS : "polymorphic download reference"
 ```
 
-This is a logical relationship diagram. Actual foreign keys are declared for conversation/contact, alias/conversation, key/conversation, change/conversation, intent/message, intent/user, attempt/intent and pending-status/receipt. Job references, asset/message links, provider routes and several snapshot references are application-managed strings/IDs.
+This is a logical relationship diagram. Actual foreign keys are declared for conversation/contact, alias/conversation, key/conversation, change/conversation, intent/message, intent/user, and attempt/intent. Job references, asset/message links, provider routes and several snapshot references are application-managed strings/IDs.
 
 ### 4.2 `inbox_conversations`
 
@@ -260,7 +257,7 @@ A retry creates a new attempt and preserves the rejected attempt. Full provider 
 | --- | --- |
 | `id` | Deterministic job UUID |
 | `kind`, `reference` | Operation and its target ID; unique together |
-| `scope` | Usually a business number ID; replay stores the captured WABA/number pair |
+| `scope` | Usually a business number ID |
 | `state` | `PENDING`, `RUNNING`, `DONE` or `FAILED` |
 | `attempts` | Number of claims; includes contention/deferred work, not only provider calls |
 | `due_at` | Next eligibility time; while running, also the five-minute lease deadline |
@@ -269,34 +266,7 @@ A retry creates a new attempt and preserves the rejected attempt. Full provider 
 
 The due-work index is `(state, due_at)`. A job's `attempts` is different from the number of rows in `inbox_send_attempts`.
 
-### 4.8 `webhook_receipts`
-
-| Columns | Meaning |
-| --- | --- |
-| `id` | Receipt UUID assigned at acceptance |
-| `app_ref` | Trusted endpoint/app label; currently `meta-primary` |
-| `waba_id`, `phone_number_id` | Trusted scope captured at intake |
-| `digest` | SHA-256 of the exact original body bytes |
-| `received_at`, `completed_at` | Intake time and successful-processing completion time |
-| `state` | `PENDING`, `RETRY`, `QUARANTINED` or `COMPLETE` |
-| `progress` | JSON map of element path to state and bounded reason; no raw body |
-| `attempts` | Receipt processing attempts after archive/receipt setup succeeds |
-| `replayed_by` | Most recent actor requesting replay; not a full replay audit log |
-| `archive_expired` | Whether the original-byte archive was cleaned up |
-
-The receipt UUID locates `webhook_archive`; there is no raw-body column in this PostgreSQL table. Indexes support state lookup and `(state, archive_expired, completed_at)` cleanup.
-
-Example progress, not customer content:
-
-```json
-{
-  "0/0/messages/0": {"state": "DONE", "reason": null},
-  "0/0/messages/1": {"state": "QUARANTINED", "reason": "Inbound message lacks id/from"},
-  "0/0/statuses/0": {"state": "DONE", "reason": null}
-}
-```
-
-### 4.9 `inbox_media_assets`
+### 4.8 `inbox_media_assets`
 
 | Columns | Meaning |
 | --- | --- |
@@ -312,7 +282,7 @@ Example progress, not customer content:
 
 There are no file bytes in this row. A cleanup index covers state/time. An outgoing upload can initially have no message association; normal staging associates it with a message.
 
-### 4.10 `inbox_provider_routes`
+### 4.9 `inbox_provider_routes`
 
 | Columns | Meaning |
 | --- | --- |
@@ -323,18 +293,19 @@ There are no file bytes in this row. A cleanup index covers state/time. An outgo
 
 Unique `(waba_id, phone_number_id, wamid)` prevents cross-scope matching. The references are application-managed. The same route cannot be silently reassigned to a different inbox message/attempt.
 
-### 4.11 `inbox_pending_statuses`
+### 4.10 `inbox_pending_statuses`
 
 | Columns | Meaning |
 | --- | --- |
-| `id` | Deterministic receipt/path reference UUID |
-| `receipt_id`, `path` | Receipt FK plus exact element location in its archived body |
+| `id` | Deterministic UUID from the webhook's queue id and the element's path |
+| `item` | The status element itself, as Meta sent it |
+| `received_at` | When its webhook arrived |
 | `waba_id`, `phone_number_id`, `wamid` | Scope and provider ID awaiting correlation |
-| `resolved` | Whether it was eventually attached to an inbox attempt |
+| `resolved` | Whether it was eventually attached to an inbox attempt; resolved rows are deleted by maintenance |
 
-This stores a reference, not another copy of the callback body. It protects unresolved raw data from cleanup. Receipt and wamid have indexes.
+The row holds the only copy of the status until it is applied. `wamid` is indexed.
 
-### 4.12 `inbox_changes`
+### 4.11 `inbox_changes`
 
 | Columns | Meaning |
 | --- | --- |
@@ -346,7 +317,7 @@ This stores a reference, not another copy of the callback body. It protects unre
 
 Unique `(conversation_id, revision)` ensures one change per revision. There is no content in the change row: the API rehydrates the affected keys from the other stores.
 
-### 4.13 `inbox_sender_budgets`
+### 4.12 `inbox_sender_budgets`
 
 `phone_number_id` is the primary key. `next_at` reserves the next paced send slot; nullable `blocked_until` applies a number-wide throttle deadline. A row lock serializes reservations across processes.
 
@@ -426,17 +397,7 @@ Engine: `ReplacingMergeTree`, monthly `created_at` partitions. Sort key includes
 
 Message reads select the strongest status/error event by rank and event creation time, and separately select the latest reaction event. The complete event history is stored, but there is no dedicated public per-message event-history endpoint yet. Operational delivery state comes from send-intent/attempt coordination.
 
-### 5.3 `webhook_archive`
-
-`receipt_id String`, `received_at DateTime64(3, 'UTC')`, `body String`.
-
-The body is Base64 of the exact signed HTTP body bytes. Decoding restores the original bytes, including formatting or malformed JSON. The receipt digest is checked again before processing. A raw archive includes the whole delivery, whereas `inbox_content.raw` contains one incoming message element.
-
-Engine: `ReplacingMergeTree`, ordered by receipt ID, with **no unconditional TTL**. Application cleanup deletes only eligible completed receipts. Pending/quarantined references must not disappear merely because they are old.
-
-Request headers, the app secret and access token are not deliberately copied into this archive. `app_ref`/business scope and digest are in the broker envelope/PostgreSQL receipt.
-
-### 5.4 `inbox_template_usage`
+### 5.3 `inbox_template_usage`
 
 `message_id`, `waba_id`, `phone_number_id`, nullable `contact_id`, `destination`, `created_at`.
 
@@ -517,16 +478,16 @@ After verification the endpoint publishes an envelope containing:
 
 | Envelope field | Purpose |
 | --- | --- |
-| Receipt UUID | Identifies this delivery, including a later replay |
+| Queue id (UUID) | Identifies this delivery across retries; seeds pending-status ids |
 | `received_at` | Server receipt time used for validation/retention |
-| SHA-256 digest | Detects archive/envelope corruption |
+| SHA-256 digest | Detects envelope corruption |
 | Base64 body | Preserves the exact signed bytes |
 | `app_ref` | Currently the configured primary-app reference |
 | Trusted WABA/number | Processing boundary captured at intake |
 
-Access tokens and the app secret are not put in the envelope. A provider retry creates another receipt; message deduplication is handled later with the scoped provider identifier.
+Access tokens and the app secret are not put in the envelope. A provider retry gets another queue id; deduplication is handled later with the scoped provider identifier.
 
-The queue is `webhook.ingress.v1`: durable, quorum type, persistent mandatory publications, publisher confirmations, reject-publish overflow, a default 1 GiB queue byte limit, no message TTL and no delivery-count limit. Confirmation requires an explicit broker `Basic.Ack`, with a 10-second confirmation timeout. A single local RabbitMQ node still provides only one node's availability.
+The queue is `webhook.ingress.v1`: durable, quorum type, persistent mandatory publications, publisher confirmations, reject-publish overflow, a default 1 GiB queue byte limit, no message TTL and no broker delivery-count limit (RabbitMQ doesn't count nack-requeues here). The worker counts tries in the envelope's `attempts` instead. Confirmation requires an explicit broker `Basic.Ack`, with a 10-second confirmation timeout. A single local RabbitMQ node still provides only one node's availability.
 
 ```mermaid
 sequenceDiagram
@@ -541,38 +502,24 @@ sequenceDiagram
     API->>API: Enforce size and verify HMAC
     API->>MQ: Persistent envelope, mandatory publish
     MQ-->>API: Publisher confirmation
-    API-->>Meta: 200 received + receipt_id
+    API-->>Meta: 200 received + receipt_id (queue id)
     MQ->>Worker: Deliveries (prefetch 500, taken as one batch)
-    Worker->>CH: Archive the batch's exact bytes (one insert)
-    Worker->>PG: Receipts + attempt count (one transaction)
     Worker->>CH: Status rows for the whole batch (one insert)
-    Worker->>PG: Commit projection and progress (one transaction)
-    Worker-->>MQ: ACK after completion or durable quarantine
+    Worker->>PG: Commit projection (one transaction)
+    Worker-->>MQ: ACK; a webhook to retry is first queued again with attempts + 1
 ```
 
 The 200 response means RabbitMQ confirmed acceptance, **not** that the message is already visible. Broker unavailability/uncertain publication returns 503 so the provider can retry. Invalid signatures return 401; oversized bodies return 413. Intake also depends on PostgreSQL for active-scope lookup, and not every unexpected database failure is currently normalized into an explicit 503 response.
 
 ## 9. Processing an incoming delivery
 
-### 9.1 Archive, enumerate and process independently
+### 9.1 Enumerate and process independently
 
-The ingress consumer reconnects to RabbitMQ as needed and processes archived envelopes in the background. It verifies the envelope digest, confirms the ClickHouse archive write, then creates or resumes the PostgreSQL receipt. Already complete/expired receipts are guarded against unnecessary raw-data recreation.
+The ingress consumer reconnects to RabbitMQ as needed and processes envelopes in the background. It verifies the envelope digest, then walks entries, changes and their individual messages/statuses. Nothing is recorded about the webhook itself: every handler keys on Meta's identifiers, so applying an element a second time changes nothing.
 
-The parser walks entries, changes and their individual messages/statuses. Each element gets a stable path in `Receipt.progress`. Mixed batches are not treated as one all-or-nothing transaction:
+The webhooks waiting in the queue, up to 500, are processed together in one transaction: each element runs in its own savepoint, and the batch's status rows go to ClickHouse in one insert before the commit. If the batch as a whole fails, it is retried one webhook at a time so a single bad delivery is requeued alone. Scope must match the envelope's trusted WABA and, for message/status families, number.
 
-```text
-receipt
-  entry[0] / change[0] / message[0]  -> DONE
-  entry[0] / change[0] / message[1]  -> QUARANTINED, malformed content
-  entry[0] / change[0] / status[0]   -> DONE
-  entry[0] / change[1]              -> RETRY, temporary dependency error
-```
-
-The webhooks waiting in the queue, up to 500, are processed together: the batch's receipts are locked in id order in one transaction, each element runs in its own savepoint, and the batch's status rows go to ClickHouse in one insert before the commit. If the batch as a whole fails, it is retried one webhook at a time so a single bad delivery is requeued alone. Scope must match the envelope's trusted WABA and, for message/status families, number. Unsupported families and malformed elements are quarantined while valid neighbors continue.
-
-Value/type/key errors are quarantined directly. Other element failures retry; after ten receipt processing attempts an unresolved failing element is quarantined. Failures before receipt-attempt bookkeeping, such as an unavailable archive/database, can continue broker redelivery rather than reaching that ten-attempt limit.
-
-The receipt becomes `COMPLETE` only when all elements are done. Retryable work makes it `RETRY` and the broker delivery is requeued. Otherwise quarantined elements leave it `QUARANTINED`, which is durably inspectable before the broker delivery is acknowledged. Requeue delay is approximately two seconds; broker reconnect delay is approximately three seconds.
+Value/type/key errors (malformed elements, unsupported families, foreign scope) are logged and skipped while valid neighbors commit. Any other element failure marks its webhook for retry: it is published again with `attempts` incremented, then the original is acknowledged. The whole webhook is reprocessed; its committed elements are no-ops. After ten tries it is dropped with an error log. Requeue delay is approximately two seconds; broker reconnect delay is approximately three seconds.
 
 ### 9.2 One message, one projection
 
@@ -587,13 +534,13 @@ For a message element the receiver:
 7. Locks the conversation, assigns its next sequence, marks the key projected, updates activity/window, increments shared unread once and adds a revision/change record.
 8. Applies consent changes where relevant and commits element progress.
 
-The key reservation at step 3 is inside the PostgreSQL element transaction; it is not independently committed before ClickHouse. If ClickHouse succeeds and PostgreSQL rolls back, the retry uses the same deterministic IDs. Repeated physical ClickHouse rows do not make duplicate PostgreSQL bubbles or unread increments. A new receipt carrying the same scoped `wamid` also resolves to the existing key.
+The key reservation at step 3 is inside the PostgreSQL element transaction; it is not independently committed before ClickHouse. If ClickHouse succeeds and PostgreSQL rolls back, the retry uses the same deterministic IDs. Repeated physical ClickHouse rows do not make duplicate PostgreSQL bubbles or unread increments. A new delivery carrying the same scoped `wamid` also resolves to the existing key.
 
 For a known expired key, replay must not restore old content or create a new bubble. Unsupported content is retained as raw content with a readable placeholder rather than silently discarded. Text, button/list/interactive summaries, media captions/filenames, location information and placeholders for contacts/orders/system content are supported; this is not a full renderer for every WhatsApp rich-content family.
 
 ### 9.3 Delivery, template and consent handling
 
-Statuses first try inbox-attempt correlation. Otherwise the worker preserves broadcast delivery handling in the existing `message_events` storage and records scoped provider routes. A broadcast status does not create an inbox conversation by itself. Unmatched eligible message identifiers get a pending-status record and correlation job backed by the retained raw receipt.
+Statuses first try inbox-attempt correlation. Otherwise the worker preserves broadcast delivery handling in the existing `message_events` storage and records scoped provider routes. A broadcast status does not create an inbox conversation by itself. Unmatched eligible message identifiers get a pending-status record holding the status element, and a correlation job.
 
 Template status, quality, category and component changes still call the existing template handlers. Component fetching has a five-request budget per processing attempt and a five-second timeout; inability to fetch safely leaves retryable work. The existing template handlers' lookup by Meta template ID needs a further all-family scope audit; the document does not claim every template handler performs an additional WABA predicate.
 
@@ -950,19 +897,12 @@ Cookie: <application session cookie>
 
 `reply_to` may be omitted. Do not replace a key when retrying an uncertain HTTP submission. Templates use `type: "template"`, `template_id` and validated `variables`; attachments use their kind plus `asset_id` and an allowed caption; reactions use `type: "reaction"`, `reply_to` and `emoji`.
 
-### 16.2 Webhook and operator endpoints
+### 16.2 Webhook endpoints
 
 | Method/path | Protection | Behavior |
 | --- | --- | --- |
 | `GET /webhooks/whatsapp` | Verify-token handshake | Return provider challenge |
 | `POST /webhooks/whatsapp` | HMAC + size bound + trusted scope | 200 only after confirmed broker publication |
-| `GET /webhooks/events` | Login + Manage WhatsApp | Retained receipt metadata/progress; optional state filter, default 50/max 100, UUID cursor |
-| `GET /webhooks/events/{receipt_id}` | Login + Manage WhatsApp | Receipt + `body_base64`; 410 if raw expired |
-| `POST /webhooks/events/{receipt_id}/replay` | Login + Manage WhatsApp | 202; clear element progress, reset attempts, record last actor and upsert replay job |
-
-Operator receipt access intentionally includes retained scopes beyond the currently connected business. It is broader than ordinary inbox access. Receipt pagination sorts UUID descending; it is not a chronological timestamp cursor.
-
-Replay reprocesses the archived delivery under its captured scope. It is not an outgoing-send retry endpoint. Scoped keys and attempt correlation prevent a replay from intentionally creating a second automatic send/bubble. Quarantined work may become processable after a code/data correction. `replayed_by` stores only the latest actor, so a complete append-only operator audit is still missing.
 
 ### 16.3 Error vocabulary
 
@@ -970,9 +910,9 @@ Replay reprocesses the archived delivery under its captured scope. It is not an 
 | --- | --- |
 | 401 | Missing login, or invalid webhook signature |
 | 403 | Missing operator permission, or failed handshake token |
-| 404 | Unknown/foreign conversation or asset; missing contact/receipt |
+| 404 | Unknown/foreign conversation or asset; missing contact |
 | 409 | Disabled feature, closed window, suppression, body/key conflict, unusable asset or retry state |
-| 410 | Expired raw archive or attachment |
+| 410 | Expired attachment |
 | 413 | Webhook or media request too large |
 | 422 | Invalid body, cursor, key, quote, asset parameters or media validation |
 | 429 | Upload slots busy; shared sender unavailable for a synchronous test |
@@ -1037,12 +977,6 @@ Transport checks: `api/tests/inbox/test_inbox_websocket.py` uses a fresh
 `openping_tests_ws_*` database; `pnpm --dir frontend test:inbox-live` covers
 browser connection, heartbeat, visibility, and reconnect behavior.
 
-### 17.4 Recovery screen
-
-`/dashboard/inbox/events` lists receipts with state filtering, manual refresh and load-more. Inspection decodes the Base64 body with `TextDecoder`, pretty-prints JSON where possible and safely displays raw text otherwise. Replay calls the authorized operator API.
-
-This screen is not a complete failed-job/send-attempt console: it does not automatically poll all job families, provide stage cancellation, maintain a full replay history or sort by receipt timestamp. Authorization is enforced on the API regardless of what the UI shows.
-
 ## 18. Workers, claims and recovery
 
 ### 18.1 Processes and loops
@@ -1052,7 +986,7 @@ API lifespan starts four top-level background tasks: broadcast consumer, contact
 | Loop | Work |
 | --- | --- |
 | One send loop | `send` jobs; per-number coordination required |
-| One combined control loop | `read`, `replay`, `stage`, `correlate` jobs |
+| One combined control loop | `read`, `stage`, `correlate` jobs |
 | Two media loops | Incoming retrieval; sleep while media is disabled |
 | One maintenance loop | Bounded cleanup, then broadcast route backfill, approximately every 60 seconds |
 
@@ -1062,7 +996,7 @@ Webhook ingress uses RabbitMQ prefetch 500, consumed as batches. These are bound
 
 The claim query chooses the earliest due PENDING or expired RUNNING job with `FOR UPDATE SKIP LOCKED`, increments attempts/generation, sets RUNNING and moves `due_at` five minutes ahead. The claim commits before running the operation.
 
-Completion uses a compare-and-set on job ID, generation and RUNNING state. A stale worker cannot mark a newly claimed job done. An explicit retry/read/replay upsert increments generation to invalidate an earlier finish. The job table is unique on `(kind, reference)`.
+Completion uses a compare-and-set on job ID, generation and RUNNING state. A stale worker cannot mark a newly claimed job done. An explicit retry/read upsert increments generation to invalidate an earlier finish. The job table is unique on `(kind, reference)`.
 
 Inbox jobs currently have no lease heartbeat. Generation protection on job completion is not proof that every external operation or asset metadata write is fully fenced after a job exceeds five minutes. Broadcast leases have a separate heartbeat/generation mechanism. Multi-process and long-transfer fencing need further fault testing.
 
@@ -1072,15 +1006,14 @@ Worked loops wait about 50 ms; idle loops wait about 500 ms. Disabled media loop
 
 Most nonpermanent job exceptions retry while attempts are below ten. Send/stage bookkeeping failures can continue retrying beyond ten; this is not permission for a second ambiguous provider send. Permanent send preparation failures become FAILED if no attempt exists, or UNKNOWN if an attempt already exists. Non-retryable media failures become FAILED on the asset and publish a revision.
 
-Unmatched-status correlation can quarantine its receipt after repeated misses while retaining the unresolved raw reference. A newly learned provider route can rearm correlation later. Maintenance failure in cleanup can skip backfill for that pass because they run sequentially inside one maintenance try block.
+Unmatched-status correlation fails its job after ten misses and keeps the pending-status row. A newly learned provider route can rearm correlation later. Maintenance failure in cleanup can skip backfill for that pass because they run sequentially inside one maintenance try block.
 
 | Interruption point | Recovery behavior |
 | --- | --- |
 | Before confirmed webhook publication | Endpoint has not promised durable processing; provider retry remains necessary |
-| After confirmation, before archive | Persistent broker delivery remains available |
-| After archive, before receipt/progress commit | Archive can be written again under the same receipt; retry resumes |
+| After confirmation, before commit | Persistent broker delivery remains available |
 | After inbound content, before projection commit | Stable scoped IDs prevent an extra logical bubble |
-| After one batch element commits | Progress skips done elements while other elements retry |
+| After one batch element commits | The retried webhook reapplies it as a no-op |
 | After send reservation, before content | STAGING; same-key client retry needed if content is missing |
 | After outgoing content, before projection | Stage repair can queue the retained request |
 | After committed attempt, before known outcome | UNKNOWN recovery; no automatic resend |
@@ -1099,8 +1032,7 @@ These are the intended implemented boundaries. They do not replace testing actua
 | Message keys | Mark expired after 13 calendar months; retain rows | Tombstones prevent old provider IDs from creating new bubbles on replay |
 | Linked attachment bytes | Delete after asset retention anchor exceeds 13 calendar months; mark EXPIRED | Normal outgoing linking refreshes anchor; lifecycle races need tests |
 | Unlinked uploads | Delete after one day | Prevent abandoned uploads remaining for 13 months |
-| Completed raw archive | Eligible seven days after `completed_at`, with reference protection | No unconditional raw-table TTL |
-| RETRY/QUARANTINED raw archive | Retain while unresolved | Needs an operational aged-data review policy |
+| Resolved pending statuses | Deleted by maintenance | Unresolved ones stay until correlated |
 | Change feed | Delete rows older than seven days | Old clients need reset/refetch |
 | DONE jobs | Delete eligible rows older than seven days by `due_at` | Failed/pending jobs survive |
 | Provider routes | Delete after 13 calendar months | Minimal message-key tombstones remain |
@@ -1108,37 +1040,19 @@ These are the intended implemented boundaries. They do not replace testing actua
 
 Content retention uses the inbound receipt/local outbound creation anchor, not an untrusted future provider timestamp. Event TTL is anchored to each event, so a late event can outlive the original content. PostgreSQL expiration and file cleanup run in bounded maintenance passes, not a single giant delete transaction.
 
-### 19.2 Raw receipt protection
+### 19.2 Bounded cleanup and remaining lifecycle work
 
-```mermaid
-flowchart TD
-    R[Consider retained raw receipt] --> C{COMPLETE and completed over 7 days ago?}
-    C -->|No| K[Keep raw bytes]
-    C -->|Yes| J{Referenced by non-DONE receipt job?}
-    J -->|Yes| K
-    J -->|No| P{Unresolved pending status references it?}
-    P -->|Yes| K
-    P -->|No| D[Delete ClickHouse archive with mutation confirmation]
-    D --> E[Mark PostgreSQL archive_expired and commit]
-```
+Each pass considers up to 200 message keys, 100 assets, 1,000 changes, 1,000 done jobs and 1,000 routes. The orphan scan checks at most the first 500 directory entries; without a scan cursor, a large directory can repeatedly hide later orphans.
 
-Cleanup locks candidate receipts with skip-locked semantics. If a raw delete fails, it must not commit a successful-expiry marker. Retained receipt metadata/progress can still be listed after raw bytes expire, while inspection/replay returns 410. Old broker deliveries for complete/expired receipts must not recreate purged raw bodies.
+Cleanup does not currently emit conversation revisions for key/asset expiration. An already loaded bubble can therefore show its old content/state until it is rehydrated; the download endpoint still enforces EXPIRED. Expiration refresh needs explicit coverage alongside media-completion refresh.
 
-### 19.3 Bounded cleanup and remaining lifecycle work
-
-Each pass considers up to 200 message keys, 100 assets, 100 eligible raw receipts, 1,000 changes, 1,000 done jobs and 1,000 routes. The orphan scan checks at most the first 500 directory entries; without a scan cursor, a large directory can repeatedly hide later orphans.
-
-Cleanup does not currently emit conversation revisions for key/asset expiration. An already loaded bubble can therefore show its old content/state until it is rehydrated; the download endpoint still enforces EXPIRED. Expiration refresh needs explicit coverage alongside receipt/media-completion refresh.
-
-Minimal keys, idempotency hashes, attempts, conversations, receipt metadata, consent clocks and resolved pending statuses do not all have a complete deletion/compaction policy. Their growth and personal-data footprint require explicit decisions. The system has no complete conversation-erasure endpoint or defined backup erasure workflow. A 13-month TTL is not an immediate legal-erasure guarantee, and retained raw unresolved work can include customer content beyond the normal message window.
-
-Do not delete unresolved raw data merely to make a cleanup metric look good. Resolve, explicitly archive under an agreed policy, or close the work through an auditable operator action first.
+Minimal keys, idempotency hashes, attempts, conversations and consent clocks do not all have a complete deletion/compaction policy. Their growth and personal-data footprint require explicit decisions. The system has no complete conversation-erasure endpoint or defined backup erasure workflow. A 13-month TTL is not an immediate legal-erasure guarantee, and unresolved pending statuses can outlive the normal message window.
 
 ## 20. Permissions and failure behavior
 
 ### 20.1 Access boundaries
 
-Ordinary inbox/list/thread/read/send/media endpoints require login, but do not require a separate inbox-specific role or send permission. That implements the agreed shared inbox for all logged-in users. Administrative raw inspection/replay requires **Manage WhatsApp**, with the existing administrator permission behavior.
+Ordinary inbox/list/thread/read/send/media endpoints require login, but do not require a separate inbox-specific role or send permission. That implements the agreed shared inbox for all logged-in users.
 
 Conversation and media endpoints validate the active WABA/number. Local quotes must belong to the same conversation. Inbound messages/statuses must match the trusted intake scope, and callback targets must match their stored scope/attempt. Broadcast-name exposure additionally respects the campaign owner.
 
@@ -1157,10 +1071,10 @@ Raw operator access is intentionally more powerful and can expose customer conte
 | ClickHouse unavailable after a provider request | Committed attempt protects against automatic resend; outcome recording/recovery waits |
 | Private volume unavailable/missing object | Upload/retrieval fails or file download returns 503; metadata alone cannot restore lost bytes |
 | Invalid/expired provider token | Local UI/health can work while provider operations fail; requires credential correction |
-| Malformed batch element | Quarantine that element; preserve successful neighbors and raw bytes |
+| Malformed batch element | Log and skip that element; preserve successful neighbors |
 | Connection changes | Ordinary access hides old scope; original-scope media cannot silently use the new business credentials |
 
-Secrets are not intentionally included in broker envelopes or public media URLs. Full raw delivery/content/error storage still contains customer information. Authentication and a private volume are access controls, not at-rest encryption or a complete privacy/backup policy.
+Secrets are not intentionally included in broker envelopes or public media URLs. Content and error storage still contains customer information. Authentication and a private volume are access controls, not at-rest encryption or a complete privacy/backup policy.
 
 ## 21. Configuration, startup and operations
 
@@ -1232,10 +1146,10 @@ The milestones describe rollout gates, not proof that all acceptance work is com
 
 `/health` confirms the API process answers. `/health/analytics` returns an explicit ClickHouse status in a 200 response; an HTTP 200 alone is not proof that history is reachable. The dashboard returning HTML also does not prove login, provider credentials or background processing works.
 
-For read-only troubleshooting, inspect the following without manually resetting attempts or replaying production data:
+For read-only troubleshooting, inspect the following without manually resetting attempts:
 
 - RabbitMQ ready/unacknowledged deliveries, consumer count, reject/confirm failures and disk capacity.
-- Receipt state counts, oldest unresolved receipt and per-element reasons.
+- Webhook worker logs: skipped elements, retries and webhooks dropped after ten tries.
 - Jobs by kind/state/due time, oldest STAGING/IN_FLIGHT intent, and job generations.
 - ClickHouse availability, insert/query latency, table growth and TTL/delete backlog.
 - Asset state counts, private-volume capacity, missing-file errors and failed media validations.
@@ -1327,7 +1241,7 @@ Run against the development Compose stack with `META_CREDENTIALS_SOURCE=environm
 | Verify handshake through the public URL | 200 with the configured token; 403 with a wrong token |
 | Unsigned/badly signed POST | 401 |
 | Same signed bytes posted twice | Two receipts, one conversation, one bubble, unread 1 |
-| Real inbound: 5 texts (4 within ~5 s) and 1 JPEG | Six receipts `COMPLETE`, sequences 1–6 in arrival order, no quarantine |
+| Real inbound: 5 texts (4 within ~5 s) and 1 JPEG | Six messages projected, sequences 1–6 in arrival order, nothing skipped |
 | Contact association | Linked to the existing shared contact; no duplicate contact |
 | Shared read | Watermark advanced to 6, unread 0; provider read acknowledgement jobs `DONE` on first attempt |
 | Image while `INBOX_MEDIA_ENABLED=false` | Message visible, asset `PENDING` ("Attachment: pending" in the UI) |
@@ -1371,8 +1285,7 @@ Fixed during this pass: a broadcast paused mid-chunk recorded contacts stopped b
 | Inbox API and history hydration | [inbox/route.py](../api/modules/inbox/route.py) |
 | WebSocket delivery across workers | [inbox/realtime.py](../api/modules/inbox/realtime.py), [browser connection](../frontend/src/lib/inbox-live.ts) |
 | Signed webhook intake and publication | [webhooks/controller.py](../api/modules/webhooks/controller.py) |
-| Archive-first, per-element receiver | [webhooks/worker.py](../api/modules/webhooks/worker.py) |
-| Authorized raw inspection/replay | [webhooks/recovery.py](../api/modules/webhooks/recovery.py) |
+| Idempotent per-element receiver | [webhooks/worker.py](../api/modules/webhooks/worker.py) |
 | Provider HTTP client and Graph payloads | [whatsapp/client.py](../api/modules/whatsapp/client.py) |
 | Connection resolution and environment mode | [whatsapp/connection.py](../api/modules/whatsapp/connection.py) |
 | Broadcast slice scheduling/claim generations | [broadcasts/consumer.py](../api/modules/broadcasts/consumer.py) |
@@ -1447,9 +1360,7 @@ The code covers the three milestone areas, but the following work prevents calli
 - [ ] Test concurrent cleanup/download/upload/retry and storage-outage races; publish expiration changes to open threads and add a continuation cursor for orphan scans. Validate long-media download/range behavior and disk-full admission.
 - [ ] Add stronger document/container validation, malware inspection and global upload/storage quotas if required by the deployment's accepted file policy. Current prefix checks are not those features.
 - [ ] Define minimal-tombstone, metadata-compaction, erasure and backup retention policies for keys, attempts, hashes, receipt metadata, consent and resolved pending statuses. Preserve deduplication and unresolved raw references while reducing retained personal data.
-- [ ] Add aged unresolved-work review rather than automatically deleting quarantined evidence.
 - [ ] Provide a job/attempt recovery console, queue-age and failure alerts, storage/TTL/backfill monitoring, and per-number latency/throttle visibility.
-- [ ] Add append-only replay/operator audit entries with actor, time, reason and processing version; the latest `replayed_by` value is insufficient.
 
 **Exit evidence:** restore/failure drills, predictable cleanup over a large directory/dataset, usable incident tooling and an agreed retention/erasure policy.
 
@@ -1532,9 +1443,7 @@ Assignment, open/resolved workflows, internal notes, labels, canned replies, bot
 ### 25.7 Operations, retention and audit
 
 - [ ] Job/attempt recovery console, queue-age and failure alerts, per-number latency/throttle visibility.
-- [ ] Append-only operator audit for replay and other raw-data access (only the latest `replayed_by` is kept).
 - [ ] Erasure, backup-retention and compaction policy for keys, attempts, receipts and consent records.
-- [ ] Review policy for old unresolved/quarantined raw data.
 - [ ] Orphan-file scan continuation cursor; expiry changes are not pushed to open threads.
 
 ### 25.8 Capacity not measured

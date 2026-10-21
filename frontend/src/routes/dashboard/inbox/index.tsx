@@ -1,4 +1,4 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, CheckCheck, LoaderCircle, MessageCircle, Paperclip, Reply, Search, Send, X } from "lucide-react";
 import { API } from "@/lib/api";
@@ -250,7 +250,7 @@ function Inbox() {
   }
 
   return <div className="flex h-[calc(100dvh-4rem)] min-h-0 flex-col p-3 md:p-5">
-    <div className="mb-4 flex items-center gap-2"><MessageCircle className="size-5" /><h1 className="text-xl font-semibold">Inbox</h1><span className="text-sm text-muted-foreground">Shared with your team</span><span role="status" className="text-xs text-muted-foreground">{liveState === "live" ? "Live" : liveState === "offline" ? "Offline" : liveState === "connecting" ? "Connecting…" : "Reconnecting…"}</span><Link to="/dashboard/inbox/events" className="ml-auto text-xs text-muted-foreground underline">Webhook recovery</Link></div>
+    <div className="mb-4 flex items-center gap-2"><MessageCircle className="size-5" /><h1 className="text-xl font-semibold">Inbox</h1><span className="text-sm text-muted-foreground">Shared with your team</span><span role="status" className="text-xs text-muted-foreground">{liveState === "live" ? "Live" : liveState === "offline" ? "Offline" : liveState === "connecting" ? "Connecting…" : "Reconnecting…"}</span></div>
     <div className="grid min-h-0 flex-1 overflow-hidden rounded-xl border md:grid-cols-[300px_1fr]">
       <aside className={`${selected ? "hidden md:flex" : "flex"} min-h-0 flex-col border-r bg-muted/20`}>
         <div className="space-y-3 border-b p-3">

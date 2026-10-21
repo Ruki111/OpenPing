@@ -20,10 +20,8 @@ SCHEMA = (
     ) ENGINE = ReplacingMergeTree PARTITION BY toYYYYMM(created_at)
     ORDER BY (waba_id, phone_number_id, conversation_id, message_id, attempt_id, event_id)
     TTL toDateTime(created_at) + INTERVAL 13 MONTH""",
-    # No receive-time TTL: unresolved receipts must retain their original bytes.
-    """CREATE TABLE IF NOT EXISTS webhook_archive (
-        receipt_id String, received_at DateTime64(3, 'UTC'), body String
-    ) ENGINE = ReplacingMergeTree ORDER BY receipt_id""",
+    # Raw webhooks aren't kept any more.
+    "DROP TABLE IF EXISTS webhook_archive",
 )
 
 
@@ -46,12 +44,6 @@ async def contents(conversation, ids):
         params={"w": conversation.waba_id, "p": conversation.phone_number_id, "c": conversation.id, "ids": repr(ids)},
     )
     return {r["message_id"]: json.loads(r["payload"]) for r in map(json.loads, rows.splitlines())}
-
-
-async def archive(receipt_id):
-    raw = await clickhouse.execute(
-        "SELECT body FROM webhook_archive WHERE receipt_id = {r:String} LIMIT 1 FORMAT JSONEachRow", params={"r": receipt_id})
-    return json.loads(raw)["body"] if raw.strip() else None
 
 
 async def event(key, attempt_id, event_id, payload, *, created_at=None):
