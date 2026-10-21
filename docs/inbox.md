@@ -63,38 +63,56 @@ An incoming delivery report alone does **not** create a customer conversation. A
 ### 2.1 Components and storage
 
 ```mermaid
-flowchart TD
-    Meta["Meta / WhatsApp Cloud API"]
-    Ingress["Public webhook endpoint<br/>size limit + HMAC + trusted business scope"]
-    Rabbit["RabbitMQ webhook.ingress.v1<br/>persistent quorum publication + confirm"]
-    Receiver["Webhook workers<br/>process individual elements"]
-    PG[("PostgreSQL<br/>identities, keys, sequences, unread,<br/>intents, attempts, jobs, routes and metadata")]
-    CH[("ClickHouse<br/>message content, event payloads<br/>and template usage")]
-    Jobs["PostgreSQL job pollers<br/>send / stage / read / media / correlate"]
-    Sender["Per-number sender turn<br/>shared rate budget"]
-    Broadcast["RabbitMQ send.NUMBER<br/>broadcast slices"]
-    Files[("Private shared volume<br/>attachment bytes")]
-    API["Authenticated inbox API<br/>joins operational keys with history"]
-    UI["Shared inbox UI<br/>list + thread + composer"]
+flowchart TB
+    subgraph L1["1. A CUSTOMER WRITES: the API answers Meta once RabbitMQ holds the webhook"]
+        direction LR
+        M1{{"<b>Meta</b><br/>WhatsApp"}} -->|"signed POST"| A1["<b>API</b><br/>checks size + signature"]
+        A1 -->|"raw webhook,<br/>confirmed publish"| Q1[/"<b>RabbitMQ</b><br/>queue webhook.ingress.v1"/]
+        Q1 -->|"up to 500<br/>at a time"| W1[["<b>Webhook worker</b>"]]
+        W1 -->|"message content,<br/>status rows"| C1[("<b>ClickHouse</b>")]
+        W1 -->|"bubble, order, unread,<br/>media + read jobs"| P1[("<b>PostgreSQL</b>")]
+    end
 
-    Meta -->|signed POST| Ingress
-    Ingress -->|raw envelope, mandatory publish| Rabbit
-    Rabbit -->|bounded prefetch| Receiver
-    Receiver -->|content, events| CH
-    Receiver -->|transactional projection and job references| PG
-    PG --> Jobs
-    Jobs -->|chat dispatch| Sender
-    Broadcast -->|bounded turn| Sender
-    Sender -->|committed attempt before message POST| Meta
-    Sender --> CH
-    Sender --> PG
-    Jobs -->|media transfer| Files
-    Jobs -->|read acknowledgement| Meta
-    UI --> API
-    API <--> PG
-    API <--> CH
-    API -->|authenticated file response| Files
+    subgraph L2["2. AN AGENT REPLIES: saved first, sent later by the send loop"]
+        direction LR
+        U2(["👤 Agent<br/>presses Send"]) -->|"reply +<br/>Idempotency-Key"| A2["<b>API</b>"]
+        A2 -->|"content<br/>snapshot"| C2[("<b>ClickHouse</b>")]
+        A2 -->|"intent +<br/>send job"| P2[("<b>PostgreSQL</b><br/>inbox_jobs")]
+        P2 -->|"due send job"| S2[["<b>Send loop</b><br/>per-number turn"]]
+        Q2[/"<b>RabbitMQ</b><br/>queue send.&lt;number&gt;"/] -->|"broadcast slices<br/>share the turn"| S2
+        S2 -->|"attempt saved,<br/>then the message"| M2{{"<b>Meta</b><br/>WhatsApp"}}
+    end
+
+    subgraph L3["3. BACKGROUND JOBS: polled from PostgreSQL, not RabbitMQ"]
+        direction LR
+        P3[("<b>PostgreSQL</b><br/>inbox_jobs")] -->|"media jobs"| MW[["<b>Media worker</b>"]]
+        MW <-->|"fresh URL,<br/>file bytes"| M3{{"<b>Meta</b><br/>WhatsApp"}}
+        MW -->|"checked file"| F3[("<b>Private volume</b><br/>attachments")]
+        P3 -->|"read / stage /<br/>correlate jobs"| CW[["<b>Control loop</b>"]]
+        CW -->|"read<br/>acknowledgement"| M3
+    end
+
+    subgraph L4["4. THE SHARED INBOX: every agent sees the same threads"]
+        direction LR
+        P4[("<b>PostgreSQL</b>")] -->|"something<br/>changed"| A4["<b>API</b>"]
+        A4 -->|"WebSocket<br/>nudge"| U4(["👤 Inbox UI<br/>list + thread"])
+        U4 -->|"fetch changes,<br/>download files"| A4
+        A4 <-->|"keys, order,<br/>unread"| P4
+        A4 <-->|"message<br/>text"| C4[("<b>ClickHouse</b>")]
+        A4 <-->|"private<br/>files"| F4[("<b>Private volume</b>")]
+    end
+
+    L1 ~~~ L2 ~~~ L3 ~~~ L4
 ```
+
+| Store | Owns |
+| --- | --- |
+| PostgreSQL | Conversations, identities, message keys, order and unread, send intents and attempts, `inbox_jobs`, media metadata, sender budgets |
+| ClickHouse | Message content, status/reaction events, template usage |
+| RabbitMQ | Confirmed webhook intake and broadcast send jobs; no chat sends |
+| Private volume | Attachment bytes |
+
+Delivered/read/failed reports for replies come back through step 1, like any other webhook.
 
 Two different work mechanisms are in use:
 
