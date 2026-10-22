@@ -57,19 +57,8 @@ class SendIntent(SQLModel, table=True):
     message_id: str = Field(foreign_key="inbox_message_keys.id", unique=True)
     sent_by: int = Field(foreign_key="users.id")
     state: str = "STAGING"
-    attempt_id: str | None = None
     due_at: datetime = timefield()
     created_at: datetime = timefield()
-
-
-class SendAttempt(SQLModel, table=True):
-    __tablename__ = "inbox_send_attempts"
-    id: str = Field(default_factory=uid, primary_key=True)
-    intent_id: str = Field(foreign_key="inbox_send_intents.id", index=True)
-    state: str = "IN_FLIGHT"
-    wamid: str | None = None
-    started_at: datetime = timefield()
-    finished_at: datetime | None = timefield(True)
 
 
 class MediaAsset(SQLModel, table=True):
@@ -101,7 +90,6 @@ class ProviderRoute(SQLModel, table=True):
     phone_number_id: str
     wamid: str
     message_id: str | None = None
-    attempt_id: str | None = None
     broadcast_id: int | None = None
     contact_id: int | None = None
     created_at: datetime = timefield()
@@ -111,4 +99,3 @@ class SenderBudget(SQLModel, table=True):
     __tablename__ = "inbox_sender_budgets"
     phone_number_id: str = Field(primary_key=True)
     next_at: datetime = timefield()
-    blocked_until: datetime | None = timefield(True)

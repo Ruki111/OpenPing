@@ -28,7 +28,7 @@ from modules.broadcasts import queue as broadcast_queue
 from modules.db.session import engine, init_db
 from modules.environment_variable_settings import settings
 from modules.inbox import sender, storage, worker as jobs
-from modules.inbox.model import Conversation, MediaAsset, MessageKey, SendAttempt, SendIntent
+from modules.inbox.model import Conversation, MediaAsset, MessageKey, SendIntent
 from modules.templates.model import utcnow
 from modules.webhooks import worker as ingress
 from modules.whatsapp import client as whatsapp
@@ -210,6 +210,13 @@ async def run():
                 looped = response.json()["message_id"]
                 await jobs.send_due()
                 check("the send loop sends a queued reply", await state(looped) == "READ")
+                # Replies sent before attempts were dropped still match on their old callback.
+                legacy = (await client.post(f"/inbox/conversations/{cid}/messages", json={"type": "text", "text": "Legacy"})).json()["message_id"]
+                with patch.object(whatsapp, "send_message", new_callable=AsyncMock, return_value={"messages": [{"id": "wamid.legacy"}]}):
+                    await dispatch(legacy)
+                await process(payload(statuses=[{"id": "wamid.legacy", "status": "delivered", "timestamp": "1",
+                    "biz_opaque_callback_data": f"inbox:v1:{cid}:{legacy}:old-attempt"}]))
+                check("an old five-part callback still updates its reply", await state(legacy) == "DELIVERED")
                 # A request that dies after storing its content is finished by staging repair.
                 with patch.object(sender, "project", side_effect=RuntimeError("crash after content")):
                     try:
@@ -255,18 +262,16 @@ async def run():
                 with patch.object(whatsapp, "send_message", side_effect=whatsapp.MetaApiError(502, {"error": {"message": "lost response"}})) as mock:
                     await dispatch(unknown); await dispatch(unknown)
                     check("ambiguous outcome is UNKNOWN and is never resent", await state(unknown) == "UNKNOWN" and mock.call_count == 1)
-                # Committed attempt interrupted before receiving any response.
+                # A committed send interrupted before receiving any response.
                 response = await client.post(f"/inbox/conversations/{cid}/messages", json=body)
                 interrupted = response.json()["message_id"]
                 async with AsyncSession(engine) as session:
                     intent = (await session.exec(select(SendIntent).where(SendIntent.message_id == interrupted))).one()
-                    attempt = SendAttempt(intent_id=intent.id)
-                    session.add(attempt); await session.flush()
-                    intent.state, intent.attempt_id = "IN_FLIGHT", attempt.id
+                    intent.state = "IN_FLIGHT"
                     session.add(intent); await session.commit()
                 before = len(send_calls)
                 await dispatch(interrupted)
-                check("committed interrupted attempt recovers UNKNOWN without HTTP", await state(interrupted) == "UNKNOWN" and len(send_calls) == before)
+                check("an interrupted committed send recovers UNKNOWN without HTTP", await state(interrupted) == "UNKNOWN" and len(send_calls) == before)
                 # A status without callback data, before the provider response, is skipped.
                 async def early_unmatched(body, **kwargs):
                     await process(payload(statuses=[{"id": "wamid.no-callback", "status": "read", "timestamp": "1"}]))
@@ -351,18 +356,14 @@ async def run():
                 await dispatch(late_window)
                 check("window is checked again at dispatch without contacting Meta", await state(late_window) == "FAILED" and len(send_calls) == calls_before)
                 await process(payload(message(body="Fresh window")))
-                # An explicit throttle is eligible for a new attempt; ambiguous outcomes never are.
+                # A Meta rejection, even a throttle, fails the reply; nothing retries it.
                 response = await client.post(f"/inbox/conversations/{cid}/messages", json=body)
                 throttled = response.json()["message_id"]
                 with patch.object(whatsapp, "send_message", side_effect=whatsapp.MetaApiError(429, {"error": {"code": 130429, "message": "explicit throttle"}})) as mock:
-                    await dispatch(throttled)
-                    check("only explicit eligible rejections schedule another attempt", await state(throttled) == "QUEUED" and mock.call_count == 1)
-                async with AsyncSession(engine) as session:
-                    intent = (await session.exec(select(SendIntent).where(SendIntent.message_id == throttled))).one()
-                    intent.due_at = utcnow()
-                    session.add(intent); await session.commit()
-                await dispatch(throttled)
-                check("a retry keeps its rejected attempt and correlates the new READ", await state(throttled) == "READ")
+                    await dispatch(throttled); await dispatch(throttled)
+                    check("a throttled reply is FAILED and never resent", await state(throttled) == "FAILED" and mock.call_count == 1)
+                thread = (await client.get(f"/inbox/conversations/{cid}/messages")).json()["messages"]
+                check("a failed reply shows Meta's reason", any(m["id"] == throttled and (m["event"] or {}).get("error") == "explicit throttle" for m in thread))
                 old_waba, old_number = settings.meta_waba_id, settings.meta_phone_number_id
                 async with AsyncSession(engine) as session:
                     connection = (await session.exec(select(WhatsAppConnection))).one()
