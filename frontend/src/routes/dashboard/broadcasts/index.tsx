@@ -5,13 +5,7 @@ import { API } from "@/lib/api";
 import { formatError } from "@/lib/api-error";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { PageHeader, PlusDisc, card, primaryBtn } from "@/components/op";
 import {
   Table,
   TableBody,
@@ -78,22 +72,17 @@ function BroadcastsPage() {
   const sending = broadcasts.filter((b) => IN_FLIGHT.has(b.status)).length;
 
   return (
-    <div className="flex flex-1 flex-col gap-4 p-4 md:gap-6 md:p-6">
-      <Card>
-        <CardHeader className="flex flex-row items-center justify-between">
-          <div>
-            <CardTitle>Broadcasts</CardTitle>
-            <CardDescription>
-              Approved templates sent to a list of contacts.
-              {sending > 0 ? ` ${sending} still sending.` : null}
-            </CardDescription>
-          </div>
-          <Button asChild>
-            <Link to="/dashboard/broadcasts/new">New broadcast</Link>
-          </Button>
-        </CardHeader>
-        <CardContent>
-          <div className="border">
+    <div className="flex flex-1 flex-col gap-4 px-6 pt-[26px] pb-6">
+      <PageHeader
+        title="Campaigns"
+        subtitle={`Approved templates sent to a list of contacts.${sending > 0 ? ` ${sending} still sending.` : ""}`}
+      >
+        <Link to="/dashboard/broadcasts/new" className={primaryBtn}>
+          <PlusDisc />
+          New campaign
+        </Link>
+      </PageHeader>
+      <section className={`${card} overflow-x-auto px-2 py-1`}>
             <Table>
               <TableHeader>
                 <TableRow>
@@ -146,16 +135,14 @@ function BroadcastsPage() {
                       ) : loadError ? (
                         <span className="text-destructive">{loadError}</span>
                       ) : (
-                        "No broadcasts yet."
+                        "No campaigns yet."
                       )}
                     </TableCell>
                   </TableRow>
                 )}
               </TableBody>
             </Table>
-          </div>
-        </CardContent>
-      </Card>
+      </section>
     </div>
   );
 }

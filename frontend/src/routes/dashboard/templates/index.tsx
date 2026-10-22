@@ -6,13 +6,7 @@ import { API } from "@/lib/api";
 import { formatError } from "@/lib/api-error";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { PageHeader, PlusDisc, card, outlineBtn, primaryBtn } from "@/components/op";
 import {
   Table,
   TableBody,
@@ -151,29 +145,20 @@ function TemplatesPage() {
   const pendingCount = templates.filter((t) => t.status === "PENDING").length;
 
   return (
-    <div className="flex flex-1 flex-col gap-4 p-4 md:gap-6 md:p-6">
-      <Card>
-        <CardHeader className="flex flex-row items-center justify-between">
-          <div>
-            <CardTitle>Templates</CardTitle>
-            <CardDescription>
-              Message templates for WhatsApp, Instagram, and Facebook.
-              {pendingCount > 0
-                ? ` ${pendingCount} awaiting Meta review.`
-                : null}
-            </CardDescription>
-          </div>
-          <div className="flex gap-2">
-            <Button variant="outline" onClick={onSync} disabled={syncing}>
-              {syncing ? "Syncing…" : "Sync status"}
-            </Button>
-            <Button asChild>
-              <Link to="/dashboard/templates/new">New template</Link>
-            </Button>
-          </div>
-        </CardHeader>
-        <CardContent>
-          <div className="border">
+    <div className="flex flex-1 flex-col gap-4 px-6 pt-[26px] pb-6">
+      <PageHeader
+        title="Templates"
+        subtitle={`Message templates for WhatsApp, Instagram, and Facebook.${pendingCount > 0 ? ` ${pendingCount} awaiting Meta review.` : ""}`}
+      >
+        <Link to="/dashboard/templates/new" className={primaryBtn}>
+          <PlusDisc />
+          New template
+        </Link>
+        <button type="button" className={outlineBtn} onClick={onSync} disabled={syncing}>
+          {syncing ? "Syncing…" : "Sync status"}
+        </button>
+      </PageHeader>
+      <section className={`${card} overflow-x-auto px-2 py-1`}>
             <Table>
               <TableHeader>
                 <TableRow>
@@ -252,9 +237,7 @@ function TemplatesPage() {
                 )}
               </TableBody>
             </Table>
-          </div>
-        </CardContent>
-      </Card>
+      </section>
     </div>
   );
 }
