@@ -420,7 +420,7 @@ function NewBroadcastPage() {
     <div className="flex flex-1 flex-col gap-4 p-4 md:gap-6 md:p-6">
       <Card>
         <CardHeader>
-          <CardTitle>New broadcast</CardTitle>
+          <CardTitle>New campaign</CardTitle>
           <CardDescription>
             WhatsApp only accepts a pre-approved template outside the 24-hour
             customer service window, so a broadcast is always a template send.

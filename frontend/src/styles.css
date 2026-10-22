@@ -378,3 +378,26 @@ body {
     animation: none !important;
   }
 }
+
+/* Detail and form pages still use shadcn primitives; bring them onto the dashboard's shapes.
+   Unlayered on purpose so it beats the primitives' own utility classes. */
+.op-app [data-slot="card"] {
+  border-radius: 22px;
+  border: 1px solid #eeeeea;
+  box-shadow: none;
+  background: #ffffff;
+}
+
+.op-app [data-slot="card-title"] {
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.op-app [data-slot="button"] {
+  border-radius: 999px;
+}
+
+.op-app :is([data-slot="input"], [data-slot="select-trigger"], [data-slot="textarea"]) {
+  border-radius: 12px;
+}
