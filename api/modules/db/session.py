@@ -34,8 +34,9 @@ _COLUMN_ADDITIONS = (
     # A reply is sent to Meta once; a rejection is FAILED, with no attempt history or automatic retry.
     "ALTER TABLE inbox_send_intents DROP COLUMN IF EXISTS attempt_id",
     "ALTER TABLE inbox_provider_routes DROP COLUMN IF EXISTS attempt_id",
-    "ALTER TABLE inbox_sender_budgets DROP COLUMN IF EXISTS blocked_until",
     "DROP TABLE IF EXISTS inbox_send_attempts",
+    # Send spacing lives in memory with the sender turn's holder.
+    "DROP TABLE IF EXISTS inbox_sender_budgets",
     # Consent lives in opt_outs: a START keeps its row, unsuppressed, with the keyword's time.
     "ALTER TABLE opt_outs ADD COLUMN IF NOT EXISTS suppressed BOOLEAN NOT NULL DEFAULT TRUE",
     "ALTER TABLE opt_outs ADD COLUMN IF NOT EXISTS keyword_at TIMESTAMPTZ",

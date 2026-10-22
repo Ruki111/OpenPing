@@ -28,20 +28,15 @@ _limiters: dict[str, "RateLimiter"] = {}
 
 
 class RateLimiter:
-    """Evenly spaced sends share a PostgreSQL budget per number; number-less instances use a
-    local limiter."""
+    """Evenly spaced sends, in memory. Only the process holding a number's sender turn sends
+    from it, so the next slot needn't be shared."""
 
-    def __init__(self, rate: float, number: str | None = None) -> None:
+    def __init__(self, rate: float) -> None:
         self.rate = rate
-        self.number = number
         self._next = 0.0
         self._lock = asyncio.Lock()
 
     async def acquire(self) -> None:
-        if self.number:
-            from modules.inbox.coordinator import acquire
-            await acquire(self.number, self.rate)
-            return
         async with self._lock:
             now = time.monotonic()
             wait = self._next - now
@@ -108,7 +103,7 @@ async def pace(phone_number_id: str) -> Pace:
     rate, concurrency = choose(limits, settings.broadcast_rate_limit, settings.broadcast_concurrency)
     limiter = _limiters.get(phone_number_id)
     if limiter is None or limiter.rate != rate:
-        limiter = _limiters[phone_number_id] = RateLimiter(rate, phone_number_id)
+        limiter = _limiters[phone_number_id] = RateLimiter(rate)
     return Pace(limits=limits, rate=rate, concurrency=concurrency, limiter=limiter)
 
 
