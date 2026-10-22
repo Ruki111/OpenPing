@@ -44,6 +44,9 @@ async def validate(session, conversation, body):
         template = (await session.exec(select(Template).where(Template.id == body.get("template_id")).execution_options(populate_existing=True))).first()
         if not template or template.waba_id != conversation.waba_id or template.status != "APPROVED":
             raise HTTPException(409, "Template is unavailable or no longer approved")
+        if template.category == "MARKETING" and (await session.exec(select(OptOut.id).where(
+                OptOut.waba_id == conversation.waba_id, OptOut.phone == conversation.phone, OptOut.marketing_stopped))).first():
+            raise HTTPException(409, "This person stopped marketing messages from you in WhatsApp. Choose a utility template.")
     if body.get("reply_to"):
         quote = await session.get(MessageKey, body["reply_to"])
         if not quote or quote.conversation_id != conversation.id or not quote.projected or quote.expired or not quote.wamid:

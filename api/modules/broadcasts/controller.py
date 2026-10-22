@@ -13,7 +13,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from modules.analytics import reports
 from modules.broadcasts import allowance
-from modules.broadcasts.model import Broadcast, OptOut
+from modules.broadcasts.model import Broadcast, OptOut, blocks
 from modules.broadcasts.payload import (
     MissingValue,
     build_components,
@@ -262,12 +262,12 @@ async def _sendable_template(
     return template
 
 
-async def _opted_out(session: AsyncSession, waba_id: str | None, phones) -> set[str]:
+async def _opted_out(session: AsyncSession, waba_id: str | None, phones, *, marketing: bool) -> set[str]:
     return set(
         (
             await session.exec(
                 select(OptOut.phone).where(
-                    OptOut.waba_id == waba_id, OptOut.phone.in_(list(phones)), OptOut.suppressed
+                    OptOut.waba_id == waba_id, OptOut.phone.in_(list(phones)), blocks(marketing)
                 )
             )
         ).all()
@@ -296,13 +296,14 @@ async def _created_by(session: AsyncSession, owner_id: int, key: str) -> dict | 
 # checked against the upload; fine while opt-outs number in the thousands.
 _OPTED_OUT_IDS = text("""
     SELECT c.id FROM opt_outs o JOIN contacts c ON c.phone_digits = o.phone
-    WHERE o.waba_id = :waba AND o.suppressed
+    WHERE o.waba_id = :waba AND (o.suppressed OR (:marketing AND o.marketing_stopped))
 """)
 
 
-async def _opted_out_count(session: AsyncSession, waba_id: str, upload_id: int | None, contact_ids: list[int]) -> int:
+async def _opted_out_count(session: AsyncSession, waba_id: str, upload_id: int | None, contact_ids: list[int],
+                           *, marketing: bool) -> int:
     """How many of the upload's contacts (or of `contact_ids`) opted out."""
-    opted = (await session.execute(_OPTED_OUT_IDS, {"waba": waba_id})).scalars().all()
+    opted = (await session.execute(_OPTED_OUT_IDS, {"waba": waba_id, "marketing": marketing})).scalars().all()
     if upload_id is None:
         return len(set(opted) & set(contact_ids))
     return sum([len(await audience.members(upload_id, opted[i:i + 10_000])) for i in range(0, len(opted), 10_000)])
@@ -368,7 +369,8 @@ async def create_broadcast(
     # them, so a STOP after this moment counts too.
     try:
         skipped = await _opted_out_count(
-            session, waba_id, None if selected else upload.id, [c.id for c in selected])
+            session, waba_id, None if selected else upload.id, [c.id for c in selected],
+            marketing=template.category == "MARKETING")
     except audience.RedisError as error:
         logger.warning("Redis unavailable creating a broadcast: %s", error)
         raise HTTPException(
@@ -478,7 +480,7 @@ async def send_test(request: Request, body: BroadcastTest, session: AsyncSession
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="This contact has no usable phone number",
         )
-    if await _opted_out(session, waba_id, [to]):
+    if await _opted_out(session, waba_id, [to], marketing=template.category == "MARKETING"):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="This contact has opted out of broadcasts",

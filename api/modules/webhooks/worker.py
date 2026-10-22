@@ -118,6 +118,35 @@ async def consent(session, waba, message, received_at):
     session.add(row)
 
 
+async def marketing_preference(session, waba, phone, stop, when):
+    """Meta's word that a person stopped (or resumed) marketing messages. Only marketing sends
+    check it; a STOP keyword or manual opt-out is separate and untouched."""
+    if not isinstance(phone, str) or not phone.isascii() or not phone.isdigit():
+        # A username-only identity (BSUID, no wa_id) can't be matched to a contact's phone.
+        logger.warning("Marketing preference for WABA %s skipped: no phone number", waba)
+        return
+    await lock(session, "consent", waba, phone)
+    row = (await session.exec(select(OptOut).where(OptOut.waba_id == waba, OptOut.phone == phone))).first()
+    # Same rule as keywords: an unknown time can stop but never resume; a same-time stop wins.
+    if when is None:
+        if not stop:
+            return
+        when = utcnow()
+    if row and row.marketing_at and (when < row.marketing_at or (when == row.marketing_at and not stop)):
+        return
+    if row is None:
+        row = OptOut(waba_id=waba, phone=phone, source="meta", suppressed=False)
+    row.marketing_stopped, row.marketing_at = stop, when
+    session.add(row)
+
+
+def stopped_marketing(status):
+    """True for a failed status saying the person stopped marketing messages (131050)."""
+    errors = status.get("errors")
+    return status.get("status") == "failed" and isinstance(errors, list) and any(
+        isinstance(e, dict) and e.get("code") == 131050 for e in errors)
+
+
 # Webhooks taken from the queue at a time. A batch is whatever is waiting,
 # so a quiet queue still answers each webhook at once.
 BATCH = settings.webhook_batch_size
@@ -165,12 +194,23 @@ async def process_batch(envelopes):
                             await inbound(session, waba, number, value, item, received_at)
                             await consent(session, waba, item, received_at)
                         elif family == "statuses":
+                            if stopped_marketing(item):
+                                await marketing_preference(session, waba, item.get("recipient_id"), True,
+                                                           provider_time(item.get("timestamp"), received_at))
                             if not await apply_status(session, waba, number, item, received_at):
                                 rows = [{**r, "_waba": waba} for r in controller._status_rows({"metadata": {"phone_number_id": number}, "statuses": [item]})]
                                 rows = await controller._own_broadcasts(session, rows)
                                 if not controller._callback(item)[0]:
                                     # Neither an inbox reply nor a broadcast: a message OpenPing didn't send.
                                     logger.info("Webhook %s element %s: status for an unknown message skipped", receipt_id, path)
+                        elif family == "user_preferences":
+                            for preference in item.get("user_preferences") or []:
+                                if not isinstance(preference, dict) or preference.get("category") != "marketing_messages" \
+                                        or preference.get("value") not in {"stop", "resume"}:
+                                    logger.warning("Webhook %s element %s: unsupported preference skipped", receipt_id, path)
+                                    continue
+                                await marketing_preference(session, waba, preference.get("wa_id"), preference["value"] == "stop",
+                                                           provider_time(preference.get("timestamp"), received_at))
                         elif family in controller.TEMPLATE_FIELDS:
                             await controller._handle_change(session, family, value, budget)
                         else:
