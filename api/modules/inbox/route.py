@@ -193,6 +193,50 @@ async def start_conversation(body: StartBody, session: AsyncSession = Depends(in
     return conversation_json(c)
 
 
+# ponytail: the newest broadcasts on this number, then the newest messages in them; widen both if
+# threads need deeper broadcast history.
+_BROADCAST_SCAN, _BROADCAST_MESSAGES = 200, 50
+_BROADCAST_SENT = f"""
+    SELECT broadcast_id, argMaxIf(text, event_ts, isNotNull(text)) AS sent_text,
+           minIf(event_ts, isNotNull(text)) AS sent_at, max({clickhouse.STATE}) AS state
+    FROM message_events
+    WHERE broadcast_id IN {{ids:Array(UInt64)}} AND contact_id = {{contact:UInt64}}
+    GROUP BY broadcast_id HAVING countIf(isNotNull(text)) > 0
+    ORDER BY sent_at DESC LIMIT {_BROADCAST_MESSAGES}
+    FORMAT JSONEachRow
+"""
+
+
+async def broadcast_messages(session, c, actor) -> list[dict]:
+    """Broadcast templates sent to this conversation's contact, with the exact text sent. Only
+    sends since the text was recorded have it. Like quoted replies, a campaign's name is shown to
+    its owner only."""
+    if c.contact_id is None:
+        return []
+    campaigns = {b_id: (owner, name) for b_id, owner, name in (await session.exec(
+        select(Broadcast.id, Broadcast.owner_id, Broadcast.name)
+        .where(Broadcast.waba_id == c.waba_id, Broadcast.phone_number_id == c.phone_number_id)
+        .order_by(Broadcast.id.desc()).limit(_BROADCAST_SCAN))).all()}
+    if not campaigns:
+        return []
+    try:
+        rows = await clickhouse.execute(_BROADCAST_SENT, params={"ids": repr(list(campaigns)), "contact": c.contact_id})
+    except (httpx.HTTPError, RuntimeError) as error:
+        raise HTTPException(503, "Message history is temporarily unavailable") from error
+    result = []
+    for row in map(json.loads, rows.splitlines()):
+        owner, name = campaigns[int(row["broadcast_id"])]
+        state = clickhouse.STATES[row["state"]]
+        result.append({
+            "broadcast_id": int(row["broadcast_id"]),
+            "name": name if owner == actor else None,
+            "text": row["sent_text"],
+            "sent_at": row["sent_at"].replace(" ", "T") + "Z",
+            "state": "UNKNOWN" if state == "IN_FLIGHT" else state,
+        })
+    return result
+
+
 @router.get("/conversations/{cid}/messages")
 async def messages(cid: str, request: Request, before_seq: int | None = Query(default=None, ge=1),
                    limit: int = Query(default=50, ge=1, le=100), session: AsyncSession = Depends(inbox_session)):
@@ -202,7 +246,9 @@ async def messages(cid: str, request: Request, before_seq: int | None = Query(de
         query = query.where(MessageKey.seq < before_seq)
     keys = (await session.exec(query.order_by(MessageKey.seq.desc()).limit(limit + 1))).all()
     page = list(reversed(keys[:limit]))
-    return {"conversation": conversation_json(c), "messages": await hydrate(session, c, page, current_user_id(request)),
+    actor = current_user_id(request)
+    return {"conversation": conversation_json(c), "messages": await hydrate(session, c, page, actor),
+            "broadcasts": await broadcast_messages(session, c, actor),
             "before_seq": page[0].seq if len(keys) > limit else None, "through_seq": page[-1].seq if page else 0,
             "revision": c.revision}
 

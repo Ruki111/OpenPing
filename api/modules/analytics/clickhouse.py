@@ -35,6 +35,8 @@ _SCHEMA = (
     ORDER BY (broadcast_id, contact_id, status, event_ts, ifNull(message_id, ''))
     TTL toDateTime(received_ts) + INTERVAL 13 MONTH
     """,
+    # The text a broadcast actually sent, on the sender's own row, so the inbox can show it.
+    "ALTER TABLE message_events ADD COLUMN IF NOT EXISTS text Nullable(String)",
 )
 
 # Retired send-list tables; message_events now carries each contact.

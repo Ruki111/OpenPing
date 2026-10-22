@@ -3,7 +3,7 @@ Placeholder names determine parameter_name."""
 
 import re
 
-from modules.templates.schemas import variable_tokens
+from modules.templates.schemas import VARIABLE_PATTERN, variable_tokens
 
 # Only STANDARD has supported send-time inputs. Add other types only alongside the UI that collects
 # their required parameters.
@@ -306,3 +306,26 @@ def build_components(
             )
 
     return components
+
+
+def render_text(stored: dict | None, components: list[dict]) -> str:
+    """The text one recipient sees: header, body and footer with their values filled in. A media or
+    location header shows as [image] etc."""
+    stored = stored or {}
+    values = {
+        c["type"]: [p.get("text", "") for p in c["parameters"]]
+        for c in components if c["type"] in ("header", "body")
+    }
+
+    def fill(text: str, kind: str) -> str:
+        filled = dict(zip(variable_tokens(text), values.get(kind, [])))
+        return VARIABLE_PATTERN.sub(lambda m: filled.get(m.group(1), m.group(0)), text)
+
+    header = stored.get("header") or {}
+    parts = [
+        fill(header.get("text") or "", "header") if header.get("format") == "TEXT"
+        else f"[{header['format'].lower()}]" if header.get("format") else "",
+        fill((stored.get("body") or {}).get("text") or "", "body"),
+        (stored.get("footer") or {}).get("text") or "",
+    ]
+    return "\n\n".join(part for part in parts if part)
