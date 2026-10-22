@@ -246,8 +246,15 @@ async def _queue_reminder(session: AsyncSession, parent_id: int) -> None:
         select(Broadcast).where(Broadcast.id == parent_id).execution_options(populate_existing=True))).one()
     if parent.reminder_template_id is None:
         return
-    # Resending UNKNOWN contacts completes the parent again; one reminder is enough.
+    # Re-sending UNKNOWN contacts completes the parent again. Keep one reminder, but push it back if
+    # it hasn't started, so the newly sent also get their full REMINDER_DELAY to reply.
     if (await session.exec(select(Broadcast.id).where(Broadcast.reminder_of == parent_id))).first():
+        await session.execute(
+            update(Broadcast)
+            .where(Broadcast.reminder_of == parent_id, Broadcast.status == "QUEUED",
+                   Broadcast.taken_through == 0, Broadcast.retry == [])
+            .values(run_after=utcnow() + REMINDER_DELAY, updated_at=utcnow())
+        )
         return
     template = await session.get(Template, parent.reminder_template_id)
     if template is None:

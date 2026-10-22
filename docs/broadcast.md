@@ -135,8 +135,10 @@ completes, the same transaction queues a reminder broadcast to the same upload
 with `reminder_of` set and `run_after` 24 hours later. At send time the reminder
 skips (`SKIPPED`) anyone whose first message wasn't SENT/DELIVERED/READ, or who
 messaged the number after it was sent (`inbox_conversations.last_inbound_at`).
-A broadcast that completes again (re-sending unknowns) keeps its one reminder;
-paused, failed or cancelled broadcasts queue none until they complete.
+A broadcast that completes again (re-sending unknowns) keeps its one reminder,
+pushed back 24 hours if it hasn't started. If ClickHouse is down when replies
+are checked, the chunk waits as retries and nothing is sent.
+Paused, failed or cancelled broadcasts queue none until they complete.
 
 ## Share the sending number
 

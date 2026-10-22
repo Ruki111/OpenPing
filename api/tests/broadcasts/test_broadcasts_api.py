@@ -986,10 +986,40 @@ async def reminder_flow(client, stub, template_id, fail) -> None:
         return
     child_id = child[0][0]
 
+    # Re-sending a completed parent's unknowns completes it again: still one reminder, pushed back
+    # a full day so the newly sent get time to reply.
+    from modules.broadcasts import sender
+    async with engine.begin() as conn:
+        await conn.execute(sql_text("UPDATE broadcasts SET run_after = NOW() + INTERVAL '1 hour' WHERE id = :id"),
+                           {"id": child_id})
+        await conn.execute(sql_text("UPDATE broadcasts SET status = 'SENDING' WHERE id = :id"), {"id": parent_id})
+    async with AsyncSession(engine) as session:
+        await sender._finish(session, parent_id, status="COMPLETED", completed_at=utcnow())
+    async with engine.connect() as conn:
+        rows = (await conn.execute(sql_text(
+            "SELECT run_after > NOW() + INTERVAL '23 hours' FROM broadcasts WHERE reminder_of = :id"),
+            {"id": parent_id})).scalars().all()
+    if rows != [True]:
+        fail(f"completing again should keep one reminder and push it back a day: {rows}")
+
     # Grace wrote earlier (opt_out_flow), which doesn't count; she now replies. Provider times are
     # whole seconds, so wait one out to land after the send.
     await asyncio.sleep(1.1)
     await post_webhook(client, webhook_reply("919000000001", "Thanks, got it"))
+    async with engine.begin() as conn:
+        await conn.execute(sql_text("UPDATE broadcasts SET run_after = NOW() WHERE id = :id"), {"id": child_id})
+
+    # ClickHouse down when checking replies: nothing sent, the chunk waits as retries.
+    stub.calls.clear()
+    with patch("modules.analytics.reports.states", AsyncMock(side_effect=RuntimeError("down"))):
+        await sender.run_broadcast(child_id)
+    async with engine.connect() as conn:
+        row = (await conn.execute(sql_text(
+            "SELECT status, sender_hold, jsonb_array_length(retry), in_flight FROM broadcasts WHERE id = :id"),
+            {"id": child_id})).one()
+    if stub.calls or tuple(row) != ("QUEUED", True, 2, []):
+        fail(f"a reminder without ClickHouse should send nothing and wait: {tuple(row)} {stub.calls}")
+
     async with engine.begin() as conn:
         await conn.execute(sql_text("UPDATE broadcasts SET run_after = NOW() WHERE id = :id"), {"id": child_id})
     stub.calls.clear()
@@ -1000,18 +1030,6 @@ async def reminder_flow(client, stub, template_id, fail) -> None:
     skipped = [r["error"] for r in detail["recipients"] if r["status"] == "SKIPPED"]
     if skipped != ["Not sent: they replied to the first message"]:
         fail(f"skipped reminder reason: {skipped}")
-
-    # Re-sending a completed parent's unknowns completes it again; still one reminder.
-    async with engine.begin() as conn:
-        await conn.execute(sql_text("UPDATE broadcasts SET status = 'SENDING' WHERE id = :id"), {"id": parent_id})
-    from modules.broadcasts import sender
-    async with AsyncSession(engine) as session:
-        await sender._finish(session, parent_id, status="COMPLETED", completed_at=utcnow())
-    async with engine.connect() as conn:
-        count = (await conn.execute(sql_text("SELECT count(*) FROM broadcasts WHERE reminder_of = :id"),
-                                    {"id": parent_id})).scalar_one()
-    if count != 1:
-        fail(f"completing twice queued {count} reminders")
 
 
 async def seed() -> tuple[int, int, list[int]]:
