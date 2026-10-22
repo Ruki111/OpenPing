@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { API } from "@/lib/api";
 import { formatError } from "@/lib/api-error";
@@ -16,6 +16,9 @@ import {
 import { ContactsTable } from "./-contacts-table";
 
 export const Route = createFileRoute("/dashboard/contacts/")({
+  validateSearch: (search: Record<string, unknown>): { q?: string } => ({
+    q: typeof search.q === "string" ? search.q : undefined,
+  }),
   component: ContactsPage,
 });
 
@@ -84,8 +87,17 @@ function ContactsPage() {
   const [error, setError] = useState<React.ReactNode>("");
   const [result, setResult] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
+  const { q } = Route.useSearch();
   const [panel, setPanel] = useState<"add" | "import" | null>(null);
   const [total, setTotal] = useState<number | null>(null);
+
+  // Unfiltered total for the headline card, independent of the table's search.
+  useEffect(() => {
+    fetch(`${API}/contacts?limit=1`, { credentials: "include" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => d && setTotal(d.total ?? 0))
+      .catch(() => {});
+  }, [refreshKey]);
 
   function reset() {
     setHeaders([]);
@@ -275,7 +287,7 @@ function ContactsPage() {
       </section>
 
       <div className="flex flex-wrap items-start gap-3.5">
-        <ContactsTable refreshKey={refreshKey} onTotal={setTotal} />
+        <ContactsTable key={q} initialSearch={q} refreshKey={refreshKey} />
 
         <div className="flex min-w-0 flex-[1_1_260px] flex-col gap-3.5">
           <section aria-label="New contacts per week" className={`${card} flex flex-col gap-3 px-5 py-[18px]`}>

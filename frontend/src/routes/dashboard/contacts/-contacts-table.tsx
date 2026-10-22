@@ -4,7 +4,7 @@ import { toast } from "sonner";
 
 import { API } from "@/lib/api";
 import { formatError } from "@/lib/api-error";
-import { Chip, Initials, card } from "@/components/op";
+import { Chip, Avatar, card } from "@/components/op";
 
 type Contact = {
   id: number;
@@ -78,14 +78,14 @@ function PageButton({ dir, disabled, onClick }: { dir: "prev" | "next"; disabled
   );
 }
 
-export function ContactsTable({ refreshKey, onTotal }: { refreshKey?: number; onTotal?: (n: number) => void }) {
+export function ContactsTable({ refreshKey, initialSearch = "" }: { refreshKey?: number; initialSearch?: string }) {
   const [data, setData] = useState<Contact[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(0);
   const [sortAsc, setSortAsc] = useState<boolean | null>(null);
-  const [search, setSearch] = useState("");
-  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [search, setSearch] = useState(initialSearch);
+  const [debouncedSearch, setDebouncedSearch] = useState(initialSearch);
 
   useEffect(() => {
     const t = setTimeout(() => setDebouncedSearch(search), 300);
@@ -105,14 +105,13 @@ export function ContactsTable({ refreshKey, onTotal }: { refreshKey?: number; on
       .then((d) => {
         setData(d.contacts ?? []);
         setTotal(d.total ?? 0);
-        if (!debouncedSearch) onTotal?.(d.total ?? 0);
       })
       .catch(() => {
         setData([]);
         setTotal(0);
       })
       .finally(() => setLoading(false));
-  }, [page, sortAsc, debouncedSearch, refreshKey, onTotal]);
+  }, [page, sortAsc, debouncedSearch, refreshKey]);
 
   const pages = Math.max(1, Math.ceil(total / PAGE));
   const first = total ? page * PAGE + 1 : 0;
@@ -165,7 +164,7 @@ export function ContactsTable({ refreshKey, onTotal }: { refreshKey?: number; on
               <tr key={c.id}>
                 <td className={`${td} pl-[18px]`}>
                   <span className="flex items-center gap-3">
-                    <Initials name={c.name} />
+                    <Avatar name={c.name} />
                     <span className="flex flex-col">
                       <span className="text-sm font-semibold">{c.name}</span>
                       {c.facebook_user_id && <span className="text-xs text-[#6E6E73]">Facebook · {c.facebook_user_id}</span>}

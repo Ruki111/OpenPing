@@ -1,7 +1,8 @@
-import { useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { Link, useNavigate, useRouteContext, useRouterState } from "@tanstack/react-router"
 
 import { API } from "@/lib/api"
+import { Avatar } from "@/components/op"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -138,16 +139,34 @@ function Sidebar() {
   )
 }
 
-export function initialsOf(name: string) {
-  return name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join("") || "?"
-}
-
 function TopBar() {
   const navigate = useNavigate()
   const { user } = useRouteContext({ from: "/dashboard" })
   const name = `${user.first_name ?? ""} ${user.last_name ?? ""}`.trim() || user.email
   const role = user.role_type ? user.role_type.charAt(0).toUpperCase() + user.role_type.slice(1).toLowerCase() : ""
   const sub = [user.org_name, role].filter(Boolean).join(" · ")
+  const search = useRef<HTMLInputElement>(null)
+  const [unread, setUnread] = useState(false)
+
+  // ponytail: checked once per page load; the Inbox itself has the live list.
+  useEffect(() => {
+    fetch(`${API}/inbox/conversations?unread=true`, { credentials: "include" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => setUnread(!!d?.conversations?.length))
+      .catch(() => {})
+  }, [])
+
+  // ⌘K / Ctrl+K focuses search, like the design's shortcut hint.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault()
+        search.current?.focus()
+      }
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [])
 
   async function logout() {
     try {
@@ -160,18 +179,33 @@ function TopBar() {
   return (
     <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-[20px] bg-[#FAFAF8] py-2 pr-3 pl-2.5">
       <Link to="/dashboard" className="md:hidden" aria-label="Overview"><Logo size={30} /></Link>
-      <div className="flex-1" />
+      <form
+        role="search"
+        className="flex-[0_1_230px]"
+        onSubmit={(e) => {
+          e.preventDefault()
+          navigate({ to: "/dashboard/contacts", search: { q: search.current?.value.trim() || undefined } })
+        }}
+      >
+        <label className="flex min-h-8 items-center gap-[7px] rounded-full bg-[#F0EFEB] pr-[5px] pl-3 text-[13px] shadow-[inset_0_1px_2px_rgba(20,20,20,0.07),inset_0_0_0_1px_rgba(20,20,20,0.03)] transition-[background,box-shadow] duration-200 focus-within:bg-white focus-within:shadow-[0_0_0_1px_#E8A57E,0_0_0_4px_rgba(226,86,15,0.12),0_4px_14px_rgba(124,45,18,0.08)] hover:bg-[#EBEAE5]">
+          <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#6E6E73" strokeWidth="1.7" strokeLinecap="round"><circle cx="11" cy="11" r="6.5" /><path d="m20 20-4-4" /></svg>
+          <span className="sr-only">Search contacts</span>
+          <input ref={search} type="search" placeholder="Search contacts" className="min-w-0 flex-1 border-0 bg-transparent text-[#141414] outline-none" />
+          <kbd className="hidden rounded-md bg-white px-1.5 py-0.5 font-sans text-[11px] font-semibold text-[#57575B] shadow-[0_1px_1.5px_rgba(20,20,20,0.14),0_0_0_0.5px_rgba(20,20,20,0.06)] sm:block">⌘K</kbd>
+        </label>
+      </form>
       <div className="flex items-center gap-2.5">
         <Link
           to="/dashboard/inbox"
-          aria-label="Inbox"
-          className="flex size-9 items-center justify-center rounded-full bg-white shadow-[0_1px_2px_rgba(20,20,20,0.06),0_0_0_1px_rgba(20,20,20,0.05)]"
+          aria-label={unread ? "Inbox, unread messages" : "Inbox"}
+          className="relative flex size-9 items-center justify-center rounded-full bg-white shadow-[0_1px_2px_rgba(20,20,20,0.06),0_0_0_1px_rgba(20,20,20,0.05)]"
         >
           <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="#141414" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M6.5 5h11A2.5 2.5 0 0 1 20 7.5v9a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5v-9A2.5 2.5 0 0 1 6.5 5zM4.5 7l7.5 5.5L19.5 7" /></svg>
+          {unread && <span className="absolute top-[7px] right-2 size-2 rounded-full border-2 border-white bg-[#F2551B] box-content" />}
         </Link>
         <DropdownMenu>
           <DropdownMenuTrigger className="flex cursor-pointer items-center gap-2.5 rounded-full border-0 bg-transparent py-0.5 pr-1 pl-1.5 text-left">
-            <span className="flex size-[34px] flex-none items-center justify-center rounded-full bg-[#FFE6D5] text-[13px] font-semibold text-[#7C2D12]">{initialsOf(name)}</span>
+            <Avatar name={name} size={34} />
             <span className="flex flex-col leading-[1.3]">
               <span className="text-sm font-semibold">{name}</span>
               {sub && <span className="text-xs text-[#6E6E73]">{sub}</span>}

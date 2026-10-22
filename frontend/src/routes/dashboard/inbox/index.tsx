@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, CheckCheck, LoaderCircle, MessageCircle, Paperclip, Reply, Search, Send, X } from "lucide-react";
 import { API } from "@/lib/api";
 import { connectInboxLive, type InboxLiveState } from "@/lib/inbox-live";
-import { Initials, Soon } from "@/components/op";
+import { Avatar, Soon } from "@/components/op";
 
 export const Route = createFileRoute("/dashboard/inbox/")({ component: Inbox });
 
@@ -267,7 +267,7 @@ function Inbox() {
       {listError && <p role="alert" className="mx-[18px] my-1 text-sm text-destructive">{listError}</p>}
       <div className="min-h-0 flex-1 overflow-y-auto px-2.5 pt-0.5 pb-3">
         {conversations.map((x) => { const label = x.profile_name || (x.phone ? `+${x.phone}` : "Phone-less customer"); return <button type="button" key={x.id} onClick={() => selectConversation(x.id)} className={`flex w-full cursor-pointer items-start gap-3 rounded-2xl border-0 px-2.5 py-3 text-left text-[#141414] ${selected === x.id ? "bg-[#FFF5EE]" : "bg-transparent hover:bg-[#FAFAF8]"}`}>
-          <Initials name={label} size={46} />
+          <Avatar name={label} size={46} />
           <span className="flex min-w-0 flex-1 flex-col gap-[3px]">
             <span className="flex justify-between gap-2"><span className="truncate text-sm font-semibold">{label}</span><span className="flex-none text-xs text-[#6E6E73]">{when(x.last_activity_at)}</span></span>
             <span className="flex items-center justify-between gap-2"><span className="truncate text-[13px] text-[#6E6E73]">{x.content_unavailable ? "History temporarily unavailable" : x.preview || (x.phone ? `+${x.phone}` : "Reply unavailable for this identity")}</span>
@@ -284,7 +284,7 @@ function Inbox() {
         <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[#F1F1EF] px-5 py-3.5">
           <div className="flex items-center gap-3">
             <button type="button" className="cursor-pointer rounded-full border border-[#DADAD6] bg-white px-3 py-1.5 text-[13px] font-semibold lg:hidden" onClick={() => selectConversation(null)}>Back</button>
-            {c && <Initials name={name} size={44} />}
+            {c && <Avatar name={name} size={44} />}
             <div>
               <div className="text-base font-semibold tracking-[-0.01em]">{c ? name : "Loading…"}</div>
               {c && <div className="flex flex-wrap items-center gap-2 text-xs text-[#6E6E73]">{c.phone && <span>+{c.phone}</span>}<Session key={c.id} c={c} /></div>}
@@ -337,7 +337,7 @@ function Inbox() {
 
     {c && <aside aria-label="Contact details" className={`${panel} hidden w-[270px] flex-none gap-[18px] overflow-y-auto px-[18px] py-[22px] xl:flex`}>
       <div className="flex flex-col items-center gap-1 text-center">
-        <span className="mb-2"><Initials name={name} size={92} /></span>
+        <span className="mb-2"><Avatar name={name} size={92} /></span>
         <div className="op-display text-[21px] font-semibold tracking-[-0.03em]">{name}</div>
         {c.phone && <div className="text-[13px] text-[#6E6E73]">+{c.phone}</div>}
       </div>
