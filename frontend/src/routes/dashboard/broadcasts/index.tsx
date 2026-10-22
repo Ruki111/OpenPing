@@ -1,25 +1,10 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 
 import { API } from "@/lib/api";
 import { formatError } from "@/lib/api-error";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
+import { totals } from "@/lib/overview-stats";
+import { PageHeader, PlusDisc, card, primaryBtn } from "@/components/op";
 import {
   BROADCAST_STATUS_STYLES,
   broadcastStatusLabel,
@@ -32,130 +17,210 @@ export const Route = createFileRoute("/dashboard/broadcasts/")({
   component: BroadcastsPage,
 });
 
-type Row = Broadcast & { counts: Counts };
+type Row = Broadcast & { counts: Counts; delivery_outcome?: string };
 
+// ponytail: the list endpoint's max page; add paging when accounts outgrow 200 campaigns.
+const LIMIT = 200;
 // Poll while broadcasts are active; stop when none are in flight.
 const POLL_MS = 4000;
 const IN_FLIGHT = new Set(["QUEUED", "SENDING"]);
 
+const VIEWS = {
+  all: { label: "All", match: () => true },
+  scheduled: { label: "Scheduled", match: (b: Row) => b.status === "QUEUED" && new Date(b.run_after) > new Date() },
+  sending: { label: "Sending", match: (b: Row) => b.status === "SENDING" || (b.status === "QUEUED" && new Date(b.run_after) <= new Date()) },
+  finished: { label: "Finished", match: (b: Row) => b.status === "COMPLETED" && !b.counts.FAILED },
+  attention: { label: "Needs attention", match: (b: Row) => b.status === "FAILED" || b.status === "PAUSED" || !!b.counts.FAILED || !!b.counts.IN_FLIGHT },
+} as const;
+type View = keyof typeof VIEWS;
+
+const th = "border-y border-[#F1F1EF] px-3 py-2.5 text-left font-medium";
+const td = "border-b border-[#F4F4F2] px-3 py-3";
+
 function BroadcastsPage() {
+  const navigate = useNavigate();
   const [broadcasts, setBroadcasts] = useState<Row[]>([]);
+  const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
+  const [view, setView] = useState<View>("all");
+  const [query, setQuery] = useState("");
 
   useEffect(() => {
     let cancelled = false;
+    let timer: ReturnType<typeof setTimeout>;
 
     async function load() {
+      let active = false;
       try {
-        const res = await fetch(`${API}/broadcasts?limit=50`, {
-          credentials: "include",
-        });
+        const res = await fetch(`${API}/broadcasts?limit=${LIMIT}`, { credentials: "include" });
         const data = await res.json().catch(() => ({}));
         if (cancelled) return;
-        if (!res.ok) {
-          throw new Error(formatError(data.detail, "Could not load broadcasts"));
-        }
-        setBroadcasts(data.broadcasts ?? []);
+        if (!res.ok) throw new Error(formatError(data.detail, "Could not load campaigns"));
+        const rows: Row[] = data.broadcasts ?? [];
+        setBroadcasts(rows);
+        setTotal(data.total ?? rows.length);
         setLoadError("");
+        active = rows.some((b) => IN_FLIGHT.has(b.status));
       } catch (e) {
-        if (!cancelled) {
-          setLoadError(e instanceof Error ? e.message : "Could not load broadcasts");
-        }
+        if (!cancelled) setLoadError(e instanceof Error ? e.message : "Could not load campaigns");
       } finally {
         if (!cancelled) setLoading(false);
+        // Keep polling only while something is sending or queued, as the comment above intends.
+        if (!cancelled && active) timer = setTimeout(load, POLL_MS);
       }
     }
 
     load();
-    const timer = setInterval(load, POLL_MS);
     return () => {
       cancelled = true;
-      clearInterval(timer);
+      clearTimeout(timer);
     };
   }, []);
 
   const sending = broadcasts.filter((b) => IN_FLIGHT.has(b.status)).length;
+  const t = totals(broadcasts);
+  const readRate = t.sent + t.failed ? Math.round((t.read / (t.sent + t.failed)) * 100) : null;
+  const q = query.trim().toLowerCase();
+  const shown = broadcasts.filter(
+    (b) => VIEWS[view].match(b) && (!q || b.name.toLowerCase().includes(q) || b.template_name.toLowerCase().includes(q)),
+  );
+  const fmt = (n: number) => (loading ? "–" : n.toLocaleString());
 
   return (
-    <div className="flex flex-1 flex-col gap-4 p-4 md:gap-6 md:p-6">
-      <Card>
-        <CardHeader className="flex flex-row items-center justify-between">
-          <div>
-            <CardTitle>Broadcasts</CardTitle>
-            <CardDescription>
-              Approved templates sent to a list of contacts.
-              {sending > 0 ? ` ${sending} still sending.` : null}
-            </CardDescription>
+    <div className="flex flex-1 flex-col gap-4 px-6 pt-[26px] pb-6">
+      <PageHeader
+        title="Campaigns"
+        subtitle={`Approved templates sent to a list of contacts.${sending > 0 ? ` ${sending} still sending.` : ""}`}
+      >
+        <Link to="/dashboard/broadcasts/new" className={primaryBtn}>
+          <PlusDisc />
+          New campaign
+        </Link>
+      </PageHeader>
+
+      <section aria-label="Key numbers" className="grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] gap-3.5">
+        <div className="op-flame flex flex-col gap-2 rounded-[22px] px-5 py-[18px]">
+          <span className="text-[15px] font-semibold">Campaigns</span>
+          <span className="op-display text-[40px] leading-none font-semibold tracking-[-0.04em]">{fmt(total)}</span>
+          <span className="text-[13px] text-[#FFE6D5]">{total > LIMIT ? `Showing the latest ${LIMIT}` : "All time"}</span>
+        </div>
+        {[
+          { label: "Messages sent", value: fmt(t.sent), note: `${fmt(t.failed)} failed` },
+          { label: "Read rate", value: loading || readRate === null ? "–" : `${readRate}%`, note: `${fmt(t.read)} read` },
+          { label: "Scheduled", value: fmt(broadcasts.filter(VIEWS.scheduled.match).length), note: "Waiting for their send time" },
+        ].map((s) => (
+          <div key={s.label} className={`${card} flex flex-col gap-2 px-5 py-[18px]`}>
+            <span className="text-[15px] font-semibold">{s.label}</span>
+            <span className="op-display text-[40px] leading-none font-semibold tracking-[-0.04em]">{s.value}</span>
+            <span className="text-[13px] text-[#9A3412]">{s.note}</span>
           </div>
-          <Button asChild>
-            <Link to="/dashboard/broadcasts/new">New broadcast</Link>
-          </Button>
-        </CardHeader>
-        <CardContent>
-          <div className="border">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Name</TableHead>
-                  <TableHead>Template</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead>Recipients</TableHead>
-                  <TableHead className="w-[280px]">Delivery</TableHead>
-                  <TableHead className="w-0" />
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {broadcasts.length ? (
-                  broadcasts.map((b) => (
-                    <TableRow key={b.id}>
-                      <TableCell className="font-medium">{b.name}</TableCell>
-                      <TableCell className="font-mono text-xs">
-                        {b.template_name}
-                        <Badge variant="outline" className="ml-2">
-                          {b.category}
-                        </Badge>
-                      </TableCell>
-                      <TableCell>
-                        <Badge
-                          variant="outline"
-                          className={BROADCAST_STATUS_STYLES[b.status] ?? ""}
-                        >
-                          {broadcastStatusLabel(b)}
-                        </Badge>
-                      </TableCell>
-                      <TableCell>{b.total}</TableCell>
-                      <TableCell>
-                        <DeliveryBar counts={b.counts} total={b.total} />
-                      </TableCell>
-                      <TableCell>
-                        <Button variant="ghost" size="sm" asChild>
-                          <Link to="/dashboard/broadcasts/$id" params={{ id: String(b.id) }}>Open</Link>
-                        </Button>
-                      </TableCell>
-                    </TableRow>
-                  ))
-                ) : (
-                  <TableRow>
-                    <TableCell
-                      colSpan={6}
-                      className="h-24 text-center text-muted-foreground"
+        ))}
+      </section>
+
+      <section aria-label="Campaign list" className={`${card} flex min-w-0 flex-col overflow-hidden`}>
+        <div className="flex flex-wrap items-center justify-between gap-2.5 px-[18px] py-4">
+          <div role="group" aria-label="Filter campaigns" className="flex flex-wrap gap-1.5">
+            {(Object.keys(VIEWS) as View[]).map((key) => {
+              const on = view === key;
+              const count = broadcasts.filter(VIEWS[key].match).length;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() => setView(key)}
+                  className={`flex min-h-8 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-[13px] font-semibold ${on ? "border-[#141414] bg-[#141414] text-white" : "border-[#EEEEEA] bg-white text-[#141414]"}`}
+                >
+                  {VIEWS[key].label}
+                  <span className="text-[11px] opacity-70">{count}</span>
+                </button>
+              );
+            })}
+          </div>
+          <label className="flex min-h-9 w-full max-w-[260px] items-center gap-2 rounded-full bg-[#F0EFEB] px-3 shadow-[inset_0_1px_2px_rgba(20,20,20,0.07)] focus-within:bg-white focus-within:shadow-[0_0_0_1px_#E8A57E,0_0_0_4px_rgba(226,86,15,0.12)]">
+            <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#6E6E73" strokeWidth="1.7" strokeLinecap="round"><circle cx="11" cy="11" r="6.5" /><path d="m20 20-4-4" /></svg>
+            <span className="sr-only">Search campaigns</span>
+            <input type="search" placeholder="Search name or template" value={query} onChange={(e) => setQuery(e.target.value)} className="min-w-0 flex-1 border-0 bg-transparent text-[13px] outline-none" />
+          </label>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[820px] border-collapse text-[13px]">
+            <thead>
+              <tr className="text-[#6E6E73]">
+                <th className={`${th} pl-[18px]`}>Campaign</th>
+                <th className={th}>Template</th>
+                <th className={th}>Status</th>
+                <th className={`${th} text-right`}>Recipients</th>
+                <th className={`${th} w-[260px]`}>Delivery</th>
+                <th className={`${th} w-10 pr-[18px]`}><span className="sr-only">Open</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map((b) => (
+                <tr
+                  key={b.id}
+                  onClick={() => navigate({ to: "/dashboard/broadcasts/$id", params: { id: String(b.id) } })}
+                  className="cursor-pointer hover:bg-[#FFFAF6]"
+                >
+                  <td className={`${td} pl-[18px]`}>
+                    <Link
+                      to="/dashboard/broadcasts/$id"
+                      params={{ id: String(b.id) }}
+                      onClick={(e) => e.stopPropagation()}
+                      className="text-sm font-semibold text-[#141414] no-underline hover:underline"
                     >
-                      {loading ? (
-                        "Loading…"
-                      ) : loadError ? (
-                        <span className="text-destructive">{loadError}</span>
-                      ) : (
-                        "No broadcasts yet."
-                      )}
-                    </TableCell>
-                  </TableRow>
-                )}
-              </TableBody>
-            </Table>
-          </div>
-        </CardContent>
-      </Card>
+                      {b.name}
+                    </Link>
+                    <div className="mt-0.5 text-xs text-[#6E6E73]">
+                      {new Date(b.run_after).toLocaleString([], { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" })}
+                    </div>
+                  </td>
+                  <td className={td}>
+                    <span className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-mono text-xs">{b.template_name}</span>
+                      <span className="rounded-full bg-[#F4F4F2] px-2 py-0.5 text-[11px] font-semibold text-[#3A3A3C]">{b.category.toLowerCase()}</span>
+                    </span>
+                  </td>
+                  <td className={td}>
+                    <span className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap ${BROADCAST_STATUS_STYLES[b.status] ?? ""}`}>
+                      {broadcastStatusLabel(b)}
+                    </span>
+                  </td>
+                  <td className={`${td} text-right tabular-nums`}>{b.total.toLocaleString()}</td>
+                  <td className={td}>
+                    <DeliveryBar counts={b.counts} total={b.total} />
+                  </td>
+                  <td className={`${td} pr-[18px]`}>
+                    <span aria-hidden="true" className="flex size-8 items-center justify-center rounded-full border border-[#DADAD6]">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#141414" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="m9 6 6 6-6 6" /></svg>
+                    </span>
+                  </td>
+                </tr>
+              ))}
+              {!shown.length && (
+                <tr>
+                  <td colSpan={6} className="px-6 py-12 text-center text-[#6E6E73]">
+                    {loading ? (
+                      "Loading…"
+                    ) : loadError ? (
+                      <span className="text-destructive">{loadError}</span>
+                    ) : broadcasts.length ? (
+                      "No campaigns match this filter."
+                    ) : (
+                      <span className="flex flex-col items-center gap-3">
+                        No campaigns yet.
+                        <Link to="/dashboard/broadcasts/new" className={`${primaryBtn} min-h-10 pl-[22px] text-[13px]`}>Create your first campaign</Link>
+                      </span>
+                    )}
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
     </div>
   );
 }

@@ -2,13 +2,7 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 
 import { API } from "@/lib/api";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { AuthLayout, authLink } from "@/components/auth-layout";
 
 export const Route = createFileRoute("/verify-email")({
   validateSearch: (search: Record<string, unknown>): { token?: string } => ({
@@ -50,20 +44,12 @@ function VerifyEmailPage() {
   }, [navigate, token]);
 
   return (
-    <div className="flex min-h-screen items-center justify-center p-4">
-      <Card className="w-full max-w-sm">
-        <CardHeader>
-          <CardTitle>{error ? "Could not verify" : "Verifying your email…"}</CardTitle>
-          {error && <CardDescription>{error}</CardDescription>}
-        </CardHeader>
-        {error && (
-          <CardContent>
-            <Link to="/login" className="text-sm text-primary underline">
-              Go to sign in
-            </Link>
-          </CardContent>
-        )}
-      </Card>
-    </div>
+    <AuthLayout title={error ? "Could not verify" : "Verifying your email…"} subtitle={error || "Hold on while we confirm your link."}>
+      {error && (
+        <Link to="/login" className={authLink}>
+          Go to sign in
+        </Link>
+      )}
+    </AuthLayout>
   );
 }

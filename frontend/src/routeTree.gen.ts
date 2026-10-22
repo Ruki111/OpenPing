@@ -11,11 +11,15 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as DashboardRouteRouteImport } from './routes/dashboard/route'
+import { Route as DevelopersRouteImport } from './routes/developers'
+import { Route as FeaturesRouteImport } from './routes/features'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as OnboardingRouteImport } from './routes/onboarding'
+import { Route as RoadmapRouteImport } from './routes/roadmap'
 import { Route as SignupRouteImport } from './routes/signup'
 import { Route as VerifyEmailRouteImport } from './routes/verify-email'
 import { Route as DashboardIndexRouteImport } from './routes/dashboard/index'
+import { Route as DashboardAutomationIndexRouteImport } from './routes/dashboard/automation/index'
 import { Route as DashboardBroadcastsIndexRouteImport } from './routes/dashboard/broadcasts/index'
 import { Route as DashboardBroadcastsIdRouteImport } from './routes/dashboard/broadcasts/$id'
 import { Route as DashboardBroadcastsNewRouteImport } from './routes/dashboard/broadcasts/new'
@@ -35,6 +39,16 @@ const DashboardRouteRoute = DashboardRouteRouteImport.update({
   path: '/dashboard',
   getParentRoute: () => rootRouteImport,
 } as any)
+const DevelopersRoute = DevelopersRouteImport.update({
+  id: '/developers',
+  path: '/developers',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const FeaturesRoute = FeaturesRouteImport.update({
+  id: '/features',
+  path: '/features',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const LoginRoute = LoginRouteImport.update({
   id: '/login',
   path: '/login',
@@ -43,6 +57,11 @@ const LoginRoute = LoginRouteImport.update({
 const OnboardingRoute = OnboardingRouteImport.update({
   id: '/onboarding',
   path: '/onboarding',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const RoadmapRoute = RoadmapRouteImport.update({
+  id: '/roadmap',
+  path: '/roadmap',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SignupRoute = SignupRouteImport.update({
@@ -60,6 +79,12 @@ const DashboardIndexRoute = DashboardIndexRouteImport.update({
   path: '/',
   getParentRoute: () => DashboardRouteRoute,
 } as any)
+const DashboardAutomationIndexRoute =
+  DashboardAutomationIndexRouteImport.update({
+    id: '/automation/',
+    path: '/automation/',
+    getParentRoute: () => DashboardRouteRoute,
+  } as any)
 const DashboardBroadcastsIndexRoute =
   DashboardBroadcastsIndexRouteImport.update({
     id: '/broadcasts/',
@@ -106,14 +131,18 @@ const DashboardTemplatesIdEditRoute =
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/dashboard': typeof DashboardRouteRouteWithChildren
+  '/developers': typeof DevelopersRoute
+  '/features': typeof FeaturesRoute
   '/login': typeof LoginRoute
   '/onboarding': typeof OnboardingRoute
+  '/roadmap': typeof RoadmapRoute
   '/signup': typeof SignupRoute
   '/verify-email': typeof VerifyEmailRoute
   '/dashboard/': typeof DashboardIndexRoute
   '/dashboard/broadcasts/$id': typeof DashboardBroadcastsIdRoute
   '/dashboard/broadcasts/new': typeof DashboardBroadcastsNewRoute
   '/dashboard/templates/new': typeof DashboardTemplatesNewRoute
+  '/dashboard/automation/': typeof DashboardAutomationIndexRoute
   '/dashboard/broadcasts/': typeof DashboardBroadcastsIndexRoute
   '/dashboard/contacts/': typeof DashboardContactsIndexRoute
   '/dashboard/inbox/': typeof DashboardInboxIndexRoute
@@ -122,14 +151,18 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/developers': typeof DevelopersRoute
+  '/features': typeof FeaturesRoute
   '/login': typeof LoginRoute
   '/onboarding': typeof OnboardingRoute
+  '/roadmap': typeof RoadmapRoute
   '/signup': typeof SignupRoute
   '/verify-email': typeof VerifyEmailRoute
   '/dashboard': typeof DashboardIndexRoute
   '/dashboard/broadcasts/$id': typeof DashboardBroadcastsIdRoute
   '/dashboard/broadcasts/new': typeof DashboardBroadcastsNewRoute
   '/dashboard/templates/new': typeof DashboardTemplatesNewRoute
+  '/dashboard/automation': typeof DashboardAutomationIndexRoute
   '/dashboard/broadcasts': typeof DashboardBroadcastsIndexRoute
   '/dashboard/contacts': typeof DashboardContactsIndexRoute
   '/dashboard/inbox': typeof DashboardInboxIndexRoute
@@ -140,14 +173,18 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/dashboard': typeof DashboardRouteRouteWithChildren
+  '/developers': typeof DevelopersRoute
+  '/features': typeof FeaturesRoute
   '/login': typeof LoginRoute
   '/onboarding': typeof OnboardingRoute
+  '/roadmap': typeof RoadmapRoute
   '/signup': typeof SignupRoute
   '/verify-email': typeof VerifyEmailRoute
   '/dashboard/': typeof DashboardIndexRoute
   '/dashboard/broadcasts/$id': typeof DashboardBroadcastsIdRoute
   '/dashboard/broadcasts/new': typeof DashboardBroadcastsNewRoute
   '/dashboard/templates/new': typeof DashboardTemplatesNewRoute
+  '/dashboard/automation/': typeof DashboardAutomationIndexRoute
   '/dashboard/broadcasts/': typeof DashboardBroadcastsIndexRoute
   '/dashboard/contacts/': typeof DashboardContactsIndexRoute
   '/dashboard/inbox/': typeof DashboardInboxIndexRoute
@@ -159,14 +196,18 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/dashboard'
+    | '/developers'
+    | '/features'
     | '/login'
     | '/onboarding'
+    | '/roadmap'
     | '/signup'
     | '/verify-email'
     | '/dashboard/'
     | '/dashboard/broadcasts/$id'
     | '/dashboard/broadcasts/new'
     | '/dashboard/templates/new'
+    | '/dashboard/automation/'
     | '/dashboard/broadcasts/'
     | '/dashboard/contacts/'
     | '/dashboard/inbox/'
@@ -175,14 +216,18 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/developers'
+    | '/features'
     | '/login'
     | '/onboarding'
+    | '/roadmap'
     | '/signup'
     | '/verify-email'
     | '/dashboard'
     | '/dashboard/broadcasts/$id'
     | '/dashboard/broadcasts/new'
     | '/dashboard/templates/new'
+    | '/dashboard/automation'
     | '/dashboard/broadcasts'
     | '/dashboard/contacts'
     | '/dashboard/inbox'
@@ -192,14 +237,18 @@ export interface FileRouteTypes {
     | '__root__'
     | '/'
     | '/dashboard'
+    | '/developers'
+    | '/features'
     | '/login'
     | '/onboarding'
+    | '/roadmap'
     | '/signup'
     | '/verify-email'
     | '/dashboard/'
     | '/dashboard/broadcasts/$id'
     | '/dashboard/broadcasts/new'
     | '/dashboard/templates/new'
+    | '/dashboard/automation/'
     | '/dashboard/broadcasts/'
     | '/dashboard/contacts/'
     | '/dashboard/inbox/'
@@ -210,8 +259,11 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   DashboardRouteRoute: typeof DashboardRouteRouteWithChildren
+  DevelopersRoute: typeof DevelopersRoute
+  FeaturesRoute: typeof FeaturesRoute
   LoginRoute: typeof LoginRoute
   OnboardingRoute: typeof OnboardingRoute
+  RoadmapRoute: typeof RoadmapRoute
   SignupRoute: typeof SignupRoute
   VerifyEmailRoute: typeof VerifyEmailRoute
 }
@@ -232,6 +284,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof DashboardRouteRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/developers': {
+      id: '/developers'
+      path: '/developers'
+      fullPath: '/developers'
+      preLoaderRoute: typeof DevelopersRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/features': {
+      id: '/features'
+      path: '/features'
+      fullPath: '/features'
+      preLoaderRoute: typeof FeaturesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/login': {
       id: '/login'
       path: '/login'
@@ -244,6 +310,13 @@ declare module '@tanstack/react-router' {
       path: '/onboarding'
       fullPath: '/onboarding'
       preLoaderRoute: typeof OnboardingRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/roadmap': {
+      id: '/roadmap'
+      path: '/roadmap'
+      fullPath: '/roadmap'
+      preLoaderRoute: typeof RoadmapRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/signup': {
@@ -265,6 +338,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/dashboard/'
       preLoaderRoute: typeof DashboardIndexRouteImport
+      parentRoute: typeof DashboardRouteRoute
+    }
+    '/dashboard/automation/': {
+      id: '/dashboard/automation/'
+      path: '/automation'
+      fullPath: '/dashboard/automation/'
+      preLoaderRoute: typeof DashboardAutomationIndexRouteImport
       parentRoute: typeof DashboardRouteRoute
     }
     '/dashboard/broadcasts/': {
@@ -331,6 +411,7 @@ interface DashboardRouteRouteChildren {
   DashboardBroadcastsIdRoute: typeof DashboardBroadcastsIdRoute
   DashboardBroadcastsNewRoute: typeof DashboardBroadcastsNewRoute
   DashboardTemplatesNewRoute: typeof DashboardTemplatesNewRoute
+  DashboardAutomationIndexRoute: typeof DashboardAutomationIndexRoute
   DashboardBroadcastsIndexRoute: typeof DashboardBroadcastsIndexRoute
   DashboardContactsIndexRoute: typeof DashboardContactsIndexRoute
   DashboardInboxIndexRoute: typeof DashboardInboxIndexRoute
@@ -343,6 +424,7 @@ const DashboardRouteRouteChildren: DashboardRouteRouteChildren = {
   DashboardBroadcastsIdRoute: DashboardBroadcastsIdRoute,
   DashboardBroadcastsNewRoute: DashboardBroadcastsNewRoute,
   DashboardTemplatesNewRoute: DashboardTemplatesNewRoute,
+  DashboardAutomationIndexRoute: DashboardAutomationIndexRoute,
   DashboardBroadcastsIndexRoute: DashboardBroadcastsIndexRoute,
   DashboardContactsIndexRoute: DashboardContactsIndexRoute,
   DashboardInboxIndexRoute: DashboardInboxIndexRoute,
@@ -357,8 +439,11 @@ const DashboardRouteRouteWithChildren = DashboardRouteRoute._addFileChildren(
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   DashboardRouteRoute: DashboardRouteRouteWithChildren,
+  DevelopersRoute: DevelopersRoute,
+  FeaturesRoute: FeaturesRoute,
   LoginRoute: LoginRoute,
   OnboardingRoute: OnboardingRoute,
+  RoadmapRoute: RoadmapRoute,
   SignupRoute: SignupRoute,
   VerifyEmailRoute: VerifyEmailRoute,
 }

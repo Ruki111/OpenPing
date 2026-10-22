@@ -4,23 +4,7 @@ import { toast } from "sonner";
 
 import { API } from "@/lib/api";
 import { formatError } from "@/lib/api-error";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
+import { PageHeader, PlusDisc, card, outlineBtn, primaryBtn } from "@/components/op";
 import {
   TEMPLATE_TYPE_LABELS,
   TemplateType,
@@ -40,41 +24,39 @@ type Template = {
   rejected_reason: string | null;
   quality_score: string | null;
   meta_template_id: string | null;
-  components: { type?: TemplateType } | null;
+  components: ({ type?: TemplateType } & NonNullable<Components>) | null;
 };
 
 // Only these Meta states permit edits.
 const EDITABLE = new Set(["APPROVED", "REJECTED", "PAUSED", "DRAFT"]);
 
-const QUALITY_STYLES: Record<string, string> = {
-  GREEN: "border-transparent bg-emerald-100 text-emerald-800",
-  YELLOW: "border-transparent bg-amber-100 text-amber-800",
-  RED: "border-transparent bg-red-100 text-red-800",
+const QUALITY_DOT: Record<string, string> = {
+  GREEN: "bg-[#22A04B]",
+  YELLOW: "bg-[#E8A317]",
+  RED: "bg-[#C0262D]",
 };
 
 const STATUS_STYLES: Record<string, string> = {
-  APPROVED: "border-transparent bg-emerald-100 text-emerald-800",
-  PENDING: "border-transparent bg-amber-100 text-amber-800",
-  IN_APPEAL: "border-transparent bg-amber-100 text-amber-800",
-  REJECTED: "border-transparent bg-red-100 text-red-800",
-  DISABLED: "border-transparent bg-red-100 text-red-800",
-  PAUSED: "border-transparent bg-orange-100 text-orange-800",
-  DELETED: "border-transparent bg-zinc-200 text-zinc-700",
-  PENDING_DELETION: "border-transparent bg-zinc-200 text-zinc-700",
+  APPROVED: "border-[#C7E6D1] bg-[#EEF8F1] text-[#16692E]",
+  PENDING: "border-[#F3DFAE] bg-[#FFF8E6] text-[#8A5A00]",
+  IN_APPEAL: "border-[#F3DFAE] bg-[#FFF8E6] text-[#8A5A00]",
+  REJECTED: "border-[#F2CFCF] bg-[#FDF0F0] text-[#A12A2A]",
+  DISABLED: "border-[#F2CFCF] bg-[#FDF0F0] text-[#A12A2A]",
+  PAUSED: "border-[#F1CDB3] bg-[#FFF5EE] text-[#9A3412]",
+  DELETED: "border-transparent bg-[#F4F4F2] text-[#6E6E73]",
+  PENDING_DELETION: "border-transparent bg-[#F4F4F2] text-[#6E6E73]",
 };
 
-function StatusBadge({ status, reason }: { status: string; reason: string | null }) {
-  return (
-    <span className="flex flex-col gap-0.5">
-      <Badge variant="outline" className={STATUS_STYLES[status] ?? ""}>
-        {status.replace(/_/g, " ")}
-      </Badge>
-      {reason ? (
-        <span className="text-xs text-muted-foreground">{reason}</span>
-      ) : null}
-    </span>
-  );
-}
+const GROUPS = {
+  all: { label: "All", match: () => true },
+  approved: { label: "Approved", match: (s: string) => s === "APPROVED" },
+  review: { label: "In review", match: (s: string) => s === "PENDING" || s === "IN_APPEAL" },
+  attention: { label: "Needs attention", match: (s: string) => ["REJECTED", "PAUSED", "DISABLED"].includes(s) },
+} as const;
+type Group = keyof typeof GROUPS;
+
+const chip = (on: boolean) =>
+  `flex min-h-8 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-[13px] font-semibold ${on ? "border-[#141414] bg-[#141414] text-white" : "border-[#EEEEEA] bg-white text-[#141414]"}`;
 
 function TemplatesPage() {
   const [templates, setTemplates] = useState<Template[]>([]);
@@ -82,15 +64,18 @@ function TemplatesPage() {
   const [loadError, setLoadError] = useState("");
   const [syncing, setSyncing] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [group, setGroup] = useState<Group>("all");
+  const [category, setCategory] = useState("ALL");
+  const [query, setQuery] = useState("");
 
+  // Refreshes after a delete or sync keep the current cards on screen until the new list lands.
   useEffect(() => {
-    setLoading(true);
-    setLoadError("");
-    fetch(`${API}/templates?limit=100`, { credentials: "include" })
+    fetch(`${API}/templates?limit=200`, { credentials: "include" })
       .then(async (r) => {
         const d = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error(formatError(d.detail, "Could not load templates"));
         setTemplates(d.templates ?? []);
+        setLoadError("");
       })
       .catch((e) => {
         setTemplates([]);
@@ -149,112 +134,175 @@ function TemplatesPage() {
   }
 
   const pendingCount = templates.filter((t) => t.status === "PENDING").length;
+  const q = query.trim().toLowerCase();
+  const shown = templates.filter((t) => GROUPS[group].match(t.status) && (category === "ALL" || t.category === category) && (!q || t.name.includes(q)));
+  const categories = [...new Set(templates.map((t) => t.category))].sort();
+  const n = (g: Group) => (loading ? "–" : templates.filter((t) => GROUPS[g].match(t.status)).length.toLocaleString());
+
+  async function confirmDelete(t: Template) {
+    if (window.confirm(`Delete "${t.name}"? It is removed from Meta too, and campaigns can no longer use it. This cannot be undone.`)) await onDelete(t.id);
+  }
 
   return (
-    <div className="flex flex-1 flex-col gap-4 p-4 md:gap-6 md:p-6">
-      <Card>
-        <CardHeader className="flex flex-row items-center justify-between">
-          <div>
-            <CardTitle>Templates</CardTitle>
-            <CardDescription>
-              Message templates for WhatsApp, Instagram, and Facebook.
-              {pendingCount > 0
-                ? ` ${pendingCount} awaiting Meta review.`
-                : null}
-            </CardDescription>
+    <div className="flex flex-1 flex-col gap-4 px-6 pt-[26px] pb-6">
+      <PageHeader
+        title="Templates"
+        subtitle={`Message templates for WhatsApp, Instagram, and Facebook.${pendingCount > 0 ? ` ${pendingCount} awaiting Meta review.` : ""}`}
+      >
+        <Link to="/dashboard/templates/new" className={primaryBtn}>
+          <PlusDisc />
+          New template
+        </Link>
+        <button type="button" className={outlineBtn} onClick={onSync} disabled={syncing}>
+          {syncing ? "Syncing…" : "Sync status"}
+        </button>
+      </PageHeader>
+
+      <section aria-label="Key numbers" className="grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] gap-3.5">
+        <div className="op-flame flex flex-col gap-2 rounded-[22px] px-5 py-[18px]">
+          <span className="text-[15px] font-semibold">Templates</span>
+          <span className="op-display text-[40px] leading-none font-semibold tracking-[-0.04em]">{n("all")}</span>
+          <span className="text-[13px] text-[#FFE6D5]">Synced with Meta</span>
+        </div>
+        {([
+          ["approved", "Ready to send"],
+          ["review", "Waiting on Meta"],
+          ["attention", "Rejected, paused or disabled"],
+        ] as [Group, string][]).map(([g, note]) => (
+          <div key={g} className={`${card} flex flex-col gap-2 px-5 py-[18px]`}>
+            <span className="text-[15px] font-semibold">{GROUPS[g].label}</span>
+            <span className={`op-display text-[40px] leading-none font-semibold tracking-[-0.04em] ${g === "attention" && n(g) !== "0" && n(g) !== "–" ? "text-[#A12A2A]" : ""}`}>{n(g)}</span>
+            <span className="text-[13px] text-[#9A3412]">{note}</span>
           </div>
-          <div className="flex gap-2">
-            <Button variant="outline" onClick={onSync} disabled={syncing}>
-              {syncing ? "Syncing…" : "Sync status"}
-            </Button>
-            <Button asChild>
-              <Link to="/dashboard/templates/new">New template</Link>
-            </Button>
+        ))}
+      </section>
+
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap gap-1.5">
+          <div role="group" aria-label="Filter by status" className="flex flex-wrap gap-1.5">
+            {(Object.keys(GROUPS) as Group[]).map((g) => (
+              <button key={g} type="button" aria-pressed={group === g} onClick={() => setGroup(g)} className={chip(group === g)}>
+                {GROUPS[g].label}
+                <span className="text-[11px] opacity-70">{templates.filter((t) => GROUPS[g].match(t.status)).length}</span>
+              </button>
+            ))}
           </div>
-        </CardHeader>
-        <CardContent>
-          <div className="border">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Name</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead>Type</TableHead>
-                  <TableHead>Category</TableHead>
-                  <TableHead>Language</TableHead>
-                  <TableHead>Quality</TableHead>
-                  <TableHead className="w-0" />
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {templates.length ? (
-                  templates.map((t) => (
-                    <TableRow key={t.id}>
-                      <TableCell className="font-mono">{t.name}</TableCell>
-                      <TableCell>
-                        <StatusBadge
-                          status={t.status}
-                          reason={t.rejected_reason}
-                        />
-                      </TableCell>
-                      <TableCell>
-                        {TEMPLATE_TYPE_LABELS[t.components?.type ?? "STANDARD"]}
-                      </TableCell>
-                      <TableCell>
-                        <Badge variant="outline">{t.category}</Badge>
-                      </TableCell>
-                      <TableCell>{t.language}</TableCell>
-                      <TableCell>
-                        {t.quality_score && t.quality_score !== "UNKNOWN" ? (
-                          <Badge
-                            variant="outline"
-                            className={QUALITY_STYLES[t.quality_score] ?? ""}
-                          >
-                            {t.quality_score}
-                          </Badge>
-                        ) : (
-                          <span className="text-muted-foreground">—</span>
-                        )}
-                      </TableCell>
-                      <TableCell className="flex gap-1">
-                        {EDITABLE.has(t.status) ? (
-                          <Button variant="ghost" size="sm" asChild>
-                            <Link to="/dashboard/templates/$id/edit" params={{ id: String(t.id) }}>
-                              Edit
-                            </Link>
-                          </Button>
-                        ) : null}
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => onDelete(t.id)}
-                        >
-                          Delete
-                        </Button>
-                      </TableCell>
-                    </TableRow>
-                  ))
-                ) : (
-                  <TableRow>
-                    <TableCell
-                      colSpan={7}
-                      className="h-24 text-center text-muted-foreground"
-                    >
-                      {loading ? (
-                        "Loading…"
-                      ) : loadError ? (
-                        <span className="text-destructive">{loadError}</span>
-                      ) : (
-                        "No templates yet."
-                      )}
-                    </TableCell>
-                  </TableRow>
+          {categories.length > 1 && (
+            <div role="group" aria-label="Filter by category" className="flex flex-wrap gap-1.5">
+              {["ALL", ...categories].map((c) => (
+                <button key={c} type="button" aria-pressed={category === c} onClick={() => setCategory(c)} className={chip(category === c)}>
+                  {c === "ALL" ? "Any category" : c.charAt(0) + c.slice(1).toLowerCase()}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+        <label className="flex min-h-9 w-full max-w-[260px] items-center gap-2 rounded-full bg-[#F0EFEB] px-3 shadow-[inset_0_1px_2px_rgba(20,20,20,0.07)] focus-within:bg-white focus-within:shadow-[0_0_0_1px_#E8A57E,0_0_0_4px_rgba(226,86,15,0.12)]">
+          <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#6E6E73" strokeWidth="1.7" strokeLinecap="round"><circle cx="11" cy="11" r="6.5" /><path d="m20 20-4-4" /></svg>
+          <span className="sr-only">Search templates</span>
+          <input type="search" placeholder="Search by name" value={query} onChange={(e) => setQuery(e.target.value)} className="min-w-0 flex-1 border-0 bg-transparent text-[13px] outline-none" />
+        </label>
+      </div>
+
+      {shown.length ? (
+        <section aria-label="Templates" className="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-3.5">
+          {shown.map((t) => (
+            <article key={t.id} className={`${card} flex flex-col gap-3 p-[18px]`}>
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <h2 className="m-0 truncate font-mono text-[14px] font-semibold" title={t.name}>{t.name}</h2>
+                  <div className="mt-1 flex flex-wrap items-center gap-x-1.5 text-xs text-[#6E6E73]">
+                    <span>{t.category.charAt(0) + t.category.slice(1).toLowerCase()}</span>·<span>{t.language}</span>·<span>{TEMPLATE_TYPE_LABELS[t.components?.type ?? "STANDARD"]}</span>
+                    {t.channel !== "whatsapp" && <>·<span>{t.channel}</span></>}
+                  </div>
+                </div>
+                <span className={`flex-none rounded-md border px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap ${STATUS_STYLES[t.status] ?? "border-transparent bg-[#F4F4F2] text-[#3A3A3C]"}`}>{t.status.replace(/_/g, " ")}</span>
+              </div>
+
+              <Preview c={t.components} />
+
+              {t.rejected_reason && <p className="m-0 rounded-xl bg-[#FDF0F0] px-3 py-2 text-xs text-[#A12A2A]">{t.rejected_reason}</p>}
+
+              <div className="mt-auto flex flex-wrap items-center gap-2 pt-1">
+                {t.quality_score && t.quality_score !== "UNKNOWN" && (
+                  <span className="flex items-center gap-1.5 text-xs text-[#6E6E73]" title="Meta's quality rating for this template">
+                    <span className={`size-2 rounded-full ${QUALITY_DOT[t.quality_score] ?? "bg-[#DADAD6]"}`} />
+                    Quality {t.quality_score.toLowerCase()}
+                  </span>
                 )}
-              </TableBody>
-            </Table>
+                <span className="flex-1" />
+                {t.status === "APPROVED" && t.channel === "whatsapp" && (
+                  <Link to="/dashboard/broadcasts/new" className="flex min-h-8 items-center rounded-full bg-[#141414] px-3 text-xs font-semibold text-white no-underline">Use in campaign</Link>
+                )}
+                {EDITABLE.has(t.status) && (
+                  <Link to="/dashboard/templates/$id/edit" params={{ id: String(t.id) }} className="flex min-h-8 items-center rounded-full border border-[#DADAD6] bg-white px-3 text-xs font-semibold text-[#141414] no-underline">Edit</Link>
+                )}
+                <button type="button" onClick={() => confirmDelete(t)} aria-label={`Delete ${t.name}`} className="flex size-8 cursor-pointer items-center justify-center rounded-full border border-[#F2CFCF] bg-[#FDF0F0]">
+                  <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#A12A2A" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 12.5h9l1-12.5" /></svg>
+                </button>
+              </div>
+            </article>
+          ))}
+        </section>
+      ) : (
+        <div className={`${card} flex flex-col items-center gap-3 px-6 py-14 text-center text-[#6E6E73]`}>
+          {loading ? (
+            "Loading…"
+          ) : loadError ? (
+            <span className="text-destructive">{loadError}</span>
+          ) : templates.length ? (
+            "No templates match these filters."
+          ) : (
+            <>
+              No templates yet. Create one, or sync to import those already in your Meta account.
+              <Link to="/dashboard/templates/new" className={`${primaryBtn} min-h-10 pl-[22px] text-[13px]`}>Create a template</Link>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+type Components = {
+  header?: { format?: string | null; text?: string | null } | null;
+  body?: { text?: string | null } | null;
+  footer?: { text?: string | null } | null;
+  buttons?: { type?: string; text?: string }[] | null;
+} | null;
+
+const BUTTON_LABELS: Record<string, string> = { COPY_CODE: "Copy code", OTP: "Copy code", FLOW: "Open form", CATALOG: "View catalog", MPM: "View items" };
+
+// {{1}} / {{name}} placeholders as chips, so the parts filled at send time stand out.
+function marks(text: string) {
+  return text.split(/(\{\{\s*[\w.]+\s*\}\})/).map((part, i) =>
+    /^\{\{/.test(part) ? <span key={i} className="rounded bg-[#FFE6D5] px-1 font-mono text-[11px] text-[#9A3412]">{part}</span> : part,
+  );
+}
+
+// A WhatsApp-style bubble of the stored template, so you can tell templates apart at a glance.
+function Preview({ c }: { c: Components }) {
+  const header = c?.header;
+  return (
+    <div className="rounded-2xl bg-[#F4F1EC] p-2.5">
+      <div className="overflow-hidden rounded-[14px_14px_14px_4px] bg-white text-[13px] leading-[1.45] text-[#3A3A3C] shadow-[0_1px_1px_rgba(20,20,20,0.06)]">
+        {header?.format && header.format !== "TEXT" && (
+          <div className="op-soon flex h-16 items-center justify-center text-[11px] font-semibold tracking-wide text-[#9A3412] uppercase">{header.format.toLowerCase()} header</div>
+        )}
+        <div className="px-3 py-2.5">
+          {header?.format === "TEXT" && header.text && <b className="mb-1 block font-semibold text-[#141414]">{marks(header.text)}</b>}
+          <p className="m-0 line-clamp-5 break-words whitespace-pre-wrap">{c?.body?.text ? marks(c.body.text) : <span className="text-[#8A8A8E]">No body text</span>}</p>
+          {c?.footer?.text && <p className="m-0 mt-1.5 text-[11px] text-[#8A8A8E]">{c.footer.text}</p>}
+        </div>
+        {!!c?.buttons?.length && (
+          <div className="flex flex-col border-t border-[#F1F1EF]">
+            {c.buttons.slice(0, 3).map((b, i) => (
+              <span key={i} className="border-b border-[#F1F1EF] py-1.5 text-center text-[12px] font-semibold text-[#C2410C] last:border-b-0">{b.text || BUTTON_LABELS[b.type ?? ""] || "Button"}</span>
+            ))}
+            {c.buttons.length > 3 && <span className="py-1 text-center text-[11px] text-[#8A8A8E]">+{c.buttons.length - 3} more</span>}
           </div>
-        </CardContent>
-      </Card>
+        )}
+      </div>
     </div>
   );
 }

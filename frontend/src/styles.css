@@ -10,7 +10,7 @@
   --font-geist-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
   --font-geist-mono: "Geist Mono Variable", ui-monospace, monospace;
 
-  /* App palette; .retro-theme scopes the marketing palette separately. */
+  /* Base palette (auth fallbacks); the dashboard and site override it via .op-app. */
   --background: #0c0c0c;
   --foreground: #f0f0f0;
   --card: #121212;
@@ -43,7 +43,7 @@
   --sidebar-accent-foreground: #ffffff;
   --sidebar-border: #1f1f1f;
   --sidebar-ring: #0866ff;
-  /* retro-only tokens still referenced by @theme inline and .retro-theme */
+  /* still referenced by @theme inline */
   --surface: #000000;
   --border-dim: #2a2a2a;
   --accent-dark: #004ecb;
@@ -136,126 +136,6 @@ body {
   background: var(--muted-foreground);
 }
 
-/* Scoped marketing palette for .retro-theme. */
-.retro-theme {
-  --background: #0c0c0c;
-  --foreground: #f0f0f0;
-  --muted: #7a7a7a;
-  --surface: #000000;
-  --border: #f0f0f0;
-  --border-dim: #2a2a2a;
-  --accent: #0866ff;
-  --accent-dark: #004ecb;
-}
-
-.retro-grid {
-  background-color: var(--background);
-  background-image:
-    linear-gradient(var(--border-dim) 1px, transparent 1px),
-    linear-gradient(90deg, var(--border-dim) 1px, transparent 1px);
-  background-size: 24px 24px;
-}
-
-.retro-nav {
-  background-color: var(--surface);
-  border-bottom: 2px solid var(--border);
-}
-
-.retro-box {
-  background: var(--surface);
-  border: 2px solid var(--border);
-  box-shadow: 4px 4px 0 0 var(--accent);
-  max-width: 100%;
-  min-width: 0;
-}
-
-.retro-shadow-room {
-  padding-right: 4px;
-  padding-bottom: 4px;
-}
-
-@media (max-width: 640px) {
-  .retro-box {
-    box-shadow: 3px 3px 0 0 var(--accent);
-  }
-
-  .retro-shadow-room {
-    padding-right: 3px;
-    padding-bottom: 3px;
-  }
-}
-
-.retro-box-inset {
-  background: var(--background);
-  border: 2px solid var(--border-dim);
-}
-
-.retro-label {
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.15em;
-  text-transform: uppercase;
-  color: var(--accent);
-}
-
-.retro-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: 2px solid var(--border);
-  font-weight: 700;
-  font-size: 13px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  transition: transform 0.1s ease, box-shadow 0.1s ease;
-}
-
-.retro-btn:active {
-  transform: translate(2px, 2px);
-}
-
-.retro-btn-primary {
-  background: var(--accent);
-  color: #ffffff;
-  box-shadow: 4px 4px 0 0 var(--foreground);
-}
-
-.retro-btn-primary:hover {
-  background: var(--accent-dark);
-  box-shadow: 2px 2px 0 0 var(--foreground);
-  transform: translate(2px, 2px);
-}
-
-.retro-btn-secondary {
-  background: var(--surface);
-  color: var(--foreground);
-  box-shadow: 4px 4px 0 0 var(--border-dim);
-}
-
-.retro-btn-secondary:hover {
-  background: var(--background);
-  box-shadow: 2px 2px 0 0 var(--border-dim);
-  transform: translate(2px, 2px);
-}
-
-.retro-divider {
-  border-color: var(--border-dim);
-}
-
-.retro-blink {
-  animation: retro-blink 1.2s step-end infinite;
-}
-
-@keyframes retro-blink {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0;
-  }
-}
-
 .dark {
   --background: oklch(0.145 0 0);
   --foreground: oklch(0.985 0 0);
@@ -300,4 +180,104 @@ body {
   html {
     @apply font-sans;
   }
+}
+/* Dashboard palette (warm light). Scoped with :has so Radix portals and toasts pick it up too. */
+:root:has(.op-app) {
+  --background: #fafaf8;
+  --foreground: #141414;
+  --card: #ffffff;
+  --card-foreground: #141414;
+  --popover: #ffffff;
+  --popover-foreground: #141414;
+  --primary: #c2410c;
+  --primary-foreground: #ffffff;
+  --secondary: #f4f4f2;
+  --secondary-foreground: #141414;
+  --muted: #f4f4f2;
+  --muted-foreground: #6e6e73;
+  --accent: #ffe6d5;
+  --accent-foreground: #7c2d12;
+  --destructive: #c0262d;
+  --border: #eeeeea;
+  --input: #dadad6;
+  --ring: #e8a57e;
+  --chart-1: #e2560f;
+  --chart-2: #7c2d12;
+  --chart-3: #f48b4a;
+  --chart-4: #fdba8c;
+  --chart-5: #9a3412;
+  --radius: 0.75rem;
+  --font-display: "SF Pro Display", "Inter Tight", -apple-system, sans-serif;
+}
+
+.op-app {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.op-app :focus-visible {
+  outline: 3px solid rgba(194, 65, 12, 0.5);
+  outline-offset: 2px;
+}
+
+.op-display {
+  font-family: var(--font-display);
+}
+
+/* Diagonal hatch used for "scheduled", "failed" and empty states in the dashboard. */
+.op-hatch {
+  background: repeating-linear-gradient(135deg, #edbe9c 0 2px, rgba(255, 255, 255, 0) 2px 7px), #fff7f1;
+  box-shadow: inset 0 0 0 1px #f1cdb3;
+}
+
+/* Softer hatch for larger "coming soon" areas (the design's note card). */
+.op-soon {
+  background: repeating-linear-gradient(135deg, rgba(237, 190, 156, 0.25) 0 2px, rgba(255, 255, 255, 0) 2px 8px), #fff7f1;
+  box-shadow: inset 0 0 0 1px #f8dcc8;
+}
+
+/* Dark card with the dotted orange glow (MCP promo, API card). */
+.op-ember {
+  background:
+    repeating-radial-gradient(circle at 110% -10%, rgba(255, 138, 76, 0.28) 0 1px, transparent 1.5px 9px),
+    radial-gradient(circle at 100% 0%, #6b2408 0%, rgba(107, 36, 8, 0) 65%),
+    #171210;
+  color: #ffffff;
+}
+
+.op-flame {
+  background:
+    radial-gradient(circle at 100% 0%, rgba(255, 160, 100, 0.45) 0%, rgba(255, 160, 100, 0) 50%),
+    linear-gradient(150deg, #c8470b 0%, #a8380a 55%, #7c2d12 100%);
+  color: #ffffff;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .op-app * {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+/* Detail and form pages still use shadcn primitives; bring them onto the dashboard's shapes.
+   Unlayered on purpose so it beats the primitives' own utility classes. */
+.op-app [data-slot="card"] {
+  border-radius: 22px;
+  border: 1px solid #eeeeea;
+  box-shadow: none;
+  background: #ffffff;
+}
+
+.op-app [data-slot="card-title"] {
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.op-app [data-slot="button"] {
+  border-radius: 999px;
+}
+
+.op-app :is([data-slot="input"], [data-slot="select-trigger"], [data-slot="textarea"]) {
+  border-radius: 12px;
 }

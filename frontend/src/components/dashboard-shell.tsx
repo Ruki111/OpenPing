@@ -1,0 +1,256 @@
+import { useEffect, useRef, useState } from "react"
+import { Link, useNavigate, useRouteContext, useRouterState } from "@tanstack/react-router"
+
+import { API } from "@/lib/api"
+import { Avatar } from "@/components/op"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
+
+// Stroke icons drawn for the dashboard design (24px grid).
+const ICON = {
+  overview: "M5.5 3.5h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2h-3a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2zM15.5 3.5h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2h-3a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2zM5.5 13.5h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2h-3a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2zM17 13.5a3.5 3.5 0 1 1 0 7 3.5 3.5 0 0 1 0-7z",
+  inbox: "M6.5 4h11A2.5 2.5 0 0 1 20 6.5v8a2.5 2.5 0 0 1-2.5 2.5H12l-4.5 3.5V17h-1A2.5 2.5 0 0 1 4 14.5v-8A2.5 2.5 0 0 1 6.5 4zM8.5 9.5h7M8.5 12.5h4",
+  contacts: "M9.5 5a3.5 3.5 0 1 1 0 7 3.5 3.5 0 0 1 0-7zM3.5 19.5c.8-3.2 3.2-5 6-5s5.2 1.8 6 5M16 5.5a3 3 0 0 1 0 6M17.5 14.8c1.7.6 2.7 2.2 3 4.7",
+  automation: "M5.5 3.5h2a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2h-2a2 2 0 0 1-2-2v-2a2 2 0 0 1 2-2zM16.5 14.5h2a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2h-2a2 2 0 0 1-2-2v-2a2 2 0 0 1 2-2zM6.5 9.5v2a3 3 0 0 0 3 3h5M17.5 3.5a3 3 0 1 1 0 6 3 3 0 0 1 0-6z",
+  campaigns: "M4 10.5v3A1.5 1.5 0 0 0 5.5 15H8l7 4V5L8 9H5.5A1.5 1.5 0 0 0 4 10.5zM18.5 9.5a3.5 3.5 0 0 1 0 5",
+  templates: "M7.5 3.5h9a3 3 0 0 1 3 3v11a3 3 0 0 1-3 3h-9a3 3 0 0 1-3-3v-11a3 3 0 0 1 3-3zM8.5 8.5h7M8.5 12h7M8.5 15.5h4",
+  dev: "m8.5 8-4 4 4 4M15.5 8l4 4-4 4M13.5 5.5l-3 13",
+  mcp: "M9 3.5v4M15 3.5v4M6.5 7.5h11v3a5.5 5.5 0 0 1-11 0zM12 16v4.5",
+  settings: "M12 9a3 3 0 1 1 0 6 3 3 0 0 1 0-6zM12 3.5v2M12 18.5v2M3.5 12h2M18.5 12h2M6 6l1.4 1.4M16.6 16.6 18 18M6 18l1.4-1.4M16.6 7.4 18 6",
+}
+
+type Item = { id: keyof typeof ICON; label: string; to?: string }
+
+const MENU: Item[] = [
+  { id: "overview", label: "Overview", to: "/dashboard" },
+  { id: "inbox", label: "Inbox", to: "/dashboard/inbox" },
+  { id: "contacts", label: "Contacts", to: "/dashboard/contacts" },
+  { id: "automation", label: "Automation", to: "/dashboard/automation" },
+  { id: "campaigns", label: "Campaigns", to: "/dashboard/broadcasts" },
+  { id: "templates", label: "Templates", to: "/dashboard/templates" },
+]
+// No `to` = not built yet; shown with a "Soon" chip instead of a dead link.
+const GENERAL: Item[] = [
+  { id: "dev", label: "Developers" },
+  { id: "mcp", label: "MCP server" },
+  { id: "settings", label: "Settings" },
+]
+
+export function Logo({ size = 34 }: { size?: number }) {
+  return (
+    <svg role="img" aria-label="OpenPing" width={size} height={size} viewBox="0 0 100 100" className="block flex-none">
+      <path d="M82 38.8A35 35 0 1 1 62.5 20.3" fill="none" stroke="#FF7638" strokeWidth="17" />
+      <path d="M28 91.1 11.9 75 9.5 93.5z" fill="#FF7638" />
+      <circle cx="84" cy="13" r="7.5" fill="#FF7638" />
+    </svg>
+  )
+}
+
+function Icon({ d, active }: { d: string; active?: boolean }) {
+  return (
+    <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill={active ? "#FFE6D5" : "none"} stroke={active ? "#C2410C" : "#8A8A8E"} strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className="flex-none">
+      <path d={d} />
+    </svg>
+  )
+}
+
+function Sidebar() {
+  const [open, setOpen] = useState(false)
+  const path = useRouterState({ select: (s) => s.location.pathname })
+  const isActive = (to: string) => (to === "/dashboard" ? path === "/dashboard" || path === "/dashboard/" : path.startsWith(to))
+
+  const row = "relative flex min-h-[42px] items-center gap-3 rounded-xl px-4 text-[15px] no-underline"
+  const label = (text: string) => (
+    <div className="px-4 pb-2 text-xs font-semibold text-[#6E6E73] transition-opacity duration-200" style={{ opacity: open ? 1 : 0 }}>
+      {text}
+    </div>
+  )
+
+  return (
+    <div className="sticky top-3 z-30 hidden h-[calc(100dvh-24px)] w-[76px] flex-none self-start md:block">
+      <nav
+        aria-label="Primary"
+        onMouseEnter={() => setOpen(true)}
+        onMouseLeave={() => setOpen(false)}
+        // Keyboard focus only: a clicked link keeps focus, and the browser refocuses it when the
+        // window is reactivated, which would reopen the rail with no mouse over it to close it.
+        onFocus={(e) => e.target.matches(":focus-visible") && setOpen(true)}
+        onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && setOpen(false)}
+        className="absolute inset-y-0 left-0 z-20 flex flex-col gap-0.5 overflow-x-hidden overflow-y-auto [scrollbar-width:none] whitespace-nowrap rounded-3xl bg-[#FAFAF8] px-3 pt-5 pb-3.5 transition-[width,box-shadow] duration-[240ms] ease-[cubic-bezier(.2,.8,.2,1)]"
+        style={{ width: open ? 236 : 76, boxShadow: open ? "0 18px 40px rgba(20,20,20,0.14), 0 0 0 1px rgba(20,20,20,0.04)" : "none" }}
+      >
+        <Link to="/dashboard" className="flex items-center gap-2.5 pb-[22px] pl-[9px] text-[#141414] no-underline">
+          <Logo />
+          {open && <span className="op-display text-xl font-bold tracking-[-0.035em]">OpenPing</span>}
+        </Link>
+
+        {label("Menu")}
+        {MENU.map((n) => {
+          const on = isActive(n.to!)
+          return (
+            <Link
+              key={n.id}
+              to={n.to}
+              aria-label={open ? undefined : n.label}
+              title={open ? undefined : n.label}
+              className={`${row} ${on ? "font-semibold text-[#141414]" : "font-medium text-[#6E6E73] hover:text-[#141414]"}`}
+            >
+              <span className="absolute -left-3 top-[9px] h-6 w-1 rounded-r" style={{ background: on ? "#E2560F" : "transparent" }} />
+              <Icon d={ICON[n.id]} active={on} />
+              {open && <span className="flex-1">{n.label}</span>}
+            </Link>
+          )
+        })}
+
+        <div className="pt-[22px]">{label("General")}</div>
+        {GENERAL.map((n) => (
+          <span key={n.id} aria-label={`${n.label}, coming soon`} title={open ? undefined : `${n.label} (coming soon)`} className={`${row} cursor-default font-medium text-[#6E6E73]`}>
+            <Icon d={ICON[n.id]} />
+            {open && (
+              <>
+                <span className="flex-1">{n.label}</span>
+                <span className="rounded-md bg-[#FFE6D5] px-1.5 py-0.5 text-[11px] font-semibold text-[#9A3412]">Soon</span>
+              </>
+            )}
+          </span>
+        ))}
+
+        <div className="min-h-5 flex-1" />
+        {open ? (
+          <div className="op-ember flex flex-none flex-col gap-1.5 rounded-[20px] px-4 pt-[18px] pb-4 whitespace-normal">
+            <span className="flex size-[30px] items-center justify-center rounded-full bg-white/12">
+              <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#FFB27A" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={ICON.mcp} /></svg>
+            </span>
+            <div className="op-display mt-1 text-lg leading-tight font-semibold tracking-[-0.02em]">OpenPing MCP<br />server</div>
+            <div className="text-xs leading-snug text-[#D6CCC6]">Let any AI agent run your inbox and flows.</div>
+            <span className="mt-2 flex min-h-[38px] items-center justify-center rounded-full bg-white/12 text-[13px] font-semibold">Coming soon</span>
+          </div>
+        ) : (
+          <span title="MCP server, coming soon" className="op-ember flex size-12 flex-none items-center justify-center self-center rounded-2xl">
+            <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#FFB27A" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={ICON.mcp} /></svg>
+          </span>
+        )}
+      </nav>
+    </div>
+  )
+}
+
+function TopBar() {
+  const navigate = useNavigate()
+  const { user } = useRouteContext({ from: "/dashboard" })
+  const name = `${user.first_name ?? ""} ${user.last_name ?? ""}`.trim() || user.email
+  const role = user.role_type ? user.role_type.charAt(0).toUpperCase() + user.role_type.slice(1).toLowerCase() : ""
+  const sub = [user.org_name, role].filter(Boolean).join(" · ")
+  const search = useRef<HTMLInputElement>(null)
+  const [unread, setUnread] = useState(false)
+
+  // ponytail: checked once per page load; the Inbox itself has the live list.
+  useEffect(() => {
+    fetch(`${API}/inbox/conversations?unread=true`, { credentials: "include" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => setUnread(!!d?.conversations?.length))
+      .catch(() => {})
+  }, [])
+
+  // ⌘K / Ctrl+K focuses search, like the design's shortcut hint.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault()
+        search.current?.focus()
+      }
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [])
+
+  async function logout() {
+    try {
+      await fetch(`${API}/auth/logout`, { method: "POST", credentials: "include" })
+    } finally {
+      navigate({ to: "/login" })
+    }
+  }
+
+  return (
+    <div className="flex items-center justify-between gap-2.5 rounded-[20px] bg-[#FAFAF8] py-2 pr-3 pl-2.5">
+      <Link to="/dashboard" className="md:hidden" aria-label="Overview"><Logo size={30} /></Link>
+      <form
+        role="search"
+        className="min-w-0 flex-1 md:flex-[0_1_230px]"
+        onSubmit={(e) => {
+          e.preventDefault()
+          navigate({ to: "/dashboard/contacts", search: { q: search.current?.value.trim() || undefined } })
+        }}
+      >
+        <label className="flex min-h-8 items-center gap-[7px] rounded-full bg-[#F0EFEB] pr-[5px] pl-3 text-[13px] shadow-[inset_0_1px_2px_rgba(20,20,20,0.07),inset_0_0_0_1px_rgba(20,20,20,0.03)] transition-[background,box-shadow] duration-200 focus-within:bg-white focus-within:shadow-[0_0_0_1px_#E8A57E,0_0_0_4px_rgba(226,86,15,0.12),0_4px_14px_rgba(124,45,18,0.08)] hover:bg-[#EBEAE5]">
+          <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#6E6E73" strokeWidth="1.7" strokeLinecap="round"><circle cx="11" cy="11" r="6.5" /><path d="m20 20-4-4" /></svg>
+          <span className="sr-only">Search contacts</span>
+          <input ref={search} type="search" placeholder="Search contacts" className="min-w-0 flex-1 border-0 bg-transparent text-[#141414] outline-none" />
+          <kbd className="hidden rounded-md bg-white px-1.5 py-0.5 font-sans text-[11px] font-semibold text-[#57575B] shadow-[0_1px_1.5px_rgba(20,20,20,0.14),0_0_0_0.5px_rgba(20,20,20,0.06)] sm:block">⌘K</kbd>
+        </label>
+      </form>
+      <div className="flex items-center gap-2.5">
+        <Link
+          to="/dashboard/inbox"
+          aria-label={unread ? "Inbox, unread messages" : "Inbox"}
+          className="relative flex size-9 items-center justify-center rounded-full bg-white shadow-[0_1px_2px_rgba(20,20,20,0.06),0_0_0_1px_rgba(20,20,20,0.05)]"
+        >
+          <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="#141414" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M6.5 5h11A2.5 2.5 0 0 1 20 7.5v9a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5v-9A2.5 2.5 0 0 1 6.5 5zM4.5 7l7.5 5.5L19.5 7" /></svg>
+          {unread && <span className="absolute top-[7px] right-2 size-2 rounded-full border-2 border-white bg-[#F2551B] box-content" />}
+        </Link>
+        <DropdownMenu>
+          <DropdownMenuTrigger className="flex cursor-pointer items-center gap-2.5 rounded-full border-0 bg-transparent py-0.5 pr-1 pl-1.5 text-left">
+            <Avatar name={name} size={34} />
+            <span className="hidden flex-col leading-[1.3] sm:flex">
+              <span className="text-sm font-semibold">{name}</span>
+              {sub && <span className="text-xs text-[#6E6E73]">{sub}</span>}
+            </span>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="min-w-56">
+            <DropdownMenuLabel className="font-normal text-muted-foreground">{user.email}</DropdownMenuLabel>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onClick={logout}>Log out</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+    </div>
+  )
+}
+
+// Mobile: the sidebar is hidden, so the menu becomes a scrollable strip under the top bar.
+function MobileNav() {
+  const path = useRouterState({ select: (s) => s.location.pathname })
+  return (
+    <nav aria-label="Primary" className="flex gap-1 overflow-x-auto rounded-[20px] bg-[#FAFAF8] p-1.5 md:hidden">
+      {MENU.map((n) => {
+        const on = n.to === "/dashboard" ? path === "/dashboard" || path === "/dashboard/" : path.startsWith(n.to!)
+        return (
+          <Link key={n.id} to={n.to} className={`flex flex-none items-center gap-2 rounded-xl px-3 py-2 text-sm no-underline ${on ? "bg-white font-semibold text-[#141414]" : "text-[#6E6E73]"}`}>
+            <Icon d={ICON[n.id]} active={on} />
+            {n.label}
+          </Link>
+        )
+      })}
+    </nav>
+  )
+}
+
+export function DashboardShell({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="op-app flex min-h-dvh gap-3 bg-[#EDEDEB] p-3 text-sm text-[#141414]">
+      <Sidebar />
+      <div className="flex min-w-0 flex-1 flex-col gap-3">
+        <TopBar />
+        <MobileNav />
+        {children}
+      </div>
+    </div>
+  )
+}

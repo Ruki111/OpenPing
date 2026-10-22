@@ -36,22 +36,22 @@ export function recipientStatusLabel(status: string): string {
 }
 
 export const RECIPIENT_STATUS_STYLES: Record<string, string> = {
-  READ: "border-transparent bg-emerald-100 text-emerald-800",
-  DELIVERED: "border-transparent bg-sky-100 text-sky-800",
-  SENT: "border-transparent bg-zinc-200 text-zinc-700",
-  IN_FLIGHT: "border-transparent bg-purple-100 text-purple-800",
-  PENDING: "border-transparent bg-amber-100 text-amber-800",
-  FAILED: "border-transparent bg-red-100 text-red-800",
-  SKIPPED: "border-transparent bg-zinc-100 text-zinc-500",
+  READ: "border-[#F1CDB3] bg-[#FFF5EE] text-[#9A3412]",
+  DELIVERED: "border-transparent bg-[#FFE6D5] text-[#7C2D12]",
+  SENT: "border-transparent bg-[#F4F4F2] text-[#3A3A3C]",
+  IN_FLIGHT: "border-[#F3DFAE] bg-[#FFF8E6] text-[#8A5A00]",
+  PENDING: "border-[#F3DFAE] bg-[#FFF8E6] text-[#8A5A00]",
+  FAILED: "border-[#F2CFCF] bg-[#FDF0F0] text-[#A12A2A]",
+  SKIPPED: "border-transparent bg-[#F4F4F2] text-[#6E6E73]",
 };
 
 export const BROADCAST_STATUS_STYLES: Record<string, string> = {
-  QUEUED: "border-transparent bg-amber-100 text-amber-800",
-  SENDING: "border-transparent bg-sky-100 text-sky-800",
-  COMPLETED: "border-transparent bg-emerald-100 text-emerald-800",
-  FAILED: "border-transparent bg-red-100 text-red-800",
-  PAUSED: "border-transparent bg-zinc-200 text-zinc-700",
-  CANCELLED: "border-transparent bg-zinc-100 text-zinc-500",
+  QUEUED: "border-[#F3DFAE] bg-[#FFF8E6] text-[#8A5A00]",
+  SENDING: "border-[#F1CDB3] bg-[#FFF5EE] text-[#9A3412]",
+  COMPLETED: "border-[#C7E6D1] bg-[#EEF8F1] text-[#16692E]",
+  FAILED: "border-[#F2CFCF] bg-[#FDF0F0] text-[#A12A2A]",
+  PAUSED: "border-transparent bg-[#F4F4F2] text-[#3A3A3C]",
+  CANCELLED: "border-transparent bg-[#F4F4F2] text-[#6E6E73]",
 };
 
 // QUEUED includes due jobs, future schedules, and backoffs (sender_hold set).
@@ -68,13 +68,13 @@ export function broadcastStatusLabel(b: {
 }
 
 const BAR_COLORS: Record<string, string> = {
-  READ: "bg-emerald-500",
-  DELIVERED: "bg-sky-500",
-  SENT: "bg-zinc-400",
-  IN_FLIGHT: "bg-purple-400",
-  PENDING: "bg-amber-300",
-  FAILED: "bg-red-500",
-  SKIPPED: "bg-zinc-300",
+  READ: "bg-[#E2560F]",
+  DELIVERED: "bg-[#F48B4A]",
+  SENT: "bg-[#FDBA8C]",
+  IN_FLIGHT: "bg-[#9A3412]",
+  PENDING: "bg-[#F3DFAE]",
+  FAILED: "bg-[#A12A2A]",
+  SKIPPED: "bg-[#DADAD6]",
 };
 
 export function DeliveryBar({ counts, total }: { counts: Counts; total: number }) {
@@ -85,7 +85,7 @@ export function DeliveryBar({ counts, total }: { counts: Counts; total: number }
 
   return (
     <span className="flex flex-col gap-1">
-      <span className="flex h-2 w-full overflow-hidden rounded bg-muted">
+      <span className="flex h-2 w-full overflow-hidden rounded-full bg-muted">
         {RECIPIENT_STATUS_ORDER.map((status) => {
           const value = counts?.[status] ?? 0;
           if (!value) return null;

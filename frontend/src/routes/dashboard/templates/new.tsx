@@ -1,15 +1,10 @@
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { BackHeader, BackIcon, backBtn } from "@/components/op";
 import { useEffect, useState } from "react";
 
 import { API } from "@/lib/api";
 import { formatError } from "@/lib/api-error";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -63,14 +58,13 @@ function NewTemplatePage() {
   }
 
   return (
-    <div className="flex flex-1 flex-col gap-4 p-4 md:gap-6 md:p-6">
+    <div className="flex flex-1 flex-col gap-4 px-6 pt-[26px] pb-6">
+      <BackHeader
+        back={<Link to="/dashboard/templates" aria-label="Back to templates" className={backBtn}><BackIcon /></Link>}
+        title="New template"
+        subtitle="Pick a channel, then build the template with no code. Meta reviews it before you can send it."
+      />
       <Card>
-        <CardHeader>
-          <CardTitle>New template</CardTitle>
-          <CardDescription>
-            Pick a channel, then build the template with no code.
-          </CardDescription>
-        </CardHeader>
         <CardContent className="flex flex-col gap-6">
           <div className="flex flex-col gap-2">
             <Label htmlFor="channel">Channel</Label>

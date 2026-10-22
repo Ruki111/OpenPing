@@ -3,16 +3,7 @@ import { useState } from "react";
 
 import { API } from "@/lib/api";
 import { redirectIfSignedIn } from "@/lib/auth";
-import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { AuthLayout, authInput, authLabel, authLink, authPrimary, authSecondary } from "@/components/auth-layout";
 
 export const Route = createFileRoute("/login")({
   validateSearch: (search: Record<string, unknown>): { from?: string } => ({
@@ -70,52 +61,32 @@ function LoginPage() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center p-4">
-      <Card className="w-full max-w-sm">
-        <CardHeader>
-          <CardTitle>Sign in</CardTitle>
-          <CardDescription>Log in to your OpenPing account.</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <form onSubmit={onSubmit} className="flex flex-col gap-4">
-            <div className="flex flex-col gap-2">
-              <Label htmlFor="email">Email</Label>
-              <Input
-                id="email"
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                required
-              />
-            </div>
-            <div className="flex flex-col gap-2">
-              <Label htmlFor="password">Password</Label>
-              <Input
-                id="password"
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
-              />
-            </div>
-            {error && <p className="text-sm text-destructive">{error}</p>}
-            {unverified && (
-              <Button type="button" variant="outline" onClick={resend} disabled={resent}>
-                {resent ? "Verification email sent" : "Resend verification email"}
-              </Button>
-            )}
-            <Button type="submit" disabled={loading}>
-              {loading ? "Signing in…" : "Sign in"}
-            </Button>
-            <p className="text-center text-sm text-muted-foreground">
-              Don&apos;t have an account?{" "}
-              <Link to="/signup" className="text-primary underline">
-                Create one
-              </Link>
-            </p>
-          </form>
-        </CardContent>
-      </Card>
-    </div>
+    <AuthLayout title="Welcome back" subtitle="Sign in to your OpenPing workspace.">
+      <form onSubmit={onSubmit} className="flex flex-col gap-4">
+        <label className={authLabel}>
+          Email
+          <input type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required className={authInput} />
+        </label>
+        <label className={authLabel}>
+          Password
+          <input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required className={authInput} />
+        </label>
+        {error && <p role="alert" className="m-0 rounded-xl bg-[#FDF0F0] px-3 py-2 text-sm text-[#A12A2A]">{error}</p>}
+        {unverified && (
+          <button type="button" className={authSecondary} onClick={resend} disabled={resent}>
+            {resent ? "Verification email sent" : "Resend verification email"}
+          </button>
+        )}
+        <button type="submit" className={`${authPrimary} mt-2`} disabled={loading}>
+          {loading ? "Signing in…" : "Sign in"}
+        </button>
+        <p className="m-0 mt-2 text-center text-sm text-[#6E6E73]">
+          Don&apos;t have an account?{" "}
+          <Link to="/signup" className={authLink}>
+            Create one
+          </Link>
+        </p>
+      </form>
+    </AuthLayout>
   );
 }

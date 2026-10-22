@@ -1,0 +1,117 @@
+// Small building blocks shared by the dashboard pages (design: warm light, rounded cards).
+
+export const card = "rounded-[22px] border border-[#EEEEEA] bg-white"
+export const primaryBtn =
+  "flex min-h-[46px] cursor-pointer items-center gap-2.5 rounded-full border-0 bg-[#C2410C] pr-[22px] pl-2 text-[15px] font-semibold text-white no-underline shadow-[0_1px_2px_rgba(124,45,18,0.2)] disabled:opacity-60"
+export const outlineBtn =
+  "flex min-h-[46px] cursor-pointer items-center rounded-full border-[1.5px] border-[#9A3412] bg-transparent px-[22px] text-[15px] font-semibold text-[#9A3412] no-underline"
+
+export function Soon({ children = "Coming soon" }: { children?: React.ReactNode }) {
+  return <span className="rounded-md bg-[#FFE6D5] px-1.5 py-0.5 text-[11px] font-semibold whitespace-nowrap text-[#9A3412]">{children}</span>
+}
+
+export function PlusDisc() {
+  return (
+    <span className="flex size-8 items-center justify-center rounded-full bg-white/18">
+      <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth="2.2" strokeLinecap="round"><path d="M12 5v14M5 12h14" /></svg>
+    </span>
+  )
+}
+
+export function PageHeader({ title, subtitle, children }: { title: string; subtitle: string; children?: React.ReactNode }) {
+  return (
+    <header className="flex flex-wrap items-end justify-between gap-4">
+      <div>
+        <h1 className="op-display m-0 text-[34px] leading-tight font-bold tracking-[0.011em]">{title}</h1>
+        <div className="mt-1.5 text-[15px] text-[#6E6E73]">{subtitle}</div>
+      </div>
+      {children && <div className="flex flex-wrap gap-2.5">{children}</div>}
+    </header>
+  )
+}
+
+export function Arrow({ light }: { light?: boolean }) {
+  return (
+    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={light ? "#7C2D12" : "#141414"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M7 17 17 7M8 7h9v9" />
+    </svg>
+  )
+}
+
+// Illustrated avatar from the design, picked deterministically from the name (same person, same face).
+const BG = ["#FDE2E4", "#DDF0E6", "#E6E1FA", "#FFF1CC", "#DCEBFA", "#FFE6D5"]
+const SKIN = [["#F6D2B8", "#E8B795"], ["#E3A77F", "#CF8E66"], ["#C68459", "#AE6E45"], ["#8D5A3B", "#784A2F"]]
+const HAIR_COLOR = ["#1B1B1B", "#2A1A12", "#5A3520", "#C2410C"]
+const SHIRT = ["#C2410C", "#F48B4A", "#7C2D12", "#141414", "#E2560F"]
+const HAIR = [
+  { front: "M11.6 17.5c-.6-6 3-9.8 8.4-9.8s9 3.8 8.4 9.8c-1.2-2.6-3.6-4.3-6.6-4.6-1.2 1.4-3.4 2.2-5.6 2.2-1.9 0-3.4.8-4.6 2.4z", back: "" },
+  { front: "M11.6 17.5c0-5.6 3.6-8.9 8.4-8.9s8.4 3.3 8.4 8.9c-3-.5-6-2.2-7.8-4.6-1.6 2.6-5 4.3-9 4.6z", back: "M10.5 19c0-7.5 4-11.5 9.5-11.5S29.5 11.5 29.5 19v12h-19z" },
+  { front: "M11.6 17c0-5.4 3.6-8.4 8.4-8.4s8.4 3 8.4 8.4c-2.4-2.2-5.2-3.4-8.4-3.4s-6 1.2-8.4 3.4z", back: "M20 3a4 4 0 1 1 0 8 4 4 0 0 1 0-8z" },
+  { front: "M11 17.5c-1.8-3.2-.2-7 2.8-7.4.6-2.4 3.2-3.7 5.6-2.8 2-1.6 5.2-.8 6 1.6 2.8.6 3.8 4.2 2.6 7.4-.8-1.4-2-2.4-3.4-2.6-.8 1-2.6 1.4-4 .8-1.4 1.2-3.6 1.2-5 .2-1.6.6-3 1.4-4.6 2.8z", back: "" },
+  { front: "M11.8 15.5c.8-4.2 4-6.6 8.2-6.6s7.4 2.4 8.2 6.6c-2.4-1.2-5.2-1.8-8.2-1.8s-5.8.6-8.2 1.8z", back: "" },
+]
+const BEARD = "M12.4 21c.4 4.8 3.4 7.6 7.6 7.6s7.2-2.8 7.6-7.6c-1 1.6-2.6 2.4-4.2 2.4-1 .9-2.2 1.3-3.4 1.3s-2.4-.4-3.4-1.3c-1.6 0-3.2-.8-4.2-2.4z"
+const GLASSES = "M14.4 19.3a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0zM20.6 19.3a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0zM19.4 19.1h1.2"
+
+export function Avatar({ name, size = 38 }: { name: string; size?: number }) {
+  // FNV-1a: tiny, stable, spreads similar names apart.
+  let h = 2166136261
+  for (const c of name) h = Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0
+  const pick = <T,>(list: T[], shift: number) => list[(h >>> shift) % list.length]
+  const [skin, skin2] = pick(SKIN, 3)
+  const hair = pick(HAIR, 6)
+  const hc = pick(HAIR_COLOR, 9)
+  return (
+    <span aria-hidden="true" className="block flex-none overflow-hidden rounded-full" style={{ width: size, height: size }}>
+      <svg viewBox="0 0 40 40" className="block size-full">
+        <rect width="40" height="40" fill={pick(BG, 0)} />
+        {hair.back && <path d={hair.back} fill={hc} />}
+        <path d="M6 41c1-8 6.5-12.5 14-12.5S33 33 34 41z" fill={pick(SHIRT, 12)} />
+        <path d="M17 23h6v7h-6z" fill={skin2} />
+        <circle cx="11.8" cy="19.5" r="2" fill={skin} />
+        <circle cx="28.2" cy="19.5" r="2" fill={skin} />
+        <ellipse cx="20" cy="18.5" rx="8.2" ry="9.2" fill={skin} />
+        <path d={hair.front} fill={hc} />
+        {(h >>> 15) % 4 === 0 && <path d={BEARD} fill={hc} />}
+        <circle cx="16.9" cy="19.3" r="1.15" fill="#2A1A10" />
+        <circle cx="23.1" cy="19.3" r="1.15" fill="#2A1A10" />
+        <circle cx="15" cy="22" r="1.5" fill="#FF6A4A" fillOpacity="0.25" />
+        <circle cx="25" cy="22" r="1.5" fill="#FF6A4A" fillOpacity="0.25" />
+        <path d="M17.6 23.3c1.4 1.3 3.4 1.3 4.8 0" fill="none" stroke="#2A1A10" strokeWidth="1" strokeLinecap="round" />
+        {(h >>> 18) % 4 === 0 && <path d={GLASSES} fill="none" stroke="#2A1A10" strokeWidth="0.9" />}
+      </svg>
+    </span>
+  )
+}
+
+export const STATUS = {
+  Subscribed: "bg-[#EEF8F1] text-[#16692E] shadow-[inset_0_0_0_1px_#C7E6D1]",
+  "Opted out": "bg-[#FDF0F0] text-[#A12A2A] shadow-[inset_0_0_0_1px_#F2CFCF]",
+  "No marketing": "bg-[#FFF8E6] text-[#8A5A00] shadow-[inset_0_0_0_1px_#F3DFAE]",
+  Brand: "bg-[#FFF5EE] text-[#9A3412] shadow-[inset_0_0_0_1px_#F1CDB3]",
+} as const
+
+export function Chip({ tone, children }: { tone: keyof typeof STATUS; children: React.ReactNode }) {
+  return <span className={`rounded-md px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap ${STATUS[tone]}`}>{children}</span>
+}
+
+// Title row for pages one level down (new/edit/detail forms): back button, title, subtitle.
+export function BackHeader({ back, title, subtitle }: { back: React.ReactNode; title: string; subtitle?: React.ReactNode }) {
+  return (
+    <header className="flex items-start gap-3">
+      {back}
+      <div className="min-w-0">
+        <h1 className="op-display m-0 text-[30px] leading-tight font-bold tracking-[0.011em]">{title}</h1>
+        {subtitle && <p className="m-0 mt-1.5 text-[15px] text-[#6E6E73]">{subtitle}</p>}
+      </div>
+    </header>
+  )
+}
+
+export const backBtn = "mt-1.5 flex size-10 flex-none items-center justify-center rounded-full border border-[#DADAD6] bg-white"
+
+export function BackIcon() {
+  return (
+    <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#141414" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="m15 6-6 6 6 6" /></svg>
+  )
+}

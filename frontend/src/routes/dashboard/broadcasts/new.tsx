@@ -1,4 +1,5 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { BackHeader, BackIcon, backBtn } from "@/components/op";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
@@ -25,6 +26,10 @@ import {
 } from "@/components/ui/select";
 
 export const Route = createFileRoute("/dashboard/broadcasts/new")({
+  // ?contacts=1,2,3 comes from selecting people on the Contacts page.
+  validateSearch: (search: Record<string, unknown>): { contacts?: string } => ({
+    contacts: typeof search.contacts === "string" || typeof search.contacts === "number" ? String(search.contacts) : undefined,
+  }),
   component: NewBroadcastPage,
 });
 
@@ -187,12 +192,14 @@ function NewBroadcastPage() {
   const [body, setBody] = useState<Record<string, string>>({});
   const [buttons, setButtons] = useState<Record<string, string>>({});
 
-  const [audience, setAudience] = useState<"upload" | "selected">("upload");
+  const { contacts: picked } = Route.useSearch();
+  const pickedIds = (picked ?? "").split(",").map(Number).filter((n) => Number.isInteger(n) && n > 0);
+  const [audience, setAudience] = useState<"upload" | "selected">(pickedIds.length ? "selected" : "upload");
   const [uploads, setUploads] = useState<Upload[]>([]);
   const [allowance, setAllowance] = useState<Allowance | null>(null);
   const [uploadId, setUploadId] = useState("");
   const [contacts, setContacts] = useState<Contact[]>([]);
-  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [selected, setSelected] = useState<Set<number>>(() => new Set(pickedIds));
   const [search, setSearch] = useState("");
 
   const [scheduleAt, setScheduleAt] = useState(""); // datetime-local, local time
@@ -417,14 +424,16 @@ function NewBroadcastPage() {
   }
 
   return (
-    <div className="flex flex-1 flex-col gap-4 p-4 md:gap-6 md:p-6">
+    <div className="flex flex-1 flex-col gap-4 px-6 pt-[26px] pb-6">
+      <BackHeader
+        back={<Link to="/dashboard/broadcasts" aria-label="Back to campaigns" className={backBtn}><BackIcon /></Link>}
+        title="New campaign"
+        subtitle="WhatsApp only accepts a pre-approved template outside the 24-hour customer service window, so a campaign is always a template send."
+      />
       <Card>
         <CardHeader>
-          <CardTitle>New broadcast</CardTitle>
-          <CardDescription>
-            WhatsApp only accepts a pre-approved template outside the 24-hour
-            customer service window, so a broadcast is always a template send.
-          </CardDescription>
+          <CardTitle>Basics</CardTitle>
+          <CardDescription>Name it for your records and pick the approved template to send.</CardDescription>
         </CardHeader>
         <CardContent className="grid gap-6">
           {loadError ? <p className="text-sm text-destructive">{loadError}</p> : null}
