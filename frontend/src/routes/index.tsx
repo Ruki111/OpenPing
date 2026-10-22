@@ -10,20 +10,20 @@ export const Route = createFileRoute("/")({
 function Home() {
   return (
     <SiteLayout>
-      <section className="grid gap-3 lg:grid-cols-12">
-        <div className="flex flex-col justify-between gap-8 rounded-[24px] bg-[#FAFAF8] p-7 sm:p-10 lg:col-span-7">
-          <span className="w-fit rounded-full bg-white px-3 py-1.5 text-[12px] font-semibold text-[#57575B] shadow-[0_0_0_1px_#EEEEEA]">
+      <section className="grid gap-3 md:grid-cols-2 lg:grid-cols-12">
+        <div className="flex flex-col justify-between gap-8 rounded-[24px] bg-[#FAFAF8] p-6 sm:p-10 md:col-span-2 lg:col-span-7">
+          <span className="w-fit rounded-2xl bg-white px-3 py-1.5 text-[12px] font-semibold text-[#57575B] shadow-[0_0_0_1px_#EEEEEA] sm:rounded-full">
             Self-hosted · Official WhatsApp Cloud API
           </span>
           <div>
-            <h1 className="op-display m-0 text-[46px] leading-[1.02] font-bold tracking-[-0.035em] text-balance sm:text-[64px]">
+            <h1 className="op-display m-0 text-[40px] leading-[1.04] font-bold tracking-[-0.035em] text-balance min-[400px]:text-[46px] sm:text-[64px]">
               Every WhatsApp conversation, <span className="text-[#C2410C]">in one place.</span>
             </h1>
             <p className="m-0 mt-5 max-w-lg text-[17px] leading-relaxed text-[#57575B]">
               Campaigns, a shared inbox, contacts and templates in one workspace you run yourself.
             </p>
           </div>
-          <div className="flex flex-wrap gap-3">
+          <div className="flex flex-col gap-3 sm:flex-row">
             <Link to="/developers" className={sitePrimary}>
               <span className="-ml-3 flex size-8 items-center justify-center rounded-full bg-white/18">
                 <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12h14M13 6l6 6-6 6" /></svg>
@@ -35,29 +35,29 @@ function Home() {
             </Link>
           </div>
         </div>
-        <CampaignsCard className="lg:col-span-5" />
+        <CampaignsCard className="md:col-span-2 lg:col-span-5" />
       </section>
 
-      <section aria-label="What's inside" className="grid gap-3 lg:grid-cols-12">
-        <InboxCard className="lg:col-span-5" />
+      <section aria-label="What's inside" className="grid gap-3 md:grid-cols-2 lg:grid-cols-12">
+        <InboxCard className="md:col-span-2 lg:col-span-5" />
         <ContactsCard className="lg:col-span-4" />
         <DeliveryCard className="lg:col-span-3" />
       </section>
 
-      <section aria-label="Getting started" className="grid gap-3 lg:grid-cols-12">
+      <section aria-label="Getting started" className="grid gap-3 md:grid-cols-2 lg:grid-cols-12">
         <TemplatesCard className="lg:col-span-4" />
         <StepsCard className="lg:col-span-4" />
-        <SelfHostCard className="lg:col-span-4" />
+        <SelfHostCard className="md:col-span-2 lg:col-span-4" />
       </section>
 
-      <section className="op-ember flex flex-col items-start gap-6 rounded-[24px] p-8 sm:flex-row sm:items-center sm:justify-between sm:p-10">
+      <section className="op-ember flex flex-col items-stretch gap-6 rounded-[24px] p-6 sm:flex-row sm:items-center sm:justify-between sm:p-10">
         <div>
-          <h2 className="op-display m-0 text-[32px] leading-tight font-bold tracking-[-0.02em] sm:text-[40px]">
+          <h2 className="op-display m-0 text-[28px] leading-tight font-bold tracking-[-0.02em] sm:text-[40px]">
             Automation, Instagram and an SDK <span className="text-[#FFB27A]">are next.</span>
           </h2>
           <p className="m-0 mt-2 text-[15px] text-[#D6CCC6]">See what's shipped and what's coming.</p>
         </div>
-        <Link to="/roadmap" className="inline-flex min-h-12 items-center rounded-full bg-white px-6 text-[15px] font-semibold text-[#141414] no-underline">Roadmap</Link>
+        <Link to="/roadmap" className="inline-flex min-h-12 flex-none items-center justify-center rounded-full bg-white px-6 text-[15px] font-semibold text-[#141414] no-underline">Roadmap</Link>
       </section>
     </SiteLayout>
   )

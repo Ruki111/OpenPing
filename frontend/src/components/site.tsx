@@ -18,7 +18,7 @@ export const siteOutline =
 function SiteHeader() {
   const link = "rounded-full px-3.5 py-2 text-[15px] font-medium text-[#3A3A3C] no-underline hover:bg-white hover:text-[#141414]"
   return (
-    <header className="sticky top-3 z-40 mx-auto flex w-full max-w-6xl items-center justify-between gap-3 rounded-[20px] bg-[#FAFAF8]/90 py-2 pr-2 pl-4 shadow-[0_1px_2px_rgba(20,20,20,0.04),0_0_0_1px_rgba(20,20,20,0.04)] backdrop-blur">
+    <header className="sticky top-3 z-40 mx-auto flex w-full max-w-6xl items-center justify-between gap-2 rounded-[20px] bg-[#FAFAF8]/90 py-2 pr-2 pl-3 sm:gap-3 sm:pl-4 shadow-[0_1px_2px_rgba(20,20,20,0.04),0_0_0_1px_rgba(20,20,20,0.04)] backdrop-blur">
       <Link to="/" className="flex items-center gap-2.5 text-[#141414] no-underline">
         <Logo size={30} />
         <span className="op-display text-lg font-bold tracking-[-0.035em]">OpenPing</span>
@@ -34,7 +34,7 @@ function SiteHeader() {
         <Link to="/login" className="hidden rounded-full px-4 py-2 text-[15px] font-semibold text-[#141414] no-underline hover:bg-white sm:block">
           Sign in
         </Link>
-        <Link to="/developers" className="inline-flex min-h-10 items-center rounded-full bg-[#C2410C] px-4 text-sm font-semibold text-white no-underline">
+        <Link to="/developers" className="inline-flex min-h-10 items-center rounded-full bg-[#C2410C] px-3 text-[13px] font-semibold whitespace-nowrap text-white no-underline min-[360px]:px-4 min-[360px]:text-sm">
           Self-host it
         </Link>
         {/* Native disclosure for the phone menu; no JS state needed. */}
@@ -60,7 +60,7 @@ function SiteHeader() {
 
 function SiteFooter() {
   return (
-    <footer className="mx-auto mt-6 flex w-full max-w-6xl flex-col gap-6 rounded-3xl bg-[#FAFAF8] px-6 py-8 sm:flex-row sm:items-start sm:justify-between sm:px-10">
+    <footer className="mx-auto mt-3 flex w-full max-w-6xl flex-col gap-6 rounded-3xl bg-[#FAFAF8] px-6 py-8 sm:flex-row sm:items-start sm:justify-between sm:px-10">
       <div className="flex max-w-xs flex-col gap-2">
         <Link to="/" className="flex items-center gap-2.5 text-[#141414] no-underline">
           <Logo size={26} />

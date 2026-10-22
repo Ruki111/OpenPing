@@ -5,7 +5,7 @@ import { Avatar } from "@/components/op"
 // Bento cards for the public site, drawn like the dashboard's own cards. They illustrate what each
 // feature looks like, so they carry shapes and labels only, never made-up numbers.
 
-const card = "rounded-[24px] border border-[#EEEEEA] bg-white p-6"
+const card = "rounded-[24px] border border-[#EEEEEA] bg-white p-5 sm:p-6"
 const h3 = "op-display m-0 text-[22px] font-semibold tracking-[-0.02em]"
 const sub = "m-0 mt-1.5 text-[14px] leading-relaxed text-[#6E6E73]"
 
@@ -36,7 +36,7 @@ const WEEK = [
 
 export function CampaignsCard({ more = true, className = "" }: { more?: boolean; className?: string }) {
   return (
-    <div className={`op-flame flex flex-col gap-5 rounded-[24px] p-6 ${className}`}>
+    <div className={`op-flame flex flex-col gap-5 rounded-[24px] p-5 sm:p-6 ${className}`}>
       <div className="flex items-start justify-between gap-3">
         <div>
           <h3 className={h3}>Campaigns</h3>
@@ -44,7 +44,7 @@ export function CampaignsCard({ more = true, className = "" }: { more?: boolean;
         </div>
         <More hash={more ? "campaigns" : ""} light />
       </div>
-      <div aria-hidden="true" className="flex min-h-48 flex-1 gap-3">
+      <div aria-hidden="true" className="flex min-h-48 flex-1 gap-2 sm:gap-3">
         {WEEK.map((d, i) => (
           <div key={i} className="flex flex-1 flex-col items-center gap-2">
             <div className="flex w-full flex-1 items-end justify-center">
@@ -76,8 +76,8 @@ export function InboxCard({ more = true, className = "" }: { more?: boolean; cla
       <div aria-hidden="true" className="flex flex-1 flex-col gap-2.5 rounded-[20px] bg-[#FCFCFB] p-4 text-[13px] leading-snug shadow-[inset_0_0_0_1px_#F1F1EF]">
         <div className="flex items-center gap-2.5 pb-1">
           <Avatar name="Inbox customer" size={32} />
-          <span className="h-2 w-24 rounded-full bg-[#141414]" />
-          <span className="ml-auto rounded-md bg-[#EEF8F1] px-1.5 py-px text-[10px] font-semibold text-[#16692E] shadow-[inset_0_0_0_1px_#C7E6D1]">Session open</span>
+          <span className="h-2 w-24 min-w-0 shrink rounded-full bg-[#141414]" />
+          <span className="ml-auto flex-none rounded-md bg-[#EEF8F1] px-1.5 py-px text-[10px] font-semibold whitespace-nowrap text-[#16692E] shadow-[inset_0_0_0_1px_#C7E6D1]">Session open</span>
         </div>
         <span className="self-center rounded-full border border-[#EEEEEA] bg-white px-2.5 py-0.5 text-[10px] font-semibold text-[#57575B]">Today</span>
         <p className="m-0 max-w-[78%] self-start rounded-[18px_18px_18px_6px] bg-[#F2F2F0] px-3 py-2">Hi! Is the offer still on?</p>
@@ -177,7 +177,7 @@ function Chip({ children }: { children: string }) {
 
 export function SelfHostCard({ className = "" }: { className?: string }) {
   return (
-    <div className={`op-ember flex flex-col gap-4 rounded-[24px] p-6 ${className}`}>
+    <div className={`op-ember flex flex-col gap-4 rounded-[24px] p-5 sm:p-6 ${className}`}>
       <div className="flex items-center justify-between">
         <h3 className={h3}>Yours to run</h3>
         <span className="rounded-md border border-[rgba(255,178,122,0.4)] px-[7px] py-0.5 text-[11px] font-semibold text-[#FFB27A]">Apache 2.0</span>
