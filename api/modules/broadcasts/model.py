@@ -26,6 +26,12 @@ class Broadcast(SQLModel, table=True):
     language: str
     category: str
 
+    # Optional follow-up: sent 24 hours after this broadcast completes, to whoever got it and
+    # hasn't replied. It runs as its own broadcast, with reminder_of pointing back here.
+    reminder_template_id: Optional[int] = Field(default=None, foreign_key="templates.id")
+    reminder_variables: Optional[dict] = Field(default=None, sa_column=Column(JSONB, nullable=True))
+    reminder_of: Optional[int] = Field(default=None, foreign_key="broadcasts.id", index=True)
+
     # Who to send to. NULL only on rows from before uploads existed.
     upload_id: Optional[int] = Field(default=None, foreign_key="uploads.id", index=True)
 

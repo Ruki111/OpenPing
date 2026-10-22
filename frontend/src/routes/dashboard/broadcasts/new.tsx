@@ -140,6 +140,28 @@ function VariableInput({
   );
 }
 
+type Values = { header: Record<string, string>; body: Record<string, string>; buttons: Record<string, string> };
+
+const NO_REMINDER = "__none__";
+
+// What still needs a value before this template can be sent.
+function missingValues(required: RequiredVariables, { header, body, buttons }: Values): string[] {
+  const missing: string[] = [];
+  for (const token of required.header.tokens)
+    if (!header[token]?.trim()) missing.push(`header {{${token}}}`);
+  if (required.header.media && !header.media_id?.trim() && !header.media?.trim())
+    missing.push(`${(required.header.format ?? "media").toLowerCase()} header`);
+  for (const token of required.body.tokens)
+    if (!body[token]?.trim()) missing.push(`body {{${token}}}`);
+  for (const button of required.buttons)
+    if (!buttons[String(button.index)]?.trim()) missing.push(button.label || "button value");
+  if (required.header.location)
+    for (const key of ["latitude", "longitude"])
+      if (!header[key]?.trim() || Number.isNaN(Number(header[key])))
+        missing.push(`location ${key}`);
+  return missing;
+}
+
 // Mirrors the API's allowed upload types (broadcasts/controller.py _MEDIA_TYPES).
 const MEDIA_ACCEPT: Record<string, string> = {
   IMAGE: "image/jpeg,image/png",
@@ -177,6 +199,8 @@ function NewBroadcastPage() {
   const [consent, setConsent] = useState(false);
   // More contacts than Meta's daily limit has room for: wait for room, or send what fits and skip the rest.
   const [onLimit, setOnLimit] = useState<"wait" | "skip">("wait");
+  const [reminderId, setReminderId] = useState(NO_REMINDER);
+  const [reminderValues, setReminderValues] = useState<Values>({ header: {}, body: {}, buttons: {} });
   const [testContact, setTestContact] = useState("");
   const [testing, setTesting] = useState(false);
 
@@ -241,6 +265,26 @@ function NewBroadcastPage() {
     );
   }
 
+  const reminder = templates.find((t) => String(t.id) === reminderId) ?? null;
+
+  function pickReminder(next: string) {
+    setReminderId(next);
+    const picked = templates.find((t) => String(t.id) === next);
+    setReminderValues({
+      header: {},
+      body: {},
+      buttons: Object.fromEntries(
+        (picked?.variables.buttons ?? [])
+          .filter((b) => b.default)
+          .map((b) => [String(b.index), b.default as string]),
+      ),
+    });
+  }
+
+  function setReminder(section: keyof Values, key: string, value: string) {
+    setReminderValues((v) => ({ ...v, [section]: { ...v[section], [key]: value } }));
+  }
+
   const required = template?.variables;
   const upload = uploads.find((u) => String(u.id) === uploadId) ?? null;
   const recipientCount = audience === "upload" ? (upload?.contacts ?? 0) : selected.size;
@@ -251,21 +295,10 @@ function NewBroadcastPage() {
     ]),
   ];
 
-  const missing: string[] = [];
-  if (required) {
-    for (const token of required.header.tokens)
-      if (!header[token]?.trim()) missing.push(`header {{${token}}}`);
-    if (required.header.media && !header.media_id?.trim() && !header.media?.trim())
-      missing.push(`${(required.header.format ?? "media").toLowerCase()} header`);
-    for (const token of required.body.tokens)
-      if (!body[token]?.trim()) missing.push(`body {{${token}}}`);
-    for (const button of required.buttons)
-      if (!buttons[String(button.index)]?.trim()) missing.push(button.label || "button value");
-    if (required.header.location)
-      for (const key of ["latitude", "longitude"])
-        if (!header[key]?.trim() || Number.isNaN(Number(header[key])))
-          missing.push(`location ${key}`);
-  }
+  const missing = [
+    ...(required ? missingValues(required, { header, body, buttons }) : []),
+    ...(reminder ? missingValues(reminder.variables, reminderValues).map((m) => `reminder ${m}`) : []),
+  ];
 
   // Over the full daily limit, waiting never helps: only "send what fits" is allowed. Over
   // today's allowance only: wait, or send what fits.
@@ -276,7 +309,7 @@ function NewBroadcastPage() {
   const limitChoiceMissing =
     overAllowance && (onLimit === "skip" ? available === 0 : overDailyLimit);
 
-  const marketing = template?.category === "MARKETING";
+  const marketing = template?.category === "MARKETING" || reminder?.category === "MARKETING";
   const scheduledDate = scheduleAt ? new Date(scheduleAt) : null;
   const scheduleInPast = !!scheduledDate && scheduledDate <= new Date();
   const variables = { header, body, buttons };
@@ -285,6 +318,7 @@ function NewBroadcastPage() {
     uploadingMedia ||
     !template ||
     !template.sendable ||
+    (reminder !== null && !reminder.sendable) ||
     !name.trim() ||
     !recipientCount ||
     limitChoiceMissing ||
@@ -360,6 +394,9 @@ function NewBroadcastPage() {
           // toISOString carries the offset (Z), which the API insists on.
           scheduled_at: scheduledDate ? scheduledDate.toISOString() : null,
           on_limit: overAllowance ? onLimit : "wait",
+          ...(reminder
+            ? { reminder_template_id: reminder.id, reminder_variables: reminderValues }
+            : {}),
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -568,6 +605,69 @@ function NewBroadcastPage() {
           </CardContent>
         </Card>
       ) : null}
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Reminder (optional)</CardTitle>
+          <CardDescription>
+            A second template, sent 24 hours after this broadcast finishes to
+            everyone who got it and hasn&rsquo;t replied.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="grid gap-4">
+          <Select value={reminderId} onValueChange={pickReminder}>
+            <SelectTrigger>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={NO_REMINDER}>No reminder</SelectItem>
+              {templates.map((t) => (
+                // ponytail: no attachment or location headers here, so the reminder needs no
+                // second upload flow; add one if reminders need media.
+                <SelectItem
+                  key={t.id}
+                  value={String(t.id)}
+                  disabled={!t.sendable || t.variables.header.media || t.variables.header.location}
+                >
+                  {t.name} · {t.category} · {t.language}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          {reminder?.components?.body?.text ? (
+            <pre className="whitespace-pre-wrap rounded border bg-muted/40 p-3 text-sm">
+              {reminder.components.body.text}
+            </pre>
+          ) : null}
+          {reminder?.variables.header.tokens.map((token) => (
+            <VariableInput
+              key={`rh-${token}`}
+              label={`Header {{${token}}}`}
+              value={reminderValues.header[token] ?? ""}
+              fields={fields}
+              onChange={(next) => setReminder("header", token, next)}
+            />
+          ))}
+          {reminder?.variables.body.tokens.map((token) => (
+            <VariableInput
+              key={`rb-${token}`}
+              label={`Body {{${token}}}`}
+              value={reminderValues.body[token] ?? ""}
+              fields={fields}
+              onChange={(next) => setReminder("body", token, next)}
+            />
+          ))}
+          {reminder?.variables.buttons.map((button) => (
+            <VariableInput
+              key={`rbtn-${button.index}`}
+              label={button.label || `Button ${button.index + 1}`}
+              value={reminderValues.buttons[String(button.index)] ?? ""}
+              fields={fields}
+              onChange={(next) => setReminder("buttons", String(button.index), next)}
+            />
+          ))}
+        </CardContent>
+      </Card>
 
       <Card>
         <CardHeader>

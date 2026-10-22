@@ -20,7 +20,8 @@ _STATES = f"""
            max({clickhouse.STATE}) AS state,
            argMaxIf(message_id, event_ts, message_id IS NOT NULL) AS message_id,
            argMax(tuple(error_code, error), tuple({clickhouse.STATE}, event_ts)) AS failure,
-           max(event_ts) AS updated_at
+           max(event_ts) AS updated_at,
+           min(event_ts) AS sent_at
     FROM message_events
     WHERE broadcast_id = {{broadcast:UInt64}} AND contact_id IN {{contacts:Array(UInt64)}}
     GROUP BY contact_id
@@ -80,6 +81,7 @@ async def states(broadcast_id: int, contact_ids: list[int]) -> dict[int, dict]:
             "error_code": error_code,
             "error": error,
             "updated_at": row["updated_at"],
+            "sent_at": row["sent_at"],
         }
     return found
 

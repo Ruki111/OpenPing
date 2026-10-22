@@ -35,7 +35,11 @@ export const Route = createFileRoute("/dashboard/broadcasts/$id")({
   component: BroadcastPage,
 });
 
-type Detail = Broadcast & { completed_at: string | null };
+type Detail = Broadcast & {
+  completed_at: string | null;
+  reminder_template_id: number | null;
+  reminder_of: number | null;
+};
 
 type Recipient = {
   id: number;
@@ -174,6 +178,21 @@ function BroadcastPage() {
                   {scheduled
                     ? ` · scheduled for ${new Date(broadcast.run_after).toLocaleString()}`
                     : null}
+                  {broadcast.reminder_template_id
+                    ? " · reminds anyone who hasn't replied 24 hours after it finishes"
+                    : null}
+                  {broadcast.reminder_of ? (
+                    <>
+                      {" · reminder for "}
+                      <Link
+                        className="underline"
+                        to="/dashboard/broadcasts/$id"
+                        params={{ id: String(broadcast.reminder_of) }}
+                      >
+                        the first broadcast
+                      </Link>
+                    </>
+                  ) : null}
                 </>
               ) : loadError ? (
                 <span className="text-destructive">{loadError}</span>
@@ -245,8 +264,10 @@ function BroadcastPage() {
             {counts.SKIPPED ? (
               <>
                 {" "}
-                <strong>Skipped</strong> recipients opted out after the broadcast
-                was created, and were not messaged.
+                <strong>Skipped</strong> recipients were not messaged:{" "}
+                {broadcast?.reminder_of
+                  ? "they replied to the first broadcast, never got it, or opted out."
+                  : "they opted out after the broadcast was created."}
               </>
             ) : null}
           </p>

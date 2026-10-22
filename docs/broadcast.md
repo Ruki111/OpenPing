@@ -127,6 +127,19 @@ Preview sends nothing; test-send sends a real message to one contact.
 Creating a campaign does not send from the HTTP request. If publication fails,
 its saved `QUEUED` row lets the scheduler publish it later.
 
+### Optional reminder
+
+A broadcast may name a second approved template (`reminder_template_id`,
+`reminder_variables`), validated at create like the first. When the broadcast
+completes, the same transaction queues a reminder broadcast to the same upload
+with `reminder_of` set and `run_after` 24 hours later. At send time the reminder
+skips (`SKIPPED`) anyone whose first message wasn't SENT/DELIVERED/READ, or who
+messaged the number after it was sent (`inbox_conversations.last_inbound_at`).
+A broadcast that completes again (re-sending unknowns) keeps its one reminder,
+pushed back 24 hours if it hasn't started. If ClickHouse is down when replies
+are checked, the chunk waits as retries and nothing is sent.
+Paused, failed or cancelled broadcasts queue none until they complete.
+
 ## Share the sending number
 
 ```mermaid
