@@ -30,7 +30,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Separator } from "@/components/ui/separator";
 import { Textarea } from "@/components/ui/textarea";
 import {
   BUTTON_TYPE_LIMITS,
@@ -159,7 +158,22 @@ export interface TemplateFormProps {
   /** Name and language are immutable once a template exists on Meta. */
   lockIdentity?: boolean;
   notice?: string;
+  /** Extra fields shown first in the Basics card (the channel picker on New template). */
+  leading?: React.ReactNode;
   onSubmit: () => void;
+}
+
+// One titled white card per part of the template, like the other dashboard pages.
+function Section({ title, sub, children }: { title: string; sub: string; children: React.ReactNode }) {
+  return (
+    <section className="flex min-w-0 flex-col gap-5 rounded-[22px] border border-[#EEEEEA] bg-white p-5 sm:p-6">
+      <div className="border-b border-[#F1F1EF] pb-4">
+        <h2 className="m-0 text-[17px] font-semibold tracking-[-0.01em]">{title}</h2>
+        <p className="m-0 mt-1 text-[13px] text-[#6E6E73]">{sub}</p>
+      </div>
+      {children}
+    </section>
+  );
 }
 
 export function TemplateForm({
@@ -168,6 +182,7 @@ export function TemplateForm({
   error,
   lockIdentity = false,
   notice,
+  leading,
   onSubmit,
 }: TemplateFormProps) {
   const s = useTemplateBuilder();
@@ -182,8 +197,10 @@ export function TemplateForm({
     (s.templateType === "LIMITED_TIME_OFFER" && !s.offerText.trim());
 
   return (
-    <div className="grid grid-cols-1 gap-8 lg:grid-cols-[1fr_320px]">
-      <div className="flex flex-col gap-6">
+    <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[1fr_340px]">
+      <div className="flex min-w-0 flex-col gap-4">
+        <Section title="Basics" sub="What kind of template this is, and how Meta files it.">
+        {leading}
         <div className="flex flex-col gap-2">
           <Label htmlFor="template-type">Template type</Label>
           <Select
@@ -307,13 +324,15 @@ export function TemplateForm({
             </p>
           </div>
         </div>
-
-        <Separator />
+        </Section>
 
         {isAuth ? (
-          <AuthenticationFields />
+          <Section title="Code message" sub="Meta writes the text; you choose the extras and the copy button.">
+            <AuthenticationFields />
+          </Section>
         ) : (
           <>
+            <Section title="Message" sub="Header, body and footer. Every variable needs an example for Meta's review.">
             {rules.headers.length > 0 && <HeaderFields />}
             <BodyFields tokens={bodyTokens} />
             {rules.footer && (
@@ -330,27 +349,43 @@ export function TemplateForm({
             )}
             {s.templateType === "LIMITED_TIME_OFFER" && <OfferFields />}
             {s.templateType === "CAROUSEL" && <CarouselFields />}
-            {rules.buttons.length > 0 && <ButtonFields allowed={rules.buttons} />}
-            {FIXED_BUTTON_TEXT[s.templateType] && (
-              <p className="text-sm text-muted-foreground">
-                Meta adds a fixed “{FIXED_BUTTON_TEXT[s.templateType]}” button to
-                this template. The products themselves are chosen when you send it.
-              </p>
+            </Section>
+            {(rules.buttons.length > 0 || FIXED_BUTTON_TEXT[s.templateType]) && (
+              <Section title="Buttons" sub="Optional actions shown under the message, up to 10.">
+                {rules.buttons.length > 0 && <ButtonFields allowed={rules.buttons} />}
+                {FIXED_BUTTON_TEXT[s.templateType] && (
+                  <p className="m-0 text-sm text-muted-foreground">
+                    Meta adds a fixed “{FIXED_BUTTON_TEXT[s.templateType]}” button to
+                    this template. The products themselves are chosen when you send it.
+                  </p>
+                )}
+              </Section>
             )}
           </>
         )}
-
-        {notice && <p className="text-sm text-muted-foreground">{notice}</p>}
-        {error && <p className="text-sm text-destructive">{error}</p>}
-
-        <div>
-          <Button onClick={onSubmit} disabled={saving || missingRequired}>
-            {saving ? "Saving…" : submitLabel}
-          </Button>
-        </div>
       </div>
 
-      <TemplatePreview />
+      {/* Preview and the save button stay in view while the form scrolls. */}
+      <aside className="flex flex-col gap-4 lg:sticky lg:top-4">
+        <div className="rounded-[22px] border border-[#EEEEEA] bg-white p-5">
+          <TemplatePreview />
+        </div>
+        <div className="flex flex-col gap-3 rounded-[22px] border border-[#EEEEEA] bg-white p-5">
+          {notice && <p className="m-0 text-[13px] leading-relaxed text-[#6E6E73]">{notice}</p>}
+          {error && <p role="alert" className="m-0 rounded-xl bg-[#FDF0F0] px-3 py-2 text-[13px] text-[#A12A2A]">{error}</p>}
+          {missingRequired && !saving && (
+            <p className="m-0 text-[13px] text-[#8A5A00]">Fill in the name{isAuth ? "" : " and body"} to continue.</p>
+          )}
+          <button
+            type="button"
+            onClick={onSubmit}
+            disabled={saving || missingRequired}
+            className="flex min-h-12 w-full cursor-pointer items-center justify-center rounded-full border-0 bg-[#C2410C] px-6 text-[15px] font-semibold text-white disabled:cursor-default disabled:opacity-50"
+          >
+            {saving ? "Saving…" : submitLabel}
+          </button>
+        </div>
+      </aside>
     </div>
   );
 }
@@ -518,7 +553,6 @@ function ButtonFields({ allowed }: { allowed: ButtonType[] }) {
 
   return (
     <div className="flex flex-col gap-3">
-      <Label>Buttons (optional, up to 10)</Label>
       {s.buttons.map((button, index) => (
         <div
           key={index}
