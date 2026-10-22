@@ -5,9 +5,9 @@ import { Avatar } from "@/components/op"
 // Bento cards for the public site, drawn like the dashboard's own cards. They illustrate what each
 // feature looks like, so they carry shapes and labels only, never made-up numbers.
 
-const card = "rounded-[24px] border border-[#EEEEEA] bg-white p-5 sm:p-6"
+const card = "rounded-[24px] border border-[var(--op-line)] bg-[var(--op-card)] p-5 sm:p-6"
 const h3 = "op-display m-0 text-[22px] font-semibold tracking-[-0.02em]"
-const sub = "m-0 mt-1.5 text-[14px] leading-relaxed text-[#6E6E73]"
+const sub = "m-0 mt-1.5 text-[14px] leading-relaxed text-[var(--op-muted)]"
 
 function More({ hash, light }: { hash: string; light?: boolean }) {
   if (hash === "") return null
@@ -16,9 +16,9 @@ function More({ hash, light }: { hash: string; light?: boolean }) {
       to="/features"
       hash={hash}
       aria-label={`More about ${hash}`}
-      className={`flex size-9 flex-none items-center justify-center rounded-full ${light ? "bg-white" : "border border-[#DADAD6]"}`}
+      className={`flex size-9 flex-none items-center justify-center rounded-full ${light ? "bg-[var(--op-card)]" : "border border-[var(--op-line-3)]"}`}
     >
-      <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={light ? "#7C2D12" : "#141414"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M7 17 17 7M8 7h9v9" /></svg>
+      <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={light ? "var(--op-rust-2)" : "var(--op-ink)"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M7 17 17 7M8 7h9v9" /></svg>
     </Link>
   )
 }
@@ -26,9 +26,9 @@ function More({ hash, light }: { hash: string; light?: boolean }) {
 // Same pill bars as the Overview chart: solid for sent days, striped for scheduled.
 const WEEK = [
   { h: 46, tone: "op-hatch" },
-  { h: 70, tone: "bg-[#FFE6D5]" },
+  { h: 70, tone: "bg-[var(--op-peach)]" },
   { h: 58, tone: "bg-[#FDBA8C]" },
-  { h: 92, tone: "bg-white" },
+  { h: 92, tone: "bg-[var(--op-card)]" },
   { h: 76, tone: "bg-[#F48B4A]" },
   { h: 84, tone: "op-hatch" },
   { h: 60, tone: "op-hatch" },
@@ -41,7 +41,7 @@ export function CampaignsCard({ more = true, bare = false, className = "" }: { m
         <div className="flex items-start justify-between gap-3">
           <div>
             <h3 className={h3}>Campaigns</h3>
-            <p className="m-0 mt-1.5 text-[14px] leading-relaxed text-[#FFE6D5]">Send approved templates to thousands, now or on a schedule.</p>
+            <p className="m-0 mt-1.5 text-[14px] leading-relaxed text-[var(--op-peach)]">Send approved templates to thousands, now or on a schedule.</p>
           </div>
           <More hash={more ? "campaigns" : ""} light />
         </div>
@@ -52,7 +52,7 @@ export function CampaignsCard({ more = true, bare = false, className = "" }: { m
             <div className="flex w-full flex-1 items-end justify-center">
               <div className={`w-full max-w-[44px] rounded-full ${d.tone}`} style={{ height: `${d.h}%` }} />
             </div>
-            <span className="text-[12px] text-[#FFE6D5]">{"SMTWTFS"[i]}</span>
+            <span className="text-[12px] text-[var(--op-peach)]">{"SMTWTFS"[i]}</span>
           </div>
         ))}
       </div>
@@ -77,19 +77,19 @@ export function InboxCard({ more = true, bare = false, className = "" }: { more?
           <More hash={more ? "inbox" : ""} />
         </div>
       )}
-      <div aria-hidden="true" className="flex flex-1 flex-col gap-2.5 rounded-[20px] bg-[#FCFCFB] p-4 text-[13px] leading-snug shadow-[inset_0_0_0_1px_#F1F1EF]">
+      <div aria-hidden="true" className="flex flex-1 flex-col gap-2.5 rounded-[20px] bg-[var(--op-panel-2)] p-4 text-[13px] leading-snug shadow-[inset_0_0_0_1px_var(--op-line-2)]">
         <div className="flex items-center gap-2.5 pb-1">
           <Avatar name="Inbox customer" size={32} />
-          <span className="h-2 w-24 min-w-0 shrink rounded-full bg-[#141414]" />
-          <span className="ml-auto flex-none rounded-md bg-[#EEF8F1] px-1.5 py-px text-[10px] font-semibold whitespace-nowrap text-[#16692E] shadow-[inset_0_0_0_1px_#C7E6D1]">Session open</span>
+          <span className="h-2 w-24 min-w-0 shrink rounded-full bg-[var(--op-solid)]" />
+          <span className="ml-auto flex-none rounded-md bg-[var(--op-ok-bg)] px-1.5 py-px text-[10px] font-semibold whitespace-nowrap text-[var(--op-ok)] shadow-[inset_0_0_0_1px_var(--op-ok-line)]">Session open</span>
         </div>
-        <span className="self-center rounded-full border border-[#EEEEEA] bg-white px-2.5 py-0.5 text-[10px] font-semibold text-[#57575B]">Today</span>
-        <p className="m-0 max-w-[78%] self-start rounded-[18px_18px_18px_6px] bg-[#F2F2F0] px-3 py-2">Hi! Is the offer still on?</p>
-        <p className="m-0 max-w-[78%] self-end rounded-[18px_18px_6px_18px] bg-[linear-gradient(150deg,#C8470B,#9A3412)] px-3 py-2 text-white">Yes, until Sunday. Want the link?</p>
-        <div className="mt-auto flex items-center gap-2 rounded-full border border-[#DADAD6] bg-white py-1 pr-1 pl-3.5">
-          <span className="flex-1 text-[12px] text-[#8A8A8E]">Write a reply…</span>
+        <span className="self-center rounded-full border border-[var(--op-line)] bg-[var(--op-card)] px-2.5 py-0.5 text-[10px] font-semibold text-[var(--op-ink-3)]">Today</span>
+        <p className="m-0 max-w-[78%] self-start rounded-[18px_18px_18px_6px] bg-[var(--op-bubble)] px-3 py-2">Hi! Is the offer still on?</p>
+        <p className="m-0 max-w-[78%] self-end rounded-[18px_18px_6px_18px] bg-[linear-gradient(150deg,#C8470B,var(--op-rust))] px-3 py-2 text-white">Yes, until Sunday. Want the link?</p>
+        <div className="mt-auto flex items-center gap-2 rounded-full border border-[var(--op-line-3)] bg-[var(--op-card)] py-1 pr-1 pl-3.5">
+          <span className="flex-1 text-[12px] text-[var(--op-muted-2)]">Write a reply…</span>
           <span className="flex size-7 items-center justify-center rounded-full bg-[#C2410C]">
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="#FFFFFF"><path d="M3.5 11.2 20 4l-6.6 16.3-2.6-6.9z" /></svg>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="var(--op-card)"><path d="M3.5 11.2 20 4l-6.6 16.3-2.6-6.9z" /></svg>
           </span>
         </div>
       </div>
@@ -99,10 +99,10 @@ export function InboxCard({ more = true, bare = false, className = "" }: { more?
 
 export function ContactsCard({ more = true, bare = false, className = "" }: { more?: boolean; bare?: boolean; className?: string }) {
   const rows = [
-    { seed: "Contact one", w: "w-24", chip: "Subscribed", tone: "bg-[#EEF8F1] text-[#16692E] shadow-[inset_0_0_0_1px_#C7E6D1]" },
-    { seed: "Contact two", w: "w-20", chip: "Subscribed", tone: "bg-[#EEF8F1] text-[#16692E] shadow-[inset_0_0_0_1px_#C7E6D1]" },
-    { seed: "Contact six", w: "w-28", chip: "Opted out", tone: "bg-[#FDF0F0] text-[#A12A2A] shadow-[inset_0_0_0_1px_#F2CFCF]" },
-    { seed: "Contact ten", w: "w-16", chip: "Subscribed", tone: "bg-[#EEF8F1] text-[#16692E] shadow-[inset_0_0_0_1px_#C7E6D1]" },
+    { seed: "Contact one", w: "w-24", chip: "Subscribed", tone: "bg-[var(--op-ok-bg)] text-[var(--op-ok)] shadow-[inset_0_0_0_1px_var(--op-ok-line)]" },
+    { seed: "Contact two", w: "w-20", chip: "Subscribed", tone: "bg-[var(--op-ok-bg)] text-[var(--op-ok)] shadow-[inset_0_0_0_1px_var(--op-ok-line)]" },
+    { seed: "Contact six", w: "w-28", chip: "Opted out", tone: "bg-[var(--op-bad-bg)] text-[var(--op-bad)] shadow-[inset_0_0_0_1px_var(--op-bad-line)]" },
+    { seed: "Contact ten", w: "w-16", chip: "Subscribed", tone: "bg-[var(--op-ok-bg)] text-[var(--op-ok)] shadow-[inset_0_0_0_1px_var(--op-ok-line)]" },
   ]
   return (
     <div className={`${card} flex flex-col gap-4 ${className}`}>
@@ -117,9 +117,9 @@ export function ContactsCard({ more = true, bare = false, className = "" }: { mo
       )}
       <ul aria-hidden="true" className="m-0 flex list-none flex-col p-0">
         {rows.map((r) => (
-          <li key={r.seed} className="flex items-center gap-3 border-b border-[#F4F4F2] py-2 last:border-b-0">
+          <li key={r.seed} className="flex items-center gap-3 border-b border-[var(--op-chip)] py-2 last:border-b-0">
             <Avatar name={r.seed} size={34} />
-            <span className={`h-2 rounded-full bg-[#141414] ${r.w}`} />
+            <span className={`h-2 rounded-full bg-[var(--op-solid)] ${r.w}`} />
             <span className={`ml-auto rounded-md px-2 py-0.5 text-[10px] font-semibold ${r.tone}`}>{r.chip}</span>
           </li>
         ))}
@@ -136,7 +136,7 @@ export function DeliveryCard({ className = "" }: { className?: string }) {
       <svg aria-hidden="true" viewBox="0 0 240 132" className="mx-auto mt-auto w-full max-w-[220px]">
         <defs>
           <pattern id="homeHatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
-            <rect width="6" height="6" fill="#FFF5EE" />
+            <rect width="6" height="6" fill="var(--op-peach-2)" />
             <rect width="2" height="6" fill="#E9B48F" />
           </pattern>
         </defs>
@@ -144,7 +144,7 @@ export function DeliveryCard({ className = "" }: { className?: string }) {
         <path d="M24 120 A96 96 0 0 1 216 120" fill="none" stroke="#7C2D12" strokeWidth="34" strokeDasharray="60 400" strokeDashoffset="-205" />
         <path d="M24 120 A96 96 0 0 1 216 120" fill="none" stroke="url(#homeHatch)" strokeWidth="34" strokeDasharray="32 400" strokeDashoffset="-270" />
       </svg>
-      <div className="flex justify-between text-[12px] text-[#3A3A3C]">
+      <div className="flex justify-between text-[12px] text-[var(--op-ink-2)]">
         <span className="flex items-center gap-1.5"><span className="size-2.5 rounded-full bg-[#E2560F]" />Read</span>
         <span className="flex items-center gap-1.5"><span className="size-2.5 rounded-full bg-[#7C2D12]" />Unread</span>
         <span className="flex items-center gap-1.5"><span className="op-hatch size-2.5 rounded-full" />Failed</span>
@@ -165,22 +165,22 @@ export function TemplatesCard({ more = true, bare = false, className = "" }: { m
           <More hash={more ? "templates" : ""} />
         </div>
       )}
-      <div aria-hidden="true" className="rounded-[20px] bg-[#F4F1EC] p-3">
-        <div className="overflow-hidden rounded-[14px_14px_14px_4px] bg-white text-[13px] leading-[1.45] text-[#3A3A3C] shadow-[0_1px_1px_rgba(20,20,20,0.06)]">
+      <div aria-hidden="true" className="rounded-[20px] bg-[var(--op-sand)] p-3">
+        <div className="overflow-hidden rounded-[14px_14px_14px_4px] bg-[var(--op-card)] text-[13px] leading-[1.45] text-[var(--op-ink-2)] shadow-[0_1px_1px_rgba(20,20,20,0.06)]">
           <div className="px-3 py-2.5">
-            <b className="mb-1 block font-semibold text-[#141414]">Order <Chip>{"{{1}}"}</Chip> shipped</b>
+            <b className="mb-1 block font-semibold text-[var(--op-ink)]">Order <Chip>{"{{1}}"}</Chip> shipped</b>
             Hi <Chip>{"{{2}}"}</Chip>, your order is on its way and should arrive by <Chip>{"{{3}}"}</Chip>.
           </div>
-          <span className="block border-t border-[#F1F1EF] py-1.5 text-center text-[12px] font-semibold text-[#C2410C]">Track order</span>
+          <span className="block border-t border-[var(--op-line-2)] py-1.5 text-center text-[12px] font-semibold text-[#C2410C]">Track order</span>
         </div>
       </div>
-      <span className="w-fit rounded-md bg-[#EEF8F1] px-2 py-0.5 text-[11px] font-semibold text-[#16692E] shadow-[inset_0_0_0_1px_#C7E6D1]">APPROVED</span>
+      <span className="w-fit rounded-md bg-[var(--op-ok-bg)] px-2 py-0.5 text-[11px] font-semibold text-[var(--op-ok)] shadow-[inset_0_0_0_1px_var(--op-ok-line)]">APPROVED</span>
     </div>
   )
 }
 
 function Chip({ children }: { children: string }) {
-  return <span className="rounded bg-[#FFE6D5] px-1 font-mono text-[11px] text-[#9A3412]">{children}</span>
+  return <span className="rounded bg-[var(--op-peach)] px-1 font-mono text-[11px] text-[var(--op-rust)]">{children}</span>
 }
 
 export function SelfHostCard({ className = "" }: { className?: string }) {
@@ -207,8 +207,8 @@ export function StepsCard({ className = "" }: { className?: string }) {
       <h3 className={h3}>Live in four steps</h3>
       <ol className="m-0 flex list-none flex-col gap-2 p-0">
         {steps.map((s, i) => (
-          <li key={s} className="flex items-center gap-3 rounded-2xl bg-[#FAFAF8] px-3 py-2.5 text-[14px] font-semibold">
-            <span className={`flex size-7 flex-none items-center justify-center rounded-full text-[12px] text-white ${i === 3 ? "bg-[#C2410C]" : "bg-[#141414]"}`}>{i + 1}</span>
+          <li key={s} className="flex items-center gap-3 rounded-2xl bg-[var(--op-panel)] px-3 py-2.5 text-[14px] font-semibold">
+            <span className={`flex size-7 flex-none items-center justify-center rounded-full text-[12px] text-white ${i === 3 ? "bg-[#C2410C]" : "bg-[var(--op-solid)]"}`}>{i + 1}</span>
             {s}
           </li>
         ))}
@@ -258,7 +258,7 @@ export const ICON = {
 export type IconName = keyof typeof ICON
 
 export function Glyph({ d, tone = "peach", size = 40 }: { d: string; tone?: "peach" | "dark" | "white"; size?: number }) {
-  const bg = tone === "dark" ? "bg-[#141414]" : tone === "white" ? "bg-white" : "bg-[#FFE6D5]"
+  const bg = tone === "dark" ? "bg-[var(--op-solid)]" : tone === "white" ? "bg-[var(--op-card)]" : "bg-[var(--op-peach)]"
   const stroke = tone === "dark" ? "#FFB27A" : "#C2410C"
   return (
     <span className={`flex flex-none items-center justify-center rounded-2xl ${bg}`} style={{ width: size, height: size }}>

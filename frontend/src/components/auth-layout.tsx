@@ -17,16 +17,16 @@ export function AuthLayout({
   children: React.ReactNode
 }) {
   return (
-    <div className="op-app flex min-h-dvh gap-3 bg-[#EDEDEB] p-3 text-sm text-[#141414]">
-      <main className="flex flex-1 flex-col rounded-3xl bg-[#FAFAF8] px-6 py-6 sm:px-10">
-        <Link to="/" className="flex items-center gap-2.5 self-start text-[#141414] no-underline">
+    <div className="op-app flex min-h-dvh gap-3 bg-[var(--op-bg)] p-3 text-sm text-[var(--op-ink)]">
+      <main className="flex flex-1 flex-col rounded-3xl bg-[var(--op-panel)] px-6 py-6 sm:px-10">
+        <Link to="/" className="flex items-center gap-2.5 self-start text-[var(--op-ink)] no-underline">
           <Logo size={30} />
           <span className="op-display text-lg font-bold tracking-[-0.035em]">OpenPing</span>
         </Link>
         <div className={`m-auto w-full py-10 ${wide ? "max-w-xl" : "max-w-sm"}`}>
-          {eyebrow && <p className="m-0 mb-2 text-xs font-semibold text-[#9A3412]">{eyebrow}</p>}
+          {eyebrow && <p className="m-0 mb-2 text-xs font-semibold text-[var(--op-rust)]">{eyebrow}</p>}
           <h1 className="op-display m-0 text-[34px] leading-tight font-bold tracking-[0.011em]">{title}</h1>
-          {subtitle && <div className="mt-1.5 mb-7 text-[15px] text-[#6E6E73]">{subtitle}</div>}
+          {subtitle && <div className="mt-1.5 mb-7 text-[15px] text-[var(--op-muted)]">{subtitle}</div>}
           {!subtitle && <div className="mb-7" />}
           {children}
         </div>
@@ -50,10 +50,10 @@ export function AuthLayout({
 
 // Form styles shared by the auth pages.
 export const authInput =
-  "h-11 w-full rounded-xl border border-[#DADAD6] bg-white px-3.5 text-sm text-[#141414] outline-none focus:border-[#E8A57E] focus:shadow-[0_0_0_4px_rgba(226,86,15,0.12)]"
-export const authLabel = "flex flex-col gap-1.5 text-[13px] font-medium text-[#3A3A3C]"
+  "h-11 w-full rounded-xl border border-[var(--op-line-3)] bg-[var(--op-card)] px-3.5 text-sm text-[var(--op-ink)] outline-none focus:border-[#E8A57E] focus:shadow-[0_0_0_4px_rgba(226,86,15,0.12)]"
+export const authLabel = "flex flex-col gap-1.5 text-[13px] font-medium text-[var(--op-ink-2)]"
 export const authPrimary =
   "flex min-h-12 w-full cursor-pointer items-center justify-center rounded-full border-0 bg-[#C2410C] px-6 text-[15px] font-semibold text-white disabled:cursor-default disabled:opacity-60"
 export const authSecondary =
-  "flex min-h-12 w-full cursor-pointer items-center justify-center rounded-full border-[1.5px] border-[#9A3412] bg-transparent px-6 text-[15px] font-semibold text-[#9A3412] disabled:cursor-default disabled:opacity-60"
+  "flex min-h-12 w-full cursor-pointer items-center justify-center rounded-full border-[1.5px] border-[var(--op-rust)] bg-transparent px-6 text-[15px] font-semibold text-[var(--op-rust)] disabled:cursor-default disabled:opacity-60"
 export const authLink = "font-semibold text-[#C2410C] no-underline hover:underline"
