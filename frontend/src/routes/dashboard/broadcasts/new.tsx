@@ -26,6 +26,10 @@ import {
 } from "@/components/ui/select";
 
 export const Route = createFileRoute("/dashboard/broadcasts/new")({
+  // ?contacts=1,2,3 comes from selecting people on the Contacts page.
+  validateSearch: (search: Record<string, unknown>): { contacts?: string } => ({
+    contacts: typeof search.contacts === "string" || typeof search.contacts === "number" ? String(search.contacts) : undefined,
+  }),
   component: NewBroadcastPage,
 });
 
@@ -188,12 +192,14 @@ function NewBroadcastPage() {
   const [body, setBody] = useState<Record<string, string>>({});
   const [buttons, setButtons] = useState<Record<string, string>>({});
 
-  const [audience, setAudience] = useState<"upload" | "selected">("upload");
+  const { contacts: picked } = Route.useSearch();
+  const pickedIds = (picked ?? "").split(",").map(Number).filter((n) => Number.isInteger(n) && n > 0);
+  const [audience, setAudience] = useState<"upload" | "selected">(pickedIds.length ? "selected" : "upload");
   const [uploads, setUploads] = useState<Upload[]>([]);
   const [allowance, setAllowance] = useState<Allowance | null>(null);
   const [uploadId, setUploadId] = useState("");
   const [contacts, setContacts] = useState<Contact[]>([]);
-  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [selected, setSelected] = useState<Set<number>>(() => new Set(pickedIds));
   const [search, setSearch] = useState("");
 
   const [scheduleAt, setScheduleAt] = useState(""); // datetime-local, local time

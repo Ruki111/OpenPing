@@ -81,9 +81,9 @@ function PageButton({ dir, disabled, onClick }: { dir: "prev" | "next"; disabled
 export function ContactsTable({ refreshKey, initialSearch = "" }: { refreshKey?: number; initialSearch?: string }) {
   const [data, setData] = useState<Contact[]>([]);
   const [total, setTotal] = useState(0);
-  const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(0);
   const [sortAsc, setSortAsc] = useState<boolean | null>(null);
+  const [picked, setPicked] = useState<Set<number>>(new Set());
   const [search, setSearch] = useState(initialSearch);
   const [debouncedSearch, setDebouncedSearch] = useState(initialSearch);
 
@@ -92,15 +92,19 @@ export function ContactsTable({ refreshKey, initialSearch = "" }: { refreshKey?:
     return () => clearTimeout(t);
   }, [search]);
 
+  const params = new URLSearchParams({ limit: String(PAGE), offset: String(page * PAGE) });
+  if (debouncedSearch) params.set("q", debouncedSearch);
+  if (sortAsc !== null) {
+    params.set("sort", "name");
+    params.set("order", sortAsc ? "asc" : "desc");
+  }
+  const request = `${params}#${refreshKey ?? 0}`;
+  // Loading until the response for the current page/search/sort has landed.
+  const [loaded, setLoaded] = useState("");
+  const loading = loaded !== request;
+
   useEffect(() => {
-    setLoading(true);
-    const params = new URLSearchParams({ limit: String(PAGE), offset: String(page * PAGE) });
-    if (debouncedSearch) params.set("q", debouncedSearch);
-    if (sortAsc !== null) {
-      params.set("sort", "name");
-      params.set("order", sortAsc ? "asc" : "desc");
-    }
-    fetch(`${API}/contacts?${params.toString()}`, { credentials: "include" })
+    fetch(`${API}/contacts?${request.split("#")[0]}`, { credentials: "include" })
       .then((r) => (r.ok ? r.json() : { contacts: [], total: 0 }))
       .then((d) => {
         setData(d.contacts ?? []);
@@ -110,8 +114,8 @@ export function ContactsTable({ refreshKey, initialSearch = "" }: { refreshKey?:
         setData([]);
         setTotal(0);
       })
-      .finally(() => setLoading(false));
-  }, [page, sortAsc, debouncedSearch, refreshKey]);
+      .finally(() => setLoaded(request));
+  }, [request]);
 
   const pages = Math.max(1, Math.ceil(total / PAGE));
   const first = total ? page * PAGE + 1 : 0;
@@ -133,16 +137,41 @@ export function ContactsTable({ refreshKey, initialSearch = "" }: { refreshKey?:
             className="min-w-0 flex-1 border-0 bg-transparent text-[13px] outline-none"
           />
         </label>
-        <Link to="/dashboard/broadcasts/new" className="flex min-h-[34px] items-center gap-2 rounded-full bg-[#141414] px-3.5 text-[13px] font-semibold text-white no-underline">
-          <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="#FFB27A"><path d="M3.5 11.2 20 4l-6.6 16.3-2.6-6.9z" /></svg>
-          Send campaign
-        </Link>
+        <div className="flex items-center gap-2.5">
+          {picked.size > 0 && (
+            <span className="flex items-center gap-2 text-[13px] text-[#57575B]">
+              {picked.size} selected
+              <button type="button" onClick={() => setPicked(new Set())} className="cursor-pointer border-0 bg-transparent p-0 text-[13px] font-semibold text-[#9A3412] hover:underline">Clear</button>
+            </span>
+          )}
+          <Link
+            to="/dashboard/broadcasts/new"
+            search={picked.size ? { contacts: [...picked].join(",") } : {}}
+            className="flex min-h-[34px] items-center gap-2 rounded-full bg-[#141414] px-3.5 text-[13px] font-semibold text-white no-underline"
+          >
+            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="#FFB27A"><path d="M3.5 11.2 20 4l-6.6 16.3-2.6-6.9z" /></svg>
+            {picked.size ? `Send campaign to ${picked.size}` : "Send campaign"}
+          </Link>
+        </div>
       </div>
       <div className="overflow-x-auto">
         <table className="w-full min-w-[640px] border-collapse text-[13px]">
           <thead>
             <tr className="text-left text-[#6E6E73]">
-              <th className={`${th} pl-[18px]`}>
+              <th className={`${th} w-10 pl-[18px]`}>
+                <input
+                  type="checkbox"
+                  aria-label="Select everyone on this page"
+                  checked={data.length > 0 && data.every((c) => picked.has(c.id))}
+                  onChange={(e) => setPicked((prev) => {
+                    const next = new Set(prev);
+                    data.forEach((c) => (e.target.checked ? next.add(c.id) : next.delete(c.id)));
+                    return next;
+                  })}
+                  className="size-4 cursor-pointer accent-[#C2410C]"
+                />
+              </th>
+              <th className={th}>
                 <button
                   type="button"
                   onClick={() => {
@@ -161,8 +190,22 @@ export function ContactsTable({ refreshKey, initialSearch = "" }: { refreshKey?:
           </thead>
           <tbody>
             {data.map((c) => (
-              <tr key={c.id}>
+              <tr key={c.id} className={picked.has(c.id) ? "bg-[#FFF8F3]" : undefined}>
                 <td className={`${td} pl-[18px]`}>
+                  <input
+                    type="checkbox"
+                    aria-label={`Select ${c.name}`}
+                    checked={picked.has(c.id)}
+                    onChange={(e) => setPicked((prev) => {
+                      const next = new Set(prev);
+                      if (e.target.checked) next.add(c.id);
+                      else next.delete(c.id);
+                      return next;
+                    })}
+                    className="size-4 cursor-pointer accent-[#C2410C]"
+                  />
+                </td>
+                <td className={td}>
                   <span className="flex items-center gap-3">
                     <Avatar name={c.name} />
                     <span className="flex flex-col">
@@ -180,7 +223,7 @@ export function ContactsTable({ refreshKey, initialSearch = "" }: { refreshKey?:
             ))}
             {!data.length && (
               <tr>
-                <td colSpan={4} className="h-24 text-center text-[#6E6E73]">
+                <td colSpan={5} className="h-24 text-center text-[#6E6E73]">
                   {loading ? "Loading…" : debouncedSearch ? "No contacts match that search." : "No contacts yet. Add one or import a CSV."}
                 </td>
               </tr>
