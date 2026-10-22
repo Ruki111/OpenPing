@@ -34,16 +34,18 @@ const WEEK = [
   { h: 60, tone: "op-hatch" },
 ]
 
-export function CampaignsCard({ more = true, className = "" }: { more?: boolean; className?: string }) {
+export function CampaignsCard({ more = true, bare = false, className = "" }: { more?: boolean; bare?: boolean; className?: string }) {
   return (
     <div className={`op-flame flex flex-col gap-5 rounded-[24px] p-5 sm:p-6 ${className}`}>
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <h3 className={h3}>Campaigns</h3>
-          <p className="m-0 mt-1.5 text-[14px] leading-relaxed text-[#FFE6D5]">Send approved templates to thousands, now or on a schedule.</p>
+      {!bare && (
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h3 className={h3}>Campaigns</h3>
+            <p className="m-0 mt-1.5 text-[14px] leading-relaxed text-[#FFE6D5]">Send approved templates to thousands, now or on a schedule.</p>
+          </div>
+          <More hash={more ? "campaigns" : ""} light />
         </div>
-        <More hash={more ? "campaigns" : ""} light />
-      </div>
+      )}
       <div aria-hidden="true" className="flex min-h-48 flex-1 gap-2 sm:gap-3">
         {WEEK.map((d, i) => (
           <div key={i} className="flex flex-1 flex-col items-center gap-2">
@@ -63,16 +65,18 @@ export function CampaignsCard({ more = true, className = "" }: { more?: boolean;
   )
 }
 
-export function InboxCard({ more = true, className = "" }: { more?: boolean; className?: string }) {
+export function InboxCard({ more = true, bare = false, className = "" }: { more?: boolean; bare?: boolean; className?: string }) {
   return (
     <div className={`${card} flex flex-col gap-4 ${className}`}>
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <h3 className={h3}>Shared inbox</h3>
-          <p className={sub}>Every reply, live, for the whole team.</p>
+      {!bare && (
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h3 className={h3}>Shared inbox</h3>
+            <p className={sub}>Every reply, live, for the whole team.</p>
+          </div>
+          <More hash={more ? "inbox" : ""} />
         </div>
-        <More hash={more ? "inbox" : ""} />
-      </div>
+      )}
       <div aria-hidden="true" className="flex flex-1 flex-col gap-2.5 rounded-[20px] bg-[#FCFCFB] p-4 text-[13px] leading-snug shadow-[inset_0_0_0_1px_#F1F1EF]">
         <div className="flex items-center gap-2.5 pb-1">
           <Avatar name="Inbox customer" size={32} />
@@ -93,7 +97,7 @@ export function InboxCard({ more = true, className = "" }: { more?: boolean; cla
   )
 }
 
-export function ContactsCard({ more = true, className = "" }: { more?: boolean; className?: string }) {
+export function ContactsCard({ more = true, bare = false, className = "" }: { more?: boolean; bare?: boolean; className?: string }) {
   const rows = [
     { seed: "Contact one", w: "w-24", chip: "Subscribed", tone: "bg-[#EEF8F1] text-[#16692E] shadow-[inset_0_0_0_1px_#C7E6D1]" },
     { seed: "Contact two", w: "w-20", chip: "Subscribed", tone: "bg-[#EEF8F1] text-[#16692E] shadow-[inset_0_0_0_1px_#C7E6D1]" },
@@ -102,13 +106,15 @@ export function ContactsCard({ more = true, className = "" }: { more?: boolean; 
   ]
   return (
     <div className={`${card} flex flex-col gap-4 ${className}`}>
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <h3 className={h3}>Contacts</h3>
-          <p className={sub}>Import CSV or Excel. Opt-outs handled for you.</p>
+      {!bare && (
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h3 className={h3}>Contacts</h3>
+            <p className={sub}>Import CSV or Excel. Opt-outs handled for you.</p>
+          </div>
+          <More hash={more ? "contacts" : ""} />
         </div>
-        <More hash={more ? "contacts" : ""} />
-      </div>
+      )}
       <ul aria-hidden="true" className="m-0 flex list-none flex-col p-0">
         {rows.map((r) => (
           <li key={r.seed} className="flex items-center gap-3 border-b border-[#F4F4F2] py-2 last:border-b-0">
@@ -147,16 +153,18 @@ export function DeliveryCard({ className = "" }: { className?: string }) {
   )
 }
 
-export function TemplatesCard({ more = true, className = "" }: { more?: boolean; className?: string }) {
+export function TemplatesCard({ more = true, bare = false, className = "" }: { more?: boolean; bare?: boolean; className?: string }) {
   return (
     <div className={`${card} flex flex-col gap-4 ${className}`}>
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <h3 className={h3}>Templates</h3>
-          <p className={sub}>Build, preview, and get approved by Meta.</p>
+      {!bare && (
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h3 className={h3}>Templates</h3>
+            <p className={sub}>Build, preview, and get approved by Meta.</p>
+          </div>
+          <More hash={more ? "templates" : ""} />
         </div>
-        <More hash={more ? "templates" : ""} />
-      </div>
+      )}
       <div aria-hidden="true" className="rounded-[20px] bg-[#F4F1EC] p-3">
         <div className="overflow-hidden rounded-[14px_14px_14px_4px] bg-white text-[13px] leading-[1.45] text-[#3A3A3C] shadow-[0_1px_1px_rgba(20,20,20,0.06)]">
           <div className="px-3 py-2.5">
