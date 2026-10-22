@@ -31,7 +31,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from modules.auth.security import hash_password
 from modules.contacts.model import Contact
 from modules.environment_variable_settings import settings
-from modules.templates.model import Template
+from modules.templates.model import Template, utcnow
 from modules.user.model import User
 from modules.user_roles.service import get_or_create_admin_role
 from modules.whatsapp import client as whatsapp
@@ -692,6 +692,7 @@ async def broadcast_flow(client, stub, template_id, contact_ids, fail) -> None:
     await upload_flow(client, stub, template_id, fail)
     await lifecycle_flow(client, stub, template_id, contact_ids, fail)
     await opt_out_flow(client, stub, template_id, contact_ids, fail)
+    await reminder_flow(client, stub, template_id, fail)
 
     # Sending is refused outright without a phone number to send from.
     phone_number_id, settings.meta_phone_number_id = settings.meta_phone_number_id, ""
@@ -960,6 +961,57 @@ async def opt_out_flow(client, stub, template_id, contact_ids, fail) -> None:
         fail(f"a manual opt-out was not honoured: {created}")
     await client.delete(f"/contacts/{contact_ids[0]}/opt-out")
     await drain()
+
+
+async def reminder_flow(client, stub, template_id, fail) -> None:
+    from modules.db import engine
+
+    response = await client.post("/broadcasts", json={
+        "name": "Reminder", "template_id": template_id, "contact_ids": SEEDED, "variables": VARIABLES,
+        "reminder_template_id": 999999999, "reminder_variables": VARIABLES})
+    if response.status_code != 404:
+        fail(f"an unknown reminder template should be 404, got {response.status_code}")
+
+    created = await create(client, template_id=template_id, reminder_template_id=template_id,
+                           reminder_variables=VARIABLES)
+    parent_id = created["broadcast"]["id"]
+    stub.calls.clear()
+    await drain()
+    async with engine.connect() as conn:
+        child = (await conn.execute(sql_text(
+            "SELECT id, status, run_after > NOW() + INTERVAL '23 hours' FROM broadcasts WHERE reminder_of = :id"),
+            {"id": parent_id})).all()
+    if len(child) != 1 or child[0][1] != "QUEUED" or not child[0][2]:
+        fail(f"a completed broadcast should queue one reminder a day later: {child}")
+        return
+    child_id = child[0][0]
+
+    # Grace wrote earlier (opt_out_flow), which doesn't count; she now replies. Provider times are
+    # whole seconds, so wait one out to land after the send.
+    await asyncio.sleep(1.1)
+    await post_webhook(client, webhook_reply("919000000001", "Thanks, got it"))
+    async with engine.begin() as conn:
+        await conn.execute(sql_text("UPDATE broadcasts SET run_after = NOW() WHERE id = :id"), {"id": child_id})
+    stub.calls.clear()
+    await drain()
+    detail = (await client.get(f"/broadcasts/{child_id}")).json()
+    if detail["counts"] != {"SENT": 1, "SKIPPED": 1} or [c["to"] for c in stub.calls] != ["919876543210"]:
+        fail(f"the reminder should reach only the contact who didn't reply: {detail['counts']} {stub.calls}")
+    skipped = [r["error"] for r in detail["recipients"] if r["status"] == "SKIPPED"]
+    if skipped != ["Not sent: they replied to the first message"]:
+        fail(f"skipped reminder reason: {skipped}")
+
+    # Re-sending a completed parent's unknowns completes it again; still one reminder.
+    async with engine.begin() as conn:
+        await conn.execute(sql_text("UPDATE broadcasts SET status = 'SENDING' WHERE id = :id"), {"id": parent_id})
+    from modules.broadcasts import sender
+    async with AsyncSession(engine) as session:
+        await sender._finish(session, parent_id, status="COMPLETED", completed_at=utcnow())
+    async with engine.connect() as conn:
+        count = (await conn.execute(sql_text("SELECT count(*) FROM broadcasts WHERE reminder_of = :id"),
+                                    {"id": parent_id})).scalar_one()
+    if count != 1:
+        fail(f"completing twice queued {count} reminders")
 
 
 async def seed() -> tuple[int, int, list[int]]:

@@ -5,7 +5,7 @@ import asyncio
 import json
 import logging
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import httpx
 from sqlalchemy import and_, exists, or_, text, update
@@ -21,6 +21,7 @@ from modules.broadcasts.payload import MissingValue, build_components, phone_dig
 from modules.contacts.model import Contact
 from modules.db.session import engine
 from modules.environment_variable_settings import settings
+from modules.inbox.model import Conversation
 from modules.templates.model import Template, utcnow
 from modules.uploads import audience
 from modules.whatsapp import client as whatsapp
@@ -42,6 +43,9 @@ RATE_LIMIT_BACKOFF = timedelta(minutes=2)
 # before stopping.
 CLICKHOUSE_BACKOFF = timedelta(minutes=1)
 CLICKHOUSE_RETRY = timedelta(minutes=5)
+# A reminder broadcast starts this long after its parent completes, so everyone has had at least
+# this long to reply.
+REMINDER_DELAY = timedelta(hours=24)
 # A single send is one small POST; the 30s default is for template CRUD.
 _SEND_TIMEOUT = httpx.Timeout(15.0)
 
@@ -222,13 +226,79 @@ async def _finish(session: AsyncSession, broadcast_id: int, reason: str | None =
     Pause/Cancel actions. The reason goes to the log, not the row."""
     if reason:
         logger.warning("Broadcast %s -> %s: %s", broadcast_id, values.get("status"), reason)
-    await session.execute(
+    finished = await session.execute(
         update(Broadcast)
         .where(Broadcast.id == broadcast_id, Broadcast.status == "SENDING",
                Broadcast.lease_generation == session.info.get("broadcast_generation", Broadcast.lease_generation))
         .values(updated_at=utcnow(), **values)
+        .returning(Broadcast.id)
     )
+    if values.get("status") == "COMPLETED" and finished.first():
+        # Same transaction: a completed broadcast always has its reminder queued.
+        await _queue_reminder(session, broadcast_id)
     await session.commit()
+
+
+async def _queue_reminder(session: AsyncSession, parent_id: int) -> None:
+    """Queue the parent's reminder as its own broadcast, REMINDER_DELAY from now, to the same
+    upload. Its sender skips whoever replied or never got the first message."""
+    parent = (await session.exec(
+        select(Broadcast).where(Broadcast.id == parent_id).execution_options(populate_existing=True))).one()
+    if parent.reminder_template_id is None:
+        return
+    # Resending UNKNOWN contacts completes the parent again; one reminder is enough.
+    if (await session.exec(select(Broadcast.id).where(Broadcast.reminder_of == parent_id))).first():
+        return
+    template = await session.get(Template, parent.reminder_template_id)
+    if template is None:
+        logger.warning("Broadcast %s: its reminder template was deleted; no reminder sent", parent_id)
+        return
+    session.add(Broadcast(
+        owner_id=parent.owner_id,
+        waba_id=parent.waba_id,
+        phone_number_id=parent.phone_number_id,
+        name=f"{parent.name} (reminder)",
+        template_id=template.id,
+        template_name=template.name,
+        language=template.language,
+        category=template.category,
+        upload_id=parent.upload_id,
+        variables=parent.reminder_variables or {},
+        run_after=utcnow() + REMINDER_DELAY,
+        on_limit=parent.on_limit,
+        total=parent.total,
+        reminder_of=parent_id,
+    ))
+
+
+def reminder_skip(first: dict | None, replied_at: datetime | None) -> str | None:
+    """Why a reminder isn't sent to a contact, given their parent-broadcast state and their last
+    inbound message; None sends it."""
+    if first is None or first["status"] not in ("SENT", "DELIVERED", "READ"):
+        return "Not sent: the first message didn't reach them"
+    sent_at = datetime.fromisoformat(first["sent_at"]).replace(tzinfo=timezone.utc)
+    if replied_at is not None and replied_at >= sent_at:
+        return "Not sent: they replied to the first message"
+    return None
+
+
+async def _skip_answered(session: AsyncSession, broadcast: Broadcast, targets: list["_Target"]) -> None:
+    """For a reminder broadcast, mark SKIPPED whoever replied to the parent or never got it.
+    Raises if ClickHouse is unavailable."""
+    open_targets = [t for t in targets if t.row is None]
+    if not open_targets:
+        return
+    first = await reports.states(broadcast.reminder_of, [t.contact.id for t in open_targets])
+    replied = dict((await session.exec(
+        select(Conversation.phone, Conversation.last_inbound_at).where(
+            Conversation.waba_id == broadcast.waba_id,
+            Conversation.phone_number_id == broadcast.phone_number_id,
+            Conversation.phone.in_([t.phone for t in open_targets]),
+        )
+    )).all())
+    for target in open_targets:
+        if why := reminder_skip(first.get(target.contact.id), replied.get(target.phone)):
+            target.row = _event(broadcast, target.contact.id, "SKIPPED", error=why)
 
 
 async def _record(rows: list[dict], *, patience: timedelta | None = None) -> bool:
@@ -713,6 +783,21 @@ async def _run_claimed(session: AsyncSession, broadcast_id: int, *, sliced: bool
                         target.row = _event(broadcast, target.contact.id, "SKIPPED", error="Opted out of broadcasts")
                     elif not target.phone:
                         target.row = _event(broadcast, target.contact.id, "FAILED", error="No usable phone number")
+                if broadcast.reminder_of:
+                    try:
+                        await _skip_answered(session, broadcast, targets)
+                    except (httpx.HTTPError, RuntimeError) as error:
+                        # Nothing sent yet: hand the chunk back as retries and wait, so recovery
+                        # doesn't mark them UNKNOWN.
+                        await _cas(session, _RECORDED, id=broadcast_id, ids=ids, again=ids)
+                        targets, ids = [], []
+                        retry_at = utcnow() + CLICKHOUSE_BACKOFF
+                        await _finish(
+                            session, broadcast_id, status="QUEUED", run_after=retry_at, sender_hold=True,
+                            reason=f"ClickHouse is unavailable, so replies to the first message couldn't be "
+                            f"checked ({error}); retrying at {retry_at:%H:%M} UTC.",
+                        )
+                        return
                 if not await _send_and_record(run, targets):
                     # in_flight stays set: Resume recovers this chunk, and
                     # Meta's webhooks still record what was sent.

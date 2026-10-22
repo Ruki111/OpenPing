@@ -8,6 +8,21 @@ from sqlmodel import Field, SQLModel
 # validation.
 
 
+def _check_variables(value: dict) -> dict:
+    for section in ("header", "body", "buttons"):
+        fields = value.get(section)
+        if fields is None:
+            continue
+        if not isinstance(fields, dict):
+            raise ValueError(f"{section} variables must be an object")
+        if any(item is not None and type(item) not in (str, int, float) for item in fields.values()):
+            raise ValueError(f"{section} variable values must be text or numbers")
+    media_id = (value.get("header") or {}).get("media_id")
+    if media_id is not None and str(media_id).strip() and not str(media_id).strip().isdigit():
+        raise ValueError("header media_id must be a numeric WhatsApp media ID")
+    return value
+
+
 class BroadcastVariables(SQLModel):
     # {"header": {...}, "body": {...}, "buttons": {...}}; see payload.py.
     variables: dict = Field(default_factory=dict)
@@ -15,18 +30,7 @@ class BroadcastVariables(SQLModel):
     @field_validator("variables")
     @classmethod
     def _validate_variables(cls, value: dict) -> dict:
-        for section in ("header", "body", "buttons"):
-            fields = value.get(section)
-            if fields is None:
-                continue
-            if not isinstance(fields, dict):
-                raise ValueError(f"{section} variables must be an object")
-            if any(item is not None and type(item) not in (str, int, float) for item in fields.values()):
-                raise ValueError(f"{section} variable values must be text or numbers")
-        media_id = (value.get("header") or {}).get("media_id")
-        if media_id is not None and str(media_id).strip() and not str(media_id).strip().isdigit():
-            raise ValueError("header media_id must be a numeric WhatsApp media ID")
-        return value
+        return _check_variables(value)
 
 
 class BroadcastCreate(BroadcastVariables):
@@ -43,6 +47,14 @@ class BroadcastCreate(BroadcastVariables):
     scheduled_at: Optional[datetime] = None
     # More people than Meta's daily limit has room for: wait, or send what fits and skip the rest.
     on_limit: Literal["wait", "skip"] = "wait"
+    # Optional follow-up for whoever hasn't replied 24 hours after sending; see model.Broadcast.
+    reminder_template_id: Optional[int] = None
+    reminder_variables: dict = Field(default_factory=dict)
+
+    @field_validator("reminder_variables")
+    @classmethod
+    def _validate_reminder_variables(cls, value: dict) -> dict:
+        return _check_variables(value)
 
     @model_validator(mode="after")
     def _validate_audience(self) -> "BroadcastCreate":

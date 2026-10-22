@@ -115,6 +115,13 @@ _COLUMN_ADDITIONS = (
     # Duplicate sends: one create request makes one broadcast. A
     # subtransaction for the same reason as uq_templates_meta_template_id below.
     "ALTER TABLE broadcasts ADD COLUMN IF NOT EXISTS request_key VARCHAR",
+    # Reminder broadcasts: the parent names a follow-up template; the follow-up points back.
+    "ALTER TABLE broadcasts ADD COLUMN IF NOT EXISTS reminder_template_id INTEGER REFERENCES templates (id)",
+    "ALTER TABLE broadcasts ADD COLUMN IF NOT EXISTS reminder_variables JSONB",
+    "ALTER TABLE broadcasts ADD COLUMN IF NOT EXISTS reminder_of INTEGER REFERENCES broadcasts (id)",
+    "CREATE INDEX IF NOT EXISTS ix_broadcasts_reminder_of ON broadcasts (reminder_of)",
+    # A reminder looks up who replied by phone, a chunk at a time.
+    "CREATE INDEX IF NOT EXISTS ix_inbox_conversation_phone ON inbox_conversations (waba_id, phone_number_id, phone)",
     """
     DO $$
     BEGIN

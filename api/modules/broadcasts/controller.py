@@ -358,6 +358,9 @@ async def create_broadcast(
     else:
         upload, columns = None, ["name"]
     template = await _sendable_template(session, body.template_id, waba_id, body.variables, columns)
+    if body.reminder_template_id is not None:
+        # Checked now so a bad reminder fails here, not silently a day after sending.
+        await _sendable_template(session, body.reminder_template_id, waba_id, body.reminder_variables, columns)
     if upload is None:
         upload, selected = await _selection_upload(session, owner_id, body.contact_ids)
 
@@ -406,6 +409,8 @@ async def create_broadcast(
         on_limit=body.on_limit,
         total=total,
         request_key=key,
+        reminder_template_id=body.reminder_template_id,
+        reminder_variables=body.reminder_variables if body.reminder_template_id is not None else None,
     )
     session.add(broadcast)
     try:
@@ -442,6 +447,8 @@ async def create_broadcast(
     )
     if skipped:
         message += f" ({skipped} will be skipped: opted out)"
+    if body.reminder_template_id is not None:
+        message += ". A reminder follows 24 hours after it finishes, to anyone who hasn't replied"
     if room.status in ("wait", "over") and body.on_limit == "skip":
         message += (f". Meta's daily limit has room for {room.available:,} now; "
                     "the rest will be skipped")
@@ -597,7 +604,8 @@ async def _recipients(
     contacts = (await session.exec(select(Contact).where(Contact.id.in_(ids)).order_by(Contact.id))).all()
     page = [(fields.get(c.id), c) for c in contacts]
     found = await reports.states(broadcast.id, [contact.id for _, contact in page])
-    pending = {"status": "PENDING", "message_id": None, "error_code": None, "error": None, "updated_at": None}
+    pending = {"status": "PENDING", "message_id": None, "error_code": None, "error": None, "updated_at": None,
+               "sent_at": None}
     return [
         {
             "id": contact.id,
