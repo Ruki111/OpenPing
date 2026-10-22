@@ -425,6 +425,9 @@ async def run():
                 await process(payload(message("wamid.legacy-reply", body="About that campaign", context={"id": "wamid.legacy-quote"})))
                 page = (await client.get(f"/inbox/conversations/{cid}/messages")).json()
                 quoted = next(m for m in page["messages"] if m["wamid"] == "wamid.legacy-reply")
+                # A failing reply drain can't stall a broadcast slice.
+                with patch.object(sender, "drain", side_effect=RuntimeError("reply path down")):
+                    check("a reply failure doesn't break the broadcast slice", await legacy_sender.run_broadcast(legacy_id, sliced=True) is False)
                 check("a quoted broadcast shows its name and real sent text", quoted["quote"]["text"] == "Broadcast Private legacy campaign: Diwali sale: 20% off today")
                 real_execute = clickhouse.execute
                 async def broadcast_lookup_down(sql, **kwargs):

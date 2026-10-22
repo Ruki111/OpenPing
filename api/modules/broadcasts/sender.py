@@ -530,9 +530,12 @@ async def run_broadcast(broadcast_id: int, *, sliced: bool = False) -> bool:
         if not held:
             return False
         if sliced:
-            # Waiting inbox replies go before each broadcast slice.
+            # Waiting inbox replies go before each broadcast slice, but can never stall it.
             from modules.inbox.sender import drain
-            await drain(number)
+            try:
+                await drain(number)
+            except Exception:
+                logger.exception("Inbox replies before broadcast %s failed; they stay waiting", broadcast_id)
         return await _run_broadcast(broadcast_id, sliced=sliced)
 
 

@@ -894,7 +894,7 @@ A download has no lease heartbeat: one longer than five minutes can be claimed t
 
 ### 18.3 Deferral, retry and restart
 
-Worked loops wait about 50 ms; idle loops wait about 500 ms. Disabled media loops sleep one second. Replies on a number go out in the order they were sent. A failed download waits `2^attempts` seconds, at most five minutes.
+Worked loops wait about 50 ms; idle loops wait about 500 ms. Disabled media loops sleep one second. Replies on a number go out in the order they were sent, except that one put back after a dependency failure goes to the end of the line. A failed download waits `2^attempts` seconds, at most five minutes.
 
 A reply whose preparation fails permanently (local policy, unusable attachment) is FAILED with the reason. A dependency failure before the Meta call puts it back at the end of the waiting list; after the call, a recording failure leaves it in `sending`, so the next run records UNKNOWN rather than sending again. Downloads retry up to ten times; a permanent or tenth failure marks the asset FAILED and publishes a revision.
 
