@@ -233,14 +233,7 @@ function Overview() {
           <Gauge {...t} />
         </section>
 
-        <section aria-label="API" className="op-ember flex min-w-0 flex-[1_1_250px] flex-col gap-2.5 rounded-[22px] px-[22px] py-5">
-          <div className="flex items-center justify-between">
-            <h2 className={h2}>API calls today</h2>
-            <span className="rounded-md border border-[rgba(255,178,122,0.4)] px-[7px] py-0.5 text-[11px] font-semibold text-[#FFB27A]">SDK</span>
-          </div>
-          <div className="mt-2 font-mono text-[40px] font-medium tracking-[-0.03em] text-white/30">–</div>
-          <div className="text-xs text-[#D6CCC6]">Public API and SDK are coming soon.</div>
-        </section>
+        <WhatsAppCard />
       </div>
     </div>
   )
@@ -289,5 +282,61 @@ function Gauge({ sent, read, failed }: ReturnType<typeof totals>) {
         <span className="flex items-center gap-1.5"><span className="op-hatch size-3 rounded-full" />Failed {fmt(failed)}</span>
       </div>
     </>
+  )
+}
+
+type Connection = {
+  connected: boolean; phone_number_id?: string; display_phone_number?: string | null; verified_name?: string | null;
+  configuration_error?: string | null; sending_ready?: boolean;
+}
+type Allowance = { known: boolean; unlimited: boolean; limit: number | null; used: number; available: number | null }
+
+// The connected number, whether it can send right now, and Meta's 24h unique-recipient limit.
+function WhatsAppCard() {
+  const [conn, setConn] = useState<Connection | null>(null)
+  const [room, setRoom] = useState<Allowance | null>(null)
+  useEffect(() => {
+    fetch(`${API}/whatsapp/connection`, { credentials: "include" }).then((r) => (r.ok ? r.json() : null)).then(setConn).catch(() => {})
+    fetch(`${API}/broadcasts/allowance`, { credentials: "include" }).then((r) => (r.ok ? r.json() : null)).then(setRoom).catch(() => {})
+  }, [])
+  const problem = conn && (!conn.connected ? "Not connected" : conn.configuration_error || (conn.sending_ready === false ? "Sending isn't ready" : ""))
+  const short = problem && /expired/i.test(problem) ? "The access token has expired, so messages can't be sent." : problem
+  return (
+    <section aria-label="WhatsApp number" className="op-ember flex min-w-0 flex-[1_1_250px] flex-col gap-2.5 rounded-[22px] px-[22px] py-5">
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="m-0 text-[17px] font-semibold tracking-[-0.01em]">WhatsApp number</h2>
+        {conn && (
+          <span className={`flex items-center gap-1.5 rounded-md border px-[7px] py-0.5 text-[11px] font-semibold ${problem ? "border-[rgba(255,120,120,0.45)] text-[#FFB0A8]" : "border-[rgba(120,220,150,0.45)] text-[#9BE3B0]"}`}>
+            <span className={`size-1.5 rounded-full ${problem ? "bg-[#FF7A6E]" : "bg-[#4ADE80]"}`} />
+            {problem ? "Needs attention" : "Ready to send"}
+          </span>
+        )}
+      </div>
+      <div className="mt-1 font-mono text-[26px] font-medium tracking-[-0.02em] break-all">
+        {conn ? conn.display_phone_number || conn.phone_number_id || "—" : "–"}
+      </div>
+      {conn?.verified_name && <div className="text-[13px] text-[#D6CCC6]">{conn.verified_name}</div>}
+      {!conn?.display_phone_number && conn?.phone_number_id && <div className="text-xs text-[#D6CCC6]">Phone number ID</div>}
+      {short && <p className="m-0 line-clamp-3 text-[13px] text-[#FFD2B0]" title={problem || undefined}>{short}</p>}
+      <div className="flex-1" />
+      {room && (
+        <div className="flex flex-col gap-1.5">
+          <div className="flex justify-between text-xs text-[#D6CCC6]">
+            <span>Daily limit (24h)</span>
+            <span>{!room.known ? "Unavailable" : room.unlimited ? "Unlimited" : `${room.used.toLocaleString()} / ${room.limit?.toLocaleString()}`}</span>
+          </div>
+          {room.known && !room.unlimited && room.limit ? (
+            <span className="h-1.5 overflow-hidden rounded-full bg-white/15">
+              <span className="block h-full rounded-full bg-[#FF7638]" style={{ width: `${Math.min(100, (room.used / room.limit) * 100)}%` }} />
+            </span>
+          ) : null}
+        </div>
+      )}
+      {problem && (
+        <Link to="/onboarding" className="mt-1 flex min-h-10 items-center justify-center rounded-full bg-[#C2410C] text-[13px] font-semibold text-white no-underline">
+          {conn?.connected ? "Reconnect WhatsApp" : "Connect WhatsApp"}
+        </Link>
+      )}
+    </section>
   )
 }
