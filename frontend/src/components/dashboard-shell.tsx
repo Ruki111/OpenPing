@@ -179,11 +179,11 @@ function TopBar() {
   }
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-[20px] bg-[#FAFAF8] py-2 pr-3 pl-2.5">
+    <div className="flex items-center justify-between gap-2.5 rounded-[20px] bg-[#FAFAF8] py-2 pr-3 pl-2.5">
       <Link to="/dashboard" className="md:hidden" aria-label="Overview"><Logo size={30} /></Link>
       <form
         role="search"
-        className="flex-[0_1_230px]"
+        className="min-w-0 flex-1 md:flex-[0_1_230px]"
         onSubmit={(e) => {
           e.preventDefault()
           navigate({ to: "/dashboard/contacts", search: { q: search.current?.value.trim() || undefined } })
@@ -208,7 +208,7 @@ function TopBar() {
         <DropdownMenu>
           <DropdownMenuTrigger className="flex cursor-pointer items-center gap-2.5 rounded-full border-0 bg-transparent py-0.5 pr-1 pl-1.5 text-left">
             <Avatar name={name} size={34} />
-            <span className="flex flex-col leading-[1.3]">
+            <span className="hidden flex-col leading-[1.3] sm:flex">
               <span className="text-sm font-semibold">{name}</span>
               {sub && <span className="text-xs text-[#6E6E73]">{sub}</span>}
             </span>

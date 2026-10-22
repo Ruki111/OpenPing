@@ -290,16 +290,22 @@ function Inbox() {
     </section>
 
     <section aria-label={c ? `Conversation with ${name}` : "Conversation"} className={`${panel} ${selected ? "flex" : "hidden lg:flex"} flex-1`}>
-      {!selected ? <div className="m-auto p-6 text-center text-[#6E6E73]"><MessageCircle className="mx-auto mb-3 size-10 text-[#DADAD6]" />Choose a conversation to view messages.</div> : <>
-        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[#F1F1EF] px-5 py-3.5">
-          <div className="flex items-center gap-3">
-            <button type="button" className="cursor-pointer rounded-full border border-[#DADAD6] bg-white px-3 py-1.5 text-[13px] font-semibold lg:hidden" onClick={() => selectConversation(null)}>Back</button>
+      {!selected ? <div className="m-auto flex max-w-xs flex-col items-center gap-3 p-6 text-center">
+        <span className="flex size-16 items-center justify-center rounded-full bg-[#FFF5EE] shadow-[inset_0_0_0_1px_#F1CDB3]"><MessageCircle className="size-7 text-[#C2410C]" /></span>
+        <h2 className="op-display m-0 text-xl font-semibold tracking-[-0.02em]">{conversations.reduce((n, x) => n + x.unread_count, 0) ? `${conversations.reduce((n, x) => n + x.unread_count, 0)} unread ${conversations.reduce((n, x) => n + x.unread_count, 0) === 1 ? "message" : "messages"}` : "You're all caught up"}</h2>
+        <p className="m-0 text-[13px] text-[#6E6E73]">Pick a conversation on the left, or message one of your contacts.</p>
+        <button type="button" onClick={() => setStarting(true)} className="mt-1 flex min-h-10 cursor-pointer items-center gap-2 rounded-full border-0 bg-[#C2410C] px-5 text-[13px] font-semibold text-white">Start a conversation</button>
+      </div> : <>
+        <header className="flex items-center justify-between gap-3 border-b border-[#F1F1EF] px-4 py-3.5 sm:px-5">
+          <div className="flex min-w-0 items-center gap-3">
+            <button type="button" aria-label="Back to conversations" className="flex size-9 flex-none cursor-pointer items-center justify-center rounded-full border border-[#DADAD6] bg-white lg:hidden" onClick={() => selectConversation(null)}><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#141414" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="m15 6-6 6 6 6" /></svg></button>
             {c && <Avatar name={name} size={44} />}
-            <div>
-              <div className="text-base font-semibold tracking-[-0.01em]">{c ? name : "Loading…"}</div>
+            <div className="min-w-0">
+              <div className="truncate text-base font-semibold tracking-[-0.01em]">{c ? name : "Loading…"}</div>
               {c && <div className="flex flex-wrap items-center gap-2 text-xs text-[#6E6E73]">{c.phone && <span>+{c.phone}</span>}<Session key={c.id} c={c} /></div>}
             </div>
           </div>
+          {c?.contact_id && c.phone && <Link to="/dashboard/contacts" search={{ q: c.phone }} aria-label="View contact" className="flex min-h-[38px] flex-none items-center gap-2 rounded-full border border-[#DADAD6] bg-white px-2.5 text-[13px] font-semibold text-[#141414] no-underline sm:px-3.5"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#141414" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M9.5 5a3.5 3.5 0 1 1 0 7 3.5 3.5 0 0 1 0-7zM3.5 19.5c.8-3.2 3.2-5 6-5s5.2 1.8 6 5" /></svg><span className="hidden sm:inline">View contact</span></Link>}
         </header>
         {threadError && <p role="alert" className="border-b border-[#F1F1EF] px-5 py-3 text-sm text-destructive">{threadError}</p>}
         <div ref={scroll} onScroll={(e) => { const el = e.currentTarget; setAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < 120); void markRead(); }} className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto bg-[#FCFCFB] p-5" aria-live="polite">
@@ -363,7 +369,7 @@ function Inbox() {
       <div className="flex flex-col text-[13px]">
         <div className="flex items-center gap-2.5 border-b border-[#F1F1EF] px-0.5 py-2.5"><span className="flex-1 text-[#6E6E73]">Reply window</span><span className={`font-semibold ${c.can_reply ? "text-[#16692E]" : "text-[#8A5A00]"}`}>{c.can_reply ? "Open" : "Template only"}</span></div>
         <div className="flex items-center gap-2.5 border-b border-[#F1F1EF] px-0.5 py-2.5"><span className="flex-1 text-[#6E6E73]">Last message in</span><span className="font-medium">{c.last_inbound_at ? when(c.last_inbound_at) : "—"}</span></div>
-        <div className="flex items-center gap-2.5 px-0.5 py-2.5"><span className="flex-1 text-[#6E6E73]">Contact</span>{c.contact_id ? <Link to="/dashboard/contacts" className="font-semibold">In contacts</Link> : <span className="font-medium">Not saved</span>}</div>
+        <div className="flex items-center gap-2.5 px-0.5 py-2.5"><span className="flex-1 text-[#6E6E73]">Contact</span>{c.contact_id ? <Link to="/dashboard/contacts" search={{ q: c.phone ?? undefined }} className="font-semibold">In contacts</Link> : <span className="font-medium">Not saved</span>}</div>
       </div>
       <div className="op-soon flex flex-col items-center gap-2 rounded-2xl p-4 text-center text-[13px] text-[#6E6E73]"><Soon />Lifetime value, orders, tags and notes</div>
     </aside>}
