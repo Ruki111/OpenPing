@@ -33,6 +33,13 @@ export const Route = createFileRoute("/dashboard/broadcasts/new")({
   component: NewBroadcastPage,
 });
 
+// {{1}} / {{name}} placeholders as chips, so the parts filled at send time stand out.
+function marks(text: string) {
+  return text.split(/(\{\{\s*[\w.]+\s*\}\})/).map((part, i) =>
+    /^\{\{/.test(part) ? <span key={i} className="rounded bg-[#FFE6D5] px-1 font-mono text-[11px] text-[#9A3412]">{part}</span> : part,
+  );
+}
+
 // Use API-declared variables so placeholder rules stay in the backend.
 type RequiredVariables = {
   parameter_format: "POSITIONAL" | "NAMED";
@@ -430,6 +437,8 @@ function NewBroadcastPage() {
         title="New campaign"
         subtitle="WhatsApp only accepts a pre-approved template outside the 24-hour customer service window, so a campaign is always a template send."
       />
+      <div className="grid items-start gap-4 lg:grid-cols-[1fr_340px]">
+      <div className="flex min-w-0 flex-col gap-4">
       <Card>
         <CardHeader>
           <CardTitle>Basics</CardTitle>
@@ -485,14 +494,6 @@ function NewBroadcastPage() {
             ) : null}
           </div>
 
-          {template?.components?.body?.text ? (
-            <div className="grid gap-1.5">
-              <Label>Message</Label>
-              <pre className="whitespace-pre-wrap rounded border bg-muted/40 p-3 text-sm">
-                {template.components.body.text}
-              </pre>
-            </div>
-          ) : null}
         </CardContent>
       </Card>
 
@@ -917,36 +918,62 @@ function NewBroadcastPage() {
         </CardContent>
       </Card>
 
-      <div className="flex items-center justify-between gap-4">
-        <div className="text-sm text-muted-foreground">
-          {missing.length ? (
-            <span className="text-destructive">
-              Fill in: {missing.join(", ")}
-            </span>
-          ) : template && recipientCount ? (
-            <>
-              {scheduledDate ? "Scheduling" : "Sending"}{" "}
-              <Badge variant="outline" className="font-mono">
-                {template.name}
-              </Badge>{" "}
-              to {recipientCount} contact{recipientCount === 1 ? "" : "s"}.
-            </>
-          ) : (
-            "Pick a template and some recipients."
-          )}
+      </div>
+
+      {/* Preview, summary and the send button stay in view while the form scrolls. */}
+      <aside className="flex flex-col gap-4 lg:sticky lg:top-4">
+        <div className="rounded-[22px] border border-[#EEEEEA] bg-white p-5">
+          <p className="m-0 mb-3 text-sm font-medium">Message</p>
+          <div className="rounded-2xl bg-[#F4F1EC] p-3">
+            <div className="overflow-hidden rounded-[14px_14px_14px_4px] bg-white text-[13px] leading-[1.45] text-[#3A3A3C] shadow-[0_1px_1px_rgba(20,20,20,0.06)]">
+              {template?.components?.header?.format && template.components.header.format !== "TEXT" && (
+                <div className="op-soon flex h-16 items-center justify-center text-[11px] font-semibold tracking-wide text-[#9A3412] uppercase">
+                  {template.components.header.format.toLowerCase()} header
+                </div>
+              )}
+              <div className="px-3 py-2.5">
+                {template?.components?.header?.format === "TEXT" && template.components.header.text && (
+                  <b className="mb-1 block font-semibold text-[#141414]">{marks(template.components.header.text)}</b>
+                )}
+                {template?.components?.body?.text ? (
+                  <p className="m-0 break-words whitespace-pre-wrap">{marks(template.components.body.text)}</p>
+                ) : (
+                  <p className="m-0 text-[#8A8A8E]">Pick a template to see the message.</p>
+                )}
+              </div>
+            </div>
+          </div>
         </div>
-        <div className="flex gap-2">
-          <Button variant="outline" asChild>
-            <Link to="/dashboard/broadcasts">Cancel</Link>
-          </Button>
-          <Button onClick={onSend} disabled={blocked || sending}>
+
+        <div className="flex flex-col gap-3 rounded-[22px] border border-[#EEEEEA] bg-white p-5">
+          <dl className="m-0 flex flex-col text-[13px]">
+            {[
+              ["Template", template ? template.name : "—"],
+              ["Recipients", recipientCount ? recipientCount.toLocaleString() : "—"],
+              ["When", scheduledDate ? scheduledDate.toLocaleString([], { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : "Now"],
+              ["Reminder", reminder ? reminder.name : "None"],
+            ].map(([k, v]) => (
+              <div key={k} className="flex justify-between gap-3 border-b border-[#F1F1EF] py-2 last:border-b-0">
+                <dt className="text-[#6E6E73]">{k}</dt>
+                <dd className="m-0 truncate font-medium" title={v}>{v}</dd>
+              </div>
+            ))}
+          </dl>
+          {missing.length ? (
+            <p className="m-0 rounded-xl bg-[#FDF0F0] px-3 py-2 text-[13px] text-[#A12A2A]">Fill in: {missing.join(", ")}</p>
+          ) : !template || !recipientCount ? (
+            <p className="m-0 text-[13px] text-[#8A5A00]">{!template && !recipientCount ? "Pick a template and some recipients." : !template ? "Pick a template." : "Pick some recipients."}</p>
+          ) : null}
+          <Button onClick={onSend} disabled={blocked || sending} className="h-12 w-full text-[15px] font-semibold">
             {sending
               ? "Starting…"
               : scheduledDate
                 ? `Schedule for ${recipientCount}`
                 : `Send to ${recipientCount}`}
           </Button>
+          <Link to="/dashboard/broadcasts" className="text-center text-[13px] font-semibold text-[#6E6E73] no-underline hover:text-[#141414]">Cancel</Link>
         </div>
+      </aside>
       </div>
     </div>
   );
