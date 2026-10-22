@@ -1,43 +1,42 @@
 import { createFileRoute, Link } from "@tanstack/react-router"
 
-import { Eyebrow, Panel, SiteLayout, SoonChip, sitePrimary } from "@/components/site"
+import { SiteLayout, SoonChip, sitePrimary } from "@/components/site"
+import { Glyph, ICON, type IconName } from "@/components/site-cards"
 
 export const Route = createFileRoute("/developers")({
   head: () => ({ meta: [{ title: "Developers · OpenPing" }] }),
   component: Developers,
 })
 
-// Mirrors README.md "Local setup"; keep the two in step.
-const STEPS = [
-  {
-    title: "Copy the environment file and install the frontend",
-    code: "cp api/.env.example api/.env\npnpm --dir frontend install --frozen-lockfile",
-    note: "Needs Docker with Compose, Node.js 22 and the pnpm version pinned in frontend/package.json.",
-  },
-  {
-    title: "Set a session secret",
-    code: "openssl rand -hex 32",
-    note: "Put the result in JWT_SECRET_KEY in api/.env. Leave the Meta values empty to connect WhatsApp in onboarding.",
-  },
-  {
-    title: "Start everything",
-    code: "docker compose up -d --build\ndocker compose ps",
-    note: "The app runs on localhost:3000 and the API health check on localhost:8000/health.",
-  },
-  {
-    title: "Create the first admin and connect WhatsApp",
-    code: null,
-    note: "Open the app and sign up. Signup closes once the first account exists. Then enter your Cloud API token, WABA ID, phone number ID and app secret in onboarding.",
-  },
+// Everything here mirrors README.md and docker-compose.yml; keep them in step.
+
+const STEPS: { icon: IconName; title: string; code: string[]; note: string }[] = [
+  { icon: "box", title: "Prepare", code: ["cp api/.env.example api/.env", "pnpm --dir frontend install --frozen-lockfile"], note: "Docker with Compose, Node.js 22 and the pinned pnpm." },
+  { icon: "key", title: "Add a secret", code: ["openssl rand -hex 32"], note: "Paste it into JWT_SECRET_KEY in api/.env." },
+  { icon: "terminal", title: "Start it", code: ["docker compose up -d --build"], note: "Builds and starts every service in the background." },
+  { icon: "users", title: "Sign up and connect", code: [], note: "Create the first admin, then add your WhatsApp credentials in onboarding." },
 ]
 
-const STACK = [
-  ["Frontend", "React, TypeScript, TanStack Start, Vite, Tailwind CSS"],
-  ["API", "Python 3.12, FastAPI, SQLModel, asyncpg"],
-  ["PostgreSQL", "Accounts, contacts, templates, campaign progress, inbox indexes"],
-  ["RabbitMQ", "Durable campaign jobs, import batches and webhook intake"],
-  ["ClickHouse", "Message content, event history and delivery reports"],
-  ["Redis", "Upload audiences and their per-contact values"],
+const PORTS = [
+  ["App", "localhost:3000"],
+  ["API health", "localhost:8000/health"],
+  ["RabbitMQ admin", "localhost:15672"],
+]
+
+const SERVICES: { icon: IconName; name: string; job: string }[] = [
+  { icon: "db", name: "PostgreSQL", job: "Accounts, contacts, templates, campaign progress" },
+  { icon: "layers", name: "RabbitMQ", job: "Campaign jobs, import batches, webhook intake" },
+  { icon: "chart", name: "ClickHouse", job: "Message history and delivery reports" },
+  { icon: "bolt", name: "Redis", job: "Upload audiences and per-contact values" },
+]
+
+const SETTINGS = [
+  ["META_CREDENTIALS_SOURCE", "auto, database or environment"],
+  ["PUBLIC_API_URL", "Public API origin shown during webhook setup"],
+  ["DEFAULT_COUNTRY_CODE", "Prefix for imported local numbers"],
+  ["BROADCAST_RATE_LIMIT", "Lower the sending rate; 0 follows Meta"],
+  ["INBOX_REPLIES_ENABLED", "Turn on replies from the inbox"],
+  ["INBOX_MEDIA_ENABLED", "Turn on attachments in the inbox"],
 ]
 
 const WEBHOOK_FIELDS = [
@@ -49,95 +48,187 @@ const WEBHOOK_FIELDS = [
   "template_category_update",
 ]
 
-function Code({ children }: { children: string }) {
+const card = "rounded-[24px] border border-[#EEEEEA] bg-white p-5 sm:p-6"
+const h2 = "op-display m-0 text-[24px] leading-tight font-semibold tracking-[-0.02em]"
+
+function Terminal() {
   return (
-    <pre className="m-0 overflow-x-auto rounded-2xl bg-[#171210] px-4 py-3.5 font-mono text-[13px] leading-relaxed text-[#F5F0EC]">
-      {children.split("\n").map((line) => (
-        <span key={line} className="block">
-          <span className="text-[#FF9F5A] select-none">$ </span>
-          {line}
-        </span>
-      ))}
-    </pre>
+    <div className="op-ember flex flex-col overflow-hidden rounded-[24px] lg:col-span-6">
+      <div className="flex items-center gap-2 border-b border-white/10 px-5 py-3.5">
+        <span className="size-3 rounded-full bg-[#FF7A6E]" />
+        <span className="size-3 rounded-full bg-[#F5C454]" />
+        <span className="size-3 rounded-full bg-[#4ADE80]" />
+        <span className="ml-2 font-mono text-[12px] text-[#D6CCC6]">~/openping</span>
+      </div>
+      <pre className="m-0 flex-1 overflow-x-auto px-5 py-5 font-mono text-[13px] leading-[1.9] text-[#F5F0EC] sm:text-[14px]">
+        <span className="text-[#8A7F78]"># 1. environment and frontend deps</span>{"\n"}
+        <span className="text-[#FF9F5A]">$ </span>cp api/.env.example api/.env{"\n"}
+        <span className="text-[#FF9F5A]">$ </span>pnpm --dir frontend install --frozen-lockfile{"\n\n"}
+        <span className="text-[#8A7F78]"># 2. a session secret for JWT_SECRET_KEY</span>{"\n"}
+        <span className="text-[#FF9F5A]">$ </span>openssl rand -hex 32{"\n\n"}
+        <span className="text-[#8A7F78]"># 3. everything up</span>{"\n"}
+        <span className="text-[#FF9F5A]">$ </span>docker compose up -d --build{"\n"}
+        <span className="text-[#4ADE80]">✓</span> app on <span className="text-[#FFB27A]">localhost:3000</span>
+      </pre>
+    </div>
+  )
+}
+
+function Box({ icon, name, sub, tone = "white" }: { icon: IconName; name: string; sub: string; tone?: "white" | "flame" | "dark" }) {
+  const bg = tone === "flame" ? "op-flame text-white" : tone === "dark" ? "bg-[#141414] text-white" : "bg-[#FAFAF8] text-[#141414]"
+  return (
+    <div className={`flex items-center gap-3 rounded-2xl px-3.5 py-3 ${bg}`}>
+      <Glyph d={ICON[icon]} tone={tone === "white" ? "peach" : "white"} size={34} />
+      <span className="min-w-0">
+        <span className="block text-[14px] font-semibold">{name}</span>
+        <span className={`block text-[12px] ${tone === "white" ? "text-[#6E6E73]" : "text-white/75"}`}>{sub}</span>
+      </span>
+    </div>
+  )
+}
+
+function Down() {
+  return (
+    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#C2410C" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="mx-auto">
+      <path d="M12 5v14M6 13l6 6 6-6" />
+    </svg>
   )
 }
 
 function Developers() {
   return (
     <SiteLayout>
-      <Panel>
-        <Eyebrow>Developers</Eyebrow>
-        <h1 className="op-display m-0 max-w-3xl text-[44px] leading-[1.05] font-bold tracking-[-0.03em] sm:text-[56px]">
-          Self-host OpenPing in <span className="text-[#C2410C]">a few commands</span>
-        </h1>
-        <p className="m-0 mt-5 max-w-2xl text-[17px] leading-relaxed text-[#57575B]">
-          OpenPing runs as a set of Docker containers next to your own databases. You bring a WhatsApp Business number on Meta's
-          Cloud API; everything else is in the Compose file.
-        </p>
-        <p className="m-0 mt-4 flex flex-wrap items-center gap-2 text-sm text-[#57575B]">
-          Public source code on GitHub <SoonChip />
-        </p>
-      </Panel>
+      <section className="grid gap-3 lg:grid-cols-12">
+        <div className="flex flex-col justify-between gap-8 rounded-[24px] bg-[#FAFAF8] p-6 sm:p-10 lg:col-span-6">
+          <span className="w-fit rounded-2xl bg-white px-3 py-1.5 text-[12px] font-semibold text-[#57575B] shadow-[0_0_0_1px_#EEEEEA] sm:rounded-full">Developers · self-hosting</span>
+          <div>
+            <h1 className="op-display m-0 text-[40px] leading-[1.04] font-bold tracking-[-0.035em] text-balance min-[400px]:text-[46px] sm:text-[58px]">
+              Up and running in <span className="text-[#C2410C]">a few commands.</span>
+            </h1>
+            <p className="m-0 mt-5 max-w-lg text-[17px] leading-relaxed text-[#57575B]">
+              OpenPing runs as Docker containers next to your own databases. You bring a WhatsApp Business number on Meta's Cloud
+              API; the Compose file brings the rest.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2 text-[12px] font-semibold">
+            <span className="rounded-full bg-white px-3 py-1.5 shadow-[0_0_0_1px_#EEEEEA]">Docker Compose</span>
+            <span className="rounded-full bg-white px-3 py-1.5 shadow-[0_0_0_1px_#EEEEEA]">Apache 2.0</span>
+            <span className="flex items-center gap-2 rounded-full bg-white py-1.5 pr-1.5 pl-3 shadow-[0_0_0_1px_#EEEEEA]">Source on GitHub <SoonChip /></span>
+          </div>
+        </div>
+        <Terminal />
+      </section>
 
-      <Panel tone="white">
-        <h2 className="op-display m-0 text-[30px] leading-tight font-bold tracking-[-0.02em]">Local setup</h2>
-        <ol className="m-0 mt-8 flex list-none flex-col gap-5 p-0">
-          {STEPS.map((s, i) => (
-            <li key={s.title} className="grid gap-3 sm:grid-cols-[40px_1fr]">
-              <span className="op-display flex size-10 items-center justify-center rounded-full bg-[#141414] text-base font-semibold text-white">{i + 1}</span>
-              <div className="flex min-w-0 flex-col gap-2.5">
-                <h3 className="m-0 pt-2 text-lg font-semibold">{s.title}</h3>
-                {s.code && <Code>{s.code}</Code>}
-                <p className="m-0 text-sm leading-relaxed text-[#57575B]">{s.note}</p>
-              </div>
-            </li>
-          ))}
-        </ol>
-      </Panel>
+      <section aria-label="Setup steps" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        {STEPS.map((s, i) => (
+          <div key={s.title} className={`${card} flex flex-col gap-3`}>
+            <span className="flex items-center justify-between">
+              <Glyph d={ICON[s.icon]} size={38} />
+              <span className={`op-display flex size-9 items-center justify-center rounded-full text-[15px] font-semibold text-white ${i === 3 ? "bg-[#C2410C]" : "bg-[#141414]"}`}>{i + 1}</span>
+            </span>
+            <h2 className="m-0 text-[17px] font-semibold">{s.title}</h2>
+            <p className="m-0 text-[14px] leading-relaxed text-[#6E6E73]">{s.note}</p>
+            {s.code.length > 0 && (
+              <code className="mt-auto block overflow-x-auto rounded-xl bg-[#F4F4F2] px-3 py-2 font-mono text-[12px] whitespace-pre text-[#3A3A3C]">{s.code.join("\n")}</code>
+            )}
+          </div>
+        ))}
+      </section>
 
-      <div className="grid gap-3 lg:grid-cols-2">
-        <Panel tone="white" className="py-10 sm:py-12">
-          <h2 className="op-display m-0 text-[26px] leading-tight font-bold tracking-[-0.02em]">Receiving messages</h2>
-          <p className="m-0 mt-3 text-sm leading-relaxed text-[#57575B]">
-            Delivery reports, replies and template reviews come from Meta webhooks, so the API needs a public HTTPS address at{" "}
-            <code className="rounded bg-[#F4F4F2] px-1.5 py-0.5 font-mono text-[12px]">/webhooks/whatsapp</code>. Localhost alone can't
-            receive them; use a tunnel while developing. Subscribe your app to these fields:
-          </p>
-          <ul className="m-0 mt-4 flex list-none flex-wrap gap-2 p-0">
-            {WEBHOOK_FIELDS.map((f) => (
-              <li key={f} className="rounded-lg bg-[#FFF5EE] px-2.5 py-1 font-mono text-[12px] text-[#9A3412]">{f}</li>
-            ))}
-          </ul>
-        </Panel>
+      <section className="grid gap-3 lg:grid-cols-12">
+        <div className={`${card} flex flex-col gap-5 lg:col-span-7`}>
+          <div>
+            <h2 className={h2}>How it fits together</h2>
+            <p className="m-0 mt-1.5 text-[14px] text-[#6E6E73]">Services from docker-compose.yml.</p>
+          </div>
+          <div className="grid gap-2">
+            <div className="grid gap-2 sm:grid-cols-2">
+              <Box icon="globe" name="Meta Cloud API" sub="Sends messages, posts webhooks" tone="dark" />
+              <Box icon="phone" name="App" sub="React dashboard · port 3000" />
+            </div>
+            <Down />
+            <Box icon="code" name="API and workers" sub="FastAPI · campaigns, inbox, webhooks · port 8000" tone="flame" />
+            <Down />
+            <div className="grid gap-2 sm:grid-cols-2">
+              {SERVICES.map((s) => <Box key={s.name} icon={s.icon} name={s.name} sub={s.job} />)}
+            </div>
+          </div>
+        </div>
 
-        <Panel tone="white" className="py-10 sm:py-12">
-          <h2 className="op-display m-0 text-[26px] leading-tight font-bold tracking-[-0.02em]">What it runs on</h2>
-          <dl className="m-0 mt-4 flex flex-col">
-            {STACK.map(([k, v]) => (
-              <div key={k} className="grid grid-cols-[110px_1fr] gap-3 border-b border-[#F1F1EF] py-2.5 text-sm last:border-b-0">
-                <dt className="font-semibold">{k}</dt>
-                <dd className="m-0 text-[#57575B]">{v}</dd>
+        <div className="flex flex-col gap-3 lg:col-span-5">
+          <div className={`${card} flex flex-col gap-3`}>
+            <h2 className={h2}>Local addresses</h2>
+            <ul className="m-0 flex list-none flex-col p-0">
+              {PORTS.map(([k, v]) => (
+                <li key={k} className="flex items-center justify-between gap-3 border-b border-[#F4F4F2] py-2.5 text-[14px] last:border-b-0">
+                  <span className="font-semibold">{k}</span>
+                  <code className="rounded-lg bg-[#FFF5EE] px-2 py-1 font-mono text-[12px] text-[#9A3412]">{v}</code>
+                </li>
+              ))}
+            </ul>
+          </div>
+          <div className={`${card} flex flex-1 flex-col gap-3`}>
+            <span className="flex items-center gap-3">
+              <Glyph d={ICON.shield} size={38} />
+              <h2 className={h2}>Receiving messages</h2>
+            </span>
+            <p className="m-0 text-[14px] leading-relaxed text-[#6E6E73]">
+              Meta needs a public HTTPS address at{" "}
+              <code className="rounded bg-[#F4F4F2] px-1.5 py-0.5 font-mono text-[12px]">/webhooks/whatsapp</code>. Use a tunnel while
+              developing. Subscribe these fields:
+            </p>
+            <ul className="m-0 flex list-none flex-wrap gap-1.5 p-0">
+              {WEBHOOK_FIELDS.map((f) => (
+                <li key={f} className="rounded-lg bg-[#FFF5EE] px-2 py-1 font-mono text-[11px] text-[#9A3412]">{f}</li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <section className="grid gap-3 lg:grid-cols-12">
+        <div className={`${card} flex flex-col gap-4 lg:col-span-7`}>
+          <span className="flex items-center gap-3">
+            <Glyph d={ICON.settings} size={38} />
+            <h2 className={h2}>Settings worth knowing</h2>
+          </span>
+          <dl className="m-0 grid gap-2 sm:grid-cols-2">
+            {SETTINGS.map(([k, v]) => (
+              <div key={k} className="rounded-2xl bg-[#FAFAF8] p-3.5">
+                <dt className="font-mono text-[12px] font-semibold break-all text-[#141414]">{k}</dt>
+                <dd className="m-0 mt-1 text-[13px] text-[#6E6E73]">{v}</dd>
               </div>
             ))}
           </dl>
-        </Panel>
-      </div>
-
-      <Panel tone="dark" className="grid gap-6 lg:grid-cols-2">
-        <div className="flex flex-col gap-3">
-          <span className="w-fit"><SoonChip /></span>
-          <h2 className="op-display m-0 text-[30px] leading-tight font-bold tracking-[-0.02em]">Public API and SDK</h2>
-          <p className="m-0 text-[15px] leading-relaxed text-[#D6CCC6]">
-            A documented API and a typed SDK, so you can sync contacts and trigger campaigns from your own systems.
+          <p className="m-0 text-[13px] text-[#6E6E73]">
+            Full list in <code className="font-mono">api/.env.example</code>. Recreate the api service after changing them.
           </p>
         </div>
-        <div className="flex flex-col gap-3">
-          <span className="w-fit"><SoonChip /></span>
-          <h2 className="op-display m-0 text-[30px] leading-tight font-bold tracking-[-0.02em]">MCP server</h2>
-          <p className="m-0 text-[15px] leading-relaxed text-[#D6CCC6]">Let AI agents read your inbox and run campaigns through the Model Context Protocol.</p>
+
+        <div className="grid gap-3 lg:col-span-5">
+          {[
+            { icon: "code" as IconName, title: "Public API and SDK", text: "A documented API and typed SDK to sync contacts and trigger campaigns from your systems." },
+            { icon: "mcp" as IconName, title: "MCP server", text: "Let AI agents read your inbox and run campaigns through the Model Context Protocol." },
+          ].map((x) => (
+            <div key={x.title} className="op-ember flex flex-col gap-3 rounded-[24px] p-5 sm:p-6">
+              <span className="flex items-center justify-between">
+                <Glyph d={ICON[x.icon]} tone="dark" size={38} />
+                <SoonChip />
+              </span>
+              <h2 className="op-display m-0 text-[22px] font-semibold tracking-[-0.02em]">{x.title}</h2>
+              <p className="m-0 text-[14px] leading-relaxed text-[#D6CCC6]">{x.text}</p>
+            </div>
+          ))}
         </div>
-        <Link to="/roadmap" className={`${sitePrimary} w-fit`}>Follow the roadmap</Link>
-      </Panel>
+      </section>
+
+      <section className="flex flex-col items-stretch gap-5 rounded-[24px] bg-[#FAFAF8] p-6 sm:flex-row sm:items-center sm:justify-between sm:p-8">
+        <div>
+          <h2 className="op-display m-0 text-[26px] leading-tight font-bold tracking-[-0.02em]">Running? Connect your number.</h2>
+          <p className="m-0 mt-1.5 text-[14px] text-[#6E6E73]">Sign in and onboarding walks you through the Meta credentials.</p>
+        </div>
+        <Link to="/login" className={`${sitePrimary} flex-none`}>Sign in</Link>
+      </section>
     </SiteLayout>
   )
 }
