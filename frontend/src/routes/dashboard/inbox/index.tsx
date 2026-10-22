@@ -1,17 +1,15 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { Link, createFileRoute } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, CheckCheck, LoaderCircle, MessageCircle, Paperclip, Reply, Search, Send, X } from "lucide-react";
 import { API } from "@/lib/api";
 import { connectInboxLive, type InboxLiveState } from "@/lib/inbox-live";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
+import { Initials, Soon } from "@/components/op";
 
 export const Route = createFileRoute("/dashboard/inbox/")({ component: Inbox });
 
 type Conversation = {
   id: string; contact_id: number | null; phone: string | null; profile_name: string;
-  preview?: string | null; content_unavailable?: boolean; unread_count: number; revision: number; read_seq: number; can_reply: boolean;
+  preview?: string | null; content_unavailable?: boolean; last_activity_at?: string | null; last_inbound_at?: string | null; unread_count: number; revision: number; read_seq: number; can_reply: boolean;
   replies_enabled: boolean; media_enabled: boolean; reactions_enabled: boolean;
 };
 type Message = {
@@ -55,7 +53,7 @@ function withBroadcasts({ messages, broadcasts, before_seq }: Thread): (Message 
   return [...items, ...shown];
 }
 function Delivery({ state }: { state: string | null }) {
-  if (state === "READ" || state === "DELIVERED") return <span className={state === "READ" ? "flex items-center gap-1 text-blue-600" : "flex items-center gap-1"}><CheckCheck size={14} />{state.toLowerCase()}</span>;
+  if (state === "READ" || state === "DELIVERED") return <span className={state === "READ" ? "flex items-center gap-1 text-[#C2410C]" : "flex items-center gap-1"}><CheckCheck size={14} />{state.toLowerCase()}</span>;
   if (state === "SENT") return <span className="flex items-center gap-1"><Check size={14} />sent</span>;
   return <span className={state === "UNKNOWN" || state === "FAILED" ? "text-amber-700 dark:text-amber-400" : ""}>{state?.toLowerCase().replaceAll("_", " ")}</span>;
 }
@@ -91,6 +89,8 @@ function Inbox() {
   const [asset, setAsset] = useState<{ id: string; kind: string; filename: string } | null>(null);
   const [uploading, setUploading] = useState(false);
   const [newContact, setNewContact] = useState("");
+  const [starting, setStarting] = useState(false);
+  const [pickTemplate, setPickTemplate] = useState(false);
   const [contacts, setContacts] = useState<{ id: number; name: string }[]>([]);
   const threadRef = useRef<Thread | null>(null);
   const selectedRef = useRef(selected);
@@ -243,68 +243,134 @@ function Inbox() {
     finally { setUploading(false); }
   }
 
-  return <div className="flex h-[calc(100dvh-4rem)] min-h-0 flex-col p-3 md:p-5">
-    <div className="mb-4 flex items-center gap-2"><MessageCircle className="size-5" /><h1 className="text-xl font-semibold">Inbox</h1><span className="text-sm text-muted-foreground">Shared with your team</span><span role="status" className="text-xs text-muted-foreground">{liveState === "live" ? "Live" : liveState === "offline" ? "Offline" : liveState === "connecting" ? "Connecting…" : "Reconnecting…"}</span></div>
-    <div className="grid min-h-0 flex-1 overflow-hidden rounded-xl border md:grid-cols-[300px_1fr]">
-      <aside className={`${selected ? "hidden md:flex" : "flex"} min-h-0 flex-col border-r bg-muted/20`}>
-        <div className="space-y-3 border-b p-3">
-          <label className="relative block"><Search className="absolute left-2 top-2.5 size-4 text-muted-foreground" /><Input aria-label="Search conversations" placeholder="Search name or number" value={query} onChange={(e) => setQuery(e.target.value)} className="pl-8" /></label>
-          <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={onlyUnread} onChange={(e) => setOnlyUnread(e.target.checked)} />Unread only</label>
-          <div className="flex gap-2"><select aria-label="Start conversation with contact" value={newContact} onChange={(e) => setNewContact(e.target.value)} className="min-w-0 flex-1 rounded border bg-background p-1 text-sm"><option value="">Start a conversation…</option>{contacts.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select><Button size="sm" disabled={!newContact} onClick={() => { void api<Conversation>("/inbox/conversations", json({ contact_id: Number(newContact) })).then((c) => { selectConversation(c.id); void loadList(); }).catch((e: Error) => setListError(e.message)); }}>Open</Button></div>
+  const panel = "flex min-h-0 min-w-0 flex-col overflow-hidden rounded-[22px] border border-[#EEEEEA] bg-white";
+  const c = thread?.conversation;
+  const name = c ? c.profile_name || (c.phone ? `+${c.phone}` : "Conversation") : "";
+  const view = (on: boolean) => `flex min-h-8 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-[13px] font-semibold ${on ? "border-[#141414] bg-[#141414] text-white" : "border-[#EEEEEA] bg-white text-[#141414]"}`;
+  const canSend = thread && !sending && !uploading && thread.conversation.replies_enabled && thread.conversation.phone && (templateId || (thread.conversation.can_reply && (draft.trim() || asset)));
+
+  return <div className="flex h-[calc(100dvh-150px)] min-h-[560px] gap-3 p-3.5 md:h-[calc(100dvh-88px)]">
+    <section aria-label="Conversations" className={`${panel} ${selected ? "hidden lg:flex" : "flex"} w-full flex-none lg:w-[310px]`}>
+      <div className="flex flex-col gap-3.5 px-[18px] pt-5 pb-2.5">
+        <div className="flex items-center justify-between">
+          <h1 className="op-display m-0 text-[28px] font-bold tracking-[0.013em]">Inbox</h1>
+          <button type="button" aria-label="New conversation" aria-expanded={starting} onClick={() => setStarting((v) => !v)} className="flex size-[38px] cursor-pointer items-center justify-center rounded-full border-0 bg-[#C2410C]"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth="2.2" strokeLinecap="round"><path d="M12 5v14M5 12h14" /></svg></button>
         </div>
-        {listError && <p role="alert" className="p-3 text-sm text-destructive">{listError}</p>}
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          {conversations.map((c) => <button key={c.id} onClick={() => selectConversation(c.id)} className={`flex w-full items-center gap-3 border-b p-4 text-left hover:bg-muted ${selected === c.id ? "bg-muted" : ""}`}>
-            <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">{(c.profile_name || c.phone || "?").slice(0, 1)}</span>
-            <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{c.profile_name || c.phone || "Phone-less customer"}</span><span className="text-xs text-muted-foreground">{c.content_unavailable ? "History temporarily unavailable" : c.preview || (c.phone ? `+${c.phone}` : "Reply unavailable for this identity")}</span></span>
-            {c.unread_count > 0 && <Badge>{c.unread_count}</Badge>}
-          </button>)}
-          {!conversations.length && !listError && <p className="p-6 text-sm text-muted-foreground">No conversations yet. Incoming messages will appear here.</p>}
-          {listCursor && <Button variant="ghost" className="w-full" onClick={() => { void loadList(listCursor).catch((e: Error) => setListError(e.message)); }}>Load more</Button>}
+        {starting && <div className="flex gap-2"><select aria-label="Start conversation with contact" value={newContact} onChange={(e) => setNewContact(e.target.value)} className="min-h-9 min-w-0 flex-1 rounded-xl border border-[#DADAD6] bg-white px-2 text-[13px]"><option value="">Choose a contact…</option>{contacts.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select><button type="button" disabled={!newContact} className="cursor-pointer rounded-full border-0 bg-[#C2410C] px-3.5 text-[13px] font-semibold text-white disabled:opacity-50" onClick={() => { void api<Conversation>("/inbox/conversations", json({ contact_id: Number(newContact) })).then((x) => { selectConversation(x.id); setStarting(false); void loadList(); }).catch((e: Error) => setListError(e.message)); }}>Open</button></div>}
+        <label className="flex min-h-9 items-center gap-2 rounded-full bg-[#F0EFEB] px-3 shadow-[inset_0_1px_2px_rgba(20,20,20,0.07)] focus-within:bg-white focus-within:shadow-[0_0_0_1px_#E8A57E,0_0_0_4px_rgba(226,86,15,0.12)]"><Search className="size-[15px] text-[#6E6E73]" /><span className="sr-only">Search conversations</span><input type="search" placeholder="Search name or number" value={query} onChange={(e) => setQuery(e.target.value)} className="min-w-0 flex-1 border-0 bg-transparent text-[13px] outline-none" /></label>
+        <div role="group" aria-label="Views" className="flex flex-wrap items-center gap-1.5">
+          <button type="button" aria-pressed={!onlyUnread} onClick={() => setOnlyUnread(false)} className={view(!onlyUnread)}>All</button>
+          <button type="button" aria-pressed={onlyUnread} onClick={() => setOnlyUnread(true)} className={view(onlyUnread)}>Unread</button>
+          <span role="status" className="ml-auto flex items-center gap-1.5 text-xs text-[#6E6E73]"><span className={`size-2 rounded-full ${liveState === "live" ? "bg-[#22A04B]" : "bg-[#DADAD6]"}`} />{liveState === "live" ? "Live" : liveState === "offline" ? "Offline" : liveState === "connecting" ? "Connecting…" : "Reconnecting…"}</span>
         </div>
-      </aside>
-      <main className={`${selected ? "flex" : "hidden md:flex"} min-h-0 min-w-0 flex-col`}>
-        {!selected ? <div className="m-auto p-6 text-center text-muted-foreground"><MessageCircle className="mx-auto mb-3 size-10" />Choose a conversation to view messages.</div> : <>
-          <header className="flex items-center gap-3 border-b px-4 py-3"><Button variant="ghost" size="sm" className="md:hidden" onClick={() => selectConversation(null)}>Back</Button><div><p className="font-medium">{thread?.conversation.profile_name || thread?.conversation.phone || "Conversation"}</p><p className="text-xs text-muted-foreground">{thread?.conversation.can_reply ? "24-hour reply window open" : "Approved template required"}</p></div></header>
-          {threadError && <p role="alert" className="border-b p-3 text-sm text-destructive">{threadError}</p>}
-          <div ref={scroll} onScroll={() => { void markRead(); }} className="min-h-0 flex-1 space-y-3 overflow-y-auto bg-muted/15 p-4" aria-live="polite">
-            {!thread && !threadError && <LoaderCircle className="mx-auto animate-spin" aria-label="Loading conversation" />}
-            {thread?.before_seq && <Button variant="outline" size="sm" className="mx-auto block" onClick={() => {
-              const cid = selected; void api<Thread>(`/inbox/conversations/${cid}/messages?before_seq=${thread.before_seq}`).then((d) => { if (selectedRef.current === cid) setThread((t) => t ? { ...t, messages: merge(d.messages, t.messages), before_seq: d.before_seq } : t); }).catch((e: Error) => setThreadError(e.message));
-            }}>Earlier messages</Button>}
-            {thread && withBroadcasts(thread).map((m) => "broadcast_id" in m ? <article key={`b-${m.broadcast_id}`} className="ml-auto max-w-[85%] rounded-xl border bg-primary/5 px-3 py-2 md:max-w-[75%]">
-              <p className="mb-1 text-xs text-muted-foreground">📣 {m.name ? `Broadcast: ${m.name}` : "Broadcast"}</p>
-              <p className="whitespace-pre-wrap break-words text-sm">{m.text}</p>
-              <div className="mt-2 flex items-center justify-end gap-2 text-[11px] text-muted-foreground"><time dateTime={m.sent_at}>{new Date(m.sent_at).toLocaleString()}</time><Delivery state={m.state} /></div>
-            </article> : <article key={m.id} className={`group max-w-[85%] rounded-xl border px-3 py-2 md:max-w-[75%] ${m.direction === "OUT" ? "ml-auto bg-primary/5" : "mr-auto bg-background"}`}>
-              {m.quote && <blockquote className="mb-2 border-l-2 border-primary/40 pl-2 text-xs text-muted-foreground">{m.quote.text}</blockquote>}
-              {m.content.reply_to && <p className="mb-1 text-xs text-muted-foreground">Quoted reply</p>}
-              <p className="whitespace-pre-wrap break-words text-sm">{m.content.text || `[${m.content.type}]`}</p>
-              {m.media && <Attachment media={m.media} />}
-              {m.reaction?.emoji && <span className="mt-1 inline-block rounded-full border bg-background px-2 py-0.5 text-sm">{m.reaction.emoji}</span>}
-              <div className="mt-2 flex items-center justify-end gap-2 text-[11px] text-muted-foreground"><time dateTime={m.provider_at ?? m.created_at}>{new Date(m.provider_at ?? m.created_at).toLocaleString()}</time>{m.direction === "OUT" && <Delivery state={m.state} />}</div>
-              {m.state === "FAILED" && <p className="mt-1 text-xs text-destructive">{typeof m.event?.error === "string" ? m.event.error : "Send failed. Check permissions, suppression and template approval."}</p>}
-              {m.state === "UNKNOWN" && <div className="mt-2 text-xs text-amber-700 dark:text-amber-400"><p>Meta may have received this message. It will not be sent again automatically.</p>{m.content.type === "text" && <button className="mt-1 underline" onClick={() => { if (window.confirm("Meta may already have this message. Sending again can create a duplicate. Send a separate message?")) void submit(m); }}>Send again with duplicate risk</button>}</div>}
-              {m.wamid && <div className="mt-1 flex justify-end gap-3 text-xs"><button aria-label="Quote message" onClick={() => setQuote(m)} className="flex items-center gap-1 text-muted-foreground hover:text-foreground"><Reply size={12} />Reply</button>{thread.conversation.reactions_enabled && <button onClick={() => { void submit(m, "👍"); }}>👍</button>}</div>}
-            </article>)}
-            {thread && thread.messages.length === 0 && thread.broadcasts.length === 0 && <p className="py-10 text-center text-sm text-muted-foreground">No messages yet. Start with an approved template.</p>}
-          </div>
-          {thread && <div className="space-y-2 border-t p-3">
-            {!thread.conversation.replies_enabled && <p className="text-sm text-muted-foreground">Receiving is enabled. Replies await deployment rollout.</p>}
-            {!thread.conversation.phone && <p className="text-sm text-muted-foreground">This sender has no verified phone number. Replying is unavailable.</p>}
-            {sendError && <p role="alert" className="text-sm text-destructive">{sendError}</p>}
-            {quote && <div className="flex items-center justify-between rounded bg-muted p-2 text-xs"><span className="truncate">Replying to: {quote.content.text}</span><button onClick={() => setQuote(null)} aria-label="Remove quote"><X size={14} /></button></div>}
-            {asset && <p className="flex items-center justify-between text-xs">Attachment: {asset.filename}<button onClick={() => setAsset(null)} aria-label="Remove attachment"><X size={14} /></button></p>}
-            <select aria-label="Approved template" value={templateId} disabled={sending} onChange={(e) => setTemplateId(e.target.value)} className="w-full rounded-md border bg-background p-2 text-sm"><option value="">{thread.conversation.can_reply ? "Free-form reply (or choose a template)" : "Choose an approved template"}</option>{templates.map((t) => <option key={t.id} value={t.id}>{t.name} · {t.language}</option>)}</select>
-            {templateId && <details><summary className="cursor-pointer text-xs">Template variable values</summary><textarea aria-label="Template variables as JSON" className="mt-1 w-full rounded border p-2 font-mono text-xs" value={variables} onChange={(e) => setVariables(e.target.value)} placeholder={'{"body":{"1":"value"}}'} disabled={sending} /></details>}
-            {!templateId && <textarea aria-label="Reply text" placeholder="Write a reply…" rows={2} maxLength={4096} value={draft} disabled={sending} onChange={(e) => { setDraft(e.target.value); if (selected) drafts.current.set(selected, e.target.value); }} className="w-full resize-none rounded-md border bg-background p-2 text-sm" />}
-            <div className="flex items-center justify-between gap-2">
-              {thread.conversation.media_enabled && <label className="cursor-pointer text-sm"><input type="file" className="sr-only" disabled={uploading || sending} onChange={(e) => { const file = e.target.files?.[0]; if (file) void attach(file); e.target.value = ""; }} /><span className="flex items-center gap-1"><Paperclip size={16} />{uploading ? "Uploading…" : "Attach"}</span></label>}
-              <div className="ml-auto flex gap-2"><Button size="sm" disabled={sending || uploading || !thread.conversation.replies_enabled || !thread.conversation.phone || (!templateId && (!thread.conversation.can_reply || (!draft.trim() && !asset)))} onClick={() => { void submit(); }}><Send className="size-4" />{sending ? "Submitting…" : "Send"}</Button></div>
+      </div>
+      {listError && <p role="alert" className="mx-[18px] my-1 text-sm text-destructive">{listError}</p>}
+      <div className="min-h-0 flex-1 overflow-y-auto px-2.5 pt-0.5 pb-3">
+        {conversations.map((x) => { const label = x.profile_name || (x.phone ? `+${x.phone}` : "Phone-less customer"); return <button type="button" key={x.id} onClick={() => selectConversation(x.id)} className={`flex w-full cursor-pointer items-start gap-3 rounded-2xl border-0 px-2.5 py-3 text-left text-[#141414] ${selected === x.id ? "bg-[#FFF5EE]" : "bg-transparent hover:bg-[#FAFAF8]"}`}>
+          <Initials name={label} size={46} />
+          <span className="flex min-w-0 flex-1 flex-col gap-[3px]">
+            <span className="flex justify-between gap-2"><span className="truncate text-sm font-semibold">{label}</span><span className="flex-none text-xs text-[#6E6E73]">{when(x.last_activity_at)}</span></span>
+            <span className="flex items-center justify-between gap-2"><span className="truncate text-[13px] text-[#6E6E73]">{x.content_unavailable ? "History temporarily unavailable" : x.preview || (x.phone ? `+${x.phone}` : "Reply unavailable for this identity")}</span>
+              {x.unread_count > 0 && <span className="flex h-5 min-w-5 flex-none items-center justify-center rounded-full bg-[#C2410C] px-1.5 text-[11px] font-bold text-white">{x.unread_count}</span>}</span>
+          </span>
+        </button>; })}
+        {!conversations.length && !listError && <p className="p-6 text-center text-sm text-[#6E6E73]">{onlyUnread ? "No unread conversations." : "No conversations yet. Incoming messages will appear here."}</p>}
+        {listCursor && <button type="button" className="mt-1 w-full cursor-pointer rounded-full border border-[#EEEEEA] bg-white py-2 text-[13px] font-semibold" onClick={() => { void loadList(listCursor).catch((e: Error) => setListError(e.message)); }}>Load more</button>}
+      </div>
+    </section>
+
+    <section aria-label={c ? `Conversation with ${name}` : "Conversation"} className={`${panel} ${selected ? "flex" : "hidden lg:flex"} flex-1`}>
+      {!selected ? <div className="m-auto p-6 text-center text-[#6E6E73]"><MessageCircle className="mx-auto mb-3 size-10 text-[#DADAD6]" />Choose a conversation to view messages.</div> : <>
+        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[#F1F1EF] px-5 py-3.5">
+          <div className="flex items-center gap-3">
+            <button type="button" className="cursor-pointer rounded-full border border-[#DADAD6] bg-white px-3 py-1.5 text-[13px] font-semibold lg:hidden" onClick={() => selectConversation(null)}>Back</button>
+            {c && <Initials name={name} size={44} />}
+            <div>
+              <div className="text-base font-semibold tracking-[-0.01em]">{c ? name : "Loading…"}</div>
+              {c && <div className="flex flex-wrap items-center gap-2 text-xs text-[#6E6E73]">{c.phone && <span>+{c.phone}</span>}<Session key={c.id} c={c} /></div>}
             </div>
-          </div>}
-        </>}
-      </main>
-    </div>
+          </div>
+        </header>
+        {threadError && <p role="alert" className="border-b border-[#F1F1EF] px-5 py-3 text-sm text-destructive">{threadError}</p>}
+        <div ref={scroll} onScroll={() => { void markRead(); }} className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto bg-[#FCFCFB] p-5" aria-live="polite">
+          {!thread && !threadError && <LoaderCircle className="mx-auto animate-spin text-[#C2410C]" aria-label="Loading conversation" />}
+          {thread?.before_seq && <button type="button" className="mb-1.5 cursor-pointer self-center rounded-full border border-[#EEEEEA] bg-white px-3 py-1 text-xs font-semibold text-[#57575B]" onClick={() => {
+            const cid = selected; void api<Thread>(`/inbox/conversations/${cid}/messages?before_seq=${thread.before_seq}`).then((d) => { if (selectedRef.current === cid) setThread((t) => t ? { ...t, messages: merge(d.messages, t.messages), before_seq: d.before_seq } : t); }).catch((e: Error) => setThreadError(e.message));
+          }}>Earlier messages</button>}
+          {thread && withBroadcasts(thread).map((m) => "broadcast_id" in m ? <div key={`b-${m.broadcast_id}`} className="flex max-w-[74%] flex-col items-end gap-1 self-end">
+            <article className="w-[330px] max-w-full overflow-hidden rounded-[20px_20px_6px_20px] border border-[#EEEEEA] bg-white">
+              <div className="op-flame flex flex-col justify-end px-3.5 pt-6 pb-3"><span className="text-[11px] font-semibold text-[#FFE6D5]">Campaign</span><span className="op-display text-xl leading-tight font-semibold tracking-[-0.03em]">{m.name ?? "Broadcast"}</span></div>
+              <p className="m-0 px-3.5 py-3 leading-[1.45] break-words whitespace-pre-wrap text-[#3A3A3C]">{m.text}</p>
+            </article>
+            <Meta at={m.sent_at} who="Campaign" state={m.state} />
+          </div> : <div key={m.id} className={`group flex max-w-[74%] flex-col gap-1 ${m.direction === "OUT" ? "items-end self-end" : "items-start self-start"}`}>
+            <article className={m.direction === "OUT" ? "rounded-[20px_20px_6px_20px] bg-[linear-gradient(150deg,#C8470B,#9A3412)] px-3.5 py-2.5 leading-[1.45] text-white" : "rounded-[20px_20px_20px_6px] bg-[#F2F2F0] px-3.5 py-2.5 leading-[1.45]"}>
+              {m.quote && <blockquote className="m-0 mb-2 border-l-2 border-current/40 pl-2 text-xs opacity-80">{m.quote.text}</blockquote>}
+              {m.content.reply_to && !m.quote && <p className="m-0 mb-1 text-xs opacity-75">Quoted reply</p>}
+              <p className="m-0 break-words whitespace-pre-wrap">{m.content.text || `[${m.content.type}]`}</p>
+              {m.media && <Attachment media={m.media} />}
+              {m.reaction?.emoji && <span className="mt-1 inline-block rounded-full border border-[#EEEEEA] bg-white px-2 py-0.5 text-sm">{m.reaction.emoji}</span>}
+            </article>
+            <Meta at={m.provider_at ?? m.created_at} who={m.direction === "OUT" ? "You" : undefined} state={m.direction === "OUT" ? m.state : undefined} />
+            {m.state === "FAILED" && <p className="m-0 text-xs text-destructive">{typeof m.event?.error === "string" ? m.event.error : "Send failed. Check permissions, suppression and template approval."}</p>}
+            {m.state === "UNKNOWN" && <div className="text-xs text-amber-700"><p className="m-0">Meta may have received this message. It will not be sent again automatically.</p>{m.content.type === "text" && <button type="button" className="mt-1 cursor-pointer border-0 bg-transparent p-0 text-xs text-amber-700 underline" onClick={() => { if (window.confirm("Meta may already have this message. Sending again can create a duplicate. Send a separate message?")) void submit(m); }}>Send again with duplicate risk</button>}</div>}
+            {m.wamid && <div className="flex gap-3 text-xs opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100"><button type="button" aria-label="Quote message" onClick={() => setQuote(m)} className="flex cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-[#6E6E73] hover:text-[#141414]"><Reply size={12} />Reply</button>{thread.conversation.reactions_enabled && <button type="button" className="cursor-pointer border-0 bg-transparent p-0" aria-label="React with thumbs up" onClick={() => { void submit(m, "👍"); }}>👍</button>}</div>}
+          </div>)}
+          {thread && thread.messages.length === 0 && thread.broadcasts.length === 0 && <p className="py-10 text-center text-sm text-[#6E6E73]">No messages yet. Start with an approved template.</p>}
+        </div>
+        {thread && <div className="flex flex-col gap-2.5 border-t border-[#F1F1EF] px-5 pt-3 pb-[18px]">
+          {!thread.conversation.replies_enabled && <p className="m-0 text-sm text-[#6E6E73]">Receiving is enabled. Replies await deployment rollout.</p>}
+          {!thread.conversation.phone && <p className="m-0 text-sm text-[#6E6E73]">This sender has no verified phone number. Replying is unavailable.</p>}
+          {sendError && <p role="alert" className="m-0 text-sm text-destructive">{sendError}</p>}
+          {quote && <div className="flex items-center justify-between rounded-xl bg-[#F4F4F2] px-3 py-2 text-xs"><span className="truncate">Replying to: {quote.content.text}</span><button type="button" className="cursor-pointer border-0 bg-transparent" onClick={() => setQuote(null)} aria-label="Remove quote"><X size={14} /></button></div>}
+          {asset && <p className="m-0 flex items-center justify-between rounded-xl bg-[#F4F4F2] px-3 py-2 text-xs">Attachment: {asset.filename}<button type="button" className="cursor-pointer border-0 bg-transparent" onClick={() => setAsset(null)} aria-label="Remove attachment"><X size={14} /></button></p>}
+          {(pickTemplate || templateId || !thread.conversation.can_reply) && <select aria-label="Approved template" value={templateId} disabled={sending} onChange={(e) => setTemplateId(e.target.value)} className="min-h-9 w-full rounded-xl border border-[#DADAD6] bg-white px-2 text-[13px]"><option value="">{thread.conversation.can_reply ? "Free-form reply (or choose a template)" : "Choose an approved template"}</option>{templates.map((t) => <option key={t.id} value={t.id}>{t.name} · {t.language}</option>)}</select>}
+          {templateId && <details><summary className="cursor-pointer text-xs">Template variable values</summary><textarea aria-label="Template variables as JSON" className="mt-1 w-full rounded-xl border border-[#DADAD6] p-2 font-mono text-xs" value={variables} onChange={(e) => setVariables(e.target.value)} placeholder={'{"body":{"1":"value"}}'} disabled={sending} /></details>}
+          <div className="flex items-end gap-2 rounded-[24px] border border-[#DADAD6] py-1.5 pr-1.5 pl-2">
+            {thread.conversation.media_enabled && <label className={`flex size-9 flex-none cursor-pointer items-center justify-center rounded-full hover:bg-[#F4F4F2] ${uploading ? "animate-pulse" : ""}`} title={uploading ? "Uploading…" : "Attach file"}><input type="file" className="sr-only" disabled={uploading || sending} onChange={(e) => { const file = e.target.files?.[0]; if (file) void attach(file); e.target.value = ""; }} /><span className="sr-only">Attach file</span><Paperclip size={19} className="text-[#57575B]" /></label>}
+            <button type="button" aria-label="Use a template" aria-pressed={pickTemplate} onClick={() => setPickTemplate((v) => !v)} className={`flex size-9 flex-none cursor-pointer items-center justify-center rounded-full border-0 ${pickTemplate || templateId ? "bg-[#FFF5EE]" : "bg-transparent hover:bg-[#F4F4F2]"}`}><svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke={pickTemplate || templateId ? "#C2410C" : "#57575B"} strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M7.5 3.5h9a3 3 0 0 1 3 3v11a3 3 0 0 1-3 3h-9a3 3 0 0 1-3-3v-11a3 3 0 0 1 3-3zM8.5 8.5h7M8.5 12h7M8.5 15.5h4" /></svg></button>
+            {templateId ? <span className="flex min-h-9 flex-1 items-center text-sm text-[#6E6E73]">Template message selected</span> : <textarea aria-label="Reply text" placeholder="Write a reply…" rows={1} maxLength={4096} value={draft} disabled={sending} onChange={(e) => { setDraft(e.target.value); if (selected) drafts.current.set(selected, e.target.value); }} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && canSend) { e.preventDefault(); void submit(); } }} className="max-h-32 min-h-9 min-w-0 flex-1 resize-none border-0 bg-transparent py-2 text-sm outline-none [field-sizing:content]" />}
+            <button type="button" aria-label={sending ? "Sending" : "Send"} disabled={!canSend} onClick={() => { void submit(); }} className="flex size-[42px] flex-none cursor-pointer items-center justify-center rounded-full border-0 bg-[#C2410C] disabled:cursor-default disabled:opacity-40">{sending ? <LoaderCircle size={18} className="animate-spin text-white" /> : <Send size={18} className="text-white" />}</button>
+          </div>
+        </div>}
+      </>}
+    </section>
+
+    {c && <aside aria-label="Contact details" className={`${panel} hidden w-[270px] flex-none gap-[18px] overflow-y-auto px-[18px] py-[22px] xl:flex`}>
+      <div className="flex flex-col items-center gap-1 text-center">
+        <span className="mb-2"><Initials name={name} size={92} /></span>
+        <div className="op-display text-[21px] font-semibold tracking-[-0.03em]">{name}</div>
+        {c.phone && <div className="text-[13px] text-[#6E6E73]">+{c.phone}</div>}
+      </div>
+      <div className="flex flex-col text-[13px]">
+        <div className="flex items-center gap-2.5 border-b border-[#F1F1EF] px-0.5 py-2.5"><span className="flex-1 text-[#6E6E73]">Reply window</span><span className={`font-semibold ${c.can_reply ? "text-[#16692E]" : "text-[#8A5A00]"}`}>{c.can_reply ? "Open" : "Template only"}</span></div>
+        <div className="flex items-center gap-2.5 border-b border-[#F1F1EF] px-0.5 py-2.5"><span className="flex-1 text-[#6E6E73]">Last message in</span><span className="font-medium">{c.last_inbound_at ? when(c.last_inbound_at) : "—"}</span></div>
+        <div className="flex items-center gap-2.5 px-0.5 py-2.5"><span className="flex-1 text-[#6E6E73]">Contact</span>{c.contact_id ? <Link to="/dashboard/contacts" className="font-semibold">In contacts</Link> : <span className="font-medium">Not saved</span>}</div>
+      </div>
+      <div className="op-hatch flex flex-col items-center gap-2 rounded-2xl p-4 text-center text-[13px] text-[#6E6E73]"><Soon />Lifetime value, orders, tags and notes</div>
+    </aside>}
   </div>;
+}
+
+// "9:18" today, "Yesterday", weekday this week, else a short date.
+function when(iso: string | null | undefined) {
+  if (!iso) return "";
+  const d = new Date(iso), now = new Date();
+  const days = Math.floor((new Date(now.toDateString()).getTime() - new Date(d.toDateString()).getTime()) / 86_400_000);
+  if (days === 0) return d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  if (days === 1) return "Yesterday";
+  if (days < 7) return d.toLocaleDateString([], { weekday: "short" });
+  return d.toLocaleDateString([], { day: "numeric", month: "short" });
+}
+
+function Meta({ at, who, state }: { at: string; who?: string; state?: string | null }) {
+  return <span className="flex items-center gap-1.5 text-[11px] text-[#6E6E73]">{who && <>{who} ·</>}<time dateTime={at} title={new Date(at).toLocaleString()}>{when(at)}</time>{state && <>· <Delivery state={state} /></>}</span>;
+}
+
+// WhatsApp lets you reply freely for 24h after the customer's last message.
+function Session({ c }: { c: Conversation }) {
+  const [now] = useState(Date.now); // ponytail: frozen per conversation open; the hour count is a hint, can_reply is the real gate.
+  if (!c.can_reply || !c.last_inbound_at) return <span className="rounded-md bg-[#FFF8E6] px-[7px] py-px font-semibold text-[#8A5A00] shadow-[inset_0_0_0_1px_#F3DFAE]">Template required</span>;
+  const left = Math.max(1, Math.ceil(24 - (now - new Date(c.last_inbound_at).getTime()) / 3_600_000));
+  return <span className="rounded-md bg-[#EEF8F1] px-[7px] py-px font-semibold text-[#16692E] shadow-[inset_0_0_0_1px_#C7E6D1]">Session · {left}h left</span>;
 }
