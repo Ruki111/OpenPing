@@ -4,7 +4,6 @@ import { useEffect, useState } from "react";
 
 import { API } from "@/lib/api";
 import { formatError } from "@/lib/api-error";
-import { Card, CardContent } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -64,8 +63,12 @@ function NewTemplatePage() {
         title="New template"
         subtitle="Pick a channel, then build the template with no code. Meta reviews it before you can send it."
       />
-      <Card>
-        <CardContent className="flex flex-col gap-6">
+      <TemplateForm
+        submitLabel="Save template"
+        saving={saving}
+        error={error}
+        onSubmit={onSave}
+        leading={
           <div className="flex flex-col gap-2">
             <Label htmlFor="channel">Channel</Label>
             <Select value={channel} onValueChange={(v) => setChannel(v as Channel)}>
@@ -83,21 +86,8 @@ function NewTemplatePage() {
               </SelectContent>
             </Select>
           </div>
-
-          {channel !== "whatsapp" ? (
-            <p className="text-sm text-muted-foreground">
-              Template building for this channel isn&apos;t available yet.
-            </p>
-          ) : (
-            <TemplateForm
-              submitLabel="Save template"
-              saving={saving}
-              error={error}
-              onSubmit={onSave}
-            />
-          )}
-        </CardContent>
-      </Card>
+        }
+      />
     </div>
   );
 }

@@ -4,7 +4,6 @@ import { useEffect, useState } from "react";
 
 import { API } from "@/lib/api";
 import { formatError } from "@/lib/api-error";
-import { Card, CardContent } from "@/components/ui/card";
 import { TemplateForm } from "./-template-form";
 import { StoredTemplate, useTemplateBuilder } from "@/stores/template-builder";
 
@@ -19,7 +18,7 @@ function EditTemplatePage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
-  const { buildPayload, hydrate } = useTemplateBuilder();
+  const { buildPayload, hydrate, name } = useTemplateBuilder();
 
   useEffect(() => {
     // Templates have no detail GET endpoint; read this template from the list.
@@ -65,13 +64,11 @@ function EditTemplatePage() {
       <BackHeader
         back={<Link to="/dashboard/templates" aria-label="Back to templates" className={backBtn}><BackIcon /></Link>}
         title="Edit template"
-        subtitle="Meta replaces every component on an edit, so this form submits the whole template, not just what changed."
+        subtitle={name ? <><span className="font-mono text-[14px] text-[#141414]">{name}</span> · Meta replaces every component on an edit, so the whole template is sent again.</> : "Meta replaces every component on an edit, so the whole template is sent again."}
       />
-      <Card>
-        <CardContent>
-          {loading ? (
-            <p className="text-sm text-muted-foreground">Loading…</p>
-          ) : (
+      {loading ? (
+        <p className="m-0 text-sm text-[#6E6E73]">Loading…</p>
+      ) : (
             <TemplateForm
               submitLabel="Resubmit for review"
               saving={saving}
@@ -80,9 +77,7 @@ function EditTemplatePage() {
               notice="Editing sends the template back into review. The approved version keeps sending until Meta finishes reviewing this one. Meta allows 10 edits per 30 days, or 1 per 24 hours, on an approved template."
               onSubmit={onSave}
             />
-          )}
-        </CardContent>
-      </Card>
+      )}
     </div>
   );
 }

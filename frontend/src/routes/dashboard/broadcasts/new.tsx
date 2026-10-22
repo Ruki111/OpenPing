@@ -1,5 +1,5 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { BackHeader, BackIcon, backBtn } from "@/components/op";
+import { Avatar, BackHeader, BackIcon, backBtn } from "@/components/op";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
@@ -32,6 +32,13 @@ export const Route = createFileRoute("/dashboard/broadcasts/new")({
   }),
   component: NewBroadcastPage,
 });
+
+// {{1}} / {{name}} placeholders as chips, so the parts filled at send time stand out.
+function marks(text: string) {
+  return text.split(/(\{\{\s*[\w.]+\s*\}\})/).map((part, i) =>
+    /^\{\{/.test(part) ? <span key={i} className="rounded bg-[#FFE6D5] px-1 font-mono text-[11px] text-[#9A3412]">{part}</span> : part,
+  );
+}
 
 // Use API-declared variables so placeholder rules stay in the backend.
 type RequiredVariables = {
@@ -423,6 +430,14 @@ function NewBroadcastPage() {
     }
   }
 
+  const hasValues = !!required && !!(
+    required.header.tokens.length ||
+    required.header.media ||
+    required.header.location ||
+    required.body.tokens.length ||
+    required.buttons.length
+  );
+
   return (
     <div className="flex flex-1 flex-col gap-4 px-6 pt-[26px] pb-6">
       <BackHeader
@@ -430,12 +445,14 @@ function NewBroadcastPage() {
         title="New campaign"
         subtitle="WhatsApp only accepts a pre-approved template outside the 24-hour customer service window, so a campaign is always a template send."
       />
+      <div className="grid items-start gap-4 lg:grid-cols-[1fr_340px]">
+      <div className="flex min-w-0 flex-col gap-4">
       <Card>
         <CardHeader>
-          <CardTitle>Basics</CardTitle>
+          <CardTitle className="op-step" data-step="1">Basics</CardTitle>
           <CardDescription>Name it for your records and pick the approved template to send.</CardDescription>
         </CardHeader>
-        <CardContent className="grid gap-6">
+        <CardContent className="grid grid-cols-1 gap-6">
           {loadError ? <p className="text-sm text-destructive">{loadError}</p> : null}
 
           <div className="grid gap-1.5">
@@ -485,26 +502,13 @@ function NewBroadcastPage() {
             ) : null}
           </div>
 
-          {template?.components?.body?.text ? (
-            <div className="grid gap-1.5">
-              <Label>Message</Label>
-              <pre className="whitespace-pre-wrap rounded border bg-muted/40 p-3 text-sm">
-                {template.components.body.text}
-              </pre>
-            </div>
-          ) : null}
         </CardContent>
       </Card>
 
-      {required &&
-      (required.header.tokens.length ||
-        required.header.media ||
-        required.header.location ||
-        required.body.tokens.length ||
-        required.buttons.length) ? (
+      {hasValues ? (
         <Card>
           <CardHeader>
-            <CardTitle>Values</CardTitle>
+            <CardTitle className="op-step" data-step="2">Values</CardTitle>
             <CardDescription>
               {required.parameter_format === "NAMED"
                 ? "This template uses named variables."
@@ -513,7 +517,7 @@ function NewBroadcastPage() {
               value for everyone.
             </CardDescription>
           </CardHeader>
-          <CardContent className="grid gap-4">
+          <CardContent className="grid grid-cols-1 gap-4">
             {required.header.media ? (
               <div className="grid gap-1.5">
                 <Label htmlFor="header-file">Upload {required.header.format} attachment</Label>
@@ -617,13 +621,13 @@ function NewBroadcastPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Reminder (optional)</CardTitle>
+          <CardTitle className="op-step" data-step={hasValues ? 3 : 2}>Reminder (optional)</CardTitle>
           <CardDescription>
             A second template, sent 24 hours after this broadcast finishes to
             everyone who got it and hasn&rsquo;t replied.
           </CardDescription>
         </CardHeader>
-        <CardContent className="grid gap-4">
+        <CardContent className="grid grid-cols-1 gap-4">
           <Select value={reminderId} onValueChange={pickReminder}>
             <SelectTrigger>
               <SelectValue />
@@ -680,32 +684,43 @@ function NewBroadcastPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Recipients</CardTitle>
+          <CardTitle className="op-step" data-step={hasValues ? 4 : 3}>Recipients</CardTitle>
           <CardDescription>
-            Everyone in an uploaded file, or contacts you pick. Each number is
-            sent to once, and contacts who opted out (replied STOP) are skipped. Meta caps how many marketing messages a
-            person receives per day across all businesses, so some may come
-            back undelivered.
+            Each number gets one message. People who opted out are skipped automatically.
           </CardDescription>
         </CardHeader>
-        <CardContent className="grid gap-4">
-          <Select
-            value={audience}
-            onValueChange={(v) => setAudience(v as "upload" | "selected")}
-          >
-            <SelectTrigger className="w-72">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="upload">Everyone in an uploaded file</SelectItem>
-              <SelectItem value="selected">Pick contacts</SelectItem>
-            </SelectContent>
-          </Select>
+        <CardContent className="grid grid-cols-1 gap-4">
+          <div role="radiogroup" aria-label="Who to send to" className="grid min-w-0 gap-2 sm:grid-cols-2">
+            {([
+              ["upload", "Everyone in a file", "A CSV or Excel list you imported", "M7.5 3.5h6l5 5v10a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2zM13.5 3.5v5h5"],
+              ["selected", "Pick contacts", "Tick people from your contact list", "M9.5 5a3.5 3.5 0 1 1 0 7 3.5 3.5 0 0 1 0-7zM3.5 19.5c.8-3.2 3.2-5 6-5s5.2 1.8 6 5M16 5.5a3 3 0 0 1 0 6"],
+            ] as const).map(([value, title, sub, d]) => {
+              const on = audience === value;
+              return (
+                <button
+                  key={value}
+                  type="button"
+                  role="radio"
+                  aria-checked={on}
+                  onClick={() => setAudience(value)}
+                  className={`flex cursor-pointer items-center gap-3 rounded-2xl border p-3.5 text-left ${on ? "border-[#C2410C] bg-[#FFF5EE] shadow-[0_0_0_3px_rgba(226,86,15,0.12)]" : "border-[#EEEEEA] bg-white hover:border-[#DADAD6]"}`}
+                >
+                  <span className={`flex size-9 flex-none items-center justify-center rounded-xl ${on ? "bg-[#C2410C]" : "bg-[#FFE6D5]"}`}>
+                    <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke={on ? "#FFFFFF" : "#C2410C"} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={d} /></svg>
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block text-[14px] font-semibold text-[#141414]">{title}</span>
+                    <span className="block text-[12px] text-[#6E6E73]">{sub}</span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
 
           {audience === "upload" ? (
             <div className="grid gap-1.5">
               <Select value={uploadId} onValueChange={setUploadId}>
-                <SelectTrigger className="w-96">
+                <SelectTrigger className="w-full sm:w-96">
                   <SelectValue placeholder="Pick a file" />
                 </SelectTrigger>
                 <SelectContent>
@@ -762,6 +777,7 @@ function NewBroadcastPage() {
                           })
                         }
                       />
+                      <Avatar name={c.name} size={28} />
                       <span className="flex-1">{c.name}</span>
                       {c.opted_out ? (
                         <Badge variant="outline" className="text-xs">
@@ -851,18 +867,18 @@ function NewBroadcastPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Check and send</CardTitle>
+          <CardTitle className="op-step" data-step={hasValues ? 5 : 4}>Check and send</CardTitle>
           <CardDescription>
             Send the real message to one of your contacts first, then send now
             or pick a time.
           </CardDescription>
         </CardHeader>
-        <CardContent className="grid gap-4">
+        <CardContent className="grid grid-cols-1 gap-4">
           <div className="flex flex-wrap items-end gap-2">
             <div className="grid gap-1.5">
               <Label>Test send</Label>
               <Select value={testContact} onValueChange={setTestContact}>
-                <SelectTrigger className="w-72">
+                <SelectTrigger className="w-full sm:w-72">
                   <SelectValue placeholder="Pick a contact" />
                 </SelectTrigger>
                 <SelectContent>
@@ -917,36 +933,62 @@ function NewBroadcastPage() {
         </CardContent>
       </Card>
 
-      <div className="flex items-center justify-between gap-4">
-        <div className="text-sm text-muted-foreground">
-          {missing.length ? (
-            <span className="text-destructive">
-              Fill in: {missing.join(", ")}
-            </span>
-          ) : template && recipientCount ? (
-            <>
-              {scheduledDate ? "Scheduling" : "Sending"}{" "}
-              <Badge variant="outline" className="font-mono">
-                {template.name}
-              </Badge>{" "}
-              to {recipientCount} contact{recipientCount === 1 ? "" : "s"}.
-            </>
-          ) : (
-            "Pick a template and some recipients."
-          )}
+      </div>
+
+      {/* Preview, summary and the send button stay in view while the form scrolls. */}
+      <aside className="flex flex-col gap-4 lg:sticky lg:top-4">
+        <div className="rounded-[22px] border border-[#EEEEEA] bg-white p-5">
+          <p className="m-0 mb-3 text-sm font-medium">Message</p>
+          <div className="rounded-2xl bg-[#F4F1EC] p-3">
+            <div className="overflow-hidden rounded-[14px_14px_14px_4px] bg-white text-[13px] leading-[1.45] text-[#3A3A3C] shadow-[0_1px_1px_rgba(20,20,20,0.06)]">
+              {template?.components?.header?.format && template.components.header.format !== "TEXT" && (
+                <div className="op-soon flex h-16 items-center justify-center text-[11px] font-semibold tracking-wide text-[#9A3412] uppercase">
+                  {template.components.header.format.toLowerCase()} header
+                </div>
+              )}
+              <div className="px-3 py-2.5">
+                {template?.components?.header?.format === "TEXT" && template.components.header.text && (
+                  <b className="mb-1 block font-semibold text-[#141414]">{marks(template.components.header.text)}</b>
+                )}
+                {template?.components?.body?.text ? (
+                  <p className="m-0 break-words whitespace-pre-wrap">{marks(template.components.body.text)}</p>
+                ) : (
+                  <p className="m-0 text-[#8A8A8E]">Pick a template to see the message.</p>
+                )}
+              </div>
+            </div>
+          </div>
         </div>
-        <div className="flex gap-2">
-          <Button variant="outline" asChild>
-            <Link to="/dashboard/broadcasts">Cancel</Link>
-          </Button>
-          <Button onClick={onSend} disabled={blocked || sending}>
+
+        <div className="flex flex-col gap-3 rounded-[22px] border border-[#EEEEEA] bg-white p-5">
+          <dl className="m-0 flex flex-col text-[13px]">
+            {[
+              ["Template", template ? template.name : "—"],
+              ["Recipients", recipientCount ? recipientCount.toLocaleString() : "—"],
+              ["When", scheduledDate ? scheduledDate.toLocaleString([], { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : "Now"],
+              ["Reminder", reminder ? reminder.name : "None"],
+            ].map(([k, v]) => (
+              <div key={k} className="flex justify-between gap-3 border-b border-[#F1F1EF] py-2 last:border-b-0">
+                <dt className="text-[#6E6E73]">{k}</dt>
+                <dd className="m-0 truncate font-medium" title={v}>{v}</dd>
+              </div>
+            ))}
+          </dl>
+          {missing.length ? (
+            <p className="m-0 rounded-xl bg-[#FDF0F0] px-3 py-2 text-[13px] text-[#A12A2A]">Fill in: {missing.join(", ")}</p>
+          ) : !template || !recipientCount ? (
+            <p className="m-0 text-[13px] text-[#8A5A00]">{!template && !recipientCount ? "Pick a template and some recipients." : !template ? "Pick a template." : "Pick some recipients."}</p>
+          ) : null}
+          <Button onClick={onSend} disabled={blocked || sending} className="h-12 w-full text-[15px] font-semibold">
             {sending
               ? "Starting…"
               : scheduledDate
                 ? `Schedule for ${recipientCount}`
                 : `Send to ${recipientCount}`}
           </Button>
+          <Link to="/dashboard/broadcasts" className="text-center text-[13px] font-semibold text-[#6E6E73] no-underline hover:text-[#141414]">Cancel</Link>
         </div>
+      </aside>
       </div>
     </div>
   );

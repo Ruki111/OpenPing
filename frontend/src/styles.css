@@ -286,3 +286,25 @@ body {
 .op-app :is([data-slot="input"], [data-slot="select-trigger"], [data-slot="textarea"]) {
   border-radius: 12px;
 }
+
+/* Numbered step badge before a card title (New campaign); the number comes from data-step. */
+.op-step {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.op-step::before {
+  content: attr(data-step);
+  display: inline-flex;
+  width: 26px;
+  height: 26px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background: #141414;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+}
