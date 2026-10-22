@@ -3,16 +3,7 @@ import { useState } from "react";
 
 import { API } from "@/lib/api";
 import { redirectIfSignedIn } from "@/lib/auth";
-import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { AuthLayout, authInput, authLabel, authLink, authPrimary } from "@/components/auth-layout";
 
 export const Route = createFileRoute("/signup")({
   beforeLoad: redirectIfSignedIn,
@@ -100,88 +91,58 @@ function SignupPage() {
 
   if (verifyEmail) {
     return (
-      <div className="flex min-h-screen items-center justify-center p-4">
-        <Card className="w-full max-w-md">
-          <CardHeader>
-            <CardTitle>Check your email</CardTitle>
-            <CardDescription>
-              We sent a verification link to {form.email}. Open it to finish
-              creating your account. The link expires in one hour.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <Link to="/login" className="text-sm text-primary underline">
-              Back to sign in
-            </Link>
-          </CardContent>
-        </Card>
-      </div>
+      <AuthLayout
+        title="Check your email"
+        subtitle={<>We sent a verification link to <b className="font-semibold text-[#141414]">{form.email}</b>. Open it to finish creating your account. The link expires in one hour.</>}
+      >
+        <Link to="/login" className={authLink}>
+          Back to sign in
+        </Link>
+      </AuthLayout>
     );
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center p-4">
-      <Card className="w-full max-w-md">
-        <CardHeader>
-          <CardTitle>Create your account</CardTitle>
-          <CardDescription>Set up your OpenPing workspace.</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <form onSubmit={onSubmit} className="flex flex-col gap-4">
-            <div className="grid grid-cols-2 gap-3">
-              <Field id="first_name" label="First name" value={form.first_name} onChange={set("first_name")} />
-              <Field id="last_name" label="Last name" value={form.last_name} onChange={set("last_name")} />
-            </div>
-            <Field id="email" label="Email" type="email" value={form.email} onChange={set("email")} />
-            <Field id="password" label="Password" type="password" value={form.password} onChange={set("password")} />
-            <Field id="org_name" label="Organization name" value={form.org_name} onChange={set("org_name")} />
-            <div className="grid grid-cols-[8rem_1fr] gap-3">
-              <Field id="phone_country_code" label="Country code" value={form.phone_country_code} onChange={set("phone_country_code")} />
-              <Field id="phone_number" label="Phone number" value={form.phone_number} onChange={set("phone_number")} />
-            </div>
-            <Field id="address_line_1" label="Address" value={form.address_line_1} onChange={set("address_line_1")} />
-            <div className="grid grid-cols-2 gap-3">
-              <Field id="address_country" label="Country" value={form.address_country} onChange={set("address_country")} />
-              <Field id="address_postal_code" label="Postal code" value={form.address_postal_code} onChange={set("address_postal_code")} />
-            </div>
+    <AuthLayout title="Create your account" subtitle="Set up your OpenPing workspace." wide>
+      <form onSubmit={onSubmit} className="flex flex-col gap-4">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <Field label="First name" autoComplete="given-name" value={form.first_name} onChange={set("first_name")} />
+          <Field label="Last name" autoComplete="family-name" value={form.last_name} onChange={set("last_name")} />
+        </div>
+        <Field label="Email" type="email" autoComplete="email" value={form.email} onChange={set("email")} />
+        <Field label="Password" type="password" autoComplete="new-password" value={form.password} onChange={set("password")} />
+        <Field label="Organization name" autoComplete="organization" value={form.org_name} onChange={set("org_name")} />
+        <div className="grid grid-cols-[7rem_1fr] gap-3">
+          <Field label="Country code" inputMode="numeric" value={form.phone_country_code} onChange={set("phone_country_code")} />
+          <Field label="Phone number" type="tel" autoComplete="tel-national" value={form.phone_number} onChange={set("phone_number")} />
+        </div>
+        <Field label="Address" autoComplete="address-line1" value={form.address_line_1} onChange={set("address_line_1")} />
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <Field label="Country" autoComplete="country-name" value={form.address_country} onChange={set("address_country")} />
+          <Field label="Postal code" autoComplete="postal-code" value={form.address_postal_code} onChange={set("address_postal_code")} />
+        </div>
 
-            {error && <p className="text-sm text-destructive">{error}</p>}
-            <Button type="submit" disabled={loading}>
-              {loading ? "Creating account…" : "Create account"}
-            </Button>
-            <p className="text-center text-sm text-muted-foreground">
-              Already have an account?{" "}
-              <Link to="/login" className="text-primary underline">
-                Sign in
-              </Link>
-            </p>
-          </form>
-        </CardContent>
-      </Card>
-    </div>
+        {error && <p role="alert" className="m-0 rounded-xl bg-[#FDF0F0] px-3 py-2 text-sm text-[#A12A2A]">{error}</p>}
+        <button type="submit" className={`${authPrimary} mt-2`} disabled={loading}>
+          {loading ? "Creating account…" : "Create account"}
+        </button>
+        <p className="m-0 mt-2 text-center text-sm text-[#6E6E73]">
+          Already have an account?{" "}
+          <Link to="/login" className={authLink}>
+            Sign in
+          </Link>
+        </p>
+      </form>
+    </AuthLayout>
   );
 }
 
-function Field({
-  id,
-  label,
-  value,
-  onChange,
-  type = "text",
-}: {
-  id: string;
-  label: string;
-  value: string;
-  onChange: (e: React.ChangeEvent<HTMLInputElement>) => void;
-  type?: string;
-}) {
+function Field({ label, ...input }: { label: string } & React.ComponentProps<"input">) {
   return (
     // Align inputs across grid rows even when labels wrap.
-    <div className="flex h-full flex-col gap-2">
-      <Label htmlFor={id} className="leading-tight">
-        {label}
-      </Label>
-      <Input id={id} type={type} value={value} onChange={onChange} required className="mt-auto" />
-    </div>
+    <label className={`${authLabel} h-full`}>
+      <span className="leading-tight">{label}</span>
+      <input required className={`${authInput} mt-auto`} {...input} />
+    </label>
   );
 }
