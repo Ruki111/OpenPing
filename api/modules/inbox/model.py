@@ -80,16 +80,3 @@ class MediaAsset(SQLModel, table=True):
     # An incoming download's tries and when the next may start.
     attempts: int = 0
     due_at: datetime = timefield()
-
-
-class ProviderRoute(SQLModel, table=True):
-    __tablename__ = "inbox_provider_routes"
-    __table_args__ = (UniqueConstraint("waba_id", "phone_number_id", "wamid"),)
-    id: str = Field(default_factory=uid, primary_key=True)
-    waba_id: str
-    phone_number_id: str
-    wamid: str
-    message_id: str | None = None
-    broadcast_id: int | None = None
-    contact_id: int | None = None
-    created_at: datetime = timefield()

@@ -17,7 +17,7 @@ from modules.contacts.model import Contact
 from modules.inbox.service import inbox_session
 from modules.environment_variable_settings import settings
 from modules.inbox import sender, storage
-from modules.inbox.model import Conversation, MediaAsset, MessageKey, ProviderRoute, SendIntent
+from modules.inbox.model import Conversation, MediaAsset, MessageKey, SendIntent
 from modules.inbox.service import active_scope, changed, conversation_for, scoped_conversation
 from modules.middlewares.context import current_user_id
 from modules.templates.model import utcnow
@@ -130,12 +130,19 @@ async def hydrate(session, c, keys, actor=None):
                 if snapshot:
                     quote["text"] = snapshot.get("text", "Original message")
             elif actor:
-                route = (await session.exec(select(ProviderRoute).where(ProviderRoute.waba_id == c.waba_id,
-                    ProviderRoute.phone_number_id == c.phone_number_id, ProviderRoute.wamid == quote_id))).first()
-                if route and route.broadcast_id:
-                    broadcast = await session.get(Broadcast, route.broadcast_id)
-                    if broadcast and broadcast.owner_id == actor and broadcast.waba_id == c.waba_id:
-                        quote["text"] = f"Reply to broadcast: {broadcast.name}. Original sent text is unavailable."
+                # A quoted broadcast: its send recorded the Meta ID and the text actually sent.
+                try:
+                    sent = await clickhouse.execute(
+                        "SELECT broadcast_id, anyIf(text, text IS NOT NULL) AS text FROM message_events "
+                        "WHERE message_id = {m:String} AND phone_number_id = {p:String} AND broadcast_id > 0 "
+                        "GROUP BY broadcast_id LIMIT 1 FORMAT JSONEachRow", params={"m": quote_id, "p": c.phone_number_id})
+                except (httpx.HTTPError, RuntimeError):
+                    sent = ""  # The thread still loads; the quote keeps the generic label.
+                found = json.loads(sent) if sent.strip() else None
+                broadcast = found and await session.get(Broadcast, int(found["broadcast_id"]))
+                if broadcast and broadcast.owner_id == actor and broadcast.waba_id == c.waba_id:
+                    quote["text"] = f"Broadcast {broadcast.name}: {found['text']}" if found["text"] \
+                        else f"Reply to broadcast: {broadcast.name}. Original sent text is unavailable."
         result.append({"id": key.id, "seq": key.seq, "direction": key.direction, "wamid": key.wamid,
             "created_at": key.created_at, "provider_at": key.provider_at,
             "content": content or {"type": "expired", "text": "Message content has expired or is unavailable"},
