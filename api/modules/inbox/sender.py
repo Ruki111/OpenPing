@@ -286,17 +286,17 @@ async def dispatch(intent_id, *, client=None):
         conversation = (await session.exec(select(Conversation).where(Conversation.id == conversation.id).with_for_update())).one()
         await changed(session, conversation, "status", key.id)
         payload["biz_opaque_callback_data"] = f"inbox:v1:{conversation.id}:{key.id}"
-        await session.commit()  # Before the external call, including its callback route.
+        await session.commit()  # Before the external call, so a crash after it is UNKNOWN, never resent.
         mid = key.id
     sent_at = utcnow()
-    state, response = "UNKNOWN", {}
+    state, response, reason = "UNKNOWN", {}, None
     try:
         response = await whatsapp.send_message(payload, phone_number_id=key.phone_number_id, client=client, access_token=token)
         messages = response.get("messages")
         wamid = messages[0].get("id") if isinstance(messages, list) and messages and isinstance(messages[0], dict) else None
         state = "ACCEPTED" if isinstance(wamid, str) and wamid else "UNKNOWN"
     except whatsapp.MetaApiError as error:
-        response = {"error": error.payload, "http_status": error.status_code}
+        response, reason = {"error": error.payload, "http_status": error.status_code}, error.message
         state = "FAILED" if 400 <= error.status_code < 500 and error.status_code != 408 and error.code is not None else "UNKNOWN"
     except Exception as error:
         response = {"error": type(error).__name__}
@@ -304,7 +304,8 @@ async def dispatch(intent_id, *, client=None):
         await lock(session, "send-message", mid)
         key = await session.get(MessageKey, mid)
         intent = (await session.exec(select(SendIntent).where(SendIntent.message_id == mid))).one()
-        await storage.event(key, stable("outcome", intent.id), {"status": state, "response": response})
+        # A top-level error is what the thread shows under a failed reply.
+        await storage.event(key, stable("outcome", intent.id), {"status": state, "response": response, **({"error": reason} if reason else {})})
         if state == "ACCEPTED" and business_initiated:
             from modules.analytics import clickhouse
             conversation = await session.get(Conversation, key.conversation_id)

@@ -362,6 +362,8 @@ async def run():
                 with patch.object(whatsapp, "send_message", side_effect=whatsapp.MetaApiError(429, {"error": {"code": 130429, "message": "explicit throttle"}})) as mock:
                     await dispatch(throttled); await dispatch(throttled)
                     check("a throttled reply is FAILED and never resent", await state(throttled) == "FAILED" and mock.call_count == 1)
+                thread = (await client.get(f"/inbox/conversations/{cid}/messages")).json()["messages"]
+                check("a failed reply shows Meta's reason", any(m["id"] == throttled and (m["event"] or {}).get("error") == "explicit throttle" for m in thread))
                 old_waba, old_number = settings.meta_waba_id, settings.meta_phone_number_id
                 async with AsyncSession(engine) as session:
                     connection = (await session.exec(select(WhatsAppConnection))).one()
