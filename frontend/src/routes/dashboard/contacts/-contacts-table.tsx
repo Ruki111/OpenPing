@@ -1,28 +1,10 @@
 import { useEffect, useState } from "react";
-import {
-  ColumnDef,
-  PaginationState,
-  SortingState,
-  flexRender,
-  getCoreRowModel,
-  useReactTable,
-} from "@tanstack/react-table";
-import { ArrowUpDown } from "lucide-react";
+import { Link } from "@tanstack/react-router";
 import { toast } from "sonner";
 
 import { API } from "@/lib/api";
 import { formatError } from "@/lib/api-error";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
+import { Chip, Initials, card } from "@/components/op";
 
 type Contact = {
   id: number;
@@ -34,6 +16,10 @@ type Contact = {
   /* Stopped marketing in WhatsApp: marketing sends skip them, other messages still go. */
   marketing_stopped: boolean;
 };
+
+const PAGE = 10;
+const th = "border-y border-[#F1F1EF] px-3 py-2.5 font-medium";
+const td = "border-b border-[#F4F4F2] px-3 py-[9px]";
 
 /* Manual opt-out uses the same phone-wide flag as STOP replies, covering every list. */
 function OptOutToggle({ contact }: { contact: Contact }) {
@@ -59,76 +45,45 @@ function OptOutToggle({ contact }: { contact: Contact }) {
 
   return (
     <span className="flex items-center gap-2">
-      <span className={optedOut ? "text-muted-foreground" : ""}>
-        {optedOut ? "Opted out" : "Subscribed"}
-      </span>
-      {contact.marketing_stopped && !optedOut ? (
-        <Badge
-          variant="outline"
-          className="text-xs"
-          title="They stopped marketing messages in WhatsApp. Marketing broadcasts skip them; utility messages and inbox replies still go. Only they can resume marketing."
-        >
-          no marketing
-        </Badge>
-      ) : null}
-      <Button variant="ghost" size="sm" onClick={toggle} disabled={busy}>
+      {optedOut ? (
+        <Chip tone="Opted out">Opted out</Chip>
+      ) : contact.marketing_stopped ? (
+        <span title="They stopped marketing messages in WhatsApp. Marketing broadcasts skip them; utility messages and inbox replies still go. Only they can resume marketing.">
+          <Chip tone="No marketing">No marketing</Chip>
+        </span>
+      ) : (
+        <Chip tone="Subscribed">Subscribed</Chip>
+      )}
+      <button type="button" onClick={toggle} disabled={busy} className="cursor-pointer border-0 bg-transparent p-0 text-xs font-semibold text-[#9A3412] hover:underline disabled:opacity-50">
         {optedOut ? "Opt back in" : "Opt out"}
-      </Button>
+      </button>
     </span>
   );
 }
 
-const columns: ColumnDef<Contact>[] = [
-  {
-    accessorKey: "name",
-    header: ({ column }) => (
-      <Button
-        variant="ghost"
-        className="px-0 hover:bg-transparent"
-        onClick={() => column.toggleSorting(column.getIsSorted() === "asc")}
-      >
-        Name <ArrowUpDown className="ml-2 size-4" />
-      </Button>
-    ),
-  },
-  {
-    id: "phone",
-    header: "Phone",
-    cell: ({ row }) => {
-      const p = row.original.phone;
-      return (
-        <span className="font-mono">
-          +{[p?.country_code, p?.number].filter(Boolean).join(" ")}
-        </span>
-      );
-    },
-  },
-  {
-    accessorKey: "instagram_username",
-    header: "Instagram",
-    cell: ({ getValue }) => getValue<string | null>() ?? "—",
-  },
-  {
-    accessorKey: "facebook_user_id",
-    header: "Facebook",
-    cell: ({ getValue }) => getValue<string | null>() ?? "—",
-  },
-  {
-    id: "broadcasts",
-    header: "Broadcasts",
-    cell: ({ row }) => <OptOutToggle key={row.original.id} contact={row.original} />,
-  },
-];
+function PageButton({ dir, disabled, onClick }: { dir: "prev" | "next"; disabled: boolean; onClick: () => void }) {
+  const next = dir === "next";
+  return (
+    <button
+      type="button"
+      aria-label={next ? "Next page" : "Previous page"}
+      disabled={disabled}
+      onClick={onClick}
+      className={`flex size-9 cursor-pointer items-center justify-center rounded-full disabled:cursor-default disabled:opacity-40 ${next ? "border-0 bg-[#141414]" : "border border-[#E3E3DF] bg-white"}`}
+    >
+      <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={next ? "#FFFFFF" : "#141414"} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+        <path d={next ? "m9 6 6 6-6 6" : "m15 6-6 6 6 6"} />
+      </svg>
+    </button>
+  );
+}
 
-export function ContactsTable({ refreshKey }: { refreshKey?: number }) {
+export function ContactsTable({ refreshKey, onTotal }: { refreshKey?: number; onTotal?: (n: number) => void }) {
   const [data, setData] = useState<Contact[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
-  const [sorting, setSorting] = useState<SortingState>([]);
-  const [pagination, setPagination] = useState<PaginationState>({
-    pageIndex: 0,
-    pageSize: 10,
-  });
+  const [page, setPage] = useState(0);
+  const [sortAsc, setSortAsc] = useState<boolean | null>(null);
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
 
@@ -139,124 +94,110 @@ export function ContactsTable({ refreshKey }: { refreshKey?: number }) {
 
   useEffect(() => {
     setLoading(true);
-    const params = new URLSearchParams({
-      limit: String(pagination.pageSize),
-      offset: String(pagination.pageIndex * pagination.pageSize),
-    });
+    const params = new URLSearchParams({ limit: String(PAGE), offset: String(page * PAGE) });
     if (debouncedSearch) params.set("q", debouncedSearch);
-    if (sorting[0]) {
-      params.set("sort", sorting[0].id);
-      params.set("order", sorting[0].desc ? "desc" : "asc");
+    if (sortAsc !== null) {
+      params.set("sort", "name");
+      params.set("order", sortAsc ? "asc" : "desc");
     }
     fetch(`${API}/contacts?${params.toString()}`, { credentials: "include" })
       .then((r) => (r.ok ? r.json() : { contacts: [], total: 0 }))
       .then((d) => {
         setData(d.contacts ?? []);
         setTotal(d.total ?? 0);
+        if (!debouncedSearch) onTotal?.(d.total ?? 0);
       })
       .catch(() => {
         setData([]);
         setTotal(0);
       })
       .finally(() => setLoading(false));
-  }, [
-    pagination.pageIndex,
-    pagination.pageSize,
-    sorting,
-    debouncedSearch,
-    refreshKey,
-  ]);
+  }, [page, sortAsc, debouncedSearch, refreshKey, onTotal]);
 
-  const table = useReactTable({
-    data,
-    columns,
-    pageCount: Math.max(1, Math.ceil(total / pagination.pageSize)),
-    state: { sorting, pagination },
-    onSortingChange: (updater) => {
-      setSorting(updater);
-      setPagination((p) => ({ ...p, pageIndex: 0 })); // re-sort from page 1
-    },
-    onPaginationChange: setPagination,
-    manualPagination: true,
-    manualSorting: true,
-    manualFiltering: true,
-    getCoreRowModel: getCoreRowModel(),
-  });
+  const pages = Math.max(1, Math.ceil(total / PAGE));
+  const first = total ? page * PAGE + 1 : 0;
 
   return (
-    <div className="flex flex-col gap-4">
-      <Input
-        placeholder="Search contacts…"
-        value={search}
-        onChange={(e) => {
-          setSearch(e.target.value);
-          setPagination((p) => ({ ...p, pageIndex: 0 })); // new search → page 1
-        }}
-        className="max-w-xs"
-      />
-      <div className="border">
-        <Table>
-          <TableHeader>
-            {table.getHeaderGroups().map((hg) => (
-              <TableRow key={hg.id}>
-                {hg.headers.map((h) => (
-                  <TableHead key={h.id}>
-                    {h.isPlaceholder
-                      ? null
-                      : flexRender(h.column.columnDef.header, h.getContext())}
-                  </TableHead>
-                ))}
-              </TableRow>
-            ))}
-          </TableHeader>
-          <TableBody>
-            {table.getRowModel().rows.length ? (
-              table.getRowModel().rows.map((row) => (
-                <TableRow key={row.id}>
-                  {row.getVisibleCells().map((cell) => (
-                    <TableCell key={cell.id}>
-                      {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                    </TableCell>
-                  ))}
-                </TableRow>
-              ))
-            ) : (
-              <TableRow>
-                <TableCell
-                  colSpan={columns.length}
-                  className="h-24 text-center text-muted-foreground"
+    <section aria-label="Contacts" className={`${card} flex min-w-0 flex-[2.6_1_600px] flex-col overflow-hidden`}>
+      <div className="flex flex-wrap items-center justify-between gap-2.5 px-[18px] py-4">
+        <label className="flex min-h-9 w-full max-w-[280px] items-center gap-2 rounded-full bg-[#F0EFEB] px-3 shadow-[inset_0_1px_2px_rgba(20,20,20,0.07)] focus-within:bg-white focus-within:shadow-[0_0_0_1px_#E8A57E,0_0_0_4px_rgba(226,86,15,0.12)]">
+          <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#6E6E73" strokeWidth="1.7" strokeLinecap="round"><circle cx="11" cy="11" r="6.5" /><path d="m20 20-4-4" /></svg>
+          <span className="sr-only">Search contacts</span>
+          <input
+            type="search"
+            placeholder="Search name, number or handle"
+            value={search}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setPage(0); // new search → page 1
+            }}
+            className="min-w-0 flex-1 border-0 bg-transparent text-[13px] outline-none"
+          />
+        </label>
+        <Link to="/dashboard/broadcasts/new" className="flex min-h-[34px] items-center gap-2 rounded-full bg-[#141414] px-3.5 text-[13px] font-semibold text-white no-underline">
+          <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="#FFB27A"><path d="M3.5 11.2 20 4l-6.6 16.3-2.6-6.9z" /></svg>
+          Send campaign
+        </Link>
+      </div>
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[640px] border-collapse text-[13px]">
+          <thead>
+            <tr className="text-left text-[#6E6E73]">
+              <th className={`${th} pl-[18px]`}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSortAsc((s) => !s);
+                    setPage(0); // re-sort from page 1
+                  }}
+                  className="cursor-pointer border-0 bg-transparent p-0 font-medium text-inherit"
                 >
-                  {loading ? "Loading…" : "No contacts yet."}
-                </TableCell>
-              </TableRow>
+                  Name {sortAsc === null ? "↕" : sortAsc ? "↑" : "↓"}
+                </button>
+              </th>
+              <th className={th}>Phone</th>
+              <th className={th}>Instagram</th>
+              <th className={`${th} pr-[18px]`}>Broadcasts</th>
+            </tr>
+          </thead>
+          <tbody>
+            {data.map((c) => (
+              <tr key={c.id}>
+                <td className={`${td} pl-[18px]`}>
+                  <span className="flex items-center gap-3">
+                    <Initials name={c.name} />
+                    <span className="flex flex-col">
+                      <span className="text-sm font-semibold">{c.name}</span>
+                      {c.facebook_user_id && <span className="text-xs text-[#6E6E73]">Facebook · {c.facebook_user_id}</span>}
+                    </span>
+                  </span>
+                </td>
+                <td className={`${td} whitespace-nowrap tabular-nums`}>+{[c.phone?.country_code, c.phone?.number].filter(Boolean).join(" ")}</td>
+                <td className={`${td} text-[#3A3A3C]`}>{c.instagram_username ? `@${c.instagram_username}` : "—"}</td>
+                <td className={`${td} pr-[18px]`}>
+                  <OptOutToggle key={c.id} contact={c} />
+                </td>
+              </tr>
+            ))}
+            {!data.length && (
+              <tr>
+                <td colSpan={4} className="h-24 text-center text-[#6E6E73]">
+                  {loading ? "Loading…" : debouncedSearch ? "No contacts match that search." : "No contacts yet. Add one or import a CSV."}
+                </td>
+              </tr>
             )}
-          </TableBody>
-        </Table>
+          </tbody>
+        </table>
       </div>
-      <div className="flex items-center justify-end gap-2">
-        <span className="mr-auto text-sm text-muted-foreground">
-          {total} contact(s)
+      <div className="flex flex-wrap items-center justify-between gap-2.5 px-[18px] py-3 text-[13px] text-[#6E6E73]">
+        <span>
+          Showing {first}–{page * PAGE + data.length} of {total.toLocaleString()}
         </span>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => table.previousPage()}
-          disabled={!table.getCanPreviousPage() || loading}
-        >
-          Previous
-        </Button>
-        <span className="text-sm text-muted-foreground">
-          Page {pagination.pageIndex + 1} of {table.getPageCount()}
-        </span>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => table.nextPage()}
-          disabled={!table.getCanNextPage() || loading}
-        >
-          Next
-        </Button>
+        <div className="flex gap-1.5">
+          <PageButton dir="prev" disabled={page === 0 || loading} onClick={() => setPage((p) => p - 1)} />
+          <PageButton dir="next" disabled={page + 1 >= pages || loading} onClick={() => setPage((p) => p + 1)} />
+        </div>
       </div>
-    </div>
+    </section>
   );
 }

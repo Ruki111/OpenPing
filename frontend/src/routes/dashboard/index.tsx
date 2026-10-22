@@ -4,6 +4,7 @@ import { useEffect, useState } from "react"
 import { API } from "@/lib/api"
 import { formatError } from "@/lib/api-error"
 import { totals, week } from "@/lib/overview-stats"
+import { Arrow, PageHeader, PlusDisc, Soon, card, outlineBtn, primaryBtn } from "@/components/op"
 import type { Broadcast, Counts } from "./broadcasts/-delivery"
 
 export const Route = createFileRoute("/dashboard/")({ component: Overview })
@@ -17,21 +18,8 @@ const compact = new Intl.NumberFormat("en", { notation: "compact", maximumFracti
 const fmt = (n: number) => compact.format(n).toLowerCase()
 const pct = (part: number, whole: number) => (whole ? Math.round((part / whole) * 100) : 0)
 
-const card = "rounded-[22px] border border-[#EEEEEA] bg-white"
 const h2 = "m-0 text-[17px] font-semibold tracking-[-0.01em]"
-const outlineBtn = "flex min-h-8 items-center gap-1 rounded-full border-[1.5px] border-[#9A3412] px-3 text-[13px] font-semibold text-[#9A3412] no-underline"
-
-function Arrow({ light }: { light?: boolean }) {
-  return (
-    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={light ? "#7C2D12" : "#141414"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M7 17 17 7M8 7h9v9" />
-    </svg>
-  )
-}
-
-function Soon() {
-  return <span className="rounded-md bg-[#FFE6D5] px-1.5 py-0.5 text-[11px] font-semibold text-[#9A3412]">Coming soon</span>
-}
+const smallOutline = "flex min-h-8 items-center gap-1 rounded-full border-[1.5px] border-[#9A3412] px-3 text-[13px] font-semibold text-[#9A3412] no-underline"
 
 function Overview() {
   const [rows, setRows] = useState<Row[] | null>(null)
@@ -61,23 +49,13 @@ function Overview() {
 
   return (
     <div className="flex flex-1 flex-col gap-4 px-6 pt-[26px] pb-6">
-      <header className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="op-display m-0 text-[34px] leading-tight font-bold tracking-[0.011em]">Overview</h1>
-          <div className="mt-1.5 text-[15px] text-[#6E6E73]">Every conversation, at a glance.</div>
-        </div>
-        <div className="flex flex-wrap gap-2.5">
-          <Link to="/dashboard/broadcasts/new" className="flex min-h-[46px] items-center gap-2.5 rounded-full bg-[#C2410C] pr-[22px] pl-2 text-[15px] font-semibold text-white no-underline shadow-[0_1px_2px_rgba(124,45,18,0.2)]">
-            <span className="flex size-8 items-center justify-center rounded-full bg-white/18">
-              <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth="2.2" strokeLinecap="round"><path d="M12 5v14M5 12h14" /></svg>
-            </span>
-            New campaign
-          </Link>
-          <Link to="/dashboard/contacts" className="flex min-h-[46px] items-center rounded-full border-[1.5px] border-[#9A3412] px-[22px] text-[15px] font-semibold text-[#9A3412] no-underline">
-            Import contacts
-          </Link>
-        </div>
-      </header>
+      <PageHeader title="Overview" subtitle="Every conversation, at a glance.">
+        <Link to="/dashboard/broadcasts/new" className={primaryBtn}>
+          <PlusDisc />
+          New campaign
+        </Link>
+        <Link to="/dashboard/contacts" className={outlineBtn}>Import contacts</Link>
+      </PageHeader>
 
       {error && <p role="alert" className="m-0 rounded-xl bg-red-50 p-3 text-sm text-red-800">{error}</p>}
 
@@ -171,7 +149,7 @@ function Overview() {
         <section aria-label="Live flows" className={`${card} flex min-w-0 flex-[1_1_250px] flex-col gap-2.5 px-5 pt-5 pb-3.5`}>
           <div className="flex items-center justify-between">
             <h2 className={h2}>Live flows</h2>
-            <Link to="/dashboard/automation" className={outlineBtn}>Open</Link>
+            <Link to="/dashboard/automation" className={smallOutline}>Open</Link>
           </div>
           <div className="op-hatch flex flex-1 flex-col items-center justify-center gap-2 rounded-2xl p-4 text-center text-[13px] text-[#6E6E73]">
             <Soon />
