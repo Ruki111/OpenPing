@@ -7,11 +7,11 @@ export const Route = createRootRoute({
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: "OpenPing — Open Meta Messaging for Business" },
+      { title: "OpenPing · Every WhatsApp conversation, in one place" },
       {
         name: "description",
         content:
-          "The open source platform for broadcast campaigns, authentication, and Instagram DM automations — with official SDK and MCP support from day one.",
+          "A self-hosted WhatsApp workspace on the official Cloud API: campaigns, a shared inbox, contacts and templates. Apache 2.0 licensed.",
       },
     ],
     links: [

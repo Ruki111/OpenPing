@@ -1,28 +1,64 @@
-import { createFileRoute } from "@tanstack/react-router";
-import { Header } from "@/components/home/header";
-import { Hero } from "@/components/home/hero";
-import { Features } from "@/components/home/features";
-import { HowItWorks } from "@/components/home/how-it-works";
-import { Transparency } from "@/components/home/transparency";
-import { Cta } from "@/components/home/cta";
-import { Footer } from "@/components/home/footer";
+import { createFileRoute, Link } from "@tanstack/react-router"
+
+import { CampaignsCard, ContactsCard, DeliveryCard, InboxCard, SelfHostCard, StepsCard, TemplatesCard } from "@/components/site-cards"
+import { SiteLayout, sitePrimary } from "@/components/site"
 
 export const Route = createFileRoute("/")({
   component: Home,
-});
+})
 
 function Home() {
   return (
-    <div className="retro-theme flex min-h-screen flex-col bg-background text-foreground">
-      <Header />
-      <main className="w-full min-w-0 overflow-x-clip">
-        <Hero />
-        <Features />
-        <HowItWorks />
-        <Transparency />
-        <Cta />
-      </main>
-      <Footer />
-    </div>
-  );
+    <SiteLayout>
+      <section className="grid gap-3 lg:grid-cols-12">
+        <div className="flex flex-col justify-between gap-8 rounded-[24px] bg-[#FAFAF8] p-7 sm:p-10 lg:col-span-7">
+          <span className="w-fit rounded-full bg-white px-3 py-1.5 text-[12px] font-semibold text-[#57575B] shadow-[0_0_0_1px_#EEEEEA]">
+            Self-hosted · Official WhatsApp Cloud API
+          </span>
+          <div>
+            <h1 className="op-display m-0 text-[46px] leading-[1.02] font-bold tracking-[-0.035em] text-balance sm:text-[64px]">
+              Every WhatsApp conversation, <span className="text-[#C2410C]">in one place.</span>
+            </h1>
+            <p className="m-0 mt-5 max-w-lg text-[17px] leading-relaxed text-[#57575B]">
+              Campaigns, a shared inbox, contacts and templates in one workspace you run yourself.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-3">
+            <Link to="/developers" className={sitePrimary}>
+              <span className="-ml-3 flex size-8 items-center justify-center rounded-full bg-white/18">
+                <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12h14M13 6l6 6-6 6" /></svg>
+              </span>
+              Self-host OpenPing
+            </Link>
+            <Link to="/login" className="inline-flex min-h-12 items-center justify-center rounded-full border-[1.5px] border-[#9A3412] px-6 text-[15px] font-semibold text-[#9A3412] no-underline hover:bg-[#FFF5EE]">
+              Sign in
+            </Link>
+          </div>
+        </div>
+        <CampaignsCard className="lg:col-span-5" />
+      </section>
+
+      <section aria-label="What's inside" className="grid gap-3 lg:grid-cols-12">
+        <InboxCard className="lg:col-span-5" />
+        <ContactsCard className="lg:col-span-4" />
+        <DeliveryCard className="lg:col-span-3" />
+      </section>
+
+      <section aria-label="Getting started" className="grid gap-3 lg:grid-cols-12">
+        <TemplatesCard className="lg:col-span-4" />
+        <StepsCard className="lg:col-span-4" />
+        <SelfHostCard className="lg:col-span-4" />
+      </section>
+
+      <section className="op-ember flex flex-col items-start gap-6 rounded-[24px] p-8 sm:flex-row sm:items-center sm:justify-between sm:p-10">
+        <div>
+          <h2 className="op-display m-0 text-[32px] leading-tight font-bold tracking-[-0.02em] sm:text-[40px]">
+            Automation, Instagram and an SDK <span className="text-[#FFB27A]">are next.</span>
+          </h2>
+          <p className="m-0 mt-2 text-[15px] text-[#D6CCC6]">See what's shipped and what's coming.</p>
+        </div>
+        <Link to="/roadmap" className="inline-flex min-h-12 items-center rounded-full bg-white px-6 text-[15px] font-semibold text-[#141414] no-underline">Roadmap</Link>
+      </section>
+    </SiteLayout>
+  )
 }
