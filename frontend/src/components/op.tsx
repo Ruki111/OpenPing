@@ -7,7 +7,7 @@ export const outlineBtn =
   "flex min-h-[46px] cursor-pointer items-center rounded-full border-[1.5px] border-[#9A3412] bg-transparent px-[22px] text-[15px] font-semibold text-[#9A3412] no-underline"
 
 export function Soon({ children = "Coming soon" }: { children?: React.ReactNode }) {
-  return <span className="rounded-md bg-[#FFE6D5] px-1.5 py-0.5 text-[11px] font-semibold text-[#9A3412]">{children}</span>
+  return <span className="rounded-md bg-[#FFE6D5] px-1.5 py-0.5 text-[11px] font-semibold whitespace-nowrap text-[#9A3412]">{children}</span>
 }
 
 export function PlusDisc() {

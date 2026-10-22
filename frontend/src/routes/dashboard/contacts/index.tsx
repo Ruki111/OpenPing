@@ -283,7 +283,7 @@ function ContactsPage() {
               <h2 className="m-0 text-base font-semibold">New contacts</h2>
               <span className="text-xs text-[#6E6E73]">per week</span>
             </div>
-            <div className="op-hatch flex h-[110px] flex-col items-center justify-center gap-2 rounded-2xl text-center text-[13px] text-[#6E6E73]">
+            <div className="op-soon flex h-[110px] flex-col items-center justify-center gap-2 rounded-2xl text-center text-[13px] text-[#6E6E73]">
               <Soon />
               Weekly growth chart
             </div>

@@ -151,7 +151,7 @@ function Overview() {
             <h2 className={h2}>Live flows</h2>
             <Link to="/dashboard/automation" className={smallOutline}>Open</Link>
           </div>
-          <div className="op-hatch flex flex-1 flex-col items-center justify-center gap-2 rounded-2xl p-4 text-center text-[13px] text-[#6E6E73]">
+          <div className="op-soon flex flex-1 flex-col items-center justify-center gap-2 rounded-2xl p-4 text-center text-[13px] text-[#6E6E73]">
             <Soon />
             Automated flows will be listed here.
           </div>
@@ -161,7 +161,7 @@ function Overview() {
       <div className="flex flex-wrap gap-3.5">
         <section aria-label="Team" className={`${card} flex min-w-0 flex-[1.3_1_360px] flex-col gap-2.5 px-[22px] pt-5 pb-5`}>
           <h2 className={h2}>Team on the inbox</h2>
-          <div className="op-hatch flex flex-1 flex-col items-center justify-center gap-2 rounded-2xl p-4 text-center text-[13px] text-[#6E6E73]">
+          <div className="op-soon flex flex-1 flex-col items-center justify-center gap-2 rounded-2xl p-4 text-center text-[13px] text-[#6E6E73]">
             <Soon />
             See who is chatting with whom, live.
           </div>

@@ -311,10 +311,9 @@ function Inbox() {
               {m.media && <Attachment media={m.media} />}
               {m.reaction?.emoji && <span className="mt-1 inline-block rounded-full border border-[#EEEEEA] bg-white px-2 py-0.5 text-sm">{m.reaction.emoji}</span>}
             </article>
-            <Meta at={m.provider_at ?? m.created_at} who={m.direction === "OUT" ? "You" : undefined} state={m.direction === "OUT" ? m.state : undefined} />
+            <div className={`flex items-center gap-3 ${m.direction === "OUT" ? "flex-row-reverse" : ""}`}><Meta at={m.provider_at ?? m.created_at} who={m.direction === "OUT" ? "You" : undefined} state={m.direction === "OUT" ? m.state : undefined} />{m.wamid && <span className="flex gap-3 text-xs opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100"><button type="button" aria-label="Quote message" onClick={() => setQuote(m)} className="flex cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-[#6E6E73] hover:text-[#141414]"><Reply size={12} />Reply</button>{thread.conversation.reactions_enabled && <button type="button" className="cursor-pointer border-0 bg-transparent p-0" aria-label="React with thumbs up" onClick={() => { void submit(m, "👍"); }}>👍</button>}</span>}</div>
             {m.state === "FAILED" && <p className="m-0 text-xs text-destructive">{typeof m.event?.error === "string" ? m.event.error : "Send failed. Check permissions, suppression and template approval."}</p>}
             {m.state === "UNKNOWN" && <div className="text-xs text-amber-700"><p className="m-0">Meta may have received this message. It will not be sent again automatically.</p>{m.content.type === "text" && <button type="button" className="mt-1 cursor-pointer border-0 bg-transparent p-0 text-xs text-amber-700 underline" onClick={() => { if (window.confirm("Meta may already have this message. Sending again can create a duplicate. Send a separate message?")) void submit(m); }}>Send again with duplicate risk</button>}</div>}
-            {m.wamid && <div className="flex gap-3 text-xs opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100"><button type="button" aria-label="Quote message" onClick={() => setQuote(m)} className="flex cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-[#6E6E73] hover:text-[#141414]"><Reply size={12} />Reply</button>{thread.conversation.reactions_enabled && <button type="button" className="cursor-pointer border-0 bg-transparent p-0" aria-label="React with thumbs up" onClick={() => { void submit(m, "👍"); }}>👍</button>}</div>}
           </div>)}
           {thread && thread.messages.length === 0 && thread.broadcasts.length === 0 && <p className="py-10 text-center text-sm text-[#6E6E73]">No messages yet. Start with an approved template.</p>}
         </div>
@@ -347,7 +346,7 @@ function Inbox() {
         <div className="flex items-center gap-2.5 border-b border-[#F1F1EF] px-0.5 py-2.5"><span className="flex-1 text-[#6E6E73]">Last message in</span><span className="font-medium">{c.last_inbound_at ? when(c.last_inbound_at) : "—"}</span></div>
         <div className="flex items-center gap-2.5 px-0.5 py-2.5"><span className="flex-1 text-[#6E6E73]">Contact</span>{c.contact_id ? <Link to="/dashboard/contacts" className="font-semibold">In contacts</Link> : <span className="font-medium">Not saved</span>}</div>
       </div>
-      <div className="op-hatch flex flex-col items-center gap-2 rounded-2xl p-4 text-center text-[13px] text-[#6E6E73]"><Soon />Lifetime value, orders, tags and notes</div>
+      <div className="op-soon flex flex-col items-center gap-2 rounded-2xl p-4 text-center text-[13px] text-[#6E6E73]"><Soon />Lifetime value, orders, tags and notes</div>
     </aside>}
   </div>;
 }

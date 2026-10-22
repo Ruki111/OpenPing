@@ -10,7 +10,7 @@ function Automation() {
         <h1 className="op-display m-0 text-[34px] leading-tight font-bold">Automation</h1>
         <div className="mt-1.5 text-[15px] text-[#6E6E73]">Flows that reply, qualify and hand over for you.</div>
       </header>
-      <section className="op-hatch flex flex-1 flex-col items-center justify-center gap-3 rounded-[22px] p-10 text-center">
+      <section className="op-soon flex min-h-[320px] flex-col items-center justify-center gap-3 rounded-[22px] p-10 text-center">
         <span className="rounded-md bg-[#FFE6D5] px-2 py-0.5 text-xs font-semibold text-[#9A3412]">Coming soon</span>
         <h2 className="op-display m-0 text-2xl font-semibold tracking-[-0.03em] text-[#7C2D12]">The flow builder is on its way</h2>
         <p className="m-0 max-w-md text-sm text-[#6E6E73]">

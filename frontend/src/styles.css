@@ -350,6 +350,12 @@ body {
   box-shadow: inset 0 0 0 1px #f1cdb3;
 }
 
+/* Softer hatch for larger "coming soon" areas (the design's note card). */
+.op-soon {
+  background: repeating-linear-gradient(135deg, rgba(237, 190, 156, 0.25) 0 2px, rgba(255, 255, 255, 0) 2px 8px), #fff7f1;
+  box-shadow: inset 0 0 0 1px #f8dcc8;
+}
+
 /* Dark card with the dotted orange glow (MCP promo, API card). */
 .op-ember {
   background:
