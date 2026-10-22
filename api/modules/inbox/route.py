@@ -131,10 +131,13 @@ async def hydrate(session, c, keys, actor=None):
                     quote["text"] = snapshot.get("text", "Original message")
             elif actor:
                 # A quoted broadcast: its send recorded the Meta ID and the text actually sent.
-                sent = await clickhouse.execute(
-                    "SELECT broadcast_id, anyIf(text, text IS NOT NULL) AS text FROM message_events "
-                    "WHERE message_id = {m:String} AND phone_number_id = {p:String} AND broadcast_id > 0 "
-                    "GROUP BY broadcast_id LIMIT 1 FORMAT JSONEachRow", params={"m": quote_id, "p": c.phone_number_id})
+                try:
+                    sent = await clickhouse.execute(
+                        "SELECT broadcast_id, anyIf(text, text IS NOT NULL) AS text FROM message_events "
+                        "WHERE message_id = {m:String} AND phone_number_id = {p:String} AND broadcast_id > 0 "
+                        "GROUP BY broadcast_id LIMIT 1 FORMAT JSONEachRow", params={"m": quote_id, "p": c.phone_number_id})
+                except (httpx.HTTPError, RuntimeError):
+                    sent = ""  # The thread still loads; the quote keeps the generic label.
                 found = json.loads(sent) if sent.strip() else None
                 broadcast = found and await session.get(Broadcast, int(found["broadcast_id"]))
                 if broadcast and broadcast.owner_id == actor and broadcast.waba_id == c.waba_id:

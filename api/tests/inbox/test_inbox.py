@@ -415,6 +415,15 @@ async def run():
                 page = (await client.get(f"/inbox/conversations/{cid}/messages")).json()
                 quoted = next(m for m in page["messages"] if m["wamid"] == "wamid.legacy-reply")
                 check("a quoted broadcast shows its name and real sent text", quoted["quote"]["text"] == "Broadcast Private legacy campaign: Diwali sale: 20% off today")
+                real_execute = clickhouse.execute
+                async def broadcast_lookup_down(sql, **kwargs):
+                    if "GROUP BY broadcast_id LIMIT 1" in sql:
+                        raise httpx.ConnectError("clickhouse down")
+                    return await real_execute(sql, **kwargs)
+                with patch.object(clickhouse, "execute", side_effect=broadcast_lookup_down):
+                    response = await client.get(f"/inbox/conversations/{cid}/messages")
+                quoted = next(m for m in response.json()["messages"] if m["wamid"] == "wamid.legacy-reply") if response.status_code == 200 else None
+                check("a failed broadcast lookup keeps the thread loading", quoted is not None and "unavailable" in quoted["quote"]["text"])
                 from modules.user.model import User
                 async with AsyncSession(engine, expire_on_commit=False) as session:
                     original = await session.get(User, actor)
