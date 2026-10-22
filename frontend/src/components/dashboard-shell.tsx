@@ -227,11 +227,28 @@ function TopBar() {
               {sub && <span className="text-xs text-[#6E6E73]">{sub}</span>}
             </span>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="min-w-56">
-            <DropdownMenuLabel className="font-normal text-muted-foreground">{user.email}</DropdownMenuLabel>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onClick={() => navigate({ to: "/dashboard/settings" })}>Settings</DropdownMenuItem>
-            <DropdownMenuItem onClick={logout}>Log out</DropdownMenuItem>
+          {/* Portalled outside .op-app, so it opts back into the dashboard font here. */}
+          <DropdownMenuContent align="end" className="op-app min-w-60 rounded-2xl border-[#EEEEEA] p-1.5 shadow-[0_18px_40px_rgba(20,20,20,0.14)]">
+            <DropdownMenuLabel className="flex items-center gap-3 px-2.5 py-2 font-normal">
+              <Avatar name={name} size={36} />
+              <span className="flex min-w-0 flex-col leading-tight">
+                <span className="truncate text-[14px] font-semibold text-[#141414]">{name}</span>
+                <span className="truncate text-[12px] text-[#6E6E73]">{user.email}</span>
+              </span>
+            </DropdownMenuLabel>
+            <DropdownMenuSeparator className="mx-1 my-1 bg-[#F1F1EF]" />
+            <DropdownMenuItem onClick={() => navigate({ to: "/dashboard/settings" })} className="cursor-pointer gap-3 rounded-xl px-2.5 py-2 text-[14px] focus:bg-[#FFF5EE]">
+              <span className="flex size-8 flex-none items-center justify-center rounded-lg bg-[#FFE6D5]">
+                <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#C2410C" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={ICON.settings} /></svg>
+              </span>
+              Settings
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={logout} className="cursor-pointer gap-3 rounded-xl px-2.5 py-2 text-[14px] text-[#A12A2A] focus:bg-[#FDF0F0] focus:text-[#A12A2A]">
+              <span className="flex size-8 flex-none items-center justify-center rounded-lg bg-[#FDF0F0]">
+                <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#A12A2A" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4M10 16l-4-4 4-4M6 12h10" /></svg>
+              </span>
+              Log out
+            </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
