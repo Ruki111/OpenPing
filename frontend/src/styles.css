@@ -220,6 +220,11 @@ body {
   outline-offset: 2px;
 }
 
+/* Fields that opt out with outline-none sit inside a pill whose focus-within ring already shows focus. */
+.op-app :is(input, textarea).outline-none:focus-visible {
+  outline: none;
+}
+
 .op-display {
   font-family: var(--font-display);
 }

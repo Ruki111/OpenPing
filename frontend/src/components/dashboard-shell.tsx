@@ -39,7 +39,7 @@ const MENU: Item[] = [
 const GENERAL: Item[] = [
   { id: "dev", label: "Developers" },
   { id: "mcp", label: "MCP server" },
-  { id: "settings", label: "Settings" },
+  { id: "settings", label: "Settings", to: "/dashboard/settings" },
 ]
 
 export function Logo({ size = 34 }: { size?: number }) {
@@ -109,7 +109,20 @@ function Sidebar() {
         })}
 
         <div className="pt-[22px]">{label("General")}</div>
-        {GENERAL.map((n) => (
+        {GENERAL.map((n) =>
+          n.to ? (
+            <Link
+              key={n.id}
+              to={n.to}
+              aria-label={open ? undefined : n.label}
+              title={open ? undefined : n.label}
+              className={`${row} ${isActive(n.to) ? "font-semibold text-[#141414]" : "font-medium text-[#6E6E73] hover:text-[#141414]"}`}
+            >
+              <span className="absolute -left-3 top-[9px] h-6 w-1 rounded-r" style={{ background: isActive(n.to) ? "#E2560F" : "transparent" }} />
+              <Icon d={ICON[n.id]} active={isActive(n.to)} />
+              {open && <span className="flex-1">{n.label}</span>}
+            </Link>
+          ) : (
           <span key={n.id} aria-label={`${n.label}, coming soon`} title={open ? undefined : `${n.label} (coming soon)`} className={`${row} cursor-default font-medium text-[#6E6E73]`}>
             <Icon d={ICON[n.id]} />
             {open && (
@@ -119,7 +132,8 @@ function Sidebar() {
               </>
             )}
           </span>
-        ))}
+          ),
+        )}
 
         <div className="min-h-5 flex-1" />
         {open ? (
@@ -213,10 +227,28 @@ function TopBar() {
               {sub && <span className="text-xs text-[#6E6E73]">{sub}</span>}
             </span>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="min-w-56">
-            <DropdownMenuLabel className="font-normal text-muted-foreground">{user.email}</DropdownMenuLabel>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onClick={logout}>Log out</DropdownMenuItem>
+          {/* Portalled outside .op-app, so it opts back into the dashboard font here. */}
+          <DropdownMenuContent align="end" className="op-app min-w-60 rounded-2xl border-[#EEEEEA] p-1.5 shadow-[0_18px_40px_rgba(20,20,20,0.14)]">
+            <DropdownMenuLabel className="flex items-center gap-3 px-2.5 py-2 font-normal">
+              <Avatar name={name} size={36} />
+              <span className="flex min-w-0 flex-col leading-tight">
+                <span className="truncate text-[14px] font-semibold text-[#141414]">{name}</span>
+                <span className="truncate text-[12px] text-[#6E6E73]">{user.email}</span>
+              </span>
+            </DropdownMenuLabel>
+            <DropdownMenuSeparator className="mx-1 my-1 bg-[#F1F1EF]" />
+            <DropdownMenuItem onClick={() => navigate({ to: "/dashboard/settings" })} className="cursor-pointer gap-3 rounded-xl px-2.5 py-2 text-[14px] focus:bg-[#FFF5EE]">
+              <span className="flex size-8 flex-none items-center justify-center rounded-lg bg-[#FFE6D5]">
+                <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#C2410C" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={ICON.settings} /></svg>
+              </span>
+              Settings
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={logout} className="cursor-pointer gap-3 rounded-xl px-2.5 py-2 text-[14px] text-[#A12A2A] focus:bg-[#FDF0F0] focus:text-[#A12A2A]">
+              <span className="flex size-8 flex-none items-center justify-center rounded-lg bg-[#FDF0F0]">
+                <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#A12A2A" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4M10 16l-4-4 4-4M6 12h10" /></svg>
+              </span>
+              Log out
+            </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
@@ -229,7 +261,7 @@ function MobileNav() {
   const path = useRouterState({ select: (s) => s.location.pathname })
   return (
     <nav aria-label="Primary" className="flex gap-1 overflow-x-auto rounded-[20px] bg-[#FAFAF8] p-1.5 md:hidden">
-      {MENU.map((n) => {
+      {[...MENU, ...GENERAL.filter((n) => n.to)].map((n) => {
         const on = n.to === "/dashboard" ? path === "/dashboard" || path === "/dashboard/" : path.startsWith(n.to!)
         return (
           <Link key={n.id} to={n.to} className={`flex flex-none items-center gap-2 rounded-xl px-3 py-2 text-sm no-underline ${on ? "bg-white font-semibold text-[#141414]" : "text-[#6E6E73]"}`}>
