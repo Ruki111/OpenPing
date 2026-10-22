@@ -23,7 +23,9 @@ type Message = {
   quote?: { text: string };
   reaction?: { emoji: string };
 };
-type Thread = { conversation: Conversation; messages: Message[]; revision: number; through_seq: number; before_seq: number | null };
+// A broadcast template sent to this contact; it lives in the broadcast's history, not the thread.
+type BroadcastMessage = { broadcast_id: number; name: string | null; text: string; sent_at: string; state: string };
+type Thread = { conversation: Conversation; messages: Message[]; broadcasts: BroadcastMessage[]; revision: number; through_seq: number; before_seq: number | null };
 type Template = { id: number; name: string; language: string };
 const INBOX_CHANGED = "openping:inbox-changed";
 
@@ -38,6 +40,19 @@ function merge(old: Message[], fresh: Message[]) {
   const items = new Map(old.map((m) => [m.id, m]));
   fresh.forEach((m) => items.set(m.id, m));
   return [...items.values()].sort((a, b) => a.seq - b.seq);
+}
+// Broadcasts slotted between messages by time; older than the loaded page waits for "Earlier messages".
+function withBroadcasts({ messages, broadcasts, before_seq }: Thread): (Message | BroadcastMessage)[] {
+  const at = (m: Message) => new Date(m.provider_at ?? m.created_at).getTime();
+  const shown = broadcasts
+    .filter((b) => before_seq === null || !messages.length || new Date(b.sent_at).getTime() >= at(messages[0]))
+    .sort((a, b) => a.sent_at.localeCompare(b.sent_at));
+  const items: (Message | BroadcastMessage)[] = [];
+  for (const m of messages) {
+    while (shown.length && new Date(shown[0].sent_at).getTime() <= at(m)) items.push(shown.shift()!);
+    items.push(m);
+  }
+  return [...items, ...shown];
 }
 function Delivery({ state }: { state: string | null }) {
   if (state === "READ" || state === "DELIVERED") return <span className={state === "READ" ? "flex items-center gap-1 text-blue-600" : "flex items-center gap-1"}><CheckCheck size={14} />{state.toLowerCase()}</span>;
@@ -257,7 +272,11 @@ function Inbox() {
             {thread?.before_seq && <Button variant="outline" size="sm" className="mx-auto block" onClick={() => {
               const cid = selected; void api<Thread>(`/inbox/conversations/${cid}/messages?before_seq=${thread.before_seq}`).then((d) => { if (selectedRef.current === cid) setThread((t) => t ? { ...t, messages: merge(d.messages, t.messages), before_seq: d.before_seq } : t); }).catch((e: Error) => setThreadError(e.message));
             }}>Earlier messages</Button>}
-            {thread?.messages.map((m) => <article key={m.id} className={`group max-w-[85%] rounded-xl border px-3 py-2 md:max-w-[75%] ${m.direction === "OUT" ? "ml-auto bg-primary/5" : "mr-auto bg-background"}`}>
+            {thread && withBroadcasts(thread).map((m) => "broadcast_id" in m ? <article key={`b-${m.broadcast_id}`} className="ml-auto max-w-[85%] rounded-xl border bg-primary/5 px-3 py-2 md:max-w-[75%]">
+              <p className="mb-1 text-xs text-muted-foreground">📣 {m.name ? `Broadcast: ${m.name}` : "Broadcast"}</p>
+              <p className="whitespace-pre-wrap break-words text-sm">{m.text}</p>
+              <div className="mt-2 flex items-center justify-end gap-2 text-[11px] text-muted-foreground"><time dateTime={m.sent_at}>{new Date(m.sent_at).toLocaleString()}</time><Delivery state={m.state} /></div>
+            </article> : <article key={m.id} className={`group max-w-[85%] rounded-xl border px-3 py-2 md:max-w-[75%] ${m.direction === "OUT" ? "ml-auto bg-primary/5" : "mr-auto bg-background"}`}>
               {m.quote && <blockquote className="mb-2 border-l-2 border-primary/40 pl-2 text-xs text-muted-foreground">{m.quote.text}</blockquote>}
               {m.content.reply_to && <p className="mb-1 text-xs text-muted-foreground">Quoted reply</p>}
               <p className="whitespace-pre-wrap break-words text-sm">{m.content.text || `[${m.content.type}]`}</p>
@@ -268,7 +287,7 @@ function Inbox() {
               {m.state === "UNKNOWN" && <div className="mt-2 text-xs text-amber-700 dark:text-amber-400"><p>Meta may have received this message. It will not be sent again automatically.</p>{m.content.type === "text" && <button className="mt-1 underline" onClick={() => { if (window.confirm("Meta may already have this message. Sending again can create a duplicate. Send a separate message?")) void submit(m); }}>Send again with duplicate risk</button>}</div>}
               {m.wamid && <div className="mt-1 flex justify-end gap-3 text-xs"><button aria-label="Quote message" onClick={() => setQuote(m)} className="flex items-center gap-1 text-muted-foreground hover:text-foreground"><Reply size={12} />Reply</button>{thread.conversation.reactions_enabled && <button onClick={() => { void submit(m, "👍"); }}>👍</button>}</div>}
             </article>)}
-            {thread && thread.messages.length === 0 && <p className="py-10 text-center text-sm text-muted-foreground">No messages yet. Start with an approved template.</p>}
+            {thread && thread.messages.length === 0 && thread.broadcasts.length === 0 && <p className="py-10 text-center text-sm text-muted-foreground">No messages yet. Start with an approved template.</p>}
           </div>
           {thread && <div className="space-y-2 border-t p-3">
             {!thread.conversation.replies_enabled && <p className="text-sm text-muted-foreground">Receiving is enabled. Replies await deployment rollout.</p>}

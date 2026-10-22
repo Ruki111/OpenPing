@@ -17,7 +17,7 @@ from modules.analytics import clickhouse, reports
 from modules.analytics.model import RANKS
 from modules.broadcasts import allowance, pacing
 from modules.broadcasts.model import Broadcast, OptOut
-from modules.broadcasts.payload import MissingValue, build_components, phone_digits
+from modules.broadcasts.payload import MissingValue, build_components, phone_digits, render_text
 from modules.contacts.model import Contact
 from modules.db.session import engine
 from modules.environment_variable_settings import settings
@@ -137,7 +137,7 @@ def _is_unknown_outcome(error: "whatsapp.MetaApiError") -> bool:
 
 
 def _event(broadcast: Broadcast, contact_id: int, status: str, *, message_id=None,
-           error_code=None, error=None) -> dict:
+           error_code=None, error=None, text=None) -> dict:
     """A message_events row for something the sender did."""
     now = utcnow()
     return {
@@ -145,7 +145,7 @@ def _event(broadcast: Broadcast, contact_id: int, status: str, *, message_id=Non
         "status": status, "status_rank": RANKS.get(status, 0), "source": "api",
         "phone_number_id": broadcast.phone_number_id or "",
         "event_ts": now, "received_ts": now,
-        "error_code": error_code, "error": error, "pricing_category": None,
+        "error_code": error_code, "error": error, "pricing_category": None, "text": text,
     }
 
 
@@ -166,6 +166,12 @@ async def _send_one(run: _Run, target: _Target) -> None:
         target.row = _event(broadcast, contact_id, "FAILED",
                             error="This template could not be filled in for this contact")
         return
+    try:
+        text = render_text(run.template.components, components)
+    except Exception:
+        # Only for the inbox's view of the thread; never worth blocking a send.
+        logger.exception("Could not render the sent text for contact %s", contact_id)
+        text = None
 
     async with run.semaphore:
         await run.limiter.acquire()
@@ -202,7 +208,7 @@ async def _send_one(run: _Run, target: _Target) -> None:
             elif error.code in _ACCOUNT_CODES:
                 target.retry, target.error = "account", error.message
             elif _is_unknown_outcome(error):
-                target.row = _event(broadcast, contact_id, "UNKNOWN", error_code=error.code,
+                target.row = _event(broadcast, contact_id, "UNKNOWN", error_code=error.code, text=text,
                                     error=f"Send outcome unknown: {error.message}. Check before resending.")
             else:
                 target.row = _event(broadcast, contact_id, "FAILED", error_code=error.code, error=error.message)
@@ -214,9 +220,9 @@ async def _send_one(run: _Run, target: _Target) -> None:
     if isinstance(messages, list) and messages and isinstance(messages[0], dict):
         message_id = messages[0].get("id")
     target.row = (
-        _event(broadcast, contact_id, "ACCEPTED", message_id=str(message_id))
+        _event(broadcast, contact_id, "ACCEPTED", message_id=str(message_id), text=text)
         if message_id
-        else _event(broadcast, contact_id, "UNKNOWN",
+        else _event(broadcast, contact_id, "UNKNOWN", text=text,
                     error="Meta returned no message ID; send outcome unknown. Check before resending.")
     )
 

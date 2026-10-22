@@ -1031,6 +1031,16 @@ async def reminder_flow(client, stub, template_id, fail) -> None:
     if skipped != ["Not sent: they replied to the first message"]:
         fail(f"skipped reminder reason: {skipped}")
 
+    # Grace's inbox thread shows the broadcast as sent, by its owner's campaign name.
+    listed = (await client.get("/inbox/conversations?q=Grace")).json().get("conversations", [])
+    if not listed:
+        fail("Grace's reply should have opened an inbox conversation")
+        return
+    thread = (await client.get(f"/inbox/conversations/{listed[0]['id']}/messages")).json()
+    shown = [b for b in thread.get("broadcasts", []) if b["broadcast_id"] == parent_id]
+    if [(b["name"], b["text"]) for b in shown] != [("Run", "Hi Grace Hopper, take 50% off until Sunday.")]:
+        fail(f"the inbox thread should show the broadcast's sent text: {thread}")
+
 
 async def seed() -> tuple[int, int, list[int]]:
     from modules.db import engine

@@ -9,6 +9,7 @@ from modules.broadcasts.payload import (
     build_components,
     missing_variables,
     phone_digits,
+    render_text,
     required_variables,
     unsupported_reason,
 )
@@ -222,6 +223,15 @@ check(
     "a template with components we cannot read is refused",
     "WhatsApp Manager" in (unsupported_reason({**positional, "unsupported": [{"type": "FLOW"}]}) or ""),
 )
+
+shown = {"header": {"format": "TEXT", "text": "Order {{1}}"}, "body": {"text": "Hi {{1}}, order {{2}}. Bye {{ 1 }}"},
+         "footer": {"text": "Thanks"}}
+check(
+    "the inbox sees the text as sent: header, body and footer filled in",
+    render_text(shown, build_components(shown, {"header": {"1": "#7"}, "body": {"1": "contact.name", "2": "A-1"}}, contact()))
+    == "Order #7\n\nHi Ada Lovelace, order A-1. Bye Ada Lovelace\n\nThanks",
+)
+check("a media header shows as its kind", render_text({"header": {"format": "IMAGE"}, "body": {"text": "Hi"}}, []) == "[image]\n\nHi")
 
 print("\nAll broadcast payload checks passed.")
 sys.exit(0)

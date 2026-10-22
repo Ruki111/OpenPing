@@ -56,7 +56,7 @@ All logged-in users share the active business number's conversations and its loc
 | Refresh | Authenticated WebSocket invalidations; the browser reloads the latest page | A status change on a message older than the latest page shows after reopening the conversation; HTTP fallback and a 60-second reconciliation sweep remain; large-scale browser coverage is still needed |
 | Retention | 13-month content/media policy; processed raw cleanup after seven days | Full erasure, backups and several lifecycle races still need work |
 
-An incoming delivery report alone does **not** create a customer conversation. A thread appears when an inbound message is projected or an agent explicitly starts a conversation with a shared contact. A broadcast does not copy every recipient into chat history.
+An incoming delivery report alone does **not** create a customer conversation. A thread appears when an inbound message is projected or an agent explicitly starts a conversation with a shared contact. A broadcast does not copy every recipient into chat history; a thread instead shows the broadcasts sent to its contact (see [15.2](#152-broadcast-reply-context)).
 
 ## 2. The whole system
 
@@ -794,7 +794,9 @@ The current UI's outgoing quote display is simpler than the resolved incoming qu
 
 If an incoming context matches a broadcast, the thread can show its campaign name **only to its owner**, with matching WABA. Shared inbox membership does not reveal another user's private campaign metadata. Other users see a generic original-unavailable label.
 
-Legacy broadcast sends do not have an immutable exact-sent-content snapshot for every recipient. Therefore the inbox deliberately says the original sent text is unavailable. Rendering today's template with today's contact variables would not prove what was originally sent. Exact historical quotes require a new snapshot path for future broadcasts, plus explicit behavior for old history.
+Since the broadcast sender records each recipient's rendered text (header, body, footer; a media header as `[image]` etc.) on its own `message_events` row (`text`), `GET /inbox/conversations/{id}/messages` also returns `broadcasts`: the contact's latest 50 broadcast sends among the number's latest 200 broadcasts, with that text, send time and strongest status. The thread shows them between messages by time; the campaign name follows the owner-only rule above. Buttons are not part of the recorded text.
+
+Broadcasts sent before the text was recorded have no snapshot. Therefore the inbox deliberately says the original sent text is unavailable. Rendering today's template with today's contact variables would not prove what was originally sent. Exact historical quotes require a new snapshot path for future broadcasts, plus explicit behavior for old history.
 
 ### 15.3 Reactions
 
