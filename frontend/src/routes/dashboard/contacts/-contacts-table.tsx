@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { toast } from "sonner";
 
 import { API } from "@/lib/api";
@@ -58,6 +58,36 @@ function OptOutToggle({ contact }: { contact: Contact }) {
         {optedOut ? "Opt back in" : "Opt out"}
       </button>
     </span>
+  );
+}
+
+// Opens (or creates) this person's Inbox conversation. Nothing is sent until you reply.
+function MessageButton({ contact }: { contact: Contact }) {
+  const navigate = useNavigate();
+  const [busy, setBusy] = useState(false);
+  async function open() {
+    setBusy(true);
+    try {
+      const res = await fetch(`${API}/inbox/conversations`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ contact_id: contact.id }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) toast.error(formatError(data.detail, "Could not open the conversation"));
+      else navigate({ to: "/dashboard/inbox", search: { c: data.id } });
+    } catch {
+      toast.error("Could not reach the server");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <button type="button" onClick={open} disabled={busy} aria-label={`Message ${contact.name}`} className="inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-full border border-[#DADAD6] bg-white px-3 text-xs font-semibold text-[#141414] hover:border-[#C2410C] disabled:opacity-50">
+      <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M6.5 4h11A2.5 2.5 0 0 1 20 6.5v8a2.5 2.5 0 0 1-2.5 2.5H12l-4.5 3.5V17h-1A2.5 2.5 0 0 1 4 14.5v-8A2.5 2.5 0 0 1 6.5 4z" /></svg>
+      {busy ? "Opening…" : "Message"}
+    </button>
   );
 }
 
@@ -185,7 +215,8 @@ export function ContactsTable({ refreshKey, initialSearch = "" }: { refreshKey?:
               </th>
               <th className={th}>Phone</th>
               <th className={th}>Instagram</th>
-              <th className={`${th} pr-[18px]`}>Broadcasts</th>
+              <th className={th}>Broadcasts</th>
+              <th className={`${th} pr-[18px]`}><span className="sr-only">Actions</span></th>
             </tr>
           </thead>
           <tbody>
@@ -216,14 +247,17 @@ export function ContactsTable({ refreshKey, initialSearch = "" }: { refreshKey?:
                 </td>
                 <td className={`${td} whitespace-nowrap tabular-nums`}>+{[c.phone?.country_code, c.phone?.number].filter(Boolean).join(" ")}</td>
                 <td className={`${td} text-[#3A3A3C]`}>{c.instagram_username ? `@${c.instagram_username}` : "—"}</td>
-                <td className={`${td} pr-[18px]`}>
+                <td className={td}>
                   <OptOutToggle key={c.id} contact={c} />
+                </td>
+                <td className={`${td} pr-[18px] text-right`}>
+                  <MessageButton contact={c} />
                 </td>
               </tr>
             ))}
             {!data.length && (
               <tr>
-                <td colSpan={5} className="h-24 text-center text-[#6E6E73]">
+                <td colSpan={6} className="h-24 text-center text-[#6E6E73]">
                   {loading ? "Loading…" : debouncedSearch ? "No contacts match that search." : "No contacts yet. Add one or import a CSV."}
                 </td>
               </tr>

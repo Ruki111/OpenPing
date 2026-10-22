@@ -5,7 +5,11 @@ import { API } from "@/lib/api";
 import { connectInboxLive, type InboxLiveState } from "@/lib/inbox-live";
 import { Avatar, Soon } from "@/components/op";
 
-export const Route = createFileRoute("/dashboard/inbox/")({ component: Inbox });
+export const Route = createFileRoute("/dashboard/inbox/")({
+  // ?c=<conversation id> opens that chat, e.g. from Message on the Contacts page.
+  validateSearch: (search: Record<string, unknown>): { c?: string } => ({ c: typeof search.c === "string" ? search.c : undefined }),
+  component: Inbox,
+});
 
 type Conversation = {
   id: string; contact_id: number | null; phone: string | null; profile_name: string;
@@ -81,7 +85,8 @@ function Inbox() {
   const [listCursor, setListCursor] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [onlyUnread, setOnlyUnread] = useState(false);
-  const [selected, setSelected] = useState<string | null>(null);
+  const { c: initial } = Route.useSearch();
+  const [selected, setSelected] = useState<string | null>(initial ?? null);
   const [thread, setThread] = useState<Thread | null>(null);
   const [listError, setListError] = useState("");
   const [threadError, setThreadError] = useState("");
