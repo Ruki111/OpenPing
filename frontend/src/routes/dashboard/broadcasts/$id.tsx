@@ -164,8 +164,8 @@ function BroadcastPage() {
     <div className="flex flex-1 flex-col gap-4 px-6 pt-[26px] pb-6">
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex min-w-0 items-start gap-3">
-          <Link to="/dashboard/broadcasts" aria-label="Back to campaigns" className="mt-1.5 flex size-10 flex-none items-center justify-center rounded-full border border-[#DADAD6] bg-white">
-            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#141414" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="m15 6-6 6 6 6" /></svg>
+          <Link to="/dashboard/broadcasts" aria-label="Back to campaigns" className="mt-1.5 flex size-10 flex-none items-center justify-center rounded-full border border-[var(--op-line-3)] bg-[var(--op-card)]">
+            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--op-ink)" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="m15 6-6 6 6 6" /></svg>
           </Link>
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2.5">
@@ -176,13 +176,13 @@ function BroadcastPage() {
                 </span>
               )}
             </div>
-            <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[14px] text-[#6E6E73]">
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[14px] text-[var(--op-muted)]">
               {broadcast ? (
                 <>
-                  <span className="font-mono text-[13px] text-[#3A3A3C]">{broadcast.template_name}</span>
+                  <span className="font-mono text-[13px] text-[var(--op-ink-2)]">{broadcast.template_name}</span>
                   <span>· {broadcast.category.toLowerCase()} · {broadcast.language}</span>
                   <span>· {new Date(broadcast.run_after).toLocaleString([], { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" })}</span>
-                  {scheduled && <span className="rounded-md bg-[#FFF8E6] px-2 py-0.5 text-xs font-semibold text-[#8A5A00]">Scheduled</span>}
+                  {scheduled && <span className="rounded-md bg-[var(--op-warn-bg)] px-2 py-0.5 text-xs font-semibold text-[var(--op-warn)]">Scheduled</span>}
                 </>
               ) : loadError ? (
                 <span className="text-destructive">{loadError}</span>
@@ -190,9 +190,9 @@ function BroadcastPage() {
                 "Loading…"
               )}
             </div>
-            {broadcast?.reminder_template_id && <p className="m-0 mt-1 text-[13px] text-[#6E6E73]">Reminds anyone who hasn't replied 24 hours after it finishes.</p>}
+            {broadcast?.reminder_template_id && <p className="m-0 mt-1 text-[13px] text-[var(--op-muted)]">Reminds anyone who hasn't replied 24 hours after it finishes.</p>}
             {broadcast?.reminder_of && (
-              <p className="m-0 mt-1 text-[13px] text-[#6E6E73]">
+              <p className="m-0 mt-1 text-[13px] text-[var(--op-muted)]">
                 Reminder for{" "}
                 <Link className="font-semibold text-[#C2410C]" to="/dashboard/broadcasts/$id" params={{ id: String(broadcast.reminder_of) }}>
                   the first campaign
@@ -203,19 +203,19 @@ function BroadcastPage() {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {status === "QUEUED" || status === "SENDING" ? (
-            <button type="button" className={`${pill} border-[#9A3412] bg-transparent text-[#9A3412]`} onClick={() => act("pause", "Paused")} disabled={busy}>Pause</button>
+            <button type="button" className={`${pill} border-[var(--op-rust)] bg-transparent text-[var(--op-rust)]`} onClick={() => act("pause", "Paused")} disabled={busy}>Pause</button>
           ) : null}
           {pending > 0 && (status === "PAUSED" || status === "FAILED") ? (
             <button type="button" className={`${pill} border-[#C2410C] bg-[#C2410C] text-white`} onClick={() => onRetry()} disabled={busy}>{`Resume ${pending} pending`}</button>
           ) : null}
           {unknown > 0 && idle ? (
-            <button type="button" className={`${pill} border-[#9A3412] bg-transparent text-[#9A3412]`} onClick={() => onRetry(true)} disabled={busy}>{`Re-send ${unknown} unknown`}</button>
+            <button type="button" className={`${pill} border-[var(--op-rust)] bg-transparent text-[var(--op-rust)]`} onClick={() => onRetry(true)} disabled={busy}>{`Re-send ${unknown} unknown`}</button>
           ) : null}
           {status === "QUEUED" || status === "SENDING" || status === "PAUSED" ? (
-            <button type="button" className={`${pill} border-[#F2CFCF] bg-[#FDF0F0] text-[#A12A2A]`} onClick={onCancel} disabled={busy}>Cancel</button>
+            <button type="button" className={`${pill} border-[var(--op-bad-line)] bg-[var(--op-bad-bg)] text-[var(--op-bad)]`} onClick={onCancel} disabled={busy}>Cancel</button>
           ) : null}
           {broadcast ? (
-            <a href={`${API}/broadcasts/${id}/export.csv`} download className={`${pill} border-[#DADAD6] bg-white text-[#141414]`}>Export CSV</a>
+            <a href={`${API}/broadcasts/${id}/export.csv`} download className={`${pill} border-[var(--op-line-3)] bg-[var(--op-card)] text-[var(--op-ink)]`}>Export CSV</a>
           ) : null}
         </div>
       </header>
@@ -224,7 +224,7 @@ function BroadcastPage() {
         <div className="op-flame flex flex-col gap-2 rounded-[22px] px-5 py-[18px]">
           <span className="text-[15px] font-semibold">Recipients</span>
           <span className="op-display text-[40px] leading-none font-semibold tracking-[-0.04em]">{broadcast ? broadcast.total.toLocaleString() : "–"}</span>
-          <span className="text-[13px] text-[#FFE6D5]">{pending ? `${pending.toLocaleString()} still pending` : "Everyone in the list"}</span>
+          <span className="text-[13px] text-[var(--op-peach)]">{pending ? `${pending.toLocaleString()} still pending` : "Everyone in the list"}</span>
         </div>
         {[
           { label: "Sent", value: sent, note: `${pct(sent, broadcast?.total ?? 0)} of recipients` },
@@ -232,18 +232,18 @@ function BroadcastPage() {
           { label: "Read", value: counts.READ ?? 0, note: `${pct(counts.READ ?? 0, delivered)} of delivered` },
           { label: "Failed", value: counts.FAILED ?? 0, note: counts.SKIPPED ? `${counts.SKIPPED} skipped` : "Not delivered" },
         ].map((x) => (
-          <div key={x.label} className="flex flex-col gap-2 rounded-[22px] border border-[#EEEEEA] bg-white px-5 py-[18px]">
+          <div key={x.label} className="flex flex-col gap-2 rounded-[22px] border border-[var(--op-line)] bg-[var(--op-card)] px-5 py-[18px]">
             <span className="text-[15px] font-semibold">{x.label}</span>
-            <span className={`op-display text-[40px] leading-none font-semibold tracking-[-0.04em] ${x.label === "Failed" && x.value ? "text-[#A12A2A]" : ""}`}>{broadcast ? x.value.toLocaleString() : "–"}</span>
-            <span className="text-[13px] text-[#9A3412]">{x.note}</span>
+            <span className={`op-display text-[40px] leading-none font-semibold tracking-[-0.04em] ${x.label === "Failed" && x.value ? "text-[var(--op-bad)]" : ""}`}>{broadcast ? x.value.toLocaleString() : "–"}</span>
+            <span className="text-[13px] text-[var(--op-rust)]">{x.note}</span>
           </div>
         ))}
       </section>
 
-      <section aria-label="Delivery breakdown" className="flex flex-col gap-3 rounded-[22px] border border-[#EEEEEA] bg-white px-[22px] py-5">
+      <section aria-label="Delivery breakdown" className="flex flex-col gap-3 rounded-[22px] border border-[var(--op-line)] bg-[var(--op-card)] px-[22px] py-5">
         <h2 className="m-0 text-[17px] font-semibold tracking-[-0.01em]">Delivery</h2>
         <DeliveryBar counts={counts} total={broadcast?.total ?? 0} />
-        <p className="m-0 text-xs leading-relaxed text-[#6E6E73]">
+        <p className="m-0 text-xs leading-relaxed text-[var(--op-muted)]">
           <strong>Sent</strong> means Meta accepted the message. <strong>Delivered</strong> and <strong>read</strong> arrive later, by
           webhook, and a sent message can still turn into a failure then, most often Meta's per-person marketing cap.
           {unknown > 0 ? (
@@ -265,14 +265,14 @@ function BroadcastPage() {
         </p>
       </section>
 
-      <section aria-label="Recipients" className="flex min-w-0 flex-col overflow-hidden rounded-[22px] border border-[#EEEEEA] bg-white">
+      <section aria-label="Recipients" className="flex min-w-0 flex-col overflow-hidden rounded-[22px] border border-[var(--op-line)] bg-[var(--op-card)]">
         <div className="flex flex-wrap items-center justify-between gap-2.5 px-[18px] pt-5 pb-4">
           <div>
             <h2 className="m-0 text-[17px] font-semibold tracking-[-0.01em]">Recipients</h2>
-            <p className="m-0 mt-0.5 text-xs text-[#6E6E73]">Showing the first 500. A failure here is per person; the rest of the campaign is unaffected.</p>
+            <p className="m-0 mt-0.5 text-xs text-[var(--op-muted)]">Showing the first 500. A failure here is per person; the rest of the campaign is unaffected.</p>
           </div>
-          <label className="flex min-h-9 w-full max-w-[240px] items-center gap-2 rounded-full bg-[#F0EFEB] px-3 shadow-[inset_0_1px_2px_rgba(20,20,20,0.07)] focus-within:bg-white focus-within:shadow-[0_0_0_1px_#E8A57E,0_0_0_4px_rgba(226,86,15,0.12)]">
-            <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#6E6E73" strokeWidth="1.7" strokeLinecap="round"><circle cx="11" cy="11" r="6.5" /><path d="m20 20-4-4" /></svg>
+          <label className="flex min-h-9 w-full max-w-[240px] items-center gap-2 rounded-full bg-[var(--op-field)] px-3 shadow-[inset_0_1px_2px_rgba(20,20,20,0.07)] focus-within:bg-[var(--op-card)] focus-within:shadow-[0_0_0_1px_#E8A57E,0_0_0_4px_rgba(226,86,15,0.12)]">
+            <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--op-muted)" strokeWidth="1.7" strokeLinecap="round"><circle cx="11" cy="11" r="6.5" /><path d="m20 20-4-4" /></svg>
             <span className="sr-only">Search recipients</span>
             <input type="search" placeholder="Search name or number" value={query} onChange={(e) => setQuery(e.target.value)} className="min-w-0 flex-1 border-0 bg-transparent text-[13px] outline-none" />
           </label>
@@ -285,7 +285,7 @@ function BroadcastPage() {
                 type="button"
                 aria-pressed={filter === st}
                 onClick={() => setFilter(st)}
-                className={`flex min-h-8 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-[13px] font-semibold ${filter === st ? "border-[#141414] bg-[#141414] text-white" : "border-[#EEEEEA] bg-white text-[#141414]"}`}
+                className={`flex min-h-8 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-[13px] font-semibold ${filter === st ? "border-[var(--op-ink)] bg-[var(--op-solid)] text-white" : "border-[var(--op-line)] bg-[var(--op-card)] text-[var(--op-ink)]"}`}
               >
                 {st === "ALL" ? "All" : recipientStatusLabel(st).charAt(0) + recipientStatusLabel(st).slice(1).toLowerCase()}
                 <span className="text-[11px] opacity-70">{st === "ALL" ? recipients.length : recipients.filter((r) => r.status === st).length}</span>
@@ -296,29 +296,29 @@ function BroadcastPage() {
         <div className="overflow-x-auto">
           <table className="w-full min-w-[640px] border-collapse text-[13px]">
             <thead>
-              <tr className="text-left text-[#6E6E73]">
-                <th className="border-y border-[#F1F1EF] py-2.5 pr-3 pl-[18px] font-medium">Name</th>
-                <th className="border-y border-[#F1F1EF] px-3 py-2.5 font-medium">Phone</th>
-                <th className="border-y border-[#F1F1EF] px-3 py-2.5 font-medium">Status</th>
-                <th className="border-y border-[#F1F1EF] py-2.5 pr-[18px] pl-3 font-medium">Detail</th>
+              <tr className="text-left text-[var(--op-muted)]">
+                <th className="border-y border-[var(--op-line-2)] py-2.5 pr-3 pl-[18px] font-medium">Name</th>
+                <th className="border-y border-[var(--op-line-2)] px-3 py-2.5 font-medium">Phone</th>
+                <th className="border-y border-[var(--op-line-2)] px-3 py-2.5 font-medium">Status</th>
+                <th className="border-y border-[var(--op-line-2)] py-2.5 pr-[18px] pl-3 font-medium">Detail</th>
               </tr>
             </thead>
             <tbody>
               {shown.map((r) => (
                 <tr key={r.id}>
-                  <td className="border-b border-[#F4F4F2] py-2.5 pr-3 pl-[18px]">
+                  <td className="border-b border-[var(--op-chip)] py-2.5 pr-3 pl-[18px]">
                     <span className="flex items-center gap-3">
                       <Avatar name={r.name ?? r.phone} size={34} />
                       <span className="font-semibold">{r.name ?? "—"}</span>
                     </span>
                   </td>
-                  <td className="border-b border-[#F4F4F2] px-3 py-2.5 whitespace-nowrap tabular-nums">+{r.phone}</td>
-                  <td className="border-b border-[#F4F4F2] px-3 py-2.5">
+                  <td className="border-b border-[var(--op-chip)] px-3 py-2.5 whitespace-nowrap tabular-nums">+{r.phone}</td>
+                  <td className="border-b border-[var(--op-chip)] px-3 py-2.5">
                     <span className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${RECIPIENT_STATUS_STYLES[r.status] ?? ""}`}>{recipientStatusLabel(r.status)}</span>
                   </td>
-                  <td className="max-w-[360px] border-b border-[#F4F4F2] py-2.5 pr-[18px] pl-3 text-xs text-[#6E6E73]">
+                  <td className="max-w-[360px] border-b border-[var(--op-chip)] py-2.5 pr-[18px] pl-3 text-xs text-[var(--op-muted)]">
                     {r.error_label ? (
-                      <span className={r.status === "SKIPPED" ? "" : "text-[#A12A2A]"} title={r.error ?? undefined}>
+                      <span className={r.status === "SKIPPED" ? "" : "text-[var(--op-bad)]"} title={r.error ?? undefined}>
                         {r.error_label}
                         {r.error_code ? ` (${r.error_code})` : ""}
                       </span>
@@ -330,7 +330,7 @@ function BroadcastPage() {
               ))}
               {!shown.length && (
                 <tr>
-                  <td colSpan={4} className="h-24 text-center text-[#6E6E73]">
+                  <td colSpan={4} className="h-24 text-center text-[var(--op-muted)]">
                     {loadError ? <span className="text-destructive">{loadError}</span> : broadcast ? "No recipients match." : "Loading…"}
                   </td>
                 </tr>

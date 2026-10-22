@@ -35,8 +35,8 @@ const btn = "inline-flex min-h-9 cursor-pointer items-center justify-center roun
 
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="flex items-center justify-between gap-4 border-b border-[#F1F1EF] py-3.5">
-      <span className="flex-none text-[14px] text-[#6E6E73]">{label}</span>
+    <div className="flex items-center justify-between gap-4 border-b border-[var(--op-line-2)] py-3.5">
+      <span className="flex-none text-[14px] text-[var(--op-muted)]">{label}</span>
       <span className="min-w-0 truncate text-right text-[14px] font-medium">{children}</span>
     </div>
   )
@@ -44,10 +44,10 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 
 function CardHead({ title, sub, children }: { title: string; sub: string; children?: React.ReactNode }) {
   return (
-    <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#F1F1EF] pb-4">
+    <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--op-line-2)] pb-4">
       <div>
         <h2 className="m-0 text-[17px] font-semibold tracking-[-0.01em]">{title}</h2>
-        <p className="m-0 mt-1 text-[13px] text-[#6E6E73]">{sub}</p>
+        <p className="m-0 mt-1 text-[13px] text-[var(--op-muted)]">{sub}</p>
       </div>
       {children}
     </div>
@@ -55,7 +55,7 @@ function CardHead({ title, sub, children }: { title: string; sub: string; childr
 }
 
 function Heading({ children }: { children: React.ReactNode }) {
-  return <h2 className="m-0 mt-6 mb-1 text-[13px] font-semibold text-[#6E6E73]">{children}</h2>
+  return <h2 className="m-0 mt-6 mb-1 text-[13px] font-semibold text-[var(--op-muted)]">{children}</h2>
 }
 
 function CopyRow({ label, value }: { label: string; value: string }) {
@@ -129,26 +129,26 @@ function Settings() {
         <Link to="/dashboard/settings" hash="profile" className="op-flame flex flex-col gap-3 rounded-[22px] px-5 pt-5 pb-[18px] text-white no-underline">
           <div className="flex items-center justify-between">
             <span className="text-base font-semibold">Profile</span>
-            <span className="flex size-9 items-center justify-center rounded-full bg-white"><Arrow light /></span>
+            <span className="flex size-9 items-center justify-center rounded-full bg-[var(--op-card)]"><Arrow light /></span>
           </div>
           <div className="flex items-center gap-3">
             <span className="rounded-full ring-2 ring-white/30"><Avatar name={name} size={44} /></span>
             <span className="min-w-0">
               <span className="op-display block truncate text-[22px] leading-tight font-semibold tracking-[-0.02em]">{name}</span>
-              <span className="block truncate text-[13px] text-[#FFE6D5]">{role} · {user.org_name || "—"}</span>
+              <span className="block truncate text-[13px] text-[var(--op-peach)]">{role} · {user.org_name || "—"}</span>
             </span>
           </div>
         </Link>
-        <Link to="/dashboard/settings" hash="whatsapp" className={`${card} flex flex-col gap-3 px-5 pt-5 pb-[18px] text-[#141414] no-underline`}>
+        <Link to="/dashboard/settings" hash="whatsapp" className={`${card} flex flex-col gap-3 px-5 pt-5 pb-[18px] text-[var(--op-ink)] no-underline`}>
           <div className="flex items-center justify-between">
             <span className="text-base font-semibold">WhatsApp</span>
-            <span className="flex size-9 items-center justify-center rounded-full border border-[#DADAD6]"><Arrow /></span>
+            <span className="flex size-9 items-center justify-center rounded-full border border-[var(--op-line-3)]"><Arrow /></span>
           </div>
-          <div className={`op-display text-[40px] leading-none font-semibold tracking-[-0.04em] ${problem ? "text-[#A12A2A]" : ""}`}>
+          <div className={`op-display text-[40px] leading-none font-semibold tracking-[-0.04em] ${problem ? "text-[var(--op-bad)]" : ""}`}>
             {!conn ? "–" : problem ? (short === "Access token expired" ? "Expired" : "Off") : "Live"}
           </div>
-          <div className="flex items-center gap-2 text-[13px] text-[#9A3412]">
-            <span className={`size-2 rounded-full ${!conn ? "bg-[#DADAD6]" : problem ? "bg-[#C0262D]" : "bg-[#22A04B]"}`} />
+          <div className="flex items-center gap-2 text-[13px] text-[var(--op-rust)]">
+            <span className={`size-2 rounded-full ${!conn ? "bg-[var(--op-line-3)]" : problem ? "bg-[#C0262D]" : "bg-[#22A04B]"}`} />
             {!conn ? "Checking…" : problem ? short : "Ready to send"}
           </div>
         </Link>
@@ -157,21 +157,21 @@ function Settings() {
           <div className="op-display text-[40px] leading-none font-semibold tracking-[-0.04em]">
             {!room || !room.known ? "–" : room.unlimited ? "∞" : room.used.toLocaleString()}
           </div>
-          <div className="text-[13px] text-[#9A3412]">
+          <div className="text-[13px] text-[var(--op-rust)]">
             {!room || !room.known ? "Unavailable right now" : room.unlimited ? "No daily cap" : `of ${room.limit?.toLocaleString()} people in 24h`}
           </div>
         </div>
       </section>
 
       <div className="flex w-full flex-col gap-4">
-        <nav aria-label="Settings" className="flex w-fit gap-1 rounded-full bg-[#F0EFEB] p-1">
+        <nav aria-label="Settings" className="flex w-fit gap-1 rounded-full bg-[var(--op-field)] p-1">
           {TABS.map((t) => (
             <Link
               key={t.id}
               to="/dashboard/settings"
               hash={t.id}
               aria-current={tab === t.id ? "page" : undefined}
-              className={`rounded-full px-4 py-2 text-[14px] font-semibold no-underline ${tab === t.id ? "bg-white text-[#141414] shadow-[0_1px_2px_rgba(20,20,20,0.08)]" : "text-[#6E6E73] hover:text-[#141414]"}`}
+              className={`rounded-full px-4 py-2 text-[14px] font-semibold no-underline ${tab === t.id ? "bg-[var(--op-card)] text-[var(--op-ink)] shadow-[0_1px_2px_rgba(20,20,20,0.08)]" : "text-[var(--op-muted)] hover:text-[var(--op-ink)]"}`}
             >
               {t.label}
             </Link>
@@ -182,7 +182,7 @@ function Settings() {
           {tab === "profile" && (
             <>
               <CardHead title="Profile" sub="How you appear to your team.">
-                <span className="flex items-center gap-2 text-[13px] text-[#6E6E73]">Editing <Soon /></span>
+                <span className="flex items-center gap-2 text-[13px] text-[var(--op-muted)]">Editing <Soon /></span>
               </CardHead>
               <div className="grid gap-x-10 md:grid-cols-2">
                 <Row label="First name">{user.first_name || "—"}</Row>
@@ -196,7 +196,7 @@ function Settings() {
 
           {tab === "whatsapp" &&
             (!conn ? (
-              <p className="m-0 py-2 text-[14px] text-[#6E6E73]">Loading…</p>
+              <p className="m-0 py-2 text-[14px] text-[var(--op-muted)]">Loading…</p>
             ) : (
               <>
                 <CardHead title="WhatsApp connection" sub="The number OpenPing sends from, and where Meta posts updates.">
@@ -204,14 +204,14 @@ function Settings() {
                     <span className="flex gap-2">
                       <Link to="/onboarding" className={`${btn} bg-[#C2410C] text-white`}>{conn.connected ? "Update" : "Connect"}</Link>
                       {conn.connected && (
-                        <button type="button" onClick={disconnect} disabled={busy} className={`${btn} border border-[#DADAD6] bg-white text-[#A12A2A]`}>
+                        <button type="button" onClick={disconnect} disabled={busy} className={`${btn} border border-[var(--op-line-3)] bg-[var(--op-card)] text-[var(--op-bad)]`}>
                           {busy ? "…" : "Disconnect"}
                         </button>
                       )}
                     </span>
                   )}
                 </CardHead>
-                {problem && <p className="m-0 mt-4 rounded-2xl bg-[#FDF0F0] px-4 py-3 text-[13px] leading-relaxed text-[#A12A2A]">{problem}</p>}
+                {problem && <p className="m-0 mt-4 rounded-2xl bg-[var(--op-bad-bg)] px-4 py-3 text-[13px] leading-relaxed text-[var(--op-bad)]">{problem}</p>}
 
                 {conn.connected && (
                   <>
@@ -238,7 +238,7 @@ function Settings() {
                 )}
 
                 {conn.source === "environment" && (
-                  <p className="m-0 mt-4 text-[13px] leading-relaxed text-[#6E6E73]">
+                  <p className="m-0 mt-4 text-[13px] leading-relaxed text-[var(--op-muted)]">
                     Managed in <code className="font-mono">api/.env</code>. Change the <code className="font-mono">META_*</code> values there and restart the API.
                   </p>
                 )}
@@ -251,8 +251,8 @@ function Settings() {
               <Row label="Password"><Soon /></Row>
               <Row label="Team members"><Soon /></Row>
               <div className="flex items-center justify-between gap-4 pt-4">
-                <span className="text-[14px] text-[#6E6E73]">Sign out on this device</span>
-                <button type="button" onClick={logout} className={`${btn} border-[1.5px] border-[#9A3412] bg-transparent text-[#9A3412]`}>Log out</button>
+                <span className="text-[14px] text-[var(--op-muted)]">Sign out on this device</span>
+                <button type="button" onClick={logout} className={`${btn} border-[1.5px] border-[var(--op-rust)] bg-transparent text-[var(--op-rust)]`}>Log out</button>
               </div>
             </>
           )}

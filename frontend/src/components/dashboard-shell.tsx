@@ -3,6 +3,7 @@ import { Link, useNavigate, useRouteContext, useRouterState } from "@tanstack/re
 
 import { API } from "@/lib/api"
 import { Avatar } from "@/components/op"
+import { ThemeToggle } from "@/components/theme-toggle"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -54,7 +55,7 @@ export function Logo({ size = 34 }: { size?: number }) {
 
 function Icon({ d, active }: { d: string; active?: boolean }) {
   return (
-    <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill={active ? "#FFE6D5" : "none"} stroke={active ? "#C2410C" : "#8A8A8E"} strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className="flex-none">
+    <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill={active ? "var(--op-peach)" : "none"} stroke={active ? "#C2410C" : "var(--op-muted-2)"} strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className="flex-none">
       <path d={d} />
     </svg>
   )
@@ -67,7 +68,7 @@ function Sidebar() {
 
   const row = "relative flex min-h-[42px] items-center gap-3 rounded-xl px-4 text-[15px] no-underline"
   const label = (text: string) => (
-    <div className="px-4 pb-2 text-xs font-semibold text-[#6E6E73] transition-opacity duration-200" style={{ opacity: open ? 1 : 0 }}>
+    <div className="px-4 pb-2 text-xs font-semibold text-[var(--op-muted)] transition-opacity duration-200" style={{ opacity: open ? 1 : 0 }}>
       {text}
     </div>
   )
@@ -82,10 +83,10 @@ function Sidebar() {
         // window is reactivated, which would reopen the rail with no mouse over it to close it.
         onFocus={(e) => e.target.matches(":focus-visible") && setOpen(true)}
         onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && setOpen(false)}
-        className="absolute inset-y-0 left-0 z-20 flex flex-col gap-0.5 overflow-x-hidden overflow-y-auto [scrollbar-width:none] whitespace-nowrap rounded-3xl bg-[#FAFAF8] px-3 pt-5 pb-3.5 transition-[width,box-shadow] duration-[240ms] ease-[cubic-bezier(.2,.8,.2,1)]"
+        className="absolute inset-y-0 left-0 z-20 flex flex-col gap-0.5 overflow-x-hidden overflow-y-auto [scrollbar-width:none] whitespace-nowrap rounded-3xl bg-[var(--op-panel)] px-3 pt-5 pb-3.5 transition-[width,box-shadow] duration-[240ms] ease-[cubic-bezier(.2,.8,.2,1)]"
         style={{ width: open ? 236 : 76, boxShadow: open ? "0 18px 40px rgba(20,20,20,0.14), 0 0 0 1px rgba(20,20,20,0.04)" : "none" }}
       >
-        <Link to="/dashboard" className="flex items-center gap-2.5 pb-[22px] pl-[9px] text-[#141414] no-underline">
+        <Link to="/dashboard" className="flex items-center gap-2.5 pb-[22px] pl-[9px] text-[var(--op-ink)] no-underline">
           <Logo />
           {open && <span className="op-display text-xl font-bold tracking-[-0.035em]">OpenPing</span>}
         </Link>
@@ -99,7 +100,7 @@ function Sidebar() {
               to={n.to}
               aria-label={open ? undefined : n.label}
               title={open ? undefined : n.label}
-              className={`${row} ${on ? "font-semibold text-[#141414]" : "font-medium text-[#6E6E73] hover:text-[#141414]"}`}
+              className={`${row} ${on ? "font-semibold text-[var(--op-ink)]" : "font-medium text-[var(--op-muted)] hover:text-[var(--op-ink)]"}`}
             >
               <span className="absolute -left-3 top-[9px] h-6 w-1 rounded-r" style={{ background: on ? "#E2560F" : "transparent" }} />
               <Icon d={ICON[n.id]} active={on} />
@@ -116,19 +117,19 @@ function Sidebar() {
               to={n.to}
               aria-label={open ? undefined : n.label}
               title={open ? undefined : n.label}
-              className={`${row} ${isActive(n.to) ? "font-semibold text-[#141414]" : "font-medium text-[#6E6E73] hover:text-[#141414]"}`}
+              className={`${row} ${isActive(n.to) ? "font-semibold text-[var(--op-ink)]" : "font-medium text-[var(--op-muted)] hover:text-[var(--op-ink)]"}`}
             >
               <span className="absolute -left-3 top-[9px] h-6 w-1 rounded-r" style={{ background: isActive(n.to) ? "#E2560F" : "transparent" }} />
               <Icon d={ICON[n.id]} active={isActive(n.to)} />
               {open && <span className="flex-1">{n.label}</span>}
             </Link>
           ) : (
-          <span key={n.id} aria-label={`${n.label}, coming soon`} title={open ? undefined : `${n.label} (coming soon)`} className={`${row} cursor-default font-medium text-[#6E6E73]`}>
+          <span key={n.id} aria-label={`${n.label}, coming soon`} title={open ? undefined : `${n.label} (coming soon)`} className={`${row} cursor-default font-medium text-[var(--op-muted)]`}>
             <Icon d={ICON[n.id]} />
             {open && (
               <>
                 <span className="flex-1">{n.label}</span>
-                <span className="rounded-md bg-[#FFE6D5] px-1.5 py-0.5 text-[11px] font-semibold text-[#9A3412]">Soon</span>
+                <span className="rounded-md bg-[var(--op-peach)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--op-rust)]">Soon</span>
               </>
             )}
           </span>
@@ -193,7 +194,7 @@ function TopBar() {
   }
 
   return (
-    <div className="flex items-center justify-between gap-2.5 rounded-[20px] bg-[#FAFAF8] py-2 pr-3 pl-2.5">
+    <div className="flex items-center justify-between gap-2.5 rounded-[20px] bg-[var(--op-panel)] py-2 pr-3 pl-2.5">
       <Link to="/dashboard" className="md:hidden" aria-label="Overview"><Logo size={30} /></Link>
       <form
         role="search"
@@ -203,20 +204,21 @@ function TopBar() {
           navigate({ to: "/dashboard/contacts", search: { q: search.current?.value.trim() || undefined } })
         }}
       >
-        <label className="flex min-h-8 items-center gap-[7px] rounded-full bg-[#F0EFEB] pr-[5px] pl-3 text-[13px] shadow-[inset_0_1px_2px_rgba(20,20,20,0.07),inset_0_0_0_1px_rgba(20,20,20,0.03)] transition-[background,box-shadow] duration-200 focus-within:bg-white focus-within:shadow-[0_0_0_1px_#E8A57E,0_0_0_4px_rgba(226,86,15,0.12),0_4px_14px_rgba(124,45,18,0.08)] hover:bg-[#EBEAE5]">
-          <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#6E6E73" strokeWidth="1.7" strokeLinecap="round"><circle cx="11" cy="11" r="6.5" /><path d="m20 20-4-4" /></svg>
+        <label className="flex min-h-8 items-center gap-[7px] rounded-full bg-[var(--op-field)] pr-[5px] pl-3 text-[13px] shadow-[inset_0_1px_2px_rgba(20,20,20,0.07),inset_0_0_0_1px_rgba(20,20,20,0.03)] transition-[background,box-shadow] duration-200 focus-within:bg-[var(--op-card)] focus-within:shadow-[0_0_0_1px_#E8A57E,0_0_0_4px_rgba(226,86,15,0.12),0_4px_14px_rgba(124,45,18,0.08)] hover:bg-[var(--op-field-hover)]">
+          <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--op-muted)" strokeWidth="1.7" strokeLinecap="round"><circle cx="11" cy="11" r="6.5" /><path d="m20 20-4-4" /></svg>
           <span className="sr-only">Search contacts</span>
-          <input ref={search} type="search" placeholder="Search contacts" className="min-w-0 flex-1 border-0 bg-transparent text-[#141414] outline-none" />
-          <kbd className="hidden rounded-md bg-white px-1.5 py-0.5 font-sans text-[11px] font-semibold text-[#57575B] shadow-[0_1px_1.5px_rgba(20,20,20,0.14),0_0_0_0.5px_rgba(20,20,20,0.06)] sm:block">⌘K</kbd>
+          <input ref={search} type="search" placeholder="Search contacts" className="min-w-0 flex-1 border-0 bg-transparent text-[var(--op-ink)] outline-none" />
+          <kbd className="hidden rounded-md bg-[var(--op-card)] px-1.5 py-0.5 font-sans text-[11px] font-semibold text-[var(--op-ink-3)] shadow-[0_1px_1.5px_rgba(20,20,20,0.14),0_0_0_0.5px_rgba(20,20,20,0.06)] sm:block">⌘K</kbd>
         </label>
       </form>
       <div className="flex items-center gap-2.5">
+        <ThemeToggle />
         <Link
           to="/dashboard/inbox"
           aria-label={unread ? "Inbox, unread messages" : "Inbox"}
-          className="relative flex size-9 items-center justify-center rounded-full bg-white shadow-[0_1px_2px_rgba(20,20,20,0.06),0_0_0_1px_rgba(20,20,20,0.05)]"
+          className="relative flex size-9 items-center justify-center rounded-full bg-[var(--op-card)] shadow-[0_1px_2px_rgba(20,20,20,0.06),0_0_0_1px_rgba(20,20,20,0.05)]"
         >
-          <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="#141414" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M6.5 5h11A2.5 2.5 0 0 1 20 7.5v9a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5v-9A2.5 2.5 0 0 1 6.5 5zM4.5 7l7.5 5.5L19.5 7" /></svg>
+          <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="var(--op-ink)" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M6.5 5h11A2.5 2.5 0 0 1 20 7.5v9a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5v-9A2.5 2.5 0 0 1 6.5 5zM4.5 7l7.5 5.5L19.5 7" /></svg>
           {unread && <span className="absolute top-[7px] right-2 size-2 rounded-full border-2 border-white bg-[#F2551B] box-content" />}
         </Link>
         <DropdownMenu>
@@ -224,28 +226,28 @@ function TopBar() {
             <Avatar name={name} size={34} />
             <span className="hidden flex-col leading-[1.3] sm:flex">
               <span className="text-sm font-semibold">{name}</span>
-              {sub && <span className="text-xs text-[#6E6E73]">{sub}</span>}
+              {sub && <span className="text-xs text-[var(--op-muted)]">{sub}</span>}
             </span>
           </DropdownMenuTrigger>
           {/* Portalled outside .op-app, so it opts back into the dashboard font here. */}
-          <DropdownMenuContent align="end" className="op-app min-w-60 rounded-2xl border-[#EEEEEA] p-1.5 shadow-[0_18px_40px_rgba(20,20,20,0.14)]">
+          <DropdownMenuContent align="end" className="op-app min-w-60 rounded-2xl border-[var(--op-line)] p-1.5 shadow-[0_18px_40px_rgba(20,20,20,0.14)]">
             <DropdownMenuLabel className="flex items-center gap-3 px-2.5 py-2 font-normal">
               <Avatar name={name} size={36} />
               <span className="flex min-w-0 flex-col leading-tight">
-                <span className="truncate text-[14px] font-semibold text-[#141414]">{name}</span>
-                <span className="truncate text-[12px] text-[#6E6E73]">{user.email}</span>
+                <span className="truncate text-[14px] font-semibold text-[var(--op-ink)]">{name}</span>
+                <span className="truncate text-[12px] text-[var(--op-muted)]">{user.email}</span>
               </span>
             </DropdownMenuLabel>
-            <DropdownMenuSeparator className="mx-1 my-1 bg-[#F1F1EF]" />
-            <DropdownMenuItem onClick={() => navigate({ to: "/dashboard/settings" })} className="cursor-pointer gap-3 rounded-xl px-2.5 py-2 text-[14px] focus:bg-[#FFF5EE]">
-              <span className="flex size-8 flex-none items-center justify-center rounded-lg bg-[#FFE6D5]">
+            <DropdownMenuSeparator className="mx-1 my-1 bg-[var(--op-line-2)]" />
+            <DropdownMenuItem onClick={() => navigate({ to: "/dashboard/settings" })} className="cursor-pointer gap-3 rounded-xl px-2.5 py-2 text-[14px] focus:bg-[var(--op-peach-2)]">
+              <span className="flex size-8 flex-none items-center justify-center rounded-lg bg-[var(--op-peach)]">
                 <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#C2410C" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={ICON.settings} /></svg>
               </span>
               Settings
             </DropdownMenuItem>
-            <DropdownMenuItem onClick={logout} className="cursor-pointer gap-3 rounded-xl px-2.5 py-2 text-[14px] text-[#A12A2A] focus:bg-[#FDF0F0] focus:text-[#A12A2A]">
-              <span className="flex size-8 flex-none items-center justify-center rounded-lg bg-[#FDF0F0]">
-                <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#A12A2A" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4M10 16l-4-4 4-4M6 12h10" /></svg>
+            <DropdownMenuItem onClick={logout} className="cursor-pointer gap-3 rounded-xl px-2.5 py-2 text-[14px] text-[var(--op-bad)] focus:bg-[var(--op-bad-bg)] focus:text-[var(--op-bad)]">
+              <span className="flex size-8 flex-none items-center justify-center rounded-lg bg-[var(--op-bad-bg)]">
+                <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--op-bad)" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4M10 16l-4-4 4-4M6 12h10" /></svg>
               </span>
               Log out
             </DropdownMenuItem>
@@ -260,11 +262,11 @@ function TopBar() {
 function MobileNav() {
   const path = useRouterState({ select: (s) => s.location.pathname })
   return (
-    <nav aria-label="Primary" className="flex gap-1 overflow-x-auto rounded-[20px] bg-[#FAFAF8] p-1.5 md:hidden">
+    <nav aria-label="Primary" className="flex gap-1 overflow-x-auto rounded-[20px] bg-[var(--op-panel)] p-1.5 md:hidden">
       {[...MENU, ...GENERAL.filter((n) => n.to)].map((n) => {
         const on = n.to === "/dashboard" ? path === "/dashboard" || path === "/dashboard/" : path.startsWith(n.to!)
         return (
-          <Link key={n.id} to={n.to} className={`flex flex-none items-center gap-2 rounded-xl px-3 py-2 text-sm no-underline ${on ? "bg-white font-semibold text-[#141414]" : "text-[#6E6E73]"}`}>
+          <Link key={n.id} to={n.to} className={`flex flex-none items-center gap-2 rounded-xl px-3 py-2 text-sm no-underline ${on ? "bg-[var(--op-card)] font-semibold text-[var(--op-ink)]" : "text-[var(--op-muted)]"}`}>
             <Icon d={ICON[n.id]} active={on} />
             {n.label}
           </Link>
@@ -276,7 +278,7 @@ function MobileNav() {
 
 export function DashboardShell({ children }: { children: React.ReactNode }) {
   return (
-    <div className="op-app flex min-h-dvh gap-3 bg-[#EDEDEB] p-3 text-sm text-[#141414]">
+    <div className="op-app flex min-h-dvh gap-3 bg-[var(--op-bg)] p-3 text-sm text-[var(--op-ink)]">
       <Sidebar />
       <div className="flex min-w-0 flex-1 flex-col gap-3">
         <TopBar />

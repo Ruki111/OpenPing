@@ -37,14 +37,14 @@ const QUALITY_DOT: Record<string, string> = {
 };
 
 const STATUS_STYLES: Record<string, string> = {
-  APPROVED: "border-[#C7E6D1] bg-[#EEF8F1] text-[#16692E]",
-  PENDING: "border-[#F3DFAE] bg-[#FFF8E6] text-[#8A5A00]",
-  IN_APPEAL: "border-[#F3DFAE] bg-[#FFF8E6] text-[#8A5A00]",
-  REJECTED: "border-[#F2CFCF] bg-[#FDF0F0] text-[#A12A2A]",
-  DISABLED: "border-[#F2CFCF] bg-[#FDF0F0] text-[#A12A2A]",
-  PAUSED: "border-[#F1CDB3] bg-[#FFF5EE] text-[#9A3412]",
-  DELETED: "border-transparent bg-[#F4F4F2] text-[#6E6E73]",
-  PENDING_DELETION: "border-transparent bg-[#F4F4F2] text-[#6E6E73]",
+  APPROVED: "border-[var(--op-ok-line)] bg-[var(--op-ok-bg)] text-[var(--op-ok)]",
+  PENDING: "border-[var(--op-warn-line)] bg-[var(--op-warn-bg)] text-[var(--op-warn)]",
+  IN_APPEAL: "border-[var(--op-warn-line)] bg-[var(--op-warn-bg)] text-[var(--op-warn)]",
+  REJECTED: "border-[var(--op-bad-line)] bg-[var(--op-bad-bg)] text-[var(--op-bad)]",
+  DISABLED: "border-[var(--op-bad-line)] bg-[var(--op-bad-bg)] text-[var(--op-bad)]",
+  PAUSED: "border-[var(--op-peach-line)] bg-[var(--op-peach-2)] text-[var(--op-rust)]",
+  DELETED: "border-transparent bg-[var(--op-chip)] text-[var(--op-muted)]",
+  PENDING_DELETION: "border-transparent bg-[var(--op-chip)] text-[var(--op-muted)]",
 };
 
 const GROUPS = {
@@ -56,7 +56,7 @@ const GROUPS = {
 type Group = keyof typeof GROUPS;
 
 const chip = (on: boolean) =>
-  `flex min-h-8 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-[13px] font-semibold ${on ? "border-[#141414] bg-[#141414] text-white" : "border-[#EEEEEA] bg-white text-[#141414]"}`;
+  `flex min-h-8 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-[13px] font-semibold ${on ? "border-[var(--op-ink)] bg-[var(--op-solid)] text-white" : "border-[var(--op-line)] bg-[var(--op-card)] text-[var(--op-ink)]"}`;
 
 function TemplatesPage() {
   const [templates, setTemplates] = useState<Template[]>([]);
@@ -162,7 +162,7 @@ function TemplatesPage() {
         <div className="op-flame flex flex-col gap-2 rounded-[22px] px-5 py-[18px]">
           <span className="text-[15px] font-semibold">Templates</span>
           <span className="op-display text-[40px] leading-none font-semibold tracking-[-0.04em]">{n("all")}</span>
-          <span className="text-[13px] text-[#FFE6D5]">Synced with Meta</span>
+          <span className="text-[13px] text-[var(--op-peach)]">Synced with Meta</span>
         </div>
         {([
           ["approved", "Ready to send"],
@@ -171,8 +171,8 @@ function TemplatesPage() {
         ] as [Group, string][]).map(([g, note]) => (
           <div key={g} className={`${card} flex flex-col gap-2 px-5 py-[18px]`}>
             <span className="text-[15px] font-semibold">{GROUPS[g].label}</span>
-            <span className={`op-display text-[40px] leading-none font-semibold tracking-[-0.04em] ${g === "attention" && n(g) !== "0" && n(g) !== "–" ? "text-[#A12A2A]" : ""}`}>{n(g)}</span>
-            <span className="text-[13px] text-[#9A3412]">{note}</span>
+            <span className={`op-display text-[40px] leading-none font-semibold tracking-[-0.04em] ${g === "attention" && n(g) !== "0" && n(g) !== "–" ? "text-[var(--op-bad)]" : ""}`}>{n(g)}</span>
+            <span className="text-[13px] text-[var(--op-rust)]">{note}</span>
           </div>
         ))}
       </section>
@@ -197,8 +197,8 @@ function TemplatesPage() {
             </div>
           )}
         </div>
-        <label className="flex min-h-9 w-full max-w-[260px] items-center gap-2 rounded-full bg-[#F0EFEB] px-3 shadow-[inset_0_1px_2px_rgba(20,20,20,0.07)] focus-within:bg-white focus-within:shadow-[0_0_0_1px_#E8A57E,0_0_0_4px_rgba(226,86,15,0.12)]">
-          <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#6E6E73" strokeWidth="1.7" strokeLinecap="round"><circle cx="11" cy="11" r="6.5" /><path d="m20 20-4-4" /></svg>
+        <label className="flex min-h-9 w-full max-w-[260px] items-center gap-2 rounded-full bg-[var(--op-field)] px-3 shadow-[inset_0_1px_2px_rgba(20,20,20,0.07)] focus-within:bg-[var(--op-card)] focus-within:shadow-[0_0_0_1px_#E8A57E,0_0_0_4px_rgba(226,86,15,0.12)]">
+          <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--op-muted)" strokeWidth="1.7" strokeLinecap="round"><circle cx="11" cy="11" r="6.5" /><path d="m20 20-4-4" /></svg>
           <span className="sr-only">Search templates</span>
           <input type="search" placeholder="Search by name" value={query} onChange={(e) => setQuery(e.target.value)} className="min-w-0 flex-1 border-0 bg-transparent text-[13px] outline-none" />
         </label>
@@ -211,41 +211,41 @@ function TemplatesPage() {
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <h2 className="m-0 truncate font-mono text-[14px] font-semibold" title={t.name}>{t.name}</h2>
-                  <div className="mt-1 flex flex-wrap items-center gap-x-1.5 text-xs text-[#6E6E73]">
+                  <div className="mt-1 flex flex-wrap items-center gap-x-1.5 text-xs text-[var(--op-muted)]">
                     <span>{t.category.charAt(0) + t.category.slice(1).toLowerCase()}</span>·<span>{t.language}</span>·<span>{TEMPLATE_TYPE_LABELS[t.components?.type ?? "STANDARD"]}</span>
                     {t.channel !== "whatsapp" && <>·<span>{t.channel}</span></>}
                   </div>
                 </div>
-                <span className={`flex-none rounded-md border px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap ${STATUS_STYLES[t.status] ?? "border-transparent bg-[#F4F4F2] text-[#3A3A3C]"}`}>{t.status.replace(/_/g, " ")}</span>
+                <span className={`flex-none rounded-md border px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap ${STATUS_STYLES[t.status] ?? "border-transparent bg-[var(--op-chip)] text-[var(--op-ink-2)]"}`}>{t.status.replace(/_/g, " ")}</span>
               </div>
 
               <Preview c={t.components} />
 
-              {t.rejected_reason && <p className="m-0 rounded-xl bg-[#FDF0F0] px-3 py-2 text-xs text-[#A12A2A]">{t.rejected_reason}</p>}
+              {t.rejected_reason && <p className="m-0 rounded-xl bg-[var(--op-bad-bg)] px-3 py-2 text-xs text-[var(--op-bad)]">{t.rejected_reason}</p>}
 
               <div className="mt-auto flex flex-wrap items-center gap-2 pt-1">
                 {t.quality_score && t.quality_score !== "UNKNOWN" && (
-                  <span className="flex items-center gap-1.5 text-xs text-[#6E6E73]" title="Meta's quality rating for this template">
-                    <span className={`size-2 rounded-full ${QUALITY_DOT[t.quality_score] ?? "bg-[#DADAD6]"}`} />
+                  <span className="flex items-center gap-1.5 text-xs text-[var(--op-muted)]" title="Meta's quality rating for this template">
+                    <span className={`size-2 rounded-full ${QUALITY_DOT[t.quality_score] ?? "bg-[var(--op-line-3)]"}`} />
                     Quality {t.quality_score.toLowerCase()}
                   </span>
                 )}
                 <span className="flex-1" />
                 {t.status === "APPROVED" && t.channel === "whatsapp" && (
-                  <Link to="/dashboard/broadcasts/new" className="flex min-h-8 items-center rounded-full bg-[#141414] px-3 text-xs font-semibold text-white no-underline">Use in campaign</Link>
+                  <Link to="/dashboard/broadcasts/new" className="flex min-h-8 items-center rounded-full bg-[var(--op-solid)] px-3 text-xs font-semibold text-white no-underline">Use in campaign</Link>
                 )}
                 {EDITABLE.has(t.status) && (
-                  <Link to="/dashboard/templates/$id/edit" params={{ id: String(t.id) }} className="flex min-h-8 items-center rounded-full border border-[#DADAD6] bg-white px-3 text-xs font-semibold text-[#141414] no-underline">Edit</Link>
+                  <Link to="/dashboard/templates/$id/edit" params={{ id: String(t.id) }} className="flex min-h-8 items-center rounded-full border border-[var(--op-line-3)] bg-[var(--op-card)] px-3 text-xs font-semibold text-[var(--op-ink)] no-underline">Edit</Link>
                 )}
-                <button type="button" onClick={() => confirmDelete(t)} aria-label={`Delete ${t.name}`} className="flex size-8 cursor-pointer items-center justify-center rounded-full border border-[#F2CFCF] bg-[#FDF0F0]">
-                  <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#A12A2A" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 12.5h9l1-12.5" /></svg>
+                <button type="button" onClick={() => confirmDelete(t)} aria-label={`Delete ${t.name}`} className="flex size-8 cursor-pointer items-center justify-center rounded-full border border-[var(--op-bad-line)] bg-[var(--op-bad-bg)]">
+                  <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--op-bad)" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 12.5h9l1-12.5" /></svg>
                 </button>
               </div>
             </article>
           ))}
         </section>
       ) : (
-        <div className={`${card} flex flex-col items-center gap-3 px-6 py-14 text-center text-[#6E6E73]`}>
+        <div className={`${card} flex flex-col items-center gap-3 px-6 py-14 text-center text-[var(--op-muted)]`}>
           {loading ? (
             "Loading…"
           ) : loadError ? (
@@ -276,7 +276,7 @@ const BUTTON_LABELS: Record<string, string> = { COPY_CODE: "Copy code", OTP: "Co
 // {{1}} / {{name}} placeholders as chips, so the parts filled at send time stand out.
 function marks(text: string) {
   return text.split(/(\{\{\s*[\w.]+\s*\}\})/).map((part, i) =>
-    /^\{\{/.test(part) ? <span key={i} className="rounded bg-[#FFE6D5] px-1 font-mono text-[11px] text-[#9A3412]">{part}</span> : part,
+    /^\{\{/.test(part) ? <span key={i} className="rounded bg-[var(--op-peach)] px-1 font-mono text-[11px] text-[var(--op-rust)]">{part}</span> : part,
   );
 }
 
@@ -284,22 +284,22 @@ function marks(text: string) {
 function Preview({ c }: { c: Components }) {
   const header = c?.header;
   return (
-    <div className="rounded-2xl bg-[#F4F1EC] p-2.5">
-      <div className="overflow-hidden rounded-[14px_14px_14px_4px] bg-white text-[13px] leading-[1.45] text-[#3A3A3C] shadow-[0_1px_1px_rgba(20,20,20,0.06)]">
+    <div className="rounded-2xl bg-[var(--op-sand)] p-2.5">
+      <div className="overflow-hidden rounded-[14px_14px_14px_4px] bg-[var(--op-card)] text-[13px] leading-[1.45] text-[var(--op-ink-2)] shadow-[0_1px_1px_rgba(20,20,20,0.06)]">
         {header?.format && header.format !== "TEXT" && (
-          <div className="op-soon flex h-16 items-center justify-center text-[11px] font-semibold tracking-wide text-[#9A3412] uppercase">{header.format.toLowerCase()} header</div>
+          <div className="op-soon flex h-16 items-center justify-center text-[11px] font-semibold tracking-wide text-[var(--op-rust)] uppercase">{header.format.toLowerCase()} header</div>
         )}
         <div className="px-3 py-2.5">
-          {header?.format === "TEXT" && header.text && <b className="mb-1 block font-semibold text-[#141414]">{marks(header.text)}</b>}
-          <p className="m-0 line-clamp-5 break-words whitespace-pre-wrap">{c?.body?.text ? marks(c.body.text) : <span className="text-[#8A8A8E]">No body text</span>}</p>
-          {c?.footer?.text && <p className="m-0 mt-1.5 text-[11px] text-[#8A8A8E]">{c.footer.text}</p>}
+          {header?.format === "TEXT" && header.text && <b className="mb-1 block font-semibold text-[var(--op-ink)]">{marks(header.text)}</b>}
+          <p className="m-0 line-clamp-5 break-words whitespace-pre-wrap">{c?.body?.text ? marks(c.body.text) : <span className="text-[var(--op-muted-2)]">No body text</span>}</p>
+          {c?.footer?.text && <p className="m-0 mt-1.5 text-[11px] text-[var(--op-muted-2)]">{c.footer.text}</p>}
         </div>
         {!!c?.buttons?.length && (
-          <div className="flex flex-col border-t border-[#F1F1EF]">
+          <div className="flex flex-col border-t border-[var(--op-line-2)]">
             {c.buttons.slice(0, 3).map((b, i) => (
-              <span key={i} className="border-b border-[#F1F1EF] py-1.5 text-center text-[12px] font-semibold text-[#C2410C] last:border-b-0">{b.text || BUTTON_LABELS[b.type ?? ""] || "Button"}</span>
+              <span key={i} className="border-b border-[var(--op-line-2)] py-1.5 text-center text-[12px] font-semibold text-[#C2410C] last:border-b-0">{b.text || BUTTON_LABELS[b.type ?? ""] || "Button"}</span>
             ))}
-            {c.buttons.length > 3 && <span className="py-1 text-center text-[11px] text-[#8A8A8E]">+{c.buttons.length - 3} more</span>}
+            {c.buttons.length > 3 && <span className="py-1 text-center text-[11px] text-[var(--op-muted-2)]">+{c.buttons.length - 3} more</span>}
           </div>
         )}
       </div>

@@ -64,10 +64,10 @@ function EditTemplatePage() {
       <BackHeader
         back={<Link to="/dashboard/templates" aria-label="Back to templates" className={backBtn}><BackIcon /></Link>}
         title="Edit template"
-        subtitle={name ? <><span className="font-mono text-[14px] text-[#141414]">{name}</span> · Meta replaces every component on an edit, so the whole template is sent again.</> : "Meta replaces every component on an edit, so the whole template is sent again."}
+        subtitle={name ? <><span className="font-mono text-[14px] text-[var(--op-ink)]">{name}</span> · Meta replaces every component on an edit, so the whole template is sent again.</> : "Meta replaces every component on an edit, so the whole template is sent again."}
       />
       {loading ? (
-        <p className="m-0 text-sm text-[#6E6E73]">Loading…</p>
+        <p className="m-0 text-sm text-[var(--op-muted)]">Loading…</p>
       ) : (
             <TemplateForm
               submitLabel="Resubmit for review"

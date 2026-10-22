@@ -15,7 +15,7 @@ function DashboardLayout() {
   return (
     <TooltipProvider>
       <DashboardShell>
-        <main className="flex min-w-0 flex-1 flex-col rounded-3xl bg-[#FAFAF8]">
+        <main className="flex min-w-0 flex-1 flex-col rounded-3xl bg-[var(--op-panel)]">
           <OnboardingGate>
             <Outlet />
           </OnboardingGate>

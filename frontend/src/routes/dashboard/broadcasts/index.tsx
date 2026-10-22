@@ -34,8 +34,8 @@ const VIEWS = {
 } as const;
 type View = keyof typeof VIEWS;
 
-const th = "border-y border-[#F1F1EF] px-3 py-2.5 text-left font-medium";
-const td = "border-b border-[#F4F4F2] px-3 py-3";
+const th = "border-y border-[var(--op-line-2)] px-3 py-2.5 text-left font-medium";
+const td = "border-b border-[var(--op-chip)] px-3 py-3";
 
 function BroadcastsPage() {
   const navigate = useNavigate();
@@ -103,7 +103,7 @@ function BroadcastsPage() {
         <div className="op-flame flex flex-col gap-2 rounded-[22px] px-5 py-[18px]">
           <span className="text-[15px] font-semibold">Campaigns</span>
           <span className="op-display text-[40px] leading-none font-semibold tracking-[-0.04em]">{fmt(total)}</span>
-          <span className="text-[13px] text-[#FFE6D5]">{total > LIMIT ? `Showing the latest ${LIMIT}` : "All time"}</span>
+          <span className="text-[13px] text-[var(--op-peach)]">{total > LIMIT ? `Showing the latest ${LIMIT}` : "All time"}</span>
         </div>
         {[
           { label: "Messages sent", value: fmt(t.sent), note: `${fmt(t.failed)} failed` },
@@ -113,7 +113,7 @@ function BroadcastsPage() {
           <div key={s.label} className={`${card} flex flex-col gap-2 px-5 py-[18px]`}>
             <span className="text-[15px] font-semibold">{s.label}</span>
             <span className="op-display text-[40px] leading-none font-semibold tracking-[-0.04em]">{s.value}</span>
-            <span className="text-[13px] text-[#9A3412]">{s.note}</span>
+            <span className="text-[13px] text-[var(--op-rust)]">{s.note}</span>
           </div>
         ))}
       </section>
@@ -130,7 +130,7 @@ function BroadcastsPage() {
                   type="button"
                   aria-pressed={on}
                   onClick={() => setView(key)}
-                  className={`flex min-h-8 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-[13px] font-semibold ${on ? "border-[#141414] bg-[#141414] text-white" : "border-[#EEEEEA] bg-white text-[#141414]"}`}
+                  className={`flex min-h-8 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-[13px] font-semibold ${on ? "border-[var(--op-ink)] bg-[var(--op-solid)] text-white" : "border-[var(--op-line)] bg-[var(--op-card)] text-[var(--op-ink)]"}`}
                 >
                   {VIEWS[key].label}
                   <span className="text-[11px] opacity-70">{count}</span>
@@ -138,8 +138,8 @@ function BroadcastsPage() {
               );
             })}
           </div>
-          <label className="flex min-h-9 w-full max-w-[260px] items-center gap-2 rounded-full bg-[#F0EFEB] px-3 shadow-[inset_0_1px_2px_rgba(20,20,20,0.07)] focus-within:bg-white focus-within:shadow-[0_0_0_1px_#E8A57E,0_0_0_4px_rgba(226,86,15,0.12)]">
-            <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#6E6E73" strokeWidth="1.7" strokeLinecap="round"><circle cx="11" cy="11" r="6.5" /><path d="m20 20-4-4" /></svg>
+          <label className="flex min-h-9 w-full max-w-[260px] items-center gap-2 rounded-full bg-[var(--op-field)] px-3 shadow-[inset_0_1px_2px_rgba(20,20,20,0.07)] focus-within:bg-[var(--op-card)] focus-within:shadow-[0_0_0_1px_#E8A57E,0_0_0_4px_rgba(226,86,15,0.12)]">
+            <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--op-muted)" strokeWidth="1.7" strokeLinecap="round"><circle cx="11" cy="11" r="6.5" /><path d="m20 20-4-4" /></svg>
             <span className="sr-only">Search campaigns</span>
             <input type="search" placeholder="Search name or template" value={query} onChange={(e) => setQuery(e.target.value)} className="min-w-0 flex-1 border-0 bg-transparent text-[13px] outline-none" />
           </label>
@@ -148,7 +148,7 @@ function BroadcastsPage() {
         <div className="overflow-x-auto">
           <table className="w-full min-w-[820px] border-collapse text-[13px]">
             <thead>
-              <tr className="text-[#6E6E73]">
+              <tr className="text-[var(--op-muted)]">
                 <th className={`${th} pl-[18px]`}>Campaign</th>
                 <th className={th}>Template</th>
                 <th className={th}>Status</th>
@@ -162,25 +162,25 @@ function BroadcastsPage() {
                 <tr
                   key={b.id}
                   onClick={() => navigate({ to: "/dashboard/broadcasts/$id", params: { id: String(b.id) } })}
-                  className="cursor-pointer hover:bg-[#FFFAF6]"
+                  className="cursor-pointer hover:bg-[var(--op-peach-4)]"
                 >
                   <td className={`${td} pl-[18px]`}>
                     <Link
                       to="/dashboard/broadcasts/$id"
                       params={{ id: String(b.id) }}
                       onClick={(e) => e.stopPropagation()}
-                      className="text-sm font-semibold text-[#141414] no-underline hover:underline"
+                      className="text-sm font-semibold text-[var(--op-ink)] no-underline hover:underline"
                     >
                       {b.name}
                     </Link>
-                    <div className="mt-0.5 text-xs text-[#6E6E73]">
+                    <div className="mt-0.5 text-xs text-[var(--op-muted)]">
                       {new Date(b.run_after).toLocaleString([], { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" })}
                     </div>
                   </td>
                   <td className={td}>
                     <span className="flex flex-wrap items-center gap-1.5">
                       <span className="font-mono text-xs">{b.template_name}</span>
-                      <span className="rounded-full bg-[#F4F4F2] px-2 py-0.5 text-[11px] font-semibold text-[#3A3A3C]">{b.category.toLowerCase()}</span>
+                      <span className="rounded-full bg-[var(--op-chip)] px-2 py-0.5 text-[11px] font-semibold text-[var(--op-ink-2)]">{b.category.toLowerCase()}</span>
                     </span>
                   </td>
                   <td className={td}>
@@ -193,15 +193,15 @@ function BroadcastsPage() {
                     <DeliveryBar counts={b.counts} total={b.total} />
                   </td>
                   <td className={`${td} pr-[18px]`}>
-                    <span aria-hidden="true" className="flex size-8 items-center justify-center rounded-full border border-[#DADAD6]">
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#141414" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="m9 6 6 6-6 6" /></svg>
+                    <span aria-hidden="true" className="flex size-8 items-center justify-center rounded-full border border-[var(--op-line-3)]">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--op-ink)" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="m9 6 6 6-6 6" /></svg>
                     </span>
                   </td>
                 </tr>
               ))}
               {!shown.length && (
                 <tr>
-                  <td colSpan={6} className="px-6 py-12 text-center text-[#6E6E73]">
+                  <td colSpan={6} className="px-6 py-12 text-center text-[var(--op-muted)]">
                     {loading ? (
                       "Loading…"
                     ) : loadError ? (

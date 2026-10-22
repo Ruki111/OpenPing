@@ -94,7 +94,7 @@ function OnboardingPage() {
   }
 
   const stepIndex = STEPS.findIndex((s) => s.key === step);
-  const code = "rounded-md bg-[#F4F4F2] px-1.5 py-0.5 font-mono text-[12px]";
+  const code = "rounded-md bg-[var(--op-chip)] px-1.5 py-0.5 font-mono text-[12px]";
 
   return (
     <AuthLayout
@@ -105,29 +105,29 @@ function OnboardingPage() {
     >
       <ol aria-label="Progress" className="m-0 mb-6 flex list-none gap-2 p-0">
         {STEPS.map((s, i) => (
-          <li key={s.key} className={`h-1.5 flex-1 rounded-full ${i <= stepIndex ? "bg-[#C2410C]" : "bg-[#EEEEEA]"}`}>
+          <li key={s.key} className={`h-1.5 flex-1 rounded-full ${i <= stepIndex ? "bg-[#C2410C]" : "bg-[var(--op-line)]"}`}>
             <span className="sr-only">{s.label}{i === stepIndex ? " (current)" : ""}</span>
           </li>
         ))}
       </ol>
 
       {step === "intro" && (
-        <div className="flex flex-col gap-4 text-sm leading-relaxed text-[#3A3A3C]">
+        <div className="flex flex-col gap-4 text-sm leading-relaxed text-[var(--op-ink-2)]">
           <p className="m-0">Have these four things ready from the Meta developer dashboard:</p>
           <ol className="m-0 flex flex-col gap-3 pl-5">
             <li>
-              <b className="text-[#141414]">Access token</b>: create a <i>System User</i> in Business Manager and generate a permanent token with{" "}
+              <b className="text-[var(--op-ink)]">Access token</b>: create a <i>System User</i> in Business Manager and generate a permanent token with{" "}
               <code className={code}>whatsapp_business_management</code> and <code className={code}>whatsapp_business_messaging</code>. The temporary
               24-hour token from the dashboard will stop working.
             </li>
             <li>
-              <b className="text-[#141414]">WhatsApp Business Account ID</b>: WhatsApp → API Setup.
+              <b className="text-[var(--op-ink)]">WhatsApp Business Account ID</b>: WhatsApp → API Setup.
             </li>
             <li>
-              <b className="text-[#141414]">Phone number ID</b>: the number you will send from, on the same page.
+              <b className="text-[var(--op-ink)]">Phone number ID</b>: the number you will send from, on the same page.
             </li>
             <li>
-              <b className="text-[#141414]">App secret</b>: App settings → Basic. OpenPing uses it to verify that webhooks really come from Meta.
+              <b className="text-[var(--op-ink)]">App secret</b>: App settings → Basic. OpenPing uses it to verify that webhooks really come from Meta.
             </li>
           </ol>
           <button type="button" onClick={() => setStep("credentials")} className={`${authPrimary} mt-2 sm:w-auto sm:self-start`}>
@@ -139,7 +139,7 @@ function OnboardingPage() {
       {step === "credentials" && (
         <form onSubmit={connect} className="flex flex-col gap-4">
           {connection?.connected && (
-            <p className="m-0 rounded-xl bg-[#FFF5EE] p-3 text-sm text-[#7C2D12] shadow-[inset_0_0_0_1px_#F1CDB3]">
+            <p className="m-0 rounded-xl bg-[var(--op-peach-2)] p-3 text-sm text-[var(--op-rust-2)] shadow-[inset_0_0_0_1px_var(--op-peach-line)]">
               Currently connected: {connection.display_phone_number ?? connection.phone_number_id} (token {connection.token_hint}). Submitting replaces it.
             </p>
           )}
@@ -147,7 +147,7 @@ function OnboardingPage() {
           <Field id="waba_id" label="WhatsApp Business Account ID" value={form.waba_id} onChange={set("waba_id")} />
           <Field id="phone_number_id" label="Phone number ID" value={form.phone_number_id} onChange={set("phone_number_id")} />
           <Field id="app_secret" label="App secret" type="password" value={form.app_secret} onChange={set("app_secret")} />
-          {error && <p role="alert" className="m-0 rounded-xl bg-[#FDF0F0] px-3 py-2 text-sm text-[#A12A2A]">{error}</p>}
+          {error && <p role="alert" className="m-0 rounded-xl bg-[var(--op-bad-bg)] px-3 py-2 text-sm text-[var(--op-bad)]">{error}</p>}
           <div className="mt-2 flex gap-2">
             <button type="button" onClick={() => setStep("intro")} className={`${authSecondary} w-auto! flex-none`}>
               Back
@@ -160,7 +160,7 @@ function OnboardingPage() {
       )}
 
       {step === "webhook" && connection?.connected && (
-        <div className="flex flex-col gap-4 text-sm leading-relaxed text-[#3A3A3C]">
+        <div className="flex flex-col gap-4 text-sm leading-relaxed text-[var(--op-ink-2)]">
           <p className="m-0">
             Connected
             {connection.display_phone_number ? ` as ${connection.display_phone_number}` : ""}
@@ -173,7 +173,7 @@ function OnboardingPage() {
           </p>
           <CopyField label="Callback URL" value={connection.webhook_url ?? ""} />
           <CopyField label="Verify token" value={connection.webhook_verify_token ?? ""} />
-          <p className="m-0 text-[#6E6E73]">
+          <p className="m-0 text-[var(--op-muted)]">
             Meta needs to reach that URL over the public internet. When running locally, expose the API with a tunnel first.
           </p>
           <button type="button" onClick={() => navigate({ to: "/dashboard" })} className={`${authPrimary} mt-2 sm:w-auto sm:self-start`}>

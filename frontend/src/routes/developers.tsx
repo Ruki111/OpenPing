@@ -48,7 +48,7 @@ const WEBHOOK_FIELDS = [
   "template_category_update",
 ]
 
-const card = "rounded-[24px] border border-[#EEEEEA] bg-white p-5 sm:p-6"
+const card = "rounded-[24px] border border-[var(--op-line)] bg-[var(--op-card)] p-5 sm:p-6"
 const h2 = "op-display m-0 text-[24px] leading-tight font-semibold tracking-[-0.02em]"
 
 function Terminal() {
@@ -75,13 +75,13 @@ function Terminal() {
 }
 
 function Box({ icon, name, sub, tone = "white" }: { icon: IconName; name: string; sub: string; tone?: "white" | "flame" | "dark" }) {
-  const bg = tone === "flame" ? "op-flame text-white" : tone === "dark" ? "bg-[#141414] text-white" : "bg-[#FAFAF8] text-[#141414]"
+  const bg = tone === "flame" ? "op-flame text-white" : tone === "dark" ? "bg-[var(--op-solid)] text-white" : "bg-[var(--op-panel)] text-[var(--op-ink)]"
   return (
     <div className={`flex items-center gap-3 rounded-2xl px-3.5 py-3 ${bg}`}>
       <Glyph d={ICON[icon]} tone={tone === "white" ? "peach" : "white"} size={34} />
       <span className="min-w-0">
         <span className="block text-[14px] font-semibold">{name}</span>
-        <span className={`block text-[12px] ${tone === "white" ? "text-[#6E6E73]" : "text-white/75"}`}>{sub}</span>
+        <span className={`block text-[12px] ${tone === "white" ? "text-[var(--op-muted)]" : "text-white/75"}`}>{sub}</span>
       </span>
     </div>
   )
@@ -99,21 +99,21 @@ function Developers() {
   return (
     <SiteLayout>
       <section className="grid gap-3 lg:grid-cols-12">
-        <div className="flex flex-col justify-between gap-8 rounded-[24px] bg-[#FAFAF8] p-6 sm:p-10 lg:col-span-6">
-          <span className="w-fit rounded-2xl bg-white px-3 py-1.5 text-[12px] font-semibold text-[#57575B] shadow-[0_0_0_1px_#EEEEEA] sm:rounded-full">Developers · self-hosting</span>
+        <div className="flex flex-col justify-between gap-8 rounded-[24px] bg-[var(--op-panel)] p-6 sm:p-10 lg:col-span-6">
+          <span className="w-fit rounded-2xl bg-[var(--op-card)] px-3 py-1.5 text-[12px] font-semibold text-[var(--op-ink-3)] shadow-[0_0_0_1px_var(--op-line)] sm:rounded-full">Developers · self-hosting</span>
           <div>
             <h1 className="op-display m-0 text-[40px] leading-[1.04] font-bold tracking-[-0.035em] text-balance min-[400px]:text-[46px] sm:text-[58px]">
               Up and running in <span className="text-[#C2410C]">a few commands.</span>
             </h1>
-            <p className="m-0 mt-5 max-w-lg text-[17px] leading-relaxed text-[#57575B]">
+            <p className="m-0 mt-5 max-w-lg text-[17px] leading-relaxed text-[var(--op-ink-3)]">
               OpenPing runs as Docker containers next to your own databases. You bring a WhatsApp Business number on Meta's Cloud
               API; the Compose file brings the rest.
             </p>
           </div>
           <div className="flex flex-wrap gap-2 text-[12px] font-semibold">
-            <span className="rounded-full bg-white px-3 py-1.5 shadow-[0_0_0_1px_#EEEEEA]">Docker Compose</span>
-            <span className="rounded-full bg-white px-3 py-1.5 shadow-[0_0_0_1px_#EEEEEA]">Apache 2.0</span>
-            <span className="flex items-center gap-2 rounded-full bg-white py-1.5 pr-1.5 pl-3 shadow-[0_0_0_1px_#EEEEEA]">Source on GitHub <SoonChip /></span>
+            <span className="rounded-full bg-[var(--op-card)] px-3 py-1.5 shadow-[0_0_0_1px_var(--op-line)]">Docker Compose</span>
+            <span className="rounded-full bg-[var(--op-card)] px-3 py-1.5 shadow-[0_0_0_1px_var(--op-line)]">Apache 2.0</span>
+            <span className="flex items-center gap-2 rounded-full bg-[var(--op-card)] py-1.5 pr-1.5 pl-3 shadow-[0_0_0_1px_var(--op-line)]">Source on GitHub <SoonChip /></span>
           </div>
         </div>
         <Terminal />
@@ -124,12 +124,12 @@ function Developers() {
           <div key={s.title} className={`${card} flex min-w-0 flex-col gap-3`}>
             <span className="flex items-center justify-between">
               <Glyph d={ICON[s.icon]} size={38} />
-              <span className={`op-display flex size-9 items-center justify-center rounded-full text-[15px] font-semibold text-white ${i === 3 ? "bg-[#C2410C]" : "bg-[#141414]"}`}>{i + 1}</span>
+              <span className={`op-display flex size-9 items-center justify-center rounded-full text-[15px] font-semibold text-white ${i === 3 ? "bg-[#C2410C]" : "bg-[var(--op-solid)]"}`}>{i + 1}</span>
             </span>
             <h2 className="m-0 text-[17px] font-semibold">{s.title}</h2>
-            <p className="m-0 text-[14px] leading-relaxed text-[#6E6E73]">{s.note}</p>
+            <p className="m-0 text-[14px] leading-relaxed text-[var(--op-muted)]">{s.note}</p>
             {s.code.length > 0 && (
-              <code className="mt-auto block overflow-x-auto rounded-xl bg-[#F4F4F2] px-3 py-2 font-mono text-[12px] whitespace-pre text-[#3A3A3C]">{s.code.join("\n")}</code>
+              <code className="mt-auto block overflow-x-auto rounded-xl bg-[var(--op-chip)] px-3 py-2 font-mono text-[12px] whitespace-pre text-[var(--op-ink-2)]">{s.code.join("\n")}</code>
             )}
           </div>
         ))}
@@ -139,7 +139,7 @@ function Developers() {
         <div className={`${card} flex flex-col gap-5 lg:col-span-7`}>
           <div>
             <h2 className={h2}>How it fits together</h2>
-            <p className="m-0 mt-1.5 text-[14px] text-[#6E6E73]">Services from docker-compose.yml.</p>
+            <p className="m-0 mt-1.5 text-[14px] text-[var(--op-muted)]">Services from docker-compose.yml.</p>
           </div>
           <div className="grid gap-2">
             <div className="grid gap-2 sm:grid-cols-2">
@@ -160,9 +160,9 @@ function Developers() {
             <h2 className={h2}>Local addresses</h2>
             <ul className="m-0 flex list-none flex-col p-0">
               {PORTS.map(([k, v]) => (
-                <li key={k} className="flex items-center justify-between gap-3 border-b border-[#F4F4F2] py-2.5 text-[14px] last:border-b-0">
+                <li key={k} className="flex items-center justify-between gap-3 border-b border-[var(--op-chip)] py-2.5 text-[14px] last:border-b-0">
                   <span className="font-semibold">{k}</span>
-                  <code className="rounded-lg bg-[#FFF5EE] px-2 py-1 font-mono text-[12px] text-[#9A3412]">{v}</code>
+                  <code className="rounded-lg bg-[var(--op-peach-2)] px-2 py-1 font-mono text-[12px] text-[var(--op-rust)]">{v}</code>
                 </li>
               ))}
             </ul>
@@ -172,14 +172,14 @@ function Developers() {
               <Glyph d={ICON.shield} size={38} />
               <h2 className={h2}>Receiving messages</h2>
             </span>
-            <p className="m-0 text-[14px] leading-relaxed text-[#6E6E73]">
+            <p className="m-0 text-[14px] leading-relaxed text-[var(--op-muted)]">
               Meta needs a public HTTPS address at{" "}
-              <code className="rounded bg-[#F4F4F2] px-1.5 py-0.5 font-mono text-[12px]">/webhooks/whatsapp</code>. Use a tunnel while
+              <code className="rounded bg-[var(--op-chip)] px-1.5 py-0.5 font-mono text-[12px]">/webhooks/whatsapp</code>. Use a tunnel while
               developing. Subscribe these fields:
             </p>
             <ul className="m-0 flex list-none flex-wrap gap-1.5 p-0">
               {WEBHOOK_FIELDS.map((f) => (
-                <li key={f} className="rounded-lg bg-[#FFF5EE] px-2 py-1 font-mono text-[11px] text-[#9A3412]">{f}</li>
+                <li key={f} className="rounded-lg bg-[var(--op-peach-2)] px-2 py-1 font-mono text-[11px] text-[var(--op-rust)]">{f}</li>
               ))}
             </ul>
           </div>
@@ -194,13 +194,13 @@ function Developers() {
           </span>
           <dl className="m-0 grid gap-2 sm:grid-cols-2">
             {SETTINGS.map(([k, v]) => (
-              <div key={k} className="rounded-2xl bg-[#FAFAF8] p-3.5">
-                <dt className="font-mono text-[12px] font-semibold break-all text-[#141414]">{k}</dt>
-                <dd className="m-0 mt-1 text-[13px] text-[#6E6E73]">{v}</dd>
+              <div key={k} className="rounded-2xl bg-[var(--op-panel)] p-3.5">
+                <dt className="font-mono text-[12px] font-semibold break-all text-[var(--op-ink)]">{k}</dt>
+                <dd className="m-0 mt-1 text-[13px] text-[var(--op-muted)]">{v}</dd>
               </div>
             ))}
           </dl>
-          <p className="m-0 text-[13px] text-[#6E6E73]">
+          <p className="m-0 text-[13px] text-[var(--op-muted)]">
             Full list in <code className="font-mono">api/.env.example</code>. Recreate the api service after changing them.
           </p>
         </div>
@@ -222,10 +222,10 @@ function Developers() {
         </div>
       </section>
 
-      <section className="flex flex-col items-stretch gap-5 rounded-[24px] bg-[#FAFAF8] p-6 sm:flex-row sm:items-center sm:justify-between sm:p-8">
+      <section className="flex flex-col items-stretch gap-5 rounded-[24px] bg-[var(--op-panel)] p-6 sm:flex-row sm:items-center sm:justify-between sm:p-8">
         <div>
           <h2 className="op-display m-0 text-[26px] leading-tight font-bold tracking-[-0.02em]">Running? Connect your number.</h2>
-          <p className="m-0 mt-1.5 text-[14px] text-[#6E6E73]">Sign in and onboarding walks you through the Meta credentials.</p>
+          <p className="m-0 mt-1.5 text-[14px] text-[var(--op-muted)]">Sign in and onboarding walks you through the Meta credentials.</p>
         </div>
         <Link to="/login" className={`${sitePrimary} flex-none`}>Sign in</Link>
       </section>

@@ -202,7 +202,7 @@ function ContactsPage() {
         <section aria-label="Import contacts" className={`${card} flex flex-col gap-5 p-5`}>
           <div>
             <h2 className="m-0 text-[17px] font-semibold">Import contacts</h2>
-            <p className="m-0 mt-1 text-[13px] text-[#6E6E73]">Upload a CSV or Excel file, then map its columns to our contact fields.</p>
+            <p className="m-0 mt-1 text-[13px] text-[var(--op-muted)]">Upload a CSV or Excel file, then map its columns to our contact fields.</p>
           </div>
           <div className="flex flex-col gap-2">
             <Label htmlFor="file">File (.csv, .xlsx)</Label>
@@ -211,7 +211,7 @@ function ContactsPage() {
               type="file"
               accept=".csv,.xlsx"
               onChange={onFileChange}
-              className="text-sm file:mr-4 file:cursor-pointer file:rounded-full file:border-[1.5px] file:border-[#9A3412] file:bg-transparent file:px-4 file:py-1.5 file:text-sm file:font-semibold file:text-[#9A3412]"
+              className="text-sm file:mr-4 file:cursor-pointer file:rounded-full file:border-[1.5px] file:border-[var(--op-rust)] file:bg-transparent file:px-4 file:py-1.5 file:text-sm file:font-semibold file:text-[var(--op-rust)]"
             />
           </div>
 
@@ -254,13 +254,13 @@ function ContactsPage() {
                 <button type="button" className={`${primaryBtn} min-h-10 pl-[22px]`} onClick={onUpload} disabled={loading || missingRequired.length > 0}>
                   {loading ? "Uploading…" : "Upload contacts"}
                 </button>
-                {missingRequired.length > 0 && <p className="m-0 text-sm text-[#6E6E73]">Map required fields: {missingRequired.join(", ")}</p>}
+                {missingRequired.length > 0 && <p className="m-0 text-sm text-[var(--op-muted)]">Map required fields: {missingRequired.join(", ")}</p>}
               </div>
             </div>
           )}
 
           {error && <p className="m-0 text-sm text-destructive">{error}</p>}
-          {result && <p className="m-0 text-sm text-[#16692E]">{result}</p>}
+          {result && <p className="m-0 text-sm text-[var(--op-ok)]">{result}</p>}
         </section>
       )}
 
@@ -268,7 +268,7 @@ function ContactsPage() {
         <div className="op-flame flex flex-col gap-3 rounded-[22px] px-5 pt-5 pb-[18px]">
           <span className="text-base font-semibold">All contacts</span>
           <div className="op-display text-[50px] leading-none font-semibold tracking-[-0.04em]">{total === null ? "–" : total.toLocaleString()}</div>
-          <div className="text-[13px] text-[#FFE6D5]">Shared across your team</div>
+          <div className="text-[13px] text-[var(--op-peach)]">Shared across your team</div>
         </div>
         {[
           ["Opted in", "Subscribed share of your audience"],
@@ -277,8 +277,8 @@ function ContactsPage() {
         ].map(([label, note]) => (
           <div key={label} className={`${card} flex flex-col gap-3 px-5 pt-5 pb-[18px]`}>
             <span className="text-base font-semibold">{label}</span>
-            <div className="op-display text-[50px] leading-none font-semibold tracking-[-0.04em] text-[#DADAD6]">–</div>
-            <div className="flex items-center gap-2 text-[13px] text-[#6E6E73]">
+            <div className="op-display text-[50px] leading-none font-semibold tracking-[-0.04em] text-[var(--op-line-3)]">–</div>
+            <div className="flex items-center gap-2 text-[13px] text-[var(--op-muted)]">
               <Soon />
               {note}
             </div>
@@ -334,7 +334,7 @@ function AddContact({ onAdded, onClose }: { onAdded: () => void; onClose: () => 
     }
   }
 
-  const field = "min-h-10 rounded-xl border border-[#DADAD6] bg-white px-3 text-sm outline-none focus:border-[#E8A57E] focus:shadow-[0_0_0_4px_rgba(226,86,15,0.12)]";
+  const field = "min-h-10 rounded-xl border border-[var(--op-line-3)] bg-[var(--op-card)] px-3 text-sm outline-none focus:border-[#E8A57E] focus:shadow-[0_0_0_4px_rgba(226,86,15,0.12)]";
   return (
     <form onSubmit={submit} aria-label="Add contact" className={`${card} flex flex-wrap items-end gap-3 p-5`}>
       <label className="flex min-w-[200px] flex-[2_1_200px] flex-col gap-1.5 text-[13px] font-medium">
@@ -377,10 +377,10 @@ function errorMessage(status: number, detail?: string): React.ReactNode {
 type Upload = { id: number; file_name: string; status: string; contacts: number; rows_done: number; created_at: string };
 
 const UPLOAD_STATUS: Record<string, string> = {
-  DONE: "border-[#C7E6D1] bg-[#EEF8F1] text-[#16692E]",
-  IMPORTING: "border-[#F3DFAE] bg-[#FFF8E6] text-[#8A5A00]",
-  FAILED: "border-[#F2CFCF] bg-[#FDF0F0] text-[#A12A2A]",
-  EXPIRED: "border-transparent bg-[#F4F4F2] text-[#6E6E73]",
+  DONE: "border-[var(--op-ok-line)] bg-[var(--op-ok-bg)] text-[var(--op-ok)]",
+  IMPORTING: "border-[var(--op-warn-line)] bg-[var(--op-warn-bg)] text-[var(--op-warn)]",
+  FAILED: "border-[var(--op-bad-line)] bg-[var(--op-bad-bg)] text-[var(--op-bad)]",
+  EXPIRED: "border-transparent bg-[var(--op-chip)] text-[var(--op-muted)]",
 };
 
 // Files imported here, newest first. Campaigns that pick contacts by hand save a "Selected
@@ -400,17 +400,17 @@ function RecentImports({ refreshKey, onImport }: { refreshKey: number; onImport:
         <button type="button" onClick={onImport} className="cursor-pointer border-0 bg-transparent p-0 text-xs font-semibold text-[#C2410C] hover:underline">Import CSV</button>
       </div>
       {uploads === null ? (
-        <p className="m-0 text-[13px] text-[#6E6E73]">Loading…</p>
+        <p className="m-0 text-[13px] text-[var(--op-muted)]">Loading…</p>
       ) : uploads.length ? (
         <ul className="m-0 flex list-none flex-col p-0">
           {uploads.map((u) => (
-            <li key={u.id} className="flex items-center gap-3 border-b border-[#F4F4F2] py-2.5 last:border-b-0">
-              <span className="flex size-9 flex-none items-center justify-center rounded-xl bg-[#FFF5EE]">
+            <li key={u.id} className="flex items-center gap-3 border-b border-[var(--op-chip)] py-2.5 last:border-b-0">
+              <span className="flex size-9 flex-none items-center justify-center rounded-xl bg-[var(--op-peach-2)]">
                 <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#C2410C" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M7.5 3.5h6l5 5v10a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2zM13.5 3.5v5h5" /></svg>
               </span>
               <span className="flex min-w-0 flex-1 flex-col">
                 <span className="truncate text-[13px] font-semibold" title={u.file_name}>{u.file_name}</span>
-                <span className="text-xs text-[#6E6E73]">
+                <span className="text-xs text-[var(--op-muted)]">
                   {u.contacts.toLocaleString()} {u.contacts === 1 ? "contact" : "contacts"} · {new Date(u.created_at).toLocaleDateString([], { day: "numeric", month: "short" })}
                 </span>
               </span>
@@ -421,7 +421,7 @@ function RecentImports({ refreshKey, onImport }: { refreshKey: number; onImport:
           ))}
         </ul>
       ) : (
-        <p className="m-0 rounded-2xl bg-[#FFF7F1] px-4 py-5 text-center text-[13px] text-[#6E6E73] shadow-[inset_0_0_0_1px_#F8DCC8]">No files imported yet. Import a CSV or Excel file to add many contacts at once.</p>
+        <p className="m-0 rounded-2xl bg-[var(--op-peach-3)] px-4 py-5 text-center text-[13px] text-[var(--op-muted)] shadow-[inset_0_0_0_1px_var(--op-peach-line-2)]">No files imported yet. Import a CSV or Excel file to add many contacts at once.</p>
       )}
     </section>
   );

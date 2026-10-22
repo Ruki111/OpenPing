@@ -1,5 +1,7 @@
 import { HeadContent, Outlet, Scripts, createRootRoute } from "@tanstack/react-router";
 
+import { ThemeProvider } from "next-themes";
+
 import appCss from "../styles.css?url";
 
 export const Route = createRootRoute({
@@ -32,12 +34,16 @@ export const Route = createRootRoute({
 
 function RootDocument({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className="h-full">
+    // next-themes sets class="dark" on <html> before React hydrates, so the attribute differs on purpose.
+    <html lang="en" className="h-full" suppressHydrationWarning>
       <head>
         <HeadContent />
       </head>
       <body className="min-h-full flex flex-col">
-        {children}
+        {/* Follows the OS light/dark setting until the user picks one with the toggle. */}
+        <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
+          {children}
+        </ThemeProvider>
         <Scripts />
       </body>
     </html>

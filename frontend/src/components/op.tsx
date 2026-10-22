@@ -1,19 +1,19 @@
 // Small building blocks shared by the dashboard pages (design: warm light, rounded cards).
 
-export const card = "rounded-[22px] border border-[#EEEEEA] bg-white"
+export const card = "rounded-[22px] border border-[var(--op-line)] bg-[var(--op-card)]"
 export const primaryBtn =
   "flex min-h-[46px] cursor-pointer items-center gap-2.5 rounded-full border-0 bg-[#C2410C] pr-[22px] pl-2 text-[15px] font-semibold text-white no-underline shadow-[0_1px_2px_rgba(124,45,18,0.2)] disabled:opacity-60"
 export const outlineBtn =
-  "flex min-h-[46px] cursor-pointer items-center rounded-full border-[1.5px] border-[#9A3412] bg-transparent px-[22px] text-[15px] font-semibold text-[#9A3412] no-underline"
+  "flex min-h-[46px] cursor-pointer items-center rounded-full border-[1.5px] border-[var(--op-rust)] bg-transparent px-[22px] text-[15px] font-semibold text-[var(--op-rust)] no-underline"
 
 export function Soon({ children = "Coming soon" }: { children?: React.ReactNode }) {
-  return <span className="rounded-md bg-[#FFE6D5] px-1.5 py-0.5 text-[11px] font-semibold whitespace-nowrap text-[#9A3412]">{children}</span>
+  return <span className="rounded-md bg-[var(--op-peach)] px-1.5 py-0.5 text-[11px] font-semibold whitespace-nowrap text-[var(--op-rust)]">{children}</span>
 }
 
 export function PlusDisc() {
   return (
     <span className="flex size-8 items-center justify-center rounded-full bg-white/18">
-      <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth="2.2" strokeLinecap="round"><path d="M12 5v14M5 12h14" /></svg>
+      <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--op-card)" strokeWidth="2.2" strokeLinecap="round"><path d="M12 5v14M5 12h14" /></svg>
     </span>
   )
 }
@@ -23,7 +23,7 @@ export function PageHeader({ title, subtitle, children }: { title: string; subti
     <header className="flex flex-wrap items-end justify-between gap-4">
       <div>
         <h1 className="op-display m-0 text-[34px] leading-tight font-bold tracking-[0.011em]">{title}</h1>
-        <div className="mt-1.5 text-[15px] text-[#6E6E73]">{subtitle}</div>
+        <div className="mt-1.5 text-[15px] text-[var(--op-muted)]">{subtitle}</div>
       </div>
       {children && <div className="flex flex-wrap gap-2.5">{children}</div>}
     </header>
@@ -32,7 +32,7 @@ export function PageHeader({ title, subtitle, children }: { title: string; subti
 
 export function Arrow({ light }: { light?: boolean }) {
   return (
-    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={light ? "#7C2D12" : "#141414"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={light ? "var(--op-rust-2)" : "var(--op-ink)"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
       <path d="M7 17 17 7M8 7h9v9" />
     </svg>
   )
@@ -85,10 +85,10 @@ export function Avatar({ name, size = 38 }: { name: string; size?: number }) {
 }
 
 export const STATUS = {
-  Subscribed: "bg-[#EEF8F1] text-[#16692E] shadow-[inset_0_0_0_1px_#C7E6D1]",
-  "Opted out": "bg-[#FDF0F0] text-[#A12A2A] shadow-[inset_0_0_0_1px_#F2CFCF]",
-  "No marketing": "bg-[#FFF8E6] text-[#8A5A00] shadow-[inset_0_0_0_1px_#F3DFAE]",
-  Brand: "bg-[#FFF5EE] text-[#9A3412] shadow-[inset_0_0_0_1px_#F1CDB3]",
+  Subscribed: "bg-[var(--op-ok-bg)] text-[var(--op-ok)] shadow-[inset_0_0_0_1px_var(--op-ok-line)]",
+  "Opted out": "bg-[var(--op-bad-bg)] text-[var(--op-bad)] shadow-[inset_0_0_0_1px_var(--op-bad-line)]",
+  "No marketing": "bg-[var(--op-warn-bg)] text-[var(--op-warn)] shadow-[inset_0_0_0_1px_var(--op-warn-line)]",
+  Brand: "bg-[var(--op-peach-2)] text-[var(--op-rust)] shadow-[inset_0_0_0_1px_var(--op-peach-line)]",
 } as const
 
 export function Chip({ tone, children }: { tone: keyof typeof STATUS; children: React.ReactNode }) {
@@ -102,16 +102,16 @@ export function BackHeader({ back, title, subtitle }: { back: React.ReactNode; t
       {back}
       <div className="min-w-0">
         <h1 className="op-display m-0 text-[30px] leading-tight font-bold tracking-[0.011em]">{title}</h1>
-        {subtitle && <p className="m-0 mt-1.5 text-[15px] text-[#6E6E73]">{subtitle}</p>}
+        {subtitle && <p className="m-0 mt-1.5 text-[15px] text-[var(--op-muted)]">{subtitle}</p>}
       </div>
     </header>
   )
 }
 
-export const backBtn = "mt-1.5 flex size-10 flex-none items-center justify-center rounded-full border border-[#DADAD6] bg-white"
+export const backBtn = "mt-1.5 flex size-10 flex-none items-center justify-center rounded-full border border-[var(--op-line-3)] bg-[var(--op-card)]"
 
 export function BackIcon() {
   return (
-    <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#141414" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="m15 6-6 6 6 6" /></svg>
+    <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--op-ink)" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="m15 6-6 6 6 6" /></svg>
   )
 }

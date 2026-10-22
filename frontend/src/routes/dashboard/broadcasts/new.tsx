@@ -36,7 +36,7 @@ export const Route = createFileRoute("/dashboard/broadcasts/new")({
 // {{1}} / {{name}} placeholders as chips, so the parts filled at send time stand out.
 function marks(text: string) {
   return text.split(/(\{\{\s*[\w.]+\s*\}\})/).map((part, i) =>
-    /^\{\{/.test(part) ? <span key={i} className="rounded bg-[#FFE6D5] px-1 font-mono text-[11px] text-[#9A3412]">{part}</span> : part,
+    /^\{\{/.test(part) ? <span key={i} className="rounded bg-[var(--op-peach)] px-1 font-mono text-[11px] text-[var(--op-rust)]">{part}</span> : part,
   );
 }
 
@@ -703,14 +703,14 @@ function NewBroadcastPage() {
                   role="radio"
                   aria-checked={on}
                   onClick={() => setAudience(value)}
-                  className={`flex cursor-pointer items-center gap-3 rounded-2xl border p-3.5 text-left ${on ? "border-[#C2410C] bg-[#FFF5EE] shadow-[0_0_0_3px_rgba(226,86,15,0.12)]" : "border-[#EEEEEA] bg-white hover:border-[#DADAD6]"}`}
+                  className={`flex cursor-pointer items-center gap-3 rounded-2xl border p-3.5 text-left ${on ? "border-[#C2410C] bg-[var(--op-peach-2)] shadow-[0_0_0_3px_rgba(226,86,15,0.12)]" : "border-[var(--op-line)] bg-[var(--op-card)] hover:border-[var(--op-line-3)]"}`}
                 >
-                  <span className={`flex size-9 flex-none items-center justify-center rounded-xl ${on ? "bg-[#C2410C]" : "bg-[#FFE6D5]"}`}>
+                  <span className={`flex size-9 flex-none items-center justify-center rounded-xl ${on ? "bg-[#C2410C]" : "bg-[var(--op-peach)]"}`}>
                     <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke={on ? "#FFFFFF" : "#C2410C"} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={d} /></svg>
                   </span>
                   <span className="min-w-0">
-                    <span className="block text-[14px] font-semibold text-[#141414]">{title}</span>
-                    <span className="block text-[12px] text-[#6E6E73]">{sub}</span>
+                    <span className="block text-[14px] font-semibold text-[var(--op-ink)]">{title}</span>
+                    <span className="block text-[12px] text-[var(--op-muted)]">{sub}</span>
                   </span>
                 </button>
               );
@@ -937,30 +937,30 @@ function NewBroadcastPage() {
 
       {/* Preview, summary and the send button stay in view while the form scrolls. */}
       <aside className="flex flex-col gap-4 lg:sticky lg:top-4">
-        <div className="rounded-[22px] border border-[#EEEEEA] bg-white p-5">
+        <div className="rounded-[22px] border border-[var(--op-line)] bg-[var(--op-card)] p-5">
           <p className="m-0 mb-3 text-sm font-medium">Message</p>
-          <div className="rounded-2xl bg-[#F4F1EC] p-3">
-            <div className="overflow-hidden rounded-[14px_14px_14px_4px] bg-white text-[13px] leading-[1.45] text-[#3A3A3C] shadow-[0_1px_1px_rgba(20,20,20,0.06)]">
+          <div className="rounded-2xl bg-[var(--op-sand)] p-3">
+            <div className="overflow-hidden rounded-[14px_14px_14px_4px] bg-[var(--op-card)] text-[13px] leading-[1.45] text-[var(--op-ink-2)] shadow-[0_1px_1px_rgba(20,20,20,0.06)]">
               {template?.components?.header?.format && template.components.header.format !== "TEXT" && (
-                <div className="op-soon flex h-16 items-center justify-center text-[11px] font-semibold tracking-wide text-[#9A3412] uppercase">
+                <div className="op-soon flex h-16 items-center justify-center text-[11px] font-semibold tracking-wide text-[var(--op-rust)] uppercase">
                   {template.components.header.format.toLowerCase()} header
                 </div>
               )}
               <div className="px-3 py-2.5">
                 {template?.components?.header?.format === "TEXT" && template.components.header.text && (
-                  <b className="mb-1 block font-semibold text-[#141414]">{marks(template.components.header.text)}</b>
+                  <b className="mb-1 block font-semibold text-[var(--op-ink)]">{marks(template.components.header.text)}</b>
                 )}
                 {template?.components?.body?.text ? (
                   <p className="m-0 break-words whitespace-pre-wrap">{marks(template.components.body.text)}</p>
                 ) : (
-                  <p className="m-0 text-[#8A8A8E]">Pick a template to see the message.</p>
+                  <p className="m-0 text-[var(--op-muted-2)]">Pick a template to see the message.</p>
                 )}
               </div>
             </div>
           </div>
         </div>
 
-        <div className="flex flex-col gap-3 rounded-[22px] border border-[#EEEEEA] bg-white p-5">
+        <div className="flex flex-col gap-3 rounded-[22px] border border-[var(--op-line)] bg-[var(--op-card)] p-5">
           <dl className="m-0 flex flex-col text-[13px]">
             {[
               ["Template", template ? template.name : "—"],
@@ -968,16 +968,16 @@ function NewBroadcastPage() {
               ["When", scheduledDate ? scheduledDate.toLocaleString([], { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : "Now"],
               ["Reminder", reminder ? reminder.name : "None"],
             ].map(([k, v]) => (
-              <div key={k} className="flex justify-between gap-3 border-b border-[#F1F1EF] py-2 last:border-b-0">
-                <dt className="text-[#6E6E73]">{k}</dt>
+              <div key={k} className="flex justify-between gap-3 border-b border-[var(--op-line-2)] py-2 last:border-b-0">
+                <dt className="text-[var(--op-muted)]">{k}</dt>
                 <dd className="m-0 truncate font-medium" title={v}>{v}</dd>
               </div>
             ))}
           </dl>
           {missing.length ? (
-            <p className="m-0 rounded-xl bg-[#FDF0F0] px-3 py-2 text-[13px] text-[#A12A2A]">Fill in: {missing.join(", ")}</p>
+            <p className="m-0 rounded-xl bg-[var(--op-bad-bg)] px-3 py-2 text-[13px] text-[var(--op-bad)]">Fill in: {missing.join(", ")}</p>
           ) : !template || !recipientCount ? (
-            <p className="m-0 text-[13px] text-[#8A5A00]">{!template && !recipientCount ? "Pick a template and some recipients." : !template ? "Pick a template." : "Pick some recipients."}</p>
+            <p className="m-0 text-[13px] text-[var(--op-warn)]">{!template && !recipientCount ? "Pick a template and some recipients." : !template ? "Pick a template." : "Pick some recipients."}</p>
           ) : null}
           <Button onClick={onSend} disabled={blocked || sending} className="h-12 w-full text-[15px] font-semibold">
             {sending
@@ -986,7 +986,7 @@ function NewBroadcastPage() {
                 ? `Schedule for ${recipientCount}`
                 : `Send to ${recipientCount}`}
           </Button>
-          <Link to="/dashboard/broadcasts" className="text-center text-[13px] font-semibold text-[#6E6E73] no-underline hover:text-[#141414]">Cancel</Link>
+          <Link to="/dashboard/broadcasts" className="text-center text-[13px] font-semibold text-[var(--op-muted)] no-underline hover:text-[var(--op-ink)]">Cancel</Link>
         </div>
       </aside>
       </div>

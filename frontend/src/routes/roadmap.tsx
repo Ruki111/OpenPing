@@ -32,13 +32,13 @@ function Roadmap() {
   return (
     <SiteLayout>
       <section className="grid gap-3 lg:grid-cols-12">
-        <div className="flex flex-col justify-between gap-8 rounded-[24px] bg-[#FAFAF8] p-6 sm:p-10 lg:col-span-7">
-          <span className="w-fit rounded-2xl bg-white px-3 py-1.5 text-[12px] font-semibold text-[#57575B] shadow-[0_0_0_1px_#EEEEEA] sm:rounded-full">Roadmap · no dates promised</span>
+        <div className="flex flex-col justify-between gap-8 rounded-[24px] bg-[var(--op-panel)] p-6 sm:p-10 lg:col-span-7">
+          <span className="w-fit rounded-2xl bg-[var(--op-card)] px-3 py-1.5 text-[12px] font-semibold text-[var(--op-ink-3)] shadow-[0_0_0_1px_var(--op-line)] sm:rounded-full">Roadmap · no dates promised</span>
           <div>
             <h1 className="op-display m-0 text-[40px] leading-[1.04] font-bold tracking-[-0.035em] text-balance min-[400px]:text-[46px] sm:text-[58px]">
               What's shipped, and <span className="text-[#C2410C]">what's next.</span>
             </h1>
-            <p className="m-0 mt-5 max-w-lg text-[17px] leading-relaxed text-[#57575B]">
+            <p className="m-0 mt-5 max-w-lg text-[17px] leading-relaxed text-[var(--op-ink-3)]">
               If it's under Shipped, it's in the app today. Everything under Next is planned but not built yet.
             </p>
           </div>
@@ -48,7 +48,7 @@ function Roadmap() {
             <Glyph d={ICON.check} tone="white" size={38} />
             <span>
               <span className="op-display block text-[44px] leading-none font-semibold tracking-[-0.04em]">{SHIPPED.length}</span>
-              <span className="mt-1 block text-[14px] text-[#FFE6D5]">areas shipped</span>
+              <span className="mt-1 block text-[14px] text-[var(--op-peach)]">areas shipped</span>
             </span>
           </div>
           <div className="op-ember flex flex-col justify-between gap-6 rounded-[24px] p-5 sm:p-6">
@@ -58,10 +58,10 @@ function Roadmap() {
               <span className="mt-1 block text-[14px] text-[#D6CCC6]">on the way</span>
             </span>
           </div>
-          <a href="#shipped" className="col-span-2 flex items-center justify-between rounded-[24px] border border-[#EEEEEA] bg-white px-5 py-4 text-[15px] font-semibold text-[#141414] no-underline hover:border-[#C2410C]">
+          <a href="#shipped" className="col-span-2 flex items-center justify-between rounded-[24px] border border-[var(--op-line)] bg-[var(--op-card)] px-5 py-4 text-[15px] font-semibold text-[var(--op-ink)] no-underline hover:border-[#C2410C]">
             See everything
-            <span className="flex size-9 items-center justify-center rounded-full border border-[#DADAD6]">
-              <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#141414" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 5v14M6 13l6 6 6-6" /></svg>
+            <span className="flex size-9 items-center justify-center rounded-full border border-[var(--op-line-3)]">
+              <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--op-ink)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 5v14M6 13l6 6 6-6" /></svg>
             </span>
           </a>
         </div>
@@ -69,22 +69,22 @@ function Roadmap() {
 
       <section id="shipped" aria-labelledby="shipped-title" className="flex scroll-mt-24 flex-col gap-3">
         <div className="flex items-center gap-3 px-1 pt-3">
-          <span className="flex size-7 items-center justify-center rounded-full bg-[#EEF8F1]">
-            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#16692E" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6 9 17l-5-5" /></svg>
+          <span className="flex size-7 items-center justify-center rounded-full bg-[var(--op-ok-bg)]">
+            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--op-ok)" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6 9 17l-5-5" /></svg>
           </span>
           <h2 id="shipped-title" className="op-display m-0 text-[28px] font-bold tracking-[-0.02em]">Shipped</h2>
         </div>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {SHIPPED.map((s, i) => (
-            <div key={s.title} className={`flex flex-col gap-3 rounded-[24px] border border-[#EEEEEA] bg-white p-5 sm:p-6 ${i === 0 ? "lg:col-span-2" : ""}`}>
+            <div key={s.title} className={`flex flex-col gap-3 rounded-[24px] border border-[var(--op-line)] bg-[var(--op-card)] p-5 sm:p-6 ${i === 0 ? "lg:col-span-2" : ""}`}>
               <span className="flex items-center justify-between">
                 <Glyph d={ICON[s.icon]} size={40} />
-                <span className="rounded-md bg-[#EEF8F1] px-2 py-0.5 text-[11px] font-semibold text-[#16692E] shadow-[inset_0_0_0_1px_#C7E6D1]">Live</span>
+                <span className="rounded-md bg-[var(--op-ok-bg)] px-2 py-0.5 text-[11px] font-semibold text-[var(--op-ok)] shadow-[inset_0_0_0_1px_var(--op-ok-line)]">Live</span>
               </span>
               <h3 className="op-display m-0 text-[22px] font-semibold tracking-[-0.02em]">{s.title}</h3>
-              <p className="m-0 text-[14px] leading-relaxed text-[#6E6E73]">{s.text}</p>
+              <p className="m-0 text-[14px] leading-relaxed text-[var(--op-muted)]">{s.text}</p>
               <span className="mt-auto flex flex-wrap gap-1.5 pt-1">
-                {s.tags.map((t) => <span key={t} className="rounded-full bg-[#F4F4F2] px-2.5 py-1 text-[12px] font-semibold text-[#3A3A3C]">{t}</span>)}
+                {s.tags.map((t) => <span key={t} className="rounded-full bg-[var(--op-chip)] px-2.5 py-1 text-[12px] font-semibold text-[var(--op-ink-2)]">{t}</span>)}
               </span>
             </div>
           ))}
@@ -107,10 +107,10 @@ function Roadmap() {
         </div>
       </section>
 
-      <section className="flex flex-col items-stretch gap-5 rounded-[24px] bg-[#FAFAF8] p-6 sm:flex-row sm:items-center sm:justify-between sm:p-8">
+      <section className="flex flex-col items-stretch gap-5 rounded-[24px] bg-[var(--op-panel)] p-6 sm:flex-row sm:items-center sm:justify-between sm:p-8">
         <div>
           <h2 className="op-display m-0 text-[26px] leading-tight font-bold tracking-[-0.02em]">Use what's shipped today.</h2>
-          <p className="m-0 mt-1.5 text-[14px] text-[#6E6E73]">Self-host OpenPing and connect your WhatsApp number.</p>
+          <p className="m-0 mt-1.5 text-[14px] text-[var(--op-muted)]">Self-host OpenPing and connect your WhatsApp number.</p>
         </div>
         <Link to="/developers" className={`${sitePrimary} flex-none`}>Setup guide</Link>
       </section>
