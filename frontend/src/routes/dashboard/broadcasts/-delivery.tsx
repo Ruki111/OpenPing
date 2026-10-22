@@ -36,22 +36,22 @@ export function recipientStatusLabel(status: string): string {
 }
 
 export const RECIPIENT_STATUS_STYLES: Record<string, string> = {
-  READ: "border-[#F1CDB3] bg-[#FFF5EE] text-[#9A3412]",
-  DELIVERED: "border-transparent bg-[#FFE6D5] text-[#7C2D12]",
-  SENT: "border-transparent bg-[#F4F4F2] text-[#3A3A3C]",
-  IN_FLIGHT: "border-[#F3DFAE] bg-[#FFF8E6] text-[#8A5A00]",
-  PENDING: "border-[#F3DFAE] bg-[#FFF8E6] text-[#8A5A00]",
-  FAILED: "border-[#F2CFCF] bg-[#FDF0F0] text-[#A12A2A]",
-  SKIPPED: "border-transparent bg-[#F4F4F2] text-[#6E6E73]",
+  READ: "border-[var(--op-peach-line)] bg-[var(--op-peach-2)] text-[var(--op-rust)]",
+  DELIVERED: "border-transparent bg-[var(--op-peach)] text-[var(--op-rust-2)]",
+  SENT: "border-transparent bg-[var(--op-chip)] text-[var(--op-ink-2)]",
+  IN_FLIGHT: "border-[var(--op-warn-line)] bg-[var(--op-warn-bg)] text-[var(--op-warn)]",
+  PENDING: "border-[var(--op-warn-line)] bg-[var(--op-warn-bg)] text-[var(--op-warn)]",
+  FAILED: "border-[var(--op-bad-line)] bg-[var(--op-bad-bg)] text-[var(--op-bad)]",
+  SKIPPED: "border-transparent bg-[var(--op-chip)] text-[var(--op-muted)]",
 };
 
 export const BROADCAST_STATUS_STYLES: Record<string, string> = {
-  QUEUED: "border-[#F3DFAE] bg-[#FFF8E6] text-[#8A5A00]",
-  SENDING: "border-[#F1CDB3] bg-[#FFF5EE] text-[#9A3412]",
-  COMPLETED: "border-[#C7E6D1] bg-[#EEF8F1] text-[#16692E]",
-  FAILED: "border-[#F2CFCF] bg-[#FDF0F0] text-[#A12A2A]",
-  PAUSED: "border-transparent bg-[#F4F4F2] text-[#3A3A3C]",
-  CANCELLED: "border-transparent bg-[#F4F4F2] text-[#6E6E73]",
+  QUEUED: "border-[var(--op-warn-line)] bg-[var(--op-warn-bg)] text-[var(--op-warn)]",
+  SENDING: "border-[var(--op-peach-line)] bg-[var(--op-peach-2)] text-[var(--op-rust)]",
+  COMPLETED: "border-[var(--op-ok-line)] bg-[var(--op-ok-bg)] text-[var(--op-ok)]",
+  FAILED: "border-[var(--op-bad-line)] bg-[var(--op-bad-bg)] text-[var(--op-bad)]",
+  PAUSED: "border-transparent bg-[var(--op-chip)] text-[var(--op-ink-2)]",
+  CANCELLED: "border-transparent bg-[var(--op-chip)] text-[var(--op-muted)]",
 };
 
 // QUEUED includes due jobs, future schedules, and backoffs (sender_hold set).
@@ -72,9 +72,9 @@ const BAR_COLORS: Record<string, string> = {
   DELIVERED: "bg-[#F48B4A]",
   SENT: "bg-[#FDBA8C]",
   IN_FLIGHT: "bg-[#9A3412]",
-  PENDING: "bg-[#F3DFAE]",
-  FAILED: "bg-[#A12A2A]",
-  SKIPPED: "bg-[#DADAD6]",
+  PENDING: "bg-[var(--op-warn-line)]",
+  FAILED: "bg-[var(--op-bad)]",
+  SKIPPED: "bg-[var(--op-line-3)]",
 };
 
 export function DeliveryBar({ counts, total }: { counts: Counts; total: number }) {

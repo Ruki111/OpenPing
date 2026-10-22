@@ -18,8 +18,8 @@ type Contact = {
 };
 
 const PAGE = 10;
-const th = "border-y border-[#F1F1EF] px-3 py-2.5 font-medium";
-const td = "border-b border-[#F4F4F2] px-3 py-[9px]";
+const th = "border-y border-[var(--op-line-2)] px-3 py-2.5 font-medium";
+const td = "border-b border-[var(--op-chip)] px-3 py-[9px]";
 
 /* Manual opt-out uses the same phone-wide flag as STOP replies, covering every list. */
 function OptOutToggle({ contact }: { contact: Contact }) {
@@ -54,7 +54,7 @@ function OptOutToggle({ contact }: { contact: Contact }) {
       ) : (
         <Chip tone="Subscribed">Subscribed</Chip>
       )}
-      <button type="button" onClick={toggle} disabled={busy} className="cursor-pointer border-0 bg-transparent p-0 text-xs font-semibold text-[#9A3412] hover:underline disabled:opacity-50">
+      <button type="button" onClick={toggle} disabled={busy} className="cursor-pointer border-0 bg-transparent p-0 text-xs font-semibold text-[var(--op-rust)] hover:underline disabled:opacity-50">
         {optedOut ? "Opt back in" : "Opt out"}
       </button>
     </span>
@@ -84,7 +84,7 @@ function MessageButton({ contact }: { contact: Contact }) {
     }
   }
   return (
-    <button type="button" onClick={open} disabled={busy} aria-label={`Message ${contact.name}`} className="inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-full border border-[#DADAD6] bg-white px-3 text-xs font-semibold text-[#141414] hover:border-[#C2410C] disabled:opacity-50">
+    <button type="button" onClick={open} disabled={busy} aria-label={`Message ${contact.name}`} className="inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-full border border-[var(--op-line-3)] bg-[var(--op-card)] px-3 text-xs font-semibold text-[var(--op-ink)] hover:border-[#C2410C] disabled:opacity-50">
       <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M6.5 4h11A2.5 2.5 0 0 1 20 6.5v8a2.5 2.5 0 0 1-2.5 2.5H12l-4.5 3.5V17h-1A2.5 2.5 0 0 1 4 14.5v-8A2.5 2.5 0 0 1 6.5 4z" /></svg>
       {busy ? "Opening…" : "Message"}
     </button>
@@ -99,9 +99,9 @@ function PageButton({ dir, disabled, onClick }: { dir: "prev" | "next"; disabled
       aria-label={next ? "Next page" : "Previous page"}
       disabled={disabled}
       onClick={onClick}
-      className={`flex size-9 cursor-pointer items-center justify-center rounded-full disabled:cursor-default disabled:opacity-40 ${next ? "border-0 bg-[#141414]" : "border border-[#E3E3DF] bg-white"}`}
+      className={`flex size-9 cursor-pointer items-center justify-center rounded-full disabled:cursor-default disabled:opacity-40 ${next ? "border-0 bg-[var(--op-solid)]" : "border border-[var(--op-line-4)] bg-[var(--op-card)]"}`}
     >
-      <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={next ? "#FFFFFF" : "#141414"} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+      <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={next ? "#FFFFFF" : "var(--op-ink)"} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
         <path d={next ? "m9 6 6 6-6 6" : "m15 6-6 6 6 6"} />
       </svg>
     </button>
@@ -153,8 +153,8 @@ export function ContactsTable({ refreshKey, initialSearch = "" }: { refreshKey?:
   return (
     <section aria-label="Contacts" className={`${card} flex min-w-0 flex-[2.6_1_600px] flex-col overflow-hidden`}>
       <div className="flex flex-wrap items-center justify-between gap-2.5 px-[18px] py-4">
-        <label className="flex min-h-9 w-full max-w-[280px] items-center gap-2 rounded-full bg-[#F0EFEB] px-3 shadow-[inset_0_1px_2px_rgba(20,20,20,0.07)] focus-within:bg-white focus-within:shadow-[0_0_0_1px_#E8A57E,0_0_0_4px_rgba(226,86,15,0.12)]">
-          <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#6E6E73" strokeWidth="1.7" strokeLinecap="round"><circle cx="11" cy="11" r="6.5" /><path d="m20 20-4-4" /></svg>
+        <label className="flex min-h-9 w-full max-w-[280px] items-center gap-2 rounded-full bg-[var(--op-field)] px-3 shadow-[inset_0_1px_2px_rgba(20,20,20,0.07)] focus-within:bg-[var(--op-card)] focus-within:shadow-[0_0_0_1px_#E8A57E,0_0_0_4px_rgba(226,86,15,0.12)]">
+          <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--op-muted)" strokeWidth="1.7" strokeLinecap="round"><circle cx="11" cy="11" r="6.5" /><path d="m20 20-4-4" /></svg>
           <span className="sr-only">Search contacts</span>
           <input
             type="search"
@@ -169,15 +169,15 @@ export function ContactsTable({ refreshKey, initialSearch = "" }: { refreshKey?:
         </label>
         <div className="flex items-center gap-2.5">
           {picked.size > 0 && (
-            <span className="flex items-center gap-2 text-[13px] text-[#57575B]">
+            <span className="flex items-center gap-2 text-[13px] text-[var(--op-ink-3)]">
               {picked.size} selected
-              <button type="button" onClick={() => setPicked(new Set())} className="cursor-pointer border-0 bg-transparent p-0 text-[13px] font-semibold text-[#9A3412] hover:underline">Clear</button>
+              <button type="button" onClick={() => setPicked(new Set())} className="cursor-pointer border-0 bg-transparent p-0 text-[13px] font-semibold text-[var(--op-rust)] hover:underline">Clear</button>
             </span>
           )}
           <Link
             to="/dashboard/broadcasts/new"
             search={picked.size ? { contacts: [...picked].join(",") } : {}}
-            className="flex min-h-[34px] items-center gap-2 rounded-full bg-[#141414] px-3.5 text-[13px] font-semibold text-white no-underline"
+            className="flex min-h-[34px] items-center gap-2 rounded-full bg-[var(--op-solid)] px-3.5 text-[13px] font-semibold text-white no-underline"
           >
             <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="#FFB27A"><path d="M3.5 11.2 20 4l-6.6 16.3-2.6-6.9z" /></svg>
             {picked.size ? `Send campaign to ${picked.size}` : "Send campaign"}
@@ -187,7 +187,7 @@ export function ContactsTable({ refreshKey, initialSearch = "" }: { refreshKey?:
       <div className="overflow-x-auto">
         <table className="w-full min-w-[640px] border-collapse text-[13px]">
           <thead>
-            <tr className="text-left text-[#6E6E73]">
+            <tr className="text-left text-[var(--op-muted)]">
               <th className={`${th} w-10 pl-[18px]`}>
                 <input
                   type="checkbox"
@@ -221,7 +221,7 @@ export function ContactsTable({ refreshKey, initialSearch = "" }: { refreshKey?:
           </thead>
           <tbody>
             {data.map((c) => (
-              <tr key={c.id} className={picked.has(c.id) ? "bg-[#FFF8F3]" : undefined}>
+              <tr key={c.id} className={picked.has(c.id) ? "bg-[var(--op-peach-5)]" : undefined}>
                 <td className={`${td} pl-[18px]`}>
                   <input
                     type="checkbox"
@@ -241,12 +241,12 @@ export function ContactsTable({ refreshKey, initialSearch = "" }: { refreshKey?:
                     <Avatar name={c.name} />
                     <span className="flex flex-col">
                       <span className="text-sm font-semibold">{c.name}</span>
-                      {c.facebook_user_id && <span className="text-xs text-[#6E6E73]">Facebook · {c.facebook_user_id}</span>}
+                      {c.facebook_user_id && <span className="text-xs text-[var(--op-muted)]">Facebook · {c.facebook_user_id}</span>}
                     </span>
                   </span>
                 </td>
                 <td className={`${td} whitespace-nowrap tabular-nums`}>+{[c.phone?.country_code, c.phone?.number].filter(Boolean).join(" ")}</td>
-                <td className={`${td} text-[#3A3A3C]`}>{c.instagram_username ? `@${c.instagram_username}` : "—"}</td>
+                <td className={`${td} text-[var(--op-ink-2)]`}>{c.instagram_username ? `@${c.instagram_username}` : "—"}</td>
                 <td className={td}>
                   <OptOutToggle key={c.id} contact={c} />
                 </td>
@@ -257,7 +257,7 @@ export function ContactsTable({ refreshKey, initialSearch = "" }: { refreshKey?:
             ))}
             {!data.length && (
               <tr>
-                <td colSpan={6} className="h-24 text-center text-[#6E6E73]">
+                <td colSpan={6} className="h-24 text-center text-[var(--op-muted)]">
                   {loading ? "Loading…" : debouncedSearch ? "No contacts match that search." : "No contacts yet. Add one or import a CSV."}
                 </td>
               </tr>
@@ -265,7 +265,7 @@ export function ContactsTable({ refreshKey, initialSearch = "" }: { refreshKey?:
           </tbody>
         </table>
       </div>
-      <div className="flex flex-wrap items-center justify-between gap-2.5 px-[18px] py-3 text-[13px] text-[#6E6E73]">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 px-[18px] py-3 text-[13px] text-[var(--op-muted)]">
         <span>
           Showing {first}–{page * PAGE + data.length} of {total.toLocaleString()}
         </span>

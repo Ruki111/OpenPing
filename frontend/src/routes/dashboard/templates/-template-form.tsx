@@ -166,10 +166,10 @@ export interface TemplateFormProps {
 // One titled white card per part of the template, like the other dashboard pages.
 function Section({ title, sub, children }: { title: string; sub: string; children: React.ReactNode }) {
   return (
-    <section className="flex min-w-0 flex-col gap-5 rounded-[22px] border border-[#EEEEEA] bg-white p-5 sm:p-6">
-      <div className="border-b border-[#F1F1EF] pb-4">
+    <section className="flex min-w-0 flex-col gap-5 rounded-[22px] border border-[var(--op-line)] bg-[var(--op-card)] p-5 sm:p-6">
+      <div className="border-b border-[var(--op-line-2)] pb-4">
         <h2 className="m-0 text-[17px] font-semibold tracking-[-0.01em]">{title}</h2>
-        <p className="m-0 mt-1 text-[13px] text-[#6E6E73]">{sub}</p>
+        <p className="m-0 mt-1 text-[13px] text-[var(--op-muted)]">{sub}</p>
       </div>
       {children}
     </section>
@@ -367,14 +367,14 @@ export function TemplateForm({
 
       {/* Preview and the save button stay in view while the form scrolls. */}
       <aside className="flex flex-col gap-4 lg:sticky lg:top-4">
-        <div className="rounded-[22px] border border-[#EEEEEA] bg-white p-5">
+        <div className="rounded-[22px] border border-[var(--op-line)] bg-[var(--op-card)] p-5">
           <TemplatePreview />
         </div>
-        <div className="flex flex-col gap-3 rounded-[22px] border border-[#EEEEEA] bg-white p-5">
-          {notice && <p className="m-0 text-[13px] leading-relaxed text-[#6E6E73]">{notice}</p>}
-          {error && <p role="alert" className="m-0 rounded-xl bg-[#FDF0F0] px-3 py-2 text-[13px] text-[#A12A2A]">{error}</p>}
+        <div className="flex flex-col gap-3 rounded-[22px] border border-[var(--op-line)] bg-[var(--op-card)] p-5">
+          {notice && <p className="m-0 text-[13px] leading-relaxed text-[var(--op-muted)]">{notice}</p>}
+          {error && <p role="alert" className="m-0 rounded-xl bg-[var(--op-bad-bg)] px-3 py-2 text-[13px] text-[var(--op-bad)]">{error}</p>}
           {missingRequired && !saving && (
-            <p className="m-0 text-[13px] text-[#8A5A00]">Fill in the name{isAuth ? "" : " and body"} to continue.</p>
+            <p className="m-0 text-[13px] text-[var(--op-warn)]">Fill in the name{isAuth ? "" : " and body"} to continue.</p>
           )}
           <button
             type="button"
