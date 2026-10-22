@@ -4,7 +4,6 @@ import asyncio
 from datetime import timedelta
 import logging
 
-from sqlalchemy import delete
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -133,9 +132,6 @@ async def cleanup():
             LocalObjects().path(asset.object_key).unlink(missing_ok=True)
             asset.state = "EXPIRED"
             session.add(asset)
-        from modules.inbox.model import ProviderRoute
-        old_routes = select(ProviderRoute.id).where(ProviderRoute.created_at < text("now() - interval '13 months'")).limit(1000)
-        await session.execute(delete(ProviderRoute).where(ProviderRoute.id.in_(old_routes)))
         await session.commit()
         # Object upload precedes metadata commit; reclaim interrupted uploads too.
         from itertools import islice

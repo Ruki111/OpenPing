@@ -281,6 +281,11 @@ async def run():
                 with patch.object(whatsapp, "send_message", side_effect=early_unmatched):
                     await dispatch(no_callback)
                 check("an early status without callback data is skipped", await state(no_callback) == "ACCEPTED")
+                # Later statuses without callback data match the reply by its Meta ID.
+                await process(payload(statuses=[{"id": "wamid.no-callback", "status": "delivered", "timestamp": "2"}]))
+                check("a delivered status without callback data updates the reply", await state(no_callback) == "DELIVERED")
+                await process(payload(statuses=[{"id": "wamid.no-callback", "status": "read", "timestamp": "3"}]))
+                check("a read status without callback data updates the reply", await state(no_callback) == "READ")
                 reaction_target = "wamid.signed"
                 await process(payload(message("wamid.reaction", type="reaction", reaction={"message_id": reaction_target, "emoji": "👍"})))
                 reaction_page = (await client.get(f"/inbox/conversations/{cid}/messages")).json()
@@ -394,7 +399,7 @@ async def run():
                 async with AsyncSession(engine) as session:
                     count = (await session.exec(select(MessageKey).where(MessageKey.wamid == "wamid.signed"))).all()
                     check("a duplicate webhook creates no duplicate inbound or automatic send", len(count) == 1 and len(send_calls) == before)
-                # A broadcast send records its route; a reply quoting it shows no invented text.
+                # A reply quoting a broadcast shows the text that broadcast actually sent.
                 from modules.broadcasts.model import Broadcast
                 from modules.broadcasts import sender as legacy_sender
                 async with AsyncSession(engine, expire_on_commit=False) as session:
@@ -404,11 +409,12 @@ async def run():
                     legacy_id = legacy.id
                 await legacy_sender._record([{"broadcast_id": legacy_id, "contact_id": contacts[0], "message_id": "wamid.legacy-quote",
                     "status": "ACCEPTED", "status_rank": 0, "source": "api", "phone_number_id": settings.meta_phone_number_id,
-                    "event_ts": utcnow(), "received_ts": utcnow(), "error_code": None, "error": None, "pricing_category": None}])
+                    "event_ts": utcnow(), "received_ts": utcnow(), "error_code": None, "error": None, "pricing_category": None,
+                    "text": "Diwali sale: 20% off today"}])
                 await process(payload(message("wamid.legacy-reply", body="About that campaign", context={"id": "wamid.legacy-quote"})))
                 page = (await client.get(f"/inbox/conversations/{cid}/messages")).json()
                 quoted = next(m for m in page["messages"] if m["wamid"] == "wamid.legacy-reply")
-                check("retained broadcast context resolves through scoped reverse index", "Private legacy campaign" in quoted["quote"]["text"] and "unavailable" in quoted["quote"]["text"])
+                check("a quoted broadcast shows its name and real sent text", quoted["quote"]["text"] == "Broadcast Private legacy campaign: Diwali sale: 20% off today")
                 from modules.user.model import User
                 async with AsyncSession(engine, expire_on_commit=False) as session:
                     original = await session.get(User, actor)
@@ -418,7 +424,7 @@ async def run():
                 client.cookies.set(settings.jwt_cookie_name, create_access_token(other_actor))
                 page = (await client.get(f"/inbox/conversations/{cid}/messages")).json()
                 quoted = next(m for m in page["messages"] if m["wamid"] == "wamid.legacy-reply")
-                check("shared agents cannot see another actor's private campaign metadata", "Private legacy campaign" not in quoted["quote"]["text"])
+                check("shared agents cannot see another actor's private campaign metadata", "Private legacy campaign" not in quoted["quote"]["text"] and "Diwali" not in quoted["quote"]["text"])
                 client.cookies.set(settings.jwt_cookie_name, create_access_token(actor))
                 async with AsyncSession(engine, expire_on_commit=False) as session:
                     current = await session.get(Broadcast, legacy_id)

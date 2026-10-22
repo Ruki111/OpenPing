@@ -322,21 +322,6 @@ async def _record(rows: list[dict], *, patience: timedelta | None = None) -> boo
     while True:
         try:
             await clickhouse.insert("message_events", rows)
-            from modules.inbox.model import ProviderRoute
-            from modules.inbox.service import stable
-            from sqlalchemy.dialects.postgresql import insert
-            routed = [r for r in rows if r.get("message_id") and r.get("broadcast_id")]
-            if routed:
-                async with AsyncSession(engine) as session:
-                    owners = dict((await session.exec(select(Broadcast.id, Broadcast.waba_id).where(
-                        Broadcast.id.in_({r["broadcast_id"] for r in routed})))).all())
-                    values = [{"id": stable("route", owners[r["broadcast_id"]], r["phone_number_id"], r["message_id"]),
-                        "waba_id": owners[r["broadcast_id"]] or "", "phone_number_id": r["phone_number_id"],
-                        "wamid": r["message_id"], "broadcast_id": r["broadcast_id"], "contact_id": r["contact_id"],
-                        "created_at": r["received_ts"]} for r in routed if r["broadcast_id"] in owners]
-                    if values:
-                        await session.execute(insert(ProviderRoute).values(values).on_conflict_do_nothing())
-                        await session.commit()
             return True
         except (httpx.HTTPError, RuntimeError) as error:
             if utcnow() + timedelta(seconds=delay) > deadline:

@@ -148,7 +148,7 @@ There is no atomic transaction across PostgreSQL, ClickHouse, RabbitMQ, the file
 | Outgoing text/template variables and prepared dispatch snapshot | ClickHouse `inbox_content.payload` | Internal message UUID; not copied into a PostgreSQL transcript |
 | Inbox status, reaction, outcome and local-error payloads | ClickHouse `inbox_events.payload` | Message/event IDs |
 | Current send coordination state | PostgreSQL send intent row | Intent UUID and message UUID |
-| Wamid lookup and broadcast reply routing | PostgreSQL message keys/provider routes | Unique WABA + business phone-number ID + wamid |
+| Wamid lookup and broadcast reply context | PostgreSQL `inbox_message_keys.wamid` (replies); ClickHouse `message_events.message_id` (broadcasts) | Unique WABA + business phone-number ID + wamid |
 | Display order, unread, read watermark and revision | PostgreSQL | Per conversation |
 | Unfinished inbox work | PostgreSQL intent and asset rows | `QUEUED`/`STAGING` intent state and `due_at`; `PENDING` asset state, `attempts` and `due_at` |
 | Incoming/outgoing attachment bytes | Private filesystem volume | Stable asset UUID used as object key |
@@ -177,11 +177,9 @@ erDiagram
     INBOX_CONVERSATIONS ||--o{ INBOX_MESSAGE_KEYS : "ordered messages"
     INBOX_MESSAGE_KEYS ||--o| INBOX_SEND_INTENTS : "outgoing intent"
     INBOX_MESSAGE_KEYS o|--o{ INBOX_MEDIA_ASSETS : "optional owning message"
-    INBOX_MESSAGE_KEYS o|--o{ INBOX_PROVIDER_ROUTES : "logical provider lookup"
-    BROADCASTS o|--o{ INBOX_PROVIDER_ROUTES : "logical campaign lookup"
 ```
 
-This is a logical relationship diagram. Actual foreign keys are declared for conversation/contact, key/conversation, change/conversation, intent/message, intent/user, and attempt/intent. Asset/message links, provider routes and several snapshot references are application-managed strings/IDs.
+This is a logical relationship diagram. Actual foreign keys are declared for conversation/contact, key/conversation, change/conversation, intent/message, intent/user, and attempt/intent. Asset/message links and several snapshot references are application-managed strings/IDs.
 
 ### 4.2 `inbox_conversations`
 
@@ -253,18 +251,7 @@ The ClickHouse content address is derived from this row's scope, conversation an
 
 There are no file bytes in this row. A cleanup index covers state/time. An outgoing upload can initially have no message association; normal staging associates it with a message.
 
-### 4.6 `inbox_provider_routes`
-
-| Columns | Meaning |
-| --- | --- |
-| `id`, `waba_id`, `phone_number_id`, `wamid` | Unique scoped provider lookup |
-| `message_id` | Optional inbox destination |
-| `broadcast_id`, `contact_id` | Optional legacy broadcast destination |
-| `created_at` | Route retention time |
-
-Unique `(waba_id, phone_number_id, wamid)` prevents cross-scope matching. The references are application-managed. The same route cannot be silently reassigned to a different inbox message.
-
-### 4.7 Existing tables the inbox reuses
+### 4.6 Existing tables the inbox reuses
 
 | Table | Inbox role |
 | --- | --- |
@@ -473,7 +460,7 @@ For a known expired key, replay must not restore old content or create a new bub
 
 ### 9.3 Delivery, template and consent handling
 
-Statuses first try inbox-message correlation. Otherwise the worker preserves broadcast delivery handling in the existing `message_events` storage and records scoped provider routes. A broadcast status does not create an inbox conversation by itself. A status matching neither an inbox attempt nor a broadcast is for a message OpenPing didn't send; it is logged and skipped.
+Statuses first try inbox-message correlation. Otherwise the worker preserves broadcast delivery handling in the existing `message_events` storage. A broadcast status does not create an inbox conversation by itself. A status matching neither an inbox attempt nor a broadcast is for a message OpenPing didn't send; it is logged and skipped.
 
 Template status, quality, category and component changes still call the existing template handlers. Component fetching has a five-request budget per processing attempt and a five-second timeout; inability to fetch safely leaves retryable work. The existing template handlers' lookup by Meta template ID needs a further all-family scope audit; the document does not claim every template handler performs an additional WABA predicate.
 
@@ -596,7 +583,7 @@ sequenceDiagram
     WH->>PG: Bind provider ID, advance intent
     Meta-->>Sender: HTTP success + provider ID
     Sender->>CH: Persist ACCEPTED result
-    Sender->>PG: Bind route and retain stronger READ
+    Sender->>PG: Bind wamid and retain stronger READ
 ```
 
 An HTTP success with a provider message ID means ACCEPTED. SENT, DELIVERED and READ require corresponding callbacks. Success without an ID is UNKNOWN. The state rank used to protect stronger evidence is:
@@ -613,7 +600,7 @@ Callbacks validate conversation/message membership, scope and recipient when sup
 
 | Outcome | Operational treatment |
 | --- | --- |
-| Valid success with provider ID | ACCEPTED; bind provider route |
+| Valid success with provider ID | ACCEPTED; store the wamid on the message key |
 | Explicit Meta 4xx rejection with error code, except HTTP 408 | FAILED, shown with Meta's error; the agent can send again. Throttles are not retried |
 | Timeout, transport failure, HTTP 5xx, success without ID, uncertain response | UNKNOWN; no automatic second message request |
 | Restart finds an intent left IN_FLIGHT | Record UNKNOWN; do not resend automatically |
@@ -767,9 +754,9 @@ The current UI's outgoing quote display is simpler than the resolved incoming qu
 
 ### 15.2 Broadcast reply context
 
-`inbox_provider_routes` is the reverse index from scoped provider ID to either an inbox message or a broadcast/contact. A broadcast send writes its route when it records the message event. Broadcasts sent before routes existed are not indexed, so a reply to one shows the generic original-unavailable label.
+A quoted provider ID is looked up first in the conversation's message keys, then in ClickHouse `message_events`, which every broadcast send records with its `message_id`, `broadcast_id` and the text actually sent. A `bloom_filter` skip index on `message_id` keeps this lookup off a full scan; parts written before the index existed are scanned. A status without callback data matches an inbox reply through `inbox_message_keys.wamid`.
 
-If an incoming context matches a broadcast, the thread can show its campaign name **only to its owner**, with matching WABA. Shared inbox membership does not reveal another user's private campaign metadata. Other users see a generic original-unavailable label.
+If an incoming context matches a broadcast, the thread can show its campaign name and sent text **only to its owner**, with matching WABA. Shared inbox membership does not reveal another user's private campaign metadata. Other users see a generic original-unavailable label.
 
 Since the broadcast sender records each recipient's rendered text (header, body, footer; a media header as `[image]` etc.) on its own `message_events` row (`text`), `GET /inbox/conversations/{id}/messages` also returns `broadcasts`: the contact's latest 50 broadcast sends among the number's latest 200 broadcasts, with that text, send time and strongest status. The thread shows them between messages by time; the campaign name follows the owner-only rule above. Buttons are not part of the recorded text.
 
@@ -949,14 +936,13 @@ These are the intended implemented boundaries. They do not replace testing actua
 | Message keys | Mark expired after 13 calendar months; retain rows | Tombstones prevent old provider IDs from creating new bubbles on replay |
 | Linked attachment bytes | Delete after asset retention anchor exceeds 13 calendar months; mark EXPIRED | Normal outgoing linking refreshes anchor; lifecycle races need tests |
 | Unlinked uploads | Delete after one day | Prevent abandoned uploads remaining for 13 months |
-| Provider routes | Delete after 13 calendar months | Minimal message-key tombstones remain |
 | Orphan private files | Delete objects older than one day with no asset row | Bounded scan currently lacks a continuation cursor |
 
 Content retention uses the inbound receipt/local outbound creation anchor, not an untrusted future provider timestamp. Event TTL is anchored to each event, so a late event can outlive the original content. PostgreSQL expiration and file cleanup run in bounded maintenance passes, not a single giant delete transaction.
 
 ### 19.2 Bounded cleanup and remaining lifecycle work
 
-Each pass considers up to 200 message keys, 100 assets, 1,000 changes and 1,000 routes. The orphan scan checks at most the first 500 directory entries; without a scan cursor, a large directory can repeatedly hide later orphans.
+Each pass considers up to 200 message keys, 100 assets and 1,000 changes. The orphan scan checks at most the first 500 directory entries; without a scan cursor, a large directory can repeatedly hide later orphans.
 
 Cleanup does not currently emit conversation revisions for key/asset expiration. An already loaded bubble can therefore show its old content/state until it is rehydrated; the download endpoint still enforces EXPIRED. Expiration refresh needs explicit coverage alongside media-completion refresh.
 
@@ -1112,7 +1098,7 @@ Inbox checks use isolated PostgreSQL, ClickHouse and RabbitMQ, temporary private
 - Partial malformed batches, existing contact-name preservation, new contact provenance, opaque senders, invalid future time and foreign scope.
 - Shared monotonic read behavior and later-arrival protection.
 - Concurrent dispatch and a single automatic provider request.
-- Early READ, later SENT, reverse-ID matching, existing-bubble revisions and old five-part callback correlation.
+- Early READ, later SENT, callback-less wamid matching, existing-bubble revisions and old five-part callback correlation.
 - Closed-window text rejection, approved-template fallback, dispatch-time recheck, throttles failing without a resend and UNKNOWN recovery without resending.
 - Bounded private upload/download, MIME spoof rejection, incoming streaming, checksum failures/retry and media revision refresh.
 - Reaction target refresh, suppression ordering, connection changes, replay deduplication, scoped broadcast context/private campaign metadata.
@@ -1241,7 +1227,7 @@ The code covers the three milestone areas, but the following work prevents calli
 - [ ] Persist pending client request keys/bodies and complete drafts through reload/reconnect, or provide a server-backed recovery flow that lets users recover an uncertain submission safely.
 - [ ] Test process kills and multiple API processes across every commit boundary, long pacing waits, broker confirmation uncertainty, file/metadata handoffs and five-minute download claim expiry. Add lease renewal/fencing where the evidence shows it is needed.
 - [ ] Recheck active credentials/scope and rollout-state transitions at the final dispatch boundary, including a connection changed during a pacing wait. Decide whether to retain a separate exact final provider-request snapshot.
-- [ ] Expand callback permutation tests: early/late delivered/read, result-write outages and route learning.
+- [ ] Expand callback permutation tests: early/late delivered/read, result-write outages and wamid binding.
 - [ ] Reconcile uncertain template acceptance and audience identities conservatively; document limits for external/portfolio activity. Add operator handling for account/template holds instead of assuming a complete automatic resume engine exists.
 - [ ] Normalize dependency errors consistently, including quote hydration, PostgreSQL intake failures and incomplete staging. Make schema initialization recover after ClickHouse was unavailable during first startup.
 

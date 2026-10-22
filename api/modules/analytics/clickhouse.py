@@ -37,6 +37,9 @@ _SCHEMA = (
     """,
     # The text a broadcast actually sent, on the sender's own row, so the inbox can show it.
     "ALTER TABLE message_events ADD COLUMN IF NOT EXISTS text Nullable(String)",
+    # A customer quoting a broadcast is looked up by Meta ID, which isn't in the sort key.
+    # ponytail: parts written before this index are scanned; MATERIALIZE INDEX if that gets slow.
+    "ALTER TABLE message_events ADD INDEX IF NOT EXISTS ix_message_id message_id TYPE bloom_filter GRANULARITY 4",
 )
 
 # Retired send-list tables; message_events now carries each contact.

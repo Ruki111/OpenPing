@@ -133,7 +133,7 @@ async def process_batch(envelopes):
     """Apply every element in one transaction, a savepoint each; return the ids of webhooks to
     retry. Malformed elements are logged and skipped; nothing else is kept about a webhook."""
     from modules.webhooks import controller
-    from modules.inbox.sender import apply_status, index_broadcast_status
+    from modules.inbox.sender import apply_status
     work, retry = {}, []
     for envelope in envelopes:
         raw = base64.b64decode(envelope["body"], validate=True)
@@ -168,10 +168,8 @@ async def process_batch(envelopes):
                             if not await apply_status(session, waba, number, item, received_at):
                                 rows = [{**r, "_waba": waba} for r in controller._status_rows({"metadata": {"phone_number_id": number}, "statuses": [item]})]
                                 rows = await controller._own_broadcasts(session, rows)
-                                await index_broadcast_status(session, waba, number, item, rows)
                                 if not controller._callback(item)[0]:
-                                    # Inbox sends carry their attempt in the callback data, so this
-                                    # is a message OpenPing didn't send.
+                                    # Neither an inbox reply nor a broadcast: a message OpenPing didn't send.
                                     logger.info("Webhook %s element %s: status for an unknown message skipped", receipt_id, path)
                         elif family in controller.TEMPLATE_FIELDS:
                             await controller._handle_change(session, family, value, budget)

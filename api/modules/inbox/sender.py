@@ -4,7 +4,6 @@ from datetime import timedelta
 
 import httpx
 from fastapi import HTTPException
-from sqlalchemy.dialects.postgresql import insert
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -14,7 +13,7 @@ from modules.contacts.model import Contact
 from modules.db.session import engine
 from modules.environment_variable_settings import settings
 from modules.inbox import storage
-from modules.inbox.model import Conversation, MediaAsset, MessageKey, ProviderRoute, SendIntent
+from modules.inbox.model import Conversation, MediaAsset, MessageKey, SendIntent
 from modules.inbox.service import active_scope, changed, lock, project, scoped_conversation, stable
 from modules.templates.model import Template, utcnow
 from modules.whatsapp import client as whatsapp
@@ -135,12 +134,8 @@ async def stage(session, cid, actor, body):
 
 
 async def route(session, key, wamid):
-    await session.execute(insert(ProviderRoute).values(id=stable("route", key.waba_id, key.phone_number_id, wamid),
-        waba_id=key.waba_id, phone_number_id=key.phone_number_id, wamid=wamid,
-        message_id=key.id, created_at=utcnow()).on_conflict_do_nothing())
-    existing = (await session.exec(select(ProviderRoute).where(ProviderRoute.waba_id == key.waba_id,
-        ProviderRoute.phone_number_id == key.phone_number_id, ProviderRoute.wamid == wamid))).one()
-    if existing.message_id != key.id or (key.wamid and key.wamid != wamid):
+    """Bind the reply to its Meta ID; the scoped unique key stops two messages sharing one."""
+    if key.wamid and key.wamid != wamid:
         raise ValueError("Provider identifier conflicts with a different message")
     key.wamid = wamid
     session.add(key)
@@ -161,10 +156,9 @@ async def apply_status(session, waba, number, item, received_at):
         if key.conversation_id != cid or key.waba_id != waba or key.phone_number_id != number:
             raise ValueError("Foreign inbox callback")
     else:
-        found = (await session.exec(select(ProviderRoute).where(ProviderRoute.waba_id == waba,
-            ProviderRoute.phone_number_id == number, ProviderRoute.wamid == str(item.get("id", ""))))).first()
-        if found and found.message_id:
-            key = await session.get(MessageKey, found.message_id)
+        # No callback data: match the reply by the Meta ID its acceptance stored.
+        key = (await session.exec(select(MessageKey).where(MessageKey.waba_id == waba, MessageKey.phone_number_id == number,
+            MessageKey.wamid == str(item.get("id", "")), MessageKey.direction == "OUT"))).first()
     intent = key and (await session.exec(select(SendIntent).where(SendIntent.message_id == key.id))).first()
     if not intent:
         return False
@@ -188,14 +182,6 @@ async def apply_status(session, waba, number, item, received_at):
         conversation = (await session.exec(select(Conversation).where(Conversation.id == key.conversation_id).with_for_update())).one()
         await changed(session, conversation, "status", key.id)
     return True
-
-
-async def index_broadcast_status(session, waba, number, item, rows):
-    for row in rows:
-        if row["broadcast_id"] and row.get("message_id"):
-            await session.execute(insert(ProviderRoute).values(id=stable("route", waba, number, row["message_id"]),
-                waba_id=waba, phone_number_id=number, wamid=row["message_id"], broadcast_id=row["broadcast_id"],
-                contact_id=row["contact_id"], created_at=utcnow()).on_conflict_do_nothing())
 
 
 async def dispatch(intent_id, *, client=None):
