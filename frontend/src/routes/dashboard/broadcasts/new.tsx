@@ -417,14 +417,22 @@ function NewBroadcastPage() {
   }
 
   return (
-    <div className="flex flex-1 flex-col gap-4 p-4 md:gap-6 md:p-6">
+    <div className="flex flex-1 flex-col gap-4 px-6 pt-[26px] pb-6">
+      <header className="flex items-start gap-3">
+        <Link to="/dashboard/broadcasts" aria-label="Back to campaigns" className="mt-1.5 flex size-10 flex-none items-center justify-center rounded-full border border-[#DADAD6] bg-white">
+          <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#141414" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="m15 6-6 6 6 6" /></svg>
+        </Link>
+        <div>
+          <h1 className="op-display m-0 text-[30px] leading-tight font-bold tracking-[0.011em]">New campaign</h1>
+          <p className="m-0 mt-1.5 text-[15px] text-[#6E6E73]">
+            WhatsApp only accepts a pre-approved template outside the 24-hour customer service window, so a campaign is always a template send.
+          </p>
+        </div>
+      </header>
       <Card>
         <CardHeader>
-          <CardTitle>New campaign</CardTitle>
-          <CardDescription>
-            WhatsApp only accepts a pre-approved template outside the 24-hour
-            customer service window, so a broadcast is always a template send.
-          </CardDescription>
+          <CardTitle>Basics</CardTitle>
+          <CardDescription>Name it for your records and pick the approved template to send.</CardDescription>
         </CardHeader>
         <CardContent className="grid gap-6">
           {loadError ? <p className="text-sm text-destructive">{loadError}</p> : null}
