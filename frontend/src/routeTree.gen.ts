@@ -25,6 +25,7 @@ import { Route as DashboardBroadcastsIdRouteImport } from './routes/dashboard/br
 import { Route as DashboardBroadcastsNewRouteImport } from './routes/dashboard/broadcasts/new'
 import { Route as DashboardContactsIndexRouteImport } from './routes/dashboard/contacts/index'
 import { Route as DashboardInboxIndexRouteImport } from './routes/dashboard/inbox/index'
+import { Route as DashboardSettingsIndexRouteImport } from './routes/dashboard/settings/index'
 import { Route as DashboardTemplatesIndexRouteImport } from './routes/dashboard/templates/index'
 import { Route as DashboardTemplatesNewRouteImport } from './routes/dashboard/templates/new'
 import { Route as DashboardTemplatesIdEditRouteImport } from './routes/dashboard/templates/$id.edit'
@@ -111,6 +112,11 @@ const DashboardInboxIndexRoute = DashboardInboxIndexRouteImport.update({
   path: '/inbox/',
   getParentRoute: () => DashboardRouteRoute,
 } as any)
+const DashboardSettingsIndexRoute = DashboardSettingsIndexRouteImport.update({
+  id: '/settings/',
+  path: '/settings/',
+  getParentRoute: () => DashboardRouteRoute,
+} as any)
 const DashboardTemplatesIndexRoute = DashboardTemplatesIndexRouteImport.update({
   id: '/templates/',
   path: '/templates/',
@@ -146,6 +152,7 @@ export interface FileRoutesByFullPath {
   '/dashboard/broadcasts/': typeof DashboardBroadcastsIndexRoute
   '/dashboard/contacts/': typeof DashboardContactsIndexRoute
   '/dashboard/inbox/': typeof DashboardInboxIndexRoute
+  '/dashboard/settings/': typeof DashboardSettingsIndexRoute
   '/dashboard/templates/': typeof DashboardTemplatesIndexRoute
   '/dashboard/templates/$id/edit': typeof DashboardTemplatesIdEditRoute
 }
@@ -166,6 +173,7 @@ export interface FileRoutesByTo {
   '/dashboard/broadcasts': typeof DashboardBroadcastsIndexRoute
   '/dashboard/contacts': typeof DashboardContactsIndexRoute
   '/dashboard/inbox': typeof DashboardInboxIndexRoute
+  '/dashboard/settings': typeof DashboardSettingsIndexRoute
   '/dashboard/templates': typeof DashboardTemplatesIndexRoute
   '/dashboard/templates/$id/edit': typeof DashboardTemplatesIdEditRoute
 }
@@ -188,6 +196,7 @@ export interface FileRoutesById {
   '/dashboard/broadcasts/': typeof DashboardBroadcastsIndexRoute
   '/dashboard/contacts/': typeof DashboardContactsIndexRoute
   '/dashboard/inbox/': typeof DashboardInboxIndexRoute
+  '/dashboard/settings/': typeof DashboardSettingsIndexRoute
   '/dashboard/templates/': typeof DashboardTemplatesIndexRoute
   '/dashboard/templates/$id/edit': typeof DashboardTemplatesIdEditRoute
 }
@@ -211,6 +220,7 @@ export interface FileRouteTypes {
     | '/dashboard/broadcasts/'
     | '/dashboard/contacts/'
     | '/dashboard/inbox/'
+    | '/dashboard/settings/'
     | '/dashboard/templates/'
     | '/dashboard/templates/$id/edit'
   fileRoutesByTo: FileRoutesByTo
@@ -231,6 +241,7 @@ export interface FileRouteTypes {
     | '/dashboard/broadcasts'
     | '/dashboard/contacts'
     | '/dashboard/inbox'
+    | '/dashboard/settings'
     | '/dashboard/templates'
     | '/dashboard/templates/$id/edit'
   id:
@@ -252,6 +263,7 @@ export interface FileRouteTypes {
     | '/dashboard/broadcasts/'
     | '/dashboard/contacts/'
     | '/dashboard/inbox/'
+    | '/dashboard/settings/'
     | '/dashboard/templates/'
     | '/dashboard/templates/$id/edit'
   fileRoutesById: FileRoutesById
@@ -382,6 +394,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof DashboardInboxIndexRouteImport
       parentRoute: typeof DashboardRouteRoute
     }
+    '/dashboard/settings/': {
+      id: '/dashboard/settings/'
+      path: '/settings'
+      fullPath: '/dashboard/settings/'
+      preLoaderRoute: typeof DashboardSettingsIndexRouteImport
+      parentRoute: typeof DashboardRouteRoute
+    }
     '/dashboard/templates/': {
       id: '/dashboard/templates/'
       path: '/templates'
@@ -415,6 +434,7 @@ interface DashboardRouteRouteChildren {
   DashboardBroadcastsIndexRoute: typeof DashboardBroadcastsIndexRoute
   DashboardContactsIndexRoute: typeof DashboardContactsIndexRoute
   DashboardInboxIndexRoute: typeof DashboardInboxIndexRoute
+  DashboardSettingsIndexRoute: typeof DashboardSettingsIndexRoute
   DashboardTemplatesIndexRoute: typeof DashboardTemplatesIndexRoute
   DashboardTemplatesIdEditRoute: typeof DashboardTemplatesIdEditRoute
 }
@@ -428,6 +448,7 @@ const DashboardRouteRouteChildren: DashboardRouteRouteChildren = {
   DashboardBroadcastsIndexRoute: DashboardBroadcastsIndexRoute,
   DashboardContactsIndexRoute: DashboardContactsIndexRoute,
   DashboardInboxIndexRoute: DashboardInboxIndexRoute,
+  DashboardSettingsIndexRoute: DashboardSettingsIndexRoute,
   DashboardTemplatesIndexRoute: DashboardTemplatesIndexRoute,
   DashboardTemplatesIdEditRoute: DashboardTemplatesIdEditRoute,
 }
