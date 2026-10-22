@@ -1,6 +1,6 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Check, CheckCheck, LoaderCircle, MessageCircle, Paperclip, Reply, Search, Send, X } from "lucide-react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { ArrowDown, Check, CheckCheck, LoaderCircle, MessageCircle, Paperclip, Reply, Search, Send, X } from "lucide-react";
 import { API } from "@/lib/api";
 import { connectInboxLive, type InboxLiveState } from "@/lib/inbox-live";
 import { Avatar, Soon } from "@/components/op";
@@ -98,6 +98,7 @@ function Inbox() {
   const liveRef = useRef(false);
   useEffect(() => { selectedRef.current = selected; threadRef.current = thread; }, [selected, thread]);
   const scroll = useRef<HTMLDivElement>(null);
+  const [atBottom, setAtBottom] = useState(true);
 
   useEffect(() => connectInboxLive(API,
     () => window.dispatchEvent(new Event(INBOX_CHANGED)),
@@ -190,7 +191,7 @@ function Inbox() {
   function selectConversation(cid: string | null) {
     selectedRef.current = cid;
     threadRef.current = null;
-    setThread(null); setThreadError(""); setSendError(""); setQuote(null); setAsset(null); setTemplateId("");
+    setThread(null); setThreadError(""); setSendError(""); setQuote(null); setAsset(null); setTemplateId(""); setAtBottom(true);
     setDraft(cid ? drafts.current.get(cid) ?? "" : "");
     setSelected(cid);
   }
@@ -292,18 +293,20 @@ function Inbox() {
           </div>
         </header>
         {threadError && <p role="alert" className="border-b border-[#F1F1EF] px-5 py-3 text-sm text-destructive">{threadError}</p>}
-        <div ref={scroll} onScroll={() => { void markRead(); }} className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto bg-[#FCFCFB] p-5" aria-live="polite">
+        <div ref={scroll} onScroll={(e) => { const el = e.currentTarget; setAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < 120); void markRead(); }} className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto bg-[#FCFCFB] p-5" aria-live="polite">
           {!thread && !threadError && <LoaderCircle className="mx-auto animate-spin text-[#C2410C]" aria-label="Loading conversation" />}
           {thread?.before_seq && <button type="button" className="mb-1.5 cursor-pointer self-center rounded-full border border-[#EEEEEA] bg-white px-3 py-1 text-xs font-semibold text-[#57575B]" onClick={() => {
             const cid = selected; void api<Thread>(`/inbox/conversations/${cid}/messages?before_seq=${thread.before_seq}`).then((d) => { if (selectedRef.current === cid) setThread((t) => t ? { ...t, messages: merge(d.messages, t.messages), before_seq: d.before_seq } : t); }).catch((e: Error) => setThreadError(e.message));
           }}>Earlier messages</button>}
-          {thread && withBroadcasts(thread).map((m) => "broadcast_id" in m ? <div key={`b-${m.broadcast_id}`} className="flex max-w-[74%] flex-col items-end gap-1 self-end">
+          {thread && withRuns(withBroadcasts(thread)).map(({ item: m, newDay, last }) => <Fragment key={"broadcast_id" in m ? `b-${m.broadcast_id}` : m.id}>
+            {newDay && <div className="my-1.5 self-center rounded-full border border-[#EEEEEA] bg-white px-3 py-[3px] text-xs font-semibold text-[#57575B]">{dayLabel(newDay)}</div>}
+            {"broadcast_id" in m ? <div className={`flex max-w-[74%] flex-col items-end gap-1 self-end ${last ? "" : "-mb-1.5"}`}>
             <article className="w-[330px] max-w-full overflow-hidden rounded-[20px_20px_6px_20px] border border-[#EEEEEA] bg-white">
               <div className="op-flame flex flex-col justify-end px-3.5 pt-6 pb-3"><span className="text-[11px] font-semibold text-[#FFE6D5]">Campaign</span><span className="op-display text-xl leading-tight font-semibold tracking-[-0.03em]">{m.name ?? "Broadcast"}</span></div>
               <p className="m-0 px-3.5 py-3 leading-[1.45] break-words whitespace-pre-wrap text-[#3A3A3C]">{m.text}</p>
             </article>
             <Meta at={m.sent_at} who="Campaign" state={m.state} />
-          </div> : <div key={m.id} className={`group flex max-w-[74%] flex-col gap-1 ${m.direction === "OUT" ? "items-end self-end" : "items-start self-start"}`}>
+          </div> : <div className={`group flex max-w-[74%] flex-col gap-1 ${m.direction === "OUT" ? "items-end self-end" : "items-start self-start"} ${last ? "" : "-mb-1.5"}`}>
             <article className={m.direction === "OUT" ? "rounded-[20px_20px_6px_20px] bg-[linear-gradient(150deg,#C8470B,#9A3412)] px-3.5 py-2.5 leading-[1.45] text-white" : "rounded-[20px_20px_20px_6px] bg-[#F2F2F0] px-3.5 py-2.5 leading-[1.45]"}>
               {m.quote && <blockquote className="m-0 mb-2 border-l-2 border-current/40 pl-2 text-xs opacity-80">{m.quote.text}</blockquote>}
               {m.content.reply_to && !m.quote && <p className="m-0 mb-1 text-xs opacity-75">Quoted reply</p>}
@@ -311,12 +314,14 @@ function Inbox() {
               {m.media && <Attachment media={m.media} />}
               {m.reaction?.emoji && <span className="mt-1 inline-block rounded-full border border-[#EEEEEA] bg-white px-2 py-0.5 text-sm">{m.reaction.emoji}</span>}
             </article>
-            <div className={`flex items-center gap-3 ${m.direction === "OUT" ? "flex-row-reverse" : ""}`}><Meta at={m.provider_at ?? m.created_at} who={m.direction === "OUT" ? "You" : undefined} state={m.direction === "OUT" ? m.state : undefined} />{m.wamid && <span className="flex gap-3 text-xs opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100"><button type="button" aria-label="Quote message" onClick={() => setQuote(m)} className="flex cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-[#6E6E73] hover:text-[#141414]"><Reply size={12} />Reply</button>{thread.conversation.reactions_enabled && <button type="button" className="cursor-pointer border-0 bg-transparent p-0" aria-label="React with thumbs up" onClick={() => { void submit(m, "👍"); }}>👍</button>}</span>}</div>
+            <div className={`items-center gap-3 ${m.direction === "OUT" ? "flex-row-reverse" : ""} ${last || m.state === "FAILED" || m.state === "UNKNOWN" ? "flex" : "hidden group-focus-within:flex group-hover:flex"}`}><Meta at={m.provider_at ?? m.created_at} who={m.direction === "OUT" ? "You" : undefined} state={m.direction === "OUT" ? m.state : undefined} />{m.wamid && <span className="flex gap-3 text-xs opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100"><button type="button" aria-label="Quote message" onClick={() => setQuote(m)} className="flex cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-[#6E6E73] hover:text-[#141414]"><Reply size={12} />Reply</button>{thread.conversation.reactions_enabled && <button type="button" className="cursor-pointer border-0 bg-transparent p-0" aria-label="React with thumbs up" onClick={() => { void submit(m, "👍"); }}>👍</button>}</span>}</div>
             {m.state === "FAILED" && <p className="m-0 text-xs text-destructive">{typeof m.event?.error === "string" ? m.event.error : "Send failed. Check permissions, suppression and template approval."}</p>}
             {m.state === "UNKNOWN" && <div className="text-xs text-amber-700"><p className="m-0">Meta may have received this message. It will not be sent again automatically.</p>{m.content.type === "text" && <button type="button" className="mt-1 cursor-pointer border-0 bg-transparent p-0 text-xs text-amber-700 underline" onClick={() => { if (window.confirm("Meta may already have this message. Sending again can create a duplicate. Send a separate message?")) void submit(m); }}>Send again with duplicate risk</button>}</div>}
-          </div>)}
+          </div>}
+          </Fragment>)}
           {thread && thread.messages.length === 0 && thread.broadcasts.length === 0 && <p className="py-10 text-center text-sm text-[#6E6E73]">No messages yet. Start with an approved template.</p>}
         </div>
+        {thread && !atBottom && <button type="button" onClick={() => scroll.current?.scrollTo({ top: scroll.current.scrollHeight, behavior: "smooth" })} className="relative z-10 -mt-12 mb-3 flex cursor-pointer items-center gap-1.5 self-center rounded-full border-0 bg-[#141414] px-3.5 py-2 text-xs font-semibold text-white shadow-[0_6px_16px_rgba(20,20,20,0.18)]"><ArrowDown size={14} />Jump to latest{c && c.unread_count > 0 ? ` · ${c.unread_count} new` : ""}</button>}
         {thread && <div className="flex flex-col gap-2.5 border-t border-[#F1F1EF] px-5 pt-3 pb-[18px]">
           {!thread.conversation.replies_enabled && <p className="m-0 text-sm text-[#6E6E73]">Receiving is enabled. Replies await deployment rollout.</p>}
           {!thread.conversation.phone && <p className="m-0 text-sm text-[#6E6E73]">This sender has no verified phone number. Replying is unavailable.</p>}
@@ -362,8 +367,32 @@ function when(iso: string | null | undefined) {
   return d.toLocaleDateString([], { day: "numeric", month: "short" });
 }
 
+// Day dividers carry the date, so each message only shows its time.
 function Meta({ at, who, state }: { at: string; who?: string; state?: string | null }) {
-  return <span className="flex items-center gap-1.5 text-[11px] text-[#6E6E73]">{who && <>{who} ·</>}<time dateTime={at} title={new Date(at).toLocaleString()}>{when(at)}</time>{state && <>· <Delivery state={state} /></>}</span>;
+  return <span className="flex items-center gap-1.5 text-[11px] text-[#6E6E73]">{who && <>{who} ·</>}<time dateTime={at} title={new Date(at).toLocaleString()}>{new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</time>{state && <>· <Delivery state={state} /></>}</span>;
+}
+
+function dayLabel(day: string) {
+  const days = Math.round((new Date(new Date().toDateString()).getTime() - new Date(day).getTime()) / 86_400_000);
+  if (days === 0) return "Today";
+  if (days === 1) return "Yesterday";
+  return new Date(day).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short", year: days > 300 ? "numeric" : undefined });
+}
+
+type Item = Message | BroadcastMessage;
+const itemAt = (m: Item) => new Date("broadcast_id" in m ? m.sent_at : m.provider_at ?? m.created_at);
+const itemSide = (m: Item) => ("broadcast_id" in m ? "CAMPAIGN" : m.direction);
+
+// Marks where a new day starts (for the divider) and the last message of a run from the same
+// side within 5 minutes (only that one shows its time; the rest tuck in closer).
+function withRuns(items: Item[]) {
+  return items.map((item, i) => {
+    const day = itemAt(item).toDateString();
+    const prev = items[i - 1], next = items[i + 1];
+    const newDay = !prev || itemAt(prev).toDateString() !== day ? day : null;
+    const last = !next || itemSide(next) !== itemSide(item) || itemAt(next).toDateString() !== day || itemAt(next).getTime() - itemAt(item).getTime() > 5 * 60_000;
+    return { item, newDay, last };
+  });
 }
 
 // WhatsApp lets you reply freely for 24h after the customer's last message.
