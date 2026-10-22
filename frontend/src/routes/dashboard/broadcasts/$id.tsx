@@ -25,8 +25,9 @@ import {
   BROADCAST_STATUS_STYLES,
   broadcastStatusLabel,
   DeliveryBar,
-  RECIPIENT_STATUS_LABELS,
+  recipientStatusLabel,
   RECIPIENT_STATUS_STYLES,
+  type Broadcast,
   type Counts,
 } from "./-delivery";
 
@@ -34,19 +35,7 @@ export const Route = createFileRoute("/dashboard/broadcasts/$id")({
   component: BroadcastPage,
 });
 
-type Broadcast = {
-  id: number;
-  name: string;
-  template_name: string;
-  category: string;
-  language: string;
-  status: string;
-  total: number;
-  sender_hold: boolean;
-  run_after: string;
-  created_at: string;
-  completed_at: string | null;
-};
+type Detail = Broadcast & { completed_at: string | null };
 
 type Recipient = {
   id: number;
@@ -67,7 +56,7 @@ const MAX_POLLS = 150; // ~10 minutes
 
 function BroadcastPage() {
   const { id } = Route.useParams();
-  const [broadcast, setBroadcast] = useState<Broadcast | null>(null);
+  const [broadcast, setBroadcast] = useState<Detail | null>(null);
   const [counts, setCounts] = useState<Counts>({});
   const [recipients, setRecipients] = useState<Recipient[]>([]);
   const [loadError, setLoadError] = useState("");
@@ -294,7 +283,7 @@ function BroadcastPage() {
                           variant="outline"
                           className={RECIPIENT_STATUS_STYLES[r.status] ?? ""}
                         >
-                          {RECIPIENT_STATUS_LABELS[r.status] ?? r.status}
+                          {recipientStatusLabel(r.status)}
                         </Badge>
                       </TableCell>
                       <TableCell className="text-xs text-muted-foreground">

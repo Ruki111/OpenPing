@@ -24,6 +24,7 @@ import {
   BROADCAST_STATUS_STYLES,
   broadcastStatusLabel,
   DeliveryBar,
+  type Broadcast,
   type Counts,
 } from "./-delivery";
 
@@ -31,26 +32,14 @@ export const Route = createFileRoute("/dashboard/broadcasts/")({
   component: BroadcastsPage,
 });
 
-type Broadcast = {
-  id: number;
-  name: string;
-  template_name: string;
-  category: string;
-  language: string;
-  status: string;
-  total: number;
-  sender_hold: boolean;
-  run_after: string;
-  created_at: string;
-  counts: Counts;
-};
+type Row = Broadcast & { counts: Counts };
 
 // Poll while broadcasts are active; stop when none are in flight.
 const POLL_MS = 4000;
 const IN_FLIGHT = new Set(["QUEUED", "SENDING"]);
 
 function BroadcastsPage() {
-  const [broadcasts, setBroadcasts] = useState<Broadcast[]>([]);
+  const [broadcasts, setBroadcasts] = useState<Row[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
 

@@ -2,6 +2,19 @@
 
 export type Counts = Record<string, number>;
 
+export type Broadcast = {
+  id: number;
+  name: string;
+  template_name: string;
+  category: string;
+  language: string;
+  status: string;
+  total: number;
+  sender_hold: boolean;
+  run_after: string;
+  created_at: string;
+};
+
 export const RECIPIENT_STATUS_ORDER = [
   "READ",
   "DELIVERED",
@@ -14,9 +27,13 @@ export const RECIPIENT_STATUS_ORDER = [
 
 // IN_FLIGHT has an uncertain outcome after a worker crash; Resume skips it to prevent duplicate
 // sends.
-export const RECIPIENT_STATUS_LABELS: Record<string, string> = {
+const RECIPIENT_STATUS_LABELS: Record<string, string> = {
   IN_FLIGHT: "UNKNOWN",
 };
+
+export function recipientStatusLabel(status: string): string {
+  return RECIPIENT_STATUS_LABELS[status] ?? status;
+}
 
 export const RECIPIENT_STATUS_STYLES: Record<string, string> = {
   READ: "border-transparent bg-emerald-100 text-emerald-800",
@@ -77,14 +94,14 @@ export function DeliveryBar({ counts, total }: { counts: Counts; total: number }
               key={status}
               className={BAR_COLORS[status]}
               style={{ width: `${(value / denominator) * 100}%` }}
-              title={`${(RECIPIENT_STATUS_LABELS[status] ?? status).toLowerCase()}: ${value}`}
+              title={`${recipientStatusLabel(status).toLowerCase()}: ${value}`}
             />
           );
         })}
       </span>
       <span className="text-xs text-muted-foreground">
         {RECIPIENT_STATUS_ORDER.filter((s) => counts?.[s])
-          .map((s) => `${counts[s]} ${(RECIPIENT_STATUS_LABELS[s] ?? s).toLowerCase()}`)
+          .map((s) => `${counts[s]} ${recipientStatusLabel(s).toLowerCase()}`)
           .join(" · ") || "—"}
       </span>
     </span>
