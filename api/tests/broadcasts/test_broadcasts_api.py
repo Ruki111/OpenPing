@@ -988,6 +988,10 @@ async def opt_out_flow(client, stub, template_id, contact_ids, fail) -> None:
     # Stopping marketing in WhatsApp skips the number in marketing broadcasts.
     now = int(datetime.now(timezone.utc).timestamp())
     await post_webhook(client, webhook_preference(grace, "stop", now - 10))
+    flags = {c["name"]: (c["opted_out"], c["marketing_stopped"])
+             for c in (await client.get("/contacts?limit=50")).json()["contacts"]}
+    if flags.get("Grace Hopper") != (False, True) or flags.get("Ada Lovelace") != (False, False):
+        fail(f"contacts list should show a Meta marketing stop apart from opt-outs: {flags}")
     created = await create(client, template_id=template_id)
     if created.get("skipped") != 1:
         fail(f"a Meta marketing stop was not counted as skipped: {created}")
