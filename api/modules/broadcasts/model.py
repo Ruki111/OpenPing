@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import Column, DateTime, UniqueConstraint
+from sqlalchemy import Column, DateTime, UniqueConstraint, or_
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
 
@@ -97,13 +97,26 @@ class OptOut(SQLModel, table=True):
     waba_id: Optional[str] = Field(default=None, index=True)
     # Digits only, country code first, as contacts.phone_digits.
     phone: str = Field(index=True)
-    # "keyword" (a STOP reply) or "manual" (toggled in the contacts list).
+    # "keyword" (a STOP reply), "manual" (toggled in the contacts list), or "meta" (a row that
+    # only holds Meta's marketing preference).
     source: str = "keyword"
     suppressed: bool = True
     # Provider time of the latest STOP/START; a delayed older keyword can't override it.
     keyword_at: Optional[datetime] = Field(
         default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
     )
+    # Meta's marketing preference (user_preferences webhook, or a 131050 failure): blocks
+    # marketing sends only. Separate from `suppressed`, which blocks every send.
+    marketing_stopped: bool = False
+    # Meta's time for that preference; a delayed older one can't override it.
+    marketing_at: Optional[datetime] = Field(
+        default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
+    )
     created_at: datetime = Field(
         default_factory=utcnow, sa_column=Column(DateTime(timezone=True), nullable=False)
     )
+
+
+def blocks(marketing: bool):
+    """Opt-out rows that stop a send: any suppression, plus Meta's marketing stop for marketing."""
+    return or_(OptOut.suppressed, OptOut.marketing_stopped) if marketing else OptOut.suppressed

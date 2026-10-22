@@ -84,8 +84,10 @@ To use environment credentials instead, fill the `META_*` values in
 through onboarding are disabled in that mode.
 
 Delivery and inbound messages require a reachable HTTPS callback at
-`/webhooks/whatsapp`, the relevant webhook fields, and the WABA's app
-subscription. Localhost alone cannot receive Meta callbacks. See the
+`/webhooks/whatsapp`, the WABA's app subscription, and these webhook fields:
+`messages`, `user_preferences` (marketing opt-outs made in WhatsApp),
+`message_template_status_update`, `message_template_quality_update`,
+`message_template_components_update` and `template_category_update`. Localhost alone cannot receive Meta callbacks. See the
 [deployment guide](deployment/README.md) for a stable HTTPS callback.
 
 Sync templates from the connected WABA before selecting one for a broadcast.

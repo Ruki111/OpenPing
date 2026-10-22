@@ -50,23 +50,30 @@ async def list_contacts(
     ).all()
 
     phones = {contact.id: phone_digits(contact.phone) for contact in rows}
-    opted_out = set()
+    consent = {}
     if rows:
-        opted_out = set(
-            (
+        consent = {
+            phone: (suppressed, marketing_stopped)
+            for phone, suppressed, marketing_stopped in (
                 await session.exec(
-                    select(OptOut.phone).where(
+                    select(OptOut.phone, OptOut.suppressed, OptOut.marketing_stopped).where(
                         OptOut.waba_id == _active_waba_id(),
                         OptOut.phone.in_(list(phones.values())),
-                        OptOut.suppressed,
+                        or_(OptOut.suppressed, OptOut.marketing_stopped),
                     )
                 )
             ).all()
-        )
+        }
 
     return {
         "contacts": [
-            {**contact.model_dump(), "opted_out": phones[contact.id] in opted_out}
+            {
+                **contact.model_dump(),
+                # opted_out: STOP or manual, blocks every send. marketing_stopped: the person
+                # stopped marketing in WhatsApp; only they can resume it.
+                "opted_out": consent.get(phones[contact.id], (False, False))[0],
+                "marketing_stopped": consent.get(phones[contact.id], (False, False))[1],
+            }
             for contact in rows
         ],
         "total": total,

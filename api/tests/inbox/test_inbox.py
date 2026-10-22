@@ -17,6 +17,7 @@ from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 import httpx
+from fastapi import HTTPException
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
 from sqlmodel import SQLModel, select
@@ -379,7 +380,7 @@ async def run():
                     await dispatch(throttled); await dispatch(throttled)
                     check("a throttled reply is FAILED and never resent", await state(throttled) == "FAILED" and mock.call_count == 1)
                 thread = (await client.get(f"/inbox/conversations/{cid}/messages")).json()["messages"]
-                check("a failed reply shows Meta's reason", any(m["id"] == throttled and (m["event"] or {}).get("error") == "explicit throttle" for m in thread))
+                check("a failed reply shows Meta's reason", any(m["id"] == throttled and (m["event"] or {}).get("error") == "Meta's throughput limit was hit — send again shortly" for m in thread))
                 old_waba, old_number = settings.meta_waba_id, settings.meta_phone_number_id
                 async with AsyncSession(engine) as session:
                     connection = (await session.exec(select(WhatsAppConnection))).one()
@@ -404,6 +405,40 @@ async def run():
                 async with AsyncSession(engine) as session:
                     consent = (await session.exec(select(OptOut).where(OptOut.phone == "919876543210"))).one()
                 check("a delayed older STOP cannot override the newer START", not consent.suppressed)
+                # Meta's marketing preference blocks marketing templates only, never the conversation.
+                def preference(value, timestamp):
+                    return {"object": "whatsapp_business_account", "entry": [{"id": settings.meta_waba_id, "changes": [
+                        {"field": "user_preferences", "value": {"messaging_product": "whatsapp",
+                            "metadata": {"phone_number_id": settings.meta_phone_number_id},
+                            "user_preferences": [{"wa_id": "919876543210", "category": "marketing_messages",
+                                                  "value": value, "timestamp": timestamp}]}}]}]}
+                from modules.templates.model import Template
+                marketing = {"type": "template", "template_id": template_id}
+                await process(preference("stop", now - 5))
+                response = await client.post(f"/inbox/conversations/{cid}/messages", json=marketing)
+                check("a Meta marketing stop blocks a marketing template reply", response.status_code == 409 and "marketing" in response.text)
+                async def allowed(session, body):
+                    try:
+                        await sender.validate(session, await session.get(Conversation, cid), body)
+                        return True
+                    except HTTPException:
+                        return False
+                async with AsyncSession(engine, expire_on_commit=False) as session:
+                    check("a free-form reply stays allowed after a marketing stop",
+                          await allowed(session, {"type": "text", "text": "Still here to help"}))
+                    template = await session.get(Template, template_id)
+                    template.category = "UTILITY"; session.add(template); await session.commit()
+                    check("a utility template reply stays allowed after a marketing stop", await allowed(session, marketing))
+                    template.category = "MARKETING"; session.add(template); await session.commit()
+                await process(preference("resume", now - 60))
+                check("a delayed older resume cannot undo a newer marketing stop",
+                      (await client.post(f"/inbox/conversations/{cid}/messages", json=marketing)).status_code == 409)
+                await process(preference("resume", now))
+                async with AsyncSession(engine) as session:
+                    resumed = await allowed(session, marketing)
+                    consent = (await session.exec(select(OptOut).where(OptOut.phone == "919876543210"))).one()
+                check("a newer resume allows marketing again, leaving keyword consent alone",
+                      resumed and not consent.marketing_stopped and not consent.suppressed)
                 # Meta delivering the same webhook again changes nothing.
                 before = len(send_calls)
                 await process(payload(fixture))

@@ -39,6 +39,8 @@ _COLUMN_ADDITIONS = (
     # Consent lives in opt_outs: a START keeps its row, unsuppressed, with the keyword's time.
     "ALTER TABLE opt_outs ADD COLUMN IF NOT EXISTS suppressed BOOLEAN NOT NULL DEFAULT TRUE",
     "ALTER TABLE opt_outs ADD COLUMN IF NOT EXISTS keyword_at TIMESTAMPTZ",
+    "ALTER TABLE opt_outs ADD COLUMN IF NOT EXISTS marketing_stopped BOOLEAN NOT NULL DEFAULT FALSE",
+    "ALTER TABLE opt_outs ADD COLUMN IF NOT EXISTS marketing_at TIMESTAMPTZ",
     """DO $$ BEGIN IF to_regclass('inbox_consent_clocks') IS NOT NULL THEN
         INSERT INTO opt_outs (waba_id, phone, source, suppressed, keyword_at, created_at)
         SELECT waba_id, phone, 'keyword', FALSE, COALESCE(provider_at, NOW()), NOW() FROM inbox_consent_clocks

@@ -12,6 +12,7 @@ import { toast } from "sonner";
 
 import { API } from "@/lib/api";
 import { formatError } from "@/lib/api-error";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -30,6 +31,8 @@ type Contact = {
   instagram_username: string | null;
   facebook_user_id: string | null;
   opted_out: boolean;
+  /* Stopped marketing in WhatsApp: marketing sends skip them, other messages still go. */
+  marketing_stopped: boolean;
 };
 
 /* Manual opt-out uses the same phone-wide flag as STOP replies, covering every list. */
@@ -59,6 +62,15 @@ function OptOutToggle({ contact }: { contact: Contact }) {
       <span className={optedOut ? "text-muted-foreground" : ""}>
         {optedOut ? "Opted out" : "Subscribed"}
       </span>
+      {contact.marketing_stopped && !optedOut ? (
+        <Badge
+          variant="outline"
+          className="text-xs"
+          title="They stopped marketing messages in WhatsApp. Marketing broadcasts skip them; utility messages and inbox replies still go. Only they can resume marketing."
+        >
+          no marketing
+        </Badge>
+      ) : null}
       <Button variant="ghost" size="sm" onClick={toggle} disabled={busy}>
         {optedOut ? "Opt back in" : "Opt out"}
       </Button>

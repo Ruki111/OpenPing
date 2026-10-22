@@ -193,6 +193,24 @@ def webhook_reply(phone: str, text: str) -> dict:
     }
 
 
+def webhook_preference(phone: str, value: str, timestamp: int) -> dict:
+    """A person stopping or resuming marketing messages in WhatsApp, as Meta sends it."""
+    return {"object": "whatsapp_business_account", "entry": [{"id": settings.meta_waba_id, "changes": [
+        {"field": "user_preferences", "value": {
+            "messaging_product": "whatsapp", "metadata": {"phone_number_id": settings.meta_phone_number_id},
+            "user_preferences": [{"wa_id": phone, "category": "marketing_messages", "value": value,
+                                  "timestamp": timestamp}]}}]}]}
+
+
+def webhook_failed(phone: str, code: int, timestamp: int) -> dict:
+    """A failed status for a message sent to phone."""
+    return {"object": "whatsapp_business_account", "entry": [{"id": settings.meta_waba_id, "changes": [
+        {"field": "messages", "value": {
+            "messaging_product": "whatsapp", "metadata": {"phone_number_id": settings.meta_phone_number_id},
+            "statuses": [{"id": f"wamid.out.{uuid4().hex}", "status": "failed", "timestamp": str(timestamp),
+                          "recipient_id": phone, "errors": [{"code": code, "title": "failed"}]}]}}]}]}
+
+
 async def post_webhook(client, payload: dict):
     """Sign the exact body sent, as Meta does in a configured environment."""
     raw = json.dumps(payload).encode()
@@ -961,6 +979,69 @@ async def opt_out_flow(client, stub, template_id, contact_ids, fail) -> None:
         fail(f"a manual opt-out was not honoured: {created}")
     await client.delete(f"/contacts/{contact_ids[0]}/opt-out")
     await drain()
+
+    async def marketing_stopped() -> bool:
+        async with engine.connect() as conn:
+            return (await conn.execute(sql_text("SELECT marketing_stopped FROM opt_outs WHERE phone = :p"),
+                                       {"p": grace})).scalar_one()
+
+    # Stopping marketing in WhatsApp skips the number in marketing broadcasts.
+    now = int(datetime.now(timezone.utc).timestamp())
+    await post_webhook(client, webhook_preference(grace, "stop", now - 10))
+    flags = {c["name"]: (c["opted_out"], c["marketing_stopped"])
+             for c in (await client.get("/contacts?limit=50")).json()["contacts"]}
+    if flags.get("Grace Hopper") != (False, True) or flags.get("Ada Lovelace") != (False, False):
+        fail(f"contacts list should show a Meta marketing stop apart from opt-outs: {flags}")
+    created = await create(client, template_id=template_id)
+    if created.get("skipped") != 1:
+        fail(f"a Meta marketing stop was not counted as skipped: {created}")
+    stub.calls.clear()
+    await drain()
+    detail = (await client.get(f"/broadcasts/{created['broadcast']['id']}")).json()
+    if detail["counts"] != {"SENT": 1, "SKIPPED": 1} or grace in {c["to"] for c in stub.calls}:
+        fail(f"a Meta marketing stop was still messaged: {detail['counts']}")
+    response = await client.post(
+        "/broadcasts/test",
+        json={"template_id": template_id, "variables": VARIABLES, "contact_id": contact_ids[1]},
+    )
+    if response.status_code != 409:
+        fail(f"a marketing test send after a Meta stop should be 409, got {response.status_code}")
+
+    # ...but not in utility broadcasts: Meta's preference covers marketing only.
+    async with engine.begin() as conn:
+        await conn.execute(sql_text("UPDATE templates SET category = 'UTILITY' WHERE id = :id"), {"id": template_id})
+    try:
+        created = await create(client, template_id=template_id)
+        stub.calls.clear()
+        await drain()
+        if created.get("skipped") != 0 or grace not in {c["to"] for c in stub.calls}:
+            fail(f"a Meta marketing stop blocked a utility broadcast: {created}")
+        # Meta recategorizing the template to marketing before the send makes the stop apply.
+        created = await create(client, template_id=template_id)
+        async with engine.begin() as conn:
+            await conn.execute(sql_text("UPDATE templates SET category = 'MARKETING' WHERE id = :id"), {"id": template_id})
+        stub.calls.clear()
+        await drain()
+        if grace in {c["to"] for c in stub.calls}:
+            fail("a template recategorized as marketing was still sent after a Meta marketing stop")
+    finally:
+        async with engine.begin() as conn:
+            await conn.execute(sql_text("UPDATE templates SET category = 'MARKETING' WHERE id = :id"), {"id": template_id})
+
+    # Provider time orders preferences; a newer resume clears the stop.
+    await post_webhook(client, webhook_preference(grace, "resume", now - 60))
+    if not await marketing_stopped():
+        fail("a delayed older resume undid a newer marketing stop")
+    await post_webhook(client, webhook_preference(grace, "resume", now - 5))
+    if await marketing_stopped():
+        fail("a newer resume did not clear the marketing stop")
+
+    # A 131050 failure is Meta confirming the same stop.
+    await post_webhook(client, webhook_failed(grace, 131050, now))
+    if not await marketing_stopped():
+        fail("a 131050 failure did not stop marketing to the number")
+    async with engine.begin() as conn:
+        await conn.execute(sql_text("UPDATE opt_outs SET marketing_stopped = FALSE WHERE phone = :p"), {"p": grace})
 
 
 async def reminder_flow(client, stub, template_id, fail) -> None:

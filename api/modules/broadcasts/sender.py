@@ -16,7 +16,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from modules.analytics import clickhouse, reports
 from modules.analytics.model import RANKS
 from modules.broadcasts import allowance, pacing
-from modules.broadcasts.model import Broadcast, OptOut
+from modules.broadcasts.model import Broadcast, OptOut, blocks
 from modules.broadcasts.payload import MissingValue, build_components, phone_digits, render_text
 from modules.contacts.model import Contact
 from modules.db.session import engine
@@ -48,6 +48,9 @@ CLICKHOUSE_RETRY = timedelta(minutes=5)
 REMINDER_DELAY = timedelta(hours=24)
 # A single send is one small POST; the 30s default is for template CRUD.
 _SEND_TIMEOUT = httpx.Timeout(15.0)
+
+# Why a marketing broadcast skips someone who stopped marketing messages in WhatsApp.
+_STOPPED_MARKETING = "Stopped marketing messages from you in WhatsApp"
 
 # How often a broadcast waiting for Meta's daily limit checks again.
 ALLOWANCE_RECHECK = timedelta(hours=1)
@@ -127,6 +130,12 @@ class _Run:
     generation: int = 0
 
 
+def _marketing(run: _Run) -> bool:
+    """Marketing opt-outs apply if the broadcast was created as marketing, or Meta has since
+    recategorized its template as marketing."""
+    return "MARKETING" in (run.broadcast.category, run.template.category)
+
+
 def _is_transient(error: "whatsapp.MetaApiError") -> bool:
     """Explicit throttling: the only failure safe to retry automatically."""
     return error.code in _TRANSIENT_CODES or error.status_code in _TRANSIENT_HTTP
@@ -179,9 +188,10 @@ async def _send_one(run: _Run, target: _Target) -> None:
         async with AsyncSession(engine) as check_session:
             current = (await check_session.exec(select(Broadcast.status, Broadcast.lease_generation)
                 .where(Broadcast.id == broadcast.id))).first()
-            suppressed = (await check_session.exec(select(OptOut.id).where(OptOut.waba_id == broadcast.waba_id, OptOut.phone == target.phone, OptOut.suppressed))).first()
-            if suppressed:
-                target.row = _event(broadcast, contact_id, "SKIPPED", error="Opted out before dispatch")
+            suppressed = (await check_session.exec(select(OptOut.suppressed).where(OptOut.waba_id == broadcast.waba_id, OptOut.phone == target.phone,
+                blocks(_marketing(run))))).first()
+            if suppressed is not None:
+                target.row = _event(broadcast, contact_id, "SKIPPED", error="Opted out before dispatch" if suppressed else _STOPPED_MARKETING)
                 return
             if current != ("SENDING", run.generation):
                 # Paused/cancelled/lease lost before this left the process: nothing
@@ -771,18 +781,19 @@ async def _run_claimed(session: AsyncSession, broadcast_id: int, *, sliced: bool
 
                 # Checked per chunk, not only at create: a scheduled broadcast
                 # can sit for days, and a STOP in that time still counts.
-                opted_out = set(
+                opted_out = dict(
                     (await session.exec(
-                        select(OptOut.phone).where(
+                        select(OptOut.phone, OptOut.suppressed).where(
                             OptOut.waba_id == broadcast.waba_id,
                             OptOut.phone.in_([t.phone for t in targets]),
-                            OptOut.suppressed,
+                            blocks(_marketing(run)),
                         )
                     )).all()
                 )
                 for target in targets:
                     if target.phone in opted_out:
-                        target.row = _event(broadcast, target.contact.id, "SKIPPED", error="Opted out of broadcasts")
+                        target.row = _event(broadcast, target.contact.id, "SKIPPED",
+                                            error="Opted out of broadcasts" if opted_out[target.phone] else _STOPPED_MARKETING)
                     elif not target.phone:
                         target.row = _event(broadcast, target.contact.id, "FAILED", error="No usable phone number")
                 if broadcast.reminder_of:
