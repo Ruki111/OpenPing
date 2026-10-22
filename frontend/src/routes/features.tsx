@@ -17,7 +17,7 @@ function Chips({ items }: { items: string[] }) {
   return (
     <span className="flex flex-wrap gap-1.5">
       {items.map((t) => (
-        <span key={t} className="rounded-full bg-[#F4F4F2] px-2.5 py-1 text-[12px] font-semibold text-[#3A3A3C]">{t}</span>
+        <span key={t} className="rounded-full bg-[var(--op-chip)] px-2.5 py-1 text-[12px] font-semibold text-[var(--op-ink-2)]">{t}</span>
       ))}
     </span>
   )
@@ -32,7 +32,7 @@ function Bar() {
         <span className="w-[14%] bg-[#FDBA8C]" />
         <span className="op-hatch w-[12%]" />
       </span>
-      <span className="flex justify-between text-[11px] text-[#6E6E73]"><span>Read</span><span>Delivered</span><span>Sent</span><span>Failed</span></span>
+      <span className="flex justify-between text-[11px] text-[var(--op-muted)]"><span>Read</span><span>Delivered</span><span>Sent</span><span>Failed</span></span>
     </span>
   )
 }
@@ -40,8 +40,8 @@ function Bar() {
 function Meter() {
   return (
     <span className="flex flex-col gap-1.5">
-      <span className="flex justify-between text-[11px] text-[#6E6E73]"><span>Used today</span><span>Room left</span></span>
-      <span className="h-2 overflow-hidden rounded-full bg-[#F4F4F2]">
+      <span className="flex justify-between text-[11px] text-[var(--op-muted)]"><span>Used today</span><span>Room left</span></span>
+      <span className="h-2 overflow-hidden rounded-full bg-[var(--op-chip)]">
         <span className="block h-full w-[64%] rounded-full bg-[#FF7638]" />
       </span>
     </span>
@@ -50,8 +50,8 @@ function Meter() {
 
 function Ticks() {
   return (
-    <span className="flex items-center gap-2 text-[12px] text-[#6E6E73]">
-      <span className="rounded-[14px_14px_4px_14px] bg-[linear-gradient(150deg,#C8470B,#9A3412)] px-3 py-1.5 text-white">On my way!</span>
+    <span className="flex items-center gap-2 text-[12px] text-[var(--op-muted)]">
+      <span className="rounded-[14px_14px_4px_14px] bg-[linear-gradient(150deg,#C8470B,var(--op-rust))] px-3 py-1.5 text-white">On my way!</span>
       <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#C2410C" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M2.5 12.5 7 17 17.5 6.5M11 15.5l1.5 1.5L23 6.5" /></svg>
       read
     </span>
@@ -59,7 +59,7 @@ function Ticks() {
 }
 
 function Session() {
-  return <span className="w-fit rounded-md bg-[#EEF8F1] px-2 py-0.5 text-[11px] font-semibold text-[#16692E] shadow-[inset_0_0_0_1px_#C7E6D1]">Session · reply window open</span>
+  return <span className="w-fit rounded-md bg-[var(--op-ok-bg)] px-2 py-0.5 text-[11px] font-semibold text-[var(--op-ok)] shadow-[inset_0_0_0_1px_var(--op-ok-line)]">Session · reply window open</span>
 }
 
 function Mapping() {
@@ -67,9 +67,9 @@ function Mapping() {
     <span className="flex flex-col gap-1.5 text-[12px]">
       {[["Full name", "name"], ["Mobile", "phone_number"]].map(([a, b]) => (
         <span key={a} className="flex items-center gap-2">
-          <span className="rounded-lg bg-[#F4F4F2] px-2 py-1 font-mono">{a}</span>
+          <span className="rounded-lg bg-[var(--op-chip)] px-2 py-1 font-mono">{a}</span>
           <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#C2410C" strokeWidth="2" strokeLinecap="round"><path d="M5 12h14M13 6l6 6-6 6" /></svg>
-          <span className="rounded-lg bg-[#FFF5EE] px-2 py-1 font-mono text-[#9A3412]">{b}</span>
+          <span className="rounded-lg bg-[var(--op-peach-2)] px-2 py-1 font-mono text-[var(--op-rust)]">{b}</span>
         </span>
       ))}
     </span>
@@ -88,7 +88,7 @@ function Status({ items }: { items: [string, string][] }) {
 
 function Quality() {
   return (
-    <span className="flex gap-3 text-[12px] text-[#6E6E73]">
+    <span className="flex gap-3 text-[12px] text-[var(--op-muted)]">
       {[["#22A04B", "Green"], ["#E8A317", "Yellow"], ["#C0262D", "Red"]].map(([c, t]) => (
         <span key={t} className="flex items-center gap-1.5"><span className="size-2 rounded-full" style={{ background: c }} />{t}</span>
       ))}
@@ -96,9 +96,9 @@ function Quality() {
   )
 }
 
-const OK = "bg-[#EEF8F1] text-[#16692E] shadow-[inset_0_0_0_1px_#C7E6D1]"
-const WAIT = "bg-[#FFF8E6] text-[#8A5A00] shadow-[inset_0_0_0_1px_#F3DFAE]"
-const NO = "bg-[#FDF0F0] text-[#A12A2A] shadow-[inset_0_0_0_1px_#F2CFCF]"
+const OK = "bg-[var(--op-ok-bg)] text-[var(--op-ok)] shadow-[inset_0_0_0_1px_var(--op-ok-line)]"
+const WAIT = "bg-[var(--op-warn-bg)] text-[var(--op-warn)] shadow-[inset_0_0_0_1px_var(--op-warn-line)]"
+const NO = "bg-[var(--op-bad-bg)] text-[var(--op-bad)] shadow-[inset_0_0_0_1px_var(--op-bad-line)]"
 
 // --- content -------------------------------------------------------------------------------------
 
@@ -181,14 +181,14 @@ const SOON: { icon: IconName; title: string }[] = [
 // --- page ----------------------------------------------------------------------------------------
 
 function JumpTile({ area, i }: { area: Area; i: number }) {
-  const tone = i === 0 ? "op-flame" : i === 3 ? "op-ember" : "border border-[#EEEEEA] bg-white"
+  const tone = i === 0 ? "op-flame" : i === 3 ? "op-ember" : "border border-[var(--op-line)] bg-[var(--op-card)]"
   const dark = i === 0 || i === 3
   return (
-    <a href={`#${area.id}`} className={`group flex min-h-[132px] flex-col justify-between gap-4 rounded-[24px] p-4 sm:min-h-[150px] sm:p-5 no-underline ${tone} ${dark ? "text-white" : "text-[#141414]"}`}>
+    <a href={`#${area.id}`} className={`group flex min-h-[132px] flex-col justify-between gap-4 rounded-[24px] p-4 sm:min-h-[150px] sm:p-5 no-underline ${tone} ${dark ? "text-white" : "text-[var(--op-ink)]"}`}>
       <span className="flex items-center justify-between">
         <Glyph d={ICON[area.icon]} tone={i === 3 ? "dark" : i === 0 ? "white" : "peach"} size={38} />
-        <span className={`flex size-9 items-center justify-center rounded-full transition-transform group-hover:translate-y-0.5 ${dark ? "bg-white" : "border border-[#DADAD6]"}`}>
-          <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke={dark ? "#7C2D12" : "#141414"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 5v14M6 13l6 6 6-6" /></svg>
+        <span className={`flex size-9 items-center justify-center rounded-full transition-transform group-hover:translate-y-0.5 ${dark ? "bg-[var(--op-card)]" : "border border-[var(--op-line-3)]"}`}>
+          <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke={dark ? "var(--op-rust-2)" : "var(--op-ink)"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 5v14M6 13l6 6 6-6" /></svg>
         </span>
       </span>
       <span>
@@ -201,11 +201,11 @@ function JumpTile({ area, i }: { area: Area; i: number }) {
 
 function CapCard({ cap }: { cap: Cap }) {
   return (
-    <div className={`flex flex-col gap-3 rounded-[22px] border border-[#EEEEEA] bg-white p-5 ${cap.wide ? "sm:col-span-2" : ""}`}>
+    <div className={`flex flex-col gap-3 rounded-[22px] border border-[var(--op-line)] bg-[var(--op-card)] p-5 ${cap.wide ? "sm:col-span-2" : ""}`}>
       <Glyph d={ICON[cap.icon]} size={36} />
       <div>
         <h3 className="m-0 text-[16px] font-semibold">{cap.title}</h3>
-        <p className="m-0 mt-1 text-[14px] leading-relaxed text-[#6E6E73]">{cap.text}</p>
+        <p className="m-0 mt-1 text-[14px] leading-relaxed text-[var(--op-muted)]">{cap.text}</p>
       </div>
       {cap.visual && <div className="mt-auto pt-1">{cap.visual}</div>}
     </div>
@@ -216,13 +216,13 @@ function AreaSection({ area, flip }: { area: Area; flip: boolean }) {
   return (
     <section id={area.id} aria-labelledby={`${area.id}-title`} className="grid scroll-mt-24 gap-3 lg:grid-cols-12">
       <div className={`flex flex-col gap-3 lg:col-span-5 ${flip ? "lg:order-2" : ""}`}>
-        <div className="flex flex-col gap-3 rounded-[24px] bg-[#FAFAF8] p-6 sm:p-7">
+        <div className="flex flex-col gap-3 rounded-[24px] bg-[var(--op-panel)] p-6 sm:p-7">
           <span className="flex items-center gap-3">
             <Glyph d={ICON[area.icon]} tone="dark" size={42} />
             <span className="text-[13px] font-semibold text-[#C2410C]">{area.n}</span>
           </span>
           <h2 id={`${area.id}-title`} className="op-display m-0 text-[34px] leading-tight font-bold tracking-[-0.025em]">{area.title}</h2>
-          <p className="m-0 text-[15px] leading-relaxed text-[#57575B]">{area.lead}</p>
+          <p className="m-0 text-[15px] leading-relaxed text-[var(--op-ink-3)]">{area.lead}</p>
         </div>
         {area.card}
       </div>
@@ -237,13 +237,13 @@ function Features() {
   return (
     <SiteLayout>
       <section className="grid gap-3 lg:grid-cols-12">
-        <div className="flex flex-col justify-between gap-8 rounded-[24px] bg-[#FAFAF8] p-6 sm:p-10 lg:col-span-6">
-          <span className="w-fit rounded-2xl bg-white px-3 py-1.5 text-[12px] font-semibold text-[#57575B] shadow-[0_0_0_1px_#EEEEEA] sm:rounded-full">Features · all shipping today</span>
+        <div className="flex flex-col justify-between gap-8 rounded-[24px] bg-[var(--op-panel)] p-6 sm:p-10 lg:col-span-6">
+          <span className="w-fit rounded-2xl bg-[var(--op-card)] px-3 py-1.5 text-[12px] font-semibold text-[var(--op-ink-3)] shadow-[0_0_0_1px_var(--op-line)] sm:rounded-full">Features · all shipping today</span>
           <div>
             <h1 className="op-display m-0 text-[40px] leading-[1.04] font-bold tracking-[-0.035em] text-balance min-[400px]:text-[46px] sm:text-[58px]">
               Four tools, <span className="text-[#C2410C]">one WhatsApp loop.</span>
             </h1>
-            <p className="m-0 mt-5 max-w-lg text-[17px] leading-relaxed text-[#57575B]">
+            <p className="m-0 mt-5 max-w-lg text-[17px] leading-relaxed text-[var(--op-ink-3)]">
               Campaigns to reach people, an inbox to talk to them, contacts to keep track of them, and templates to get your messages
               approved.
             </p>

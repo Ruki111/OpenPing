@@ -93,7 +93,7 @@ function SignupPage() {
     return (
       <AuthLayout
         title="Check your email"
-        subtitle={<>We sent a verification link to <b className="font-semibold text-[#141414]">{form.email}</b>. Open it to finish creating your account. The link expires in one hour.</>}
+        subtitle={<>We sent a verification link to <b className="font-semibold text-[var(--op-ink)]">{form.email}</b>. Open it to finish creating your account. The link expires in one hour.</>}
       >
         <Link to="/login" className={authLink}>
           Back to sign in
@@ -122,11 +122,11 @@ function SignupPage() {
           <Field label="Postal code" autoComplete="postal-code" value={form.address_postal_code} onChange={set("address_postal_code")} />
         </div>
 
-        {error && <p role="alert" className="m-0 rounded-xl bg-[#FDF0F0] px-3 py-2 text-sm text-[#A12A2A]">{error}</p>}
+        {error && <p role="alert" className="m-0 rounded-xl bg-[var(--op-bad-bg)] px-3 py-2 text-sm text-[var(--op-bad)]">{error}</p>}
         <button type="submit" className={`${authPrimary} mt-2`} disabled={loading}>
           {loading ? "Creating account…" : "Create account"}
         </button>
-        <p className="m-0 mt-2 text-center text-sm text-[#6E6E73]">
+        <p className="m-0 mt-2 text-center text-sm text-[var(--op-muted)]">
           Already have an account?{" "}
           <Link to="/login" className={authLink}>
             Sign in

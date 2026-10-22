@@ -71,7 +71,7 @@ function LoginPage() {
           Password
           <input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required className={authInput} />
         </label>
-        {error && <p role="alert" className="m-0 rounded-xl bg-[#FDF0F0] px-3 py-2 text-sm text-[#A12A2A]">{error}</p>}
+        {error && <p role="alert" className="m-0 rounded-xl bg-[var(--op-bad-bg)] px-3 py-2 text-sm text-[var(--op-bad)]">{error}</p>}
         {unverified && (
           <button type="button" className={authSecondary} onClick={resend} disabled={resent}>
             {resent ? "Verification email sent" : "Resend verification email"}
@@ -80,7 +80,7 @@ function LoginPage() {
         <button type="submit" className={`${authPrimary} mt-2`} disabled={loading}>
           {loading ? "Signing in…" : "Sign in"}
         </button>
-        <p className="m-0 mt-2 text-center text-sm text-[#6E6E73]">
+        <p className="m-0 mt-2 text-center text-sm text-[var(--op-muted)]">
           Don&apos;t have an account?{" "}
           <Link to="/signup" className={authLink}>
             Create one
