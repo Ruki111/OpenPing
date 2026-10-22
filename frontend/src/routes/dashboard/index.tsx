@@ -100,17 +100,23 @@ function Overview() {
           <div role="img" aria-label={`Campaign messages per day this week: ${days.map((d) => d.sent + d.scheduled).join(", ")}`} className="flex h-[196px] gap-3.5">
             {days.map((d, i) => {
               const n = d.sent + d.scheduled
-              const tone = d.scheduled ? "op-hatch" : d.today ? "bg-[#F48B4A]" : n === peak ? "bg-[#7C2D12]" : "bg-[#E2560F]"
+              // Sent days are solid, shaded by volume; scheduled or empty days are striped pills.
+              const r = n / peak
+              const tone = d.sent === 0 ? "op-hatch" : r >= 0.9 ? "bg-[#7C2D12]" : r >= 0.6 ? "bg-[#E2560F]" : r >= 0.3 ? "bg-[#F48B4A]" : "bg-[#FDBA8C]"
+              const top = n > 0 && n === peak
               return (
                 <div key={i} className="flex min-w-0 flex-1 flex-col items-center gap-2.5">
                   <div className="flex w-full flex-1 items-end justify-center">
                     <div
-                      title={`${n.toLocaleString()} messages${d.scheduled ? " scheduled" : ""}`}
-                      className={`relative w-full max-w-[54px] rounded-full ${n ? tone : "bg-[#F4F4F2]"}`}
-                      style={{ height: n ? `${Math.max(12, (n / peak) * 92)}%` : "8%" }}
+                      title={n ? `${n.toLocaleString()} messages${d.scheduled ? " scheduled" : ""}` : "No messages"}
+                      className={`relative w-full max-w-[54px] rounded-full ${tone}`}
+                      style={{ height: n ? `${36 + r * 46}%` : "32%" }}
                     >
-                      {d.today && n > 0 && (
-                        <span className="absolute -top-[34px] left-1/2 -translate-x-1/2 rounded-[7px] border border-[#F1CDB3] bg-[#FFF5EE] px-1.5 py-0.5 text-[11px] font-bold whitespace-nowrap text-[#7C2D12]">{fmt(n)}</span>
+                      {top && (
+                        <>
+                          <span className="absolute -top-[34px] left-1/2 -translate-x-1/2 rounded-[7px] border border-[#F1CDB3] bg-[#FFF5EE] px-1.5 py-0.5 text-[11px] font-bold whitespace-nowrap text-[#7C2D12]">{fmt(n)}</span>
+                          <span className="absolute top-2 left-1/2 size-2 -translate-x-1/2 rounded-full bg-white shadow-[0_0_0_2px_#7C2D12]" />
+                        </>
                       )}
                     </div>
                   </div>
