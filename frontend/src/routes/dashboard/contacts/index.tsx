@@ -290,16 +290,7 @@ function ContactsPage() {
         <ContactsTable key={q} initialSearch={q} refreshKey={refreshKey} />
 
         <div className="flex min-w-0 flex-[1_1_260px] flex-col gap-3.5">
-          <section aria-label="New contacts per week" className={`${card} flex flex-col gap-3 px-5 py-[18px]`}>
-            <div className="flex items-baseline justify-between">
-              <h2 className="m-0 text-base font-semibold">New contacts</h2>
-              <span className="text-xs text-[#6E6E73]">per week</span>
-            </div>
-            <div className="op-soon flex h-[110px] flex-col items-center justify-center gap-2 rounded-2xl text-center text-[13px] text-[#6E6E73]">
-              <Soon />
-              Weekly growth chart
-            </div>
-          </section>
+          <RecentImports refreshKey={refreshKey} onImport={() => setPanel("import")} />
 
           <section aria-label="Sync contacts from code" className="op-ember flex flex-col gap-2.5 rounded-[22px] px-5 py-[18px]">
             <h2 className="m-0 text-base font-semibold">Sync from your stack</h2>
@@ -381,4 +372,57 @@ function errorMessage(status: number, detail?: string): React.ReactNode {
   }
   if (status === 403) return "You don't have permission to create contacts.";
   return detail ?? "Upload failed";
+}
+
+type Upload = { id: number; file_name: string; status: string; contacts: number; rows_done: number; created_at: string };
+
+const UPLOAD_STATUS: Record<string, string> = {
+  DONE: "border-[#C7E6D1] bg-[#EEF8F1] text-[#16692E]",
+  IMPORTING: "border-[#F3DFAE] bg-[#FFF8E6] text-[#8A5A00]",
+  FAILED: "border-[#F2CFCF] bg-[#FDF0F0] text-[#A12A2A]",
+  EXPIRED: "border-transparent bg-[#F4F4F2] text-[#6E6E73]",
+};
+
+// Files imported here, newest first. Campaigns that pick contacts by hand save a "Selected
+// contacts" list of their own (api/modules/broadcasts); those are not imports, so they're hidden.
+function RecentImports({ refreshKey, onImport }: { refreshKey: number; onImport: () => void }) {
+  const [uploads, setUploads] = useState<Upload[] | null>(null);
+  useEffect(() => {
+    fetch(`${API}/contacts/uploads?limit=50`, { credentials: "include" })
+      .then((r) => (r.ok ? r.json() : { uploads: [] }))
+      .then((d) => setUploads((d.uploads ?? []).filter((u: Upload) => u.file_name !== "Selected contacts").slice(0, 5)))
+      .catch(() => setUploads([]));
+  }, [refreshKey]);
+  return (
+    <section aria-label="Recent imports" className={`${card} flex flex-col gap-3 px-5 py-[18px]`}>
+      <div className="flex items-baseline justify-between">
+        <h2 className="m-0 text-base font-semibold">Recent imports</h2>
+        <button type="button" onClick={onImport} className="cursor-pointer border-0 bg-transparent p-0 text-xs font-semibold text-[#C2410C] hover:underline">Import CSV</button>
+      </div>
+      {uploads === null ? (
+        <p className="m-0 text-[13px] text-[#6E6E73]">Loading…</p>
+      ) : uploads.length ? (
+        <ul className="m-0 flex list-none flex-col p-0">
+          {uploads.map((u) => (
+            <li key={u.id} className="flex items-center gap-3 border-b border-[#F4F4F2] py-2.5 last:border-b-0">
+              <span className="flex size-9 flex-none items-center justify-center rounded-xl bg-[#FFF5EE]">
+                <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#C2410C" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M7.5 3.5h6l5 5v10a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2zM13.5 3.5v5h5" /></svg>
+              </span>
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="truncate text-[13px] font-semibold" title={u.file_name}>{u.file_name}</span>
+                <span className="text-xs text-[#6E6E73]">
+                  {u.contacts.toLocaleString()} {u.contacts === 1 ? "contact" : "contacts"} · {new Date(u.created_at).toLocaleDateString([], { day: "numeric", month: "short" })}
+                </span>
+              </span>
+              <span className={`flex-none rounded-md border px-2 py-0.5 text-[11px] font-semibold ${UPLOAD_STATUS[u.status] ?? UPLOAD_STATUS.EXPIRED}`} title={u.status === "EXPIRED" ? "Its campaigns are done, so the list is no longer kept for sending" : undefined}>
+                {u.status.charAt(0) + u.status.slice(1).toLowerCase()}
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="m-0 rounded-2xl bg-[#FFF7F1] px-4 py-5 text-center text-[13px] text-[#6E6E73] shadow-[inset_0_0_0_1px_#F8DCC8]">No files imported yet. Import a CSV or Excel file to add many contacts at once.</p>
+      )}
+    </section>
+  );
 }
