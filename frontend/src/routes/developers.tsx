@@ -121,7 +121,7 @@ function Developers() {
 
       <section aria-label="Setup steps" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {STEPS.map((s, i) => (
-          <div key={s.title} className={`${card} flex flex-col gap-3`}>
+          <div key={s.title} className={`${card} flex min-w-0 flex-col gap-3`}>
             <span className="flex items-center justify-between">
               <Glyph d={ICON[s.icon]} size={38} />
               <span className={`op-display flex size-9 items-center justify-center rounded-full text-[15px] font-semibold text-white ${i === 3 ? "bg-[#C2410C]" : "bg-[#141414]"}`}>{i + 1}</span>
