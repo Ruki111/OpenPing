@@ -73,7 +73,7 @@ function Sidebar() {
   )
 
   return (
-    <div className="sticky top-3 hidden h-[calc(100dvh-24px)] w-[76px] flex-none self-start md:block">
+    <div className="sticky top-3 z-30 hidden h-[calc(100dvh-24px)] w-[76px] flex-none self-start md:block">
       <nav
         aria-label="Primary"
         onMouseEnter={() => setOpen(true)}
