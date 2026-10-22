@@ -95,10 +95,8 @@ function Inbox() {
   const [values, setValues] = useState<Values>(NO_VALUES);
   const [asset, setAsset] = useState<{ id: string; kind: string; filename: string } | null>(null);
   const [uploading, setUploading] = useState(false);
-  const [newContact, setNewContact] = useState("");
   const [starting, setStarting] = useState(false);
   const [pickTemplate, setPickTemplate] = useState(false);
-  const [contacts, setContacts] = useState<{ id: number; name: string }[]>([]);
   const threadRef = useRef<Thread | null>(null);
   const selectedRef = useRef(selected);
   const [liveState, setLiveState] = useState<InboxLiveState>("connecting");
@@ -192,7 +190,6 @@ function Inbox() {
 
   useEffect(() => {
     void api<{ templates: Template[] }>("/broadcasts/templates").then((d) => setTemplates(d.templates)).catch(() => {});
-    void api<{ contacts: { id: number; name: string }[] }>("/contacts?limit=100").then((d) => setContacts(d.contacts)).catch(() => {});
   }, []);
 
   function selectConversation(cid: string | null) {
@@ -266,7 +263,7 @@ function Inbox() {
           <h1 className="op-display m-0 text-[28px] font-bold tracking-[0.013em]">Inbox</h1>
           <button type="button" aria-label="New conversation" aria-expanded={starting} onClick={() => setStarting((v) => !v)} className="flex size-[38px] cursor-pointer items-center justify-center rounded-full border-0 bg-[#C2410C]"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth="2.2" strokeLinecap="round"><path d="M12 5v14M5 12h14" /></svg></button>
         </div>
-        {starting && <div className="flex gap-2"><select aria-label="Start conversation with contact" value={newContact} onChange={(e) => setNewContact(e.target.value)} className="min-h-9 min-w-0 flex-1 rounded-xl border border-[#DADAD6] bg-white px-2 text-[13px]"><option value="">Choose a contact…</option>{contacts.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select><button type="button" disabled={!newContact} className="cursor-pointer rounded-full border-0 bg-[#C2410C] px-3.5 text-[13px] font-semibold text-white disabled:opacity-50" onClick={() => { void api<Conversation>("/inbox/conversations", json({ contact_id: Number(newContact) })).then((x) => { selectConversation(x.id); setStarting(false); void loadList(); }).catch((e: Error) => setListError(e.message)); }}>Open</button></div>}
+        {starting && <StartConversation onOpen={(contactId) => api<Conversation>("/inbox/conversations", json({ contact_id: contactId })).then((x) => { selectConversation(x.id); setStarting(false); void loadList(); })} />}
         <label className="flex min-h-9 items-center gap-2 rounded-full bg-[#F0EFEB] px-3 shadow-[inset_0_1px_2px_rgba(20,20,20,0.07)] focus-within:bg-white focus-within:shadow-[0_0_0_1px_#E8A57E,0_0_0_4px_rgba(226,86,15,0.12)]"><Search className="size-[15px] text-[#6E6E73]" /><span className="sr-only">Search conversations</span><input type="search" placeholder="Search name or number" value={query} onChange={(e) => setQuery(e.target.value)} className="min-w-0 flex-1 border-0 bg-transparent text-[13px] outline-none" /></label>
         <div role="group" aria-label="Views" className="flex flex-wrap items-center gap-1.5">
           <button type="button" aria-pressed={!onlyUnread} onClick={() => setOnlyUnread(false)} className={view(!onlyUnread)}>All</button>
@@ -277,10 +274,13 @@ function Inbox() {
       {listError && <p role="alert" className="mx-[18px] my-1 text-sm text-destructive">{listError}</p>}
       <div className="min-h-0 flex-1 overflow-y-auto px-2.5 pt-0.5 pb-3">
         {conversations.map((x) => { const label = x.profile_name || (x.phone ? `+${x.phone}` : "Phone-less customer"); return <button type="button" key={x.id} onClick={() => selectConversation(x.id)} className={`flex w-full cursor-pointer items-start gap-3 rounded-2xl border-0 px-2.5 py-3 text-left text-[#141414] ${selected === x.id ? "bg-[#FFF5EE]" : "bg-transparent hover:bg-[#FAFAF8]"}`}>
-          <Avatar name={label} size={46} />
+          <span className="relative flex-none" title={x.can_reply ? "Reply window open" : undefined}>
+            <Avatar name={label} size={46} />
+            {x.can_reply && <span className="absolute right-0 bottom-0 size-3 rounded-full border-2 border-white bg-[#22A04B] box-content" />}
+          </span>
           <span className="flex min-w-0 flex-1 flex-col gap-[3px]">
-            <span className="flex justify-between gap-2"><span className="truncate text-sm font-semibold">{label}</span><span className="flex-none text-xs text-[#6E6E73]">{when(x.last_activity_at)}</span></span>
-            <span className="flex items-center justify-between gap-2"><span className="truncate text-[13px] text-[#6E6E73]">{x.content_unavailable ? "History temporarily unavailable" : x.preview || (x.phone ? `+${x.phone}` : "Reply unavailable for this identity")}</span>
+            <span className="flex justify-between gap-2"><span className={`truncate text-sm ${x.unread_count ? "font-bold" : "font-semibold"}`}>{label}</span><span className={`flex-none text-xs ${x.unread_count ? "font-semibold text-[#C2410C]" : "text-[#6E6E73]"}`}>{when(x.last_activity_at)}</span></span>
+            <span className="flex items-center justify-between gap-2"><span className={`truncate text-[13px] ${x.unread_count ? "font-medium text-[#141414]" : "text-[#6E6E73]"}`}>{x.content_unavailable ? "History temporarily unavailable" : x.preview || (x.phone ? `+${x.phone}` : "Reply unavailable for this identity")}</span>
               {x.unread_count > 0 && <span className="flex h-5 min-w-5 flex-none items-center justify-center rounded-full bg-[#C2410C] px-1.5 text-[11px] font-bold text-white">{x.unread_count}</span>}</span>
           </span>
         </button>; })}
@@ -465,5 +465,27 @@ function TemplatePicker({ templates, template, values, disabled, required, onPic
         {inputs.map((x) => <label key={`${x.section}-${x.key}`} className="flex flex-col gap-1 text-xs font-medium text-[#57575B]">{x.label}<input value={values[x.section][x.key] ?? ""} disabled={disabled} onChange={(e) => onChange(x.section, x.key, e.target.value)} className={field} /></label>)}
       </div>}
     </>}
+  </div>;
+}
+
+// Search saved contacts as you type, then open (or reuse) a conversation with one.
+function StartConversation({ onOpen }: { onOpen: (contactId: number) => Promise<void> }) {
+  const [q, setQ] = useState("");
+  const [found, setFound] = useState<{ id: number; name: string; phone: { country_code: string; number: string } }[] | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      api<{ contacts: NonNullable<typeof found> }>(`/contacts?limit=6${q.trim() ? `&q=${encodeURIComponent(q.trim())}` : ""}`).then((d) => setFound(d.contacts)).catch((e: Error) => setError(e.message));
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [q]);
+  return <div className="flex flex-col gap-1.5 rounded-2xl bg-[#FFF7F1] p-2 shadow-[inset_0_0_0_1px_#F8DCC8]">
+    <input autoFocus aria-label="Find a contact" placeholder="Find a contact by name or number" value={q} onChange={(e) => setQ(e.target.value)} className="min-h-9 rounded-xl border border-[#DADAD6] bg-white px-3 text-[13px] outline-none focus:border-[#E8A57E]" />
+    {error && <p role="alert" className="m-0 px-1 text-xs text-destructive">{error}</p>}
+    {found?.map((x) => <button type="button" key={x.id} onClick={() => { setError(""); onOpen(x.id).catch((e: Error) => setError(e.message)); }} className="flex cursor-pointer items-center gap-2.5 rounded-xl border-0 bg-transparent px-1.5 py-1.5 text-left hover:bg-white">
+      <Avatar name={x.name} size={30} />
+      <span className="flex min-w-0 flex-col"><span className="truncate text-[13px] font-semibold">{x.name}</span><span className="text-[11px] text-[#6E6E73]">+{[x.phone?.country_code, x.phone?.number].filter(Boolean).join(" ")}</span></span>
+    </button>)}
+    {found && !found.length && <p className="m-0 px-1 py-1 text-xs text-[#6E6E73]">No contacts match. Add them on the <Link to="/dashboard/contacts" className="font-semibold text-[#C2410C]">Contacts</Link> page.</p>}
   </div>;
 }
