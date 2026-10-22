@@ -333,7 +333,7 @@ function WhatsAppCard() {
         </div>
       )}
       {problem && (
-        <Link to="/onboarding" className="mt-1 flex min-h-10 items-center justify-center rounded-full bg-[#C2410C] text-[13px] font-semibold text-white no-underline">
+        <Link to="/dashboard/settings" hash="whatsapp" className="mt-1 flex min-h-10 items-center justify-center rounded-full bg-[#C2410C] text-[13px] font-semibold text-white no-underline">
           {conn?.connected ? "Reconnect WhatsApp" : "Connect WhatsApp"}
         </Link>
       )}
