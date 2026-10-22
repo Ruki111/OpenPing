@@ -48,7 +48,7 @@ All logged-in users share the active business number's conversations and its loc
 | Text/template replies | Staged content and a durable intent committed IN_FLIGHT before the send | `INBOX_REPLIES_ENABLED=false` by default; live validation remains required |
 | Reply permission | Active sender, suppression, local 24-hour window and template checks | This is an application gate, not a complete consent/pricing/capability engine |
 | Delivery | Separate accepted/sent/delivered/read/failed/unknown states; statuses matched by callback data or provider ID | Not every possible provider status has a dedicated UI state |
-| Scheduling | Shared PostgreSQL sender turn and rate budget; bounded broadcast turns | Tests use the same budget but are still synchronous, rather than durable inbox intents |
+| Scheduling | Shared PostgreSQL sender turn and in-memory pacing; bounded broadcast turns | Tests use the same budget but are still synchronous, rather than durable inbox intents |
 | Attachments | Private upload/download, streamed incoming transfer, checksums/type/codec checks, retry and failure display | Media is off by default; local-volume storage supports one shared host |
 | Reactions | Incoming target-bubble updates; gated outgoing payload and a thumbs-up UI action | Version rules, target eligibility and a full reaction model need completion |
 | Quoted replies | Validate a local target, send its wamid, resolve incoming context | Legacy broadcast text was not snapshotted and cannot be reconstructed exactly |
@@ -107,7 +107,7 @@ flowchart TB
 
 | Store | Owns |
 | --- | --- |
-| PostgreSQL | Conversations, identities, message keys, order and unread, send intents and attempts, media metadata and download state, sender budgets |
+| PostgreSQL | Conversations, identities, message keys, order and unread, send intents, media metadata and download state |
 | ClickHouse | Message content, status/reaction events, template usage |
 | RabbitMQ | Confirmed webhook intake and broadcast send jobs; no chat sends |
 | Private volume | Attachment bytes |
@@ -153,7 +153,7 @@ There is no atomic transaction across PostgreSQL, ClickHouse, RabbitMQ, the file
 | Unfinished inbox work | PostgreSQL intent and asset rows | `QUEUED`/`STAGING` intent state and `due_at`; `PENDING` asset state, `attempts` and `due_at` |
 | Incoming/outgoing attachment bytes | Private filesystem volume | Stable asset UUID used as object key |
 | Asset MIME, hash, size, state and source media ID | PostgreSQL `inbox_media_assets` | Asset UUID; content payload also references it |
-| Sender slot reservations and throttle deadline | PostgreSQL `inbox_sender_budgets` | Business `phone_number_id` |
+| Next send slot per number | Memory of the process holding the sender turn | Business `phone_number_id` |
 | Outside-window accepted inbox-template audience usage | ClickHouse `inbox_template_usage` | Internal message UUID and contact/destination identity |
 | Broadcast delivery history | Existing ClickHouse `message_events` | Broadcast/contact/provider IDs; existing APIs retain their vocabulary |
 | Live browser draft | React component memory | Per conversation; currently lost on page reload |
@@ -264,13 +264,7 @@ There are no file bytes in this row. A cleanup index covers state/time. An outgo
 
 Unique `(waba_id, phone_number_id, wamid)` prevents cross-scope matching. The references are application-managed. The same route cannot be silently reassigned to a different inbox message.
 
-### 4.7 `inbox_sender_budgets`
-
-`phone_number_id` is the primary key. `next_at` reserves the next paced send slot. A row lock serializes reservations across processes.
-
-This is separate from the session-level sender advisory lock: the advisory lock decides whose turn it is, while this row decides when the next request may start.
-
-### 4.8 Existing tables the inbox reuses
+### 4.7 Existing tables the inbox reuses
 
 | Table | Inbox role |
 | --- | --- |
@@ -635,15 +629,15 @@ The UI distinguishes ACCEPTED from SENT. SENT shows one grey tick, DELIVERED two
 
 Chat, broadcast and template-test sends use a PostgreSQL session advisory lock derived from the sender number. Only one holder services that number at a time across processes; different numbers have separate turns. Unlock runs in a shielded cleanup path.
 
-Within that turn, a `SenderBudget` row is locked to reserve the next slot:
+Within that turn, the holder's in-memory limiter (`pacing.RateLimiter`) spaces sends:
 
 ```text
 reserved_at = max(now, next_at)
 next_at = reserved_at + 1 / effective_messages_per_second
-commit reservation, then wait until reserved_at
+wait until reserved_at
 ```
 
-The budget persists across worker restarts and shares throttle delays across send paths. Incoming webhook traffic does not directly consume this outgoing budget.
+Only the turn's holder sends from the number, so the slot isn't shared. A restart starts from now, and a new holder's first send isn't spaced from the previous holder's last; neither exceeds Meta's limit in practice. Incoming webhook traffic does not consume this outgoing pacing.
 
 Current capability defaults use a fixed 90% headroom:
 
@@ -675,7 +669,7 @@ This is a **message-count bound**, not a guaranteed one-second wall-clock latenc
 
 Between normal slices, a campaign remains queued with its persisted run time/progress and sender hold, rather than allowing another campaign to overtake it. Chat can still be serviced between turns. Claims increment a lease generation; campaign progress uses generation comparisons, heartbeats run every 15 seconds with a 60-second lease, and `_send_one` checks ownership/suppression again after pacing before its provider call.
 
-Template tests use the same number turn/budget and return a busy response if unavailable. They retain their synchronous API; they are not durable inbox send intents. Existing broadcast recovery/history are preserved rather than rewritten into chat messages.
+Template tests use the same number turn and pacing and return a busy response if unavailable. They retain their synchronous API; they are not durable inbox send intents. Existing broadcast recovery/history are preserved rather than rewritten into chat messages.
 
 ### 13.3 Daily template audience accounting
 
@@ -1074,7 +1068,7 @@ For read-only troubleshooting, inspect the following without manually resetting 
 - Due intents by state, oldest STAGING/IN_FLIGHT intent, and PENDING/FAILED downloads.
 - ClickHouse availability, insert/query latency, table growth and TTL/delete backlog.
 - Asset state counts, private-volume capacity, missing-file errors and failed media validations.
-- Number budgets/throttle deadlines, campaign slice progress and interactive latency.
+- Campaign slice progress and interactive latency.
 
 For example, this PostgreSQL query counts scheduled work without changing it:
 
@@ -1202,7 +1196,7 @@ Fixed during this pass: a broadcast paused mid-chunk recorded contacts stopped b
 | ClickHouse inbox content/event/archive access | [inbox/storage.py](../api/modules/inbox/storage.py) |
 | ClickHouse schema including existing broadcasts | [analytics/clickhouse.py](../api/modules/analytics/clickhouse.py) |
 | Staging, dispatch, callback correlation | [inbox/sender.py](../api/modules/inbox/sender.py) |
-| Shared sender turn, slot reservations and blocks | [inbox/coordinator.py](../api/modules/inbox/coordinator.py) |
+| Shared sender turn | [inbox/coordinator.py](../api/modules/inbox/coordinator.py) |
 | PostgreSQL scheduling, read acknowledgements, repair and cleanup | [inbox/worker.py](../api/modules/inbox/worker.py) |
 | Private file storage, upload/download, media validation/retrieval | [inbox/media.py](../api/modules/inbox/media.py) |
 | Multipart parsing admission and byte bounds | [inbox/upload_guard.py](../api/modules/inbox/upload_guard.py) |

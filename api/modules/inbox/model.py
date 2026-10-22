@@ -93,9 +93,3 @@ class ProviderRoute(SQLModel, table=True):
     broadcast_id: int | None = None
     contact_id: int | None = None
     created_at: datetime = timefield()
-
-
-class SenderBudget(SQLModel, table=True):
-    __tablename__ = "inbox_sender_budgets"
-    phone_number_id: str = Field(primary_key=True)
-    next_at: datetime = timefield()
