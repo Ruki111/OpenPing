@@ -130,6 +130,12 @@ class _Run:
     generation: int = 0
 
 
+def _marketing(run: _Run) -> bool:
+    """Marketing opt-outs apply if the broadcast was created as marketing, or Meta has since
+    recategorized its template as marketing."""
+    return "MARKETING" in (run.broadcast.category, run.template.category)
+
+
 def _is_transient(error: "whatsapp.MetaApiError") -> bool:
     """Explicit throttling: the only failure safe to retry automatically."""
     return error.code in _TRANSIENT_CODES or error.status_code in _TRANSIENT_HTTP
@@ -183,7 +189,7 @@ async def _send_one(run: _Run, target: _Target) -> None:
             current = (await check_session.exec(select(Broadcast.status, Broadcast.lease_generation)
                 .where(Broadcast.id == broadcast.id))).first()
             suppressed = (await check_session.exec(select(OptOut.suppressed).where(OptOut.waba_id == broadcast.waba_id, OptOut.phone == target.phone,
-                blocks(broadcast.category == "MARKETING")))).first()
+                blocks(_marketing(run))))).first()
             if suppressed is not None:
                 target.row = _event(broadcast, contact_id, "SKIPPED", error="Opted out before dispatch" if suppressed else _STOPPED_MARKETING)
                 return
@@ -780,7 +786,7 @@ async def _run_claimed(session: AsyncSession, broadcast_id: int, *, sliced: bool
                         select(OptOut.phone, OptOut.suppressed).where(
                             OptOut.waba_id == broadcast.waba_id,
                             OptOut.phone.in_([t.phone for t in targets]),
-                            blocks(broadcast.category == "MARKETING"),
+                            blocks(_marketing(run)),
                         )
                     )).all()
                 )

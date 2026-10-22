@@ -1012,6 +1012,14 @@ async def opt_out_flow(client, stub, template_id, contact_ids, fail) -> None:
         await drain()
         if created.get("skipped") != 0 or grace not in {c["to"] for c in stub.calls}:
             fail(f"a Meta marketing stop blocked a utility broadcast: {created}")
+        # Meta recategorizing the template to marketing before the send makes the stop apply.
+        created = await create(client, template_id=template_id)
+        async with engine.begin() as conn:
+            await conn.execute(sql_text("UPDATE templates SET category = 'MARKETING' WHERE id = :id"), {"id": template_id})
+        stub.calls.clear()
+        await drain()
+        if grace in {c["to"] for c in stub.calls}:
+            fail("a template recategorized as marketing was still sent after a Meta marketing stop")
     finally:
         async with engine.begin() as conn:
             await conn.execute(sql_text("UPDATE templates SET category = 'MARKETING' WHERE id = :id"), {"id": template_id})

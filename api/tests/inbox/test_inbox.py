@@ -17,6 +17,7 @@ from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 import httpx
+from fastapi import HTTPException
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
 from sqlmodel import SQLModel, select
@@ -416,23 +417,28 @@ async def run():
                 await process(preference("stop", now - 5))
                 response = await client.post(f"/inbox/conversations/{cid}/messages", json=marketing)
                 check("a Meta marketing stop blocks a marketing template reply", response.status_code == 409 and "marketing" in response.text)
+                async def allowed(session, body):
+                    try:
+                        await sender.validate(session, await session.get(Conversation, cid), body)
+                        return True
+                    except HTTPException:
+                        return False
                 async with AsyncSession(engine, expire_on_commit=False) as session:
-                    conversation = await session.get(Conversation, cid)
-                    await sender.validate(session, conversation, {"type": "text", "text": "Still here to help"})
+                    check("a free-form reply stays allowed after a marketing stop",
+                          await allowed(session, {"type": "text", "text": "Still here to help"}))
                     template = await session.get(Template, template_id)
                     template.category = "UTILITY"; session.add(template); await session.commit()
-                    await sender.validate(session, conversation, marketing)
+                    check("a utility template reply stays allowed after a marketing stop", await allowed(session, marketing))
                     template.category = "MARKETING"; session.add(template); await session.commit()
-                check("free-form and utility replies stay allowed after a marketing stop", True)
                 await process(preference("resume", now - 60))
                 check("a delayed older resume cannot undo a newer marketing stop",
                       (await client.post(f"/inbox/conversations/{cid}/messages", json=marketing)).status_code == 409)
                 await process(preference("resume", now))
                 async with AsyncSession(engine) as session:
-                    await sender.validate(session, await session.get(Conversation, cid), marketing)
+                    resumed = await allowed(session, marketing)
                     consent = (await session.exec(select(OptOut).where(OptOut.phone == "919876543210"))).one()
                 check("a newer resume allows marketing again, leaving keyword consent alone",
-                      not consent.marketing_stopped and not consent.suppressed)
+                      resumed and not consent.marketing_stopped and not consent.suppressed)
                 # Meta delivering the same webhook again changes nothing.
                 before = len(send_calls)
                 await process(payload(fixture))
