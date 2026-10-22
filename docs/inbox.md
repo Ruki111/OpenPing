@@ -45,10 +45,10 @@ All logged-in users share the active business number's conversations and its loc
 | Phone-less senders | Keep their opaque sender string and message with no invented contact number | Outbound opaque addressing is rejected |
 | Other inbound content | Media metadata, buttons, interactive responses, location, contact-card/order/system summaries and unknown-type placeholders | Many structured types have a summary rather than a full interactive renderer |
 | Shared unread | Transactional display sequence, shared read watermark and unread counter | There is no per-agent unread state or assignment workflow |
-| Text/template replies | Staged content and a durable intent committed IN_FLIGHT before the send | `INBOX_REPLIES_ENABLED=false` by default; live validation remains required |
+| Text/template replies | Staged content, a Redis waiting list and a `sending` marker before each Meta call | `INBOX_REPLIES_ENABLED=false` by default; live validation remains required |
 | Reply permission | Active sender, suppression, local 24-hour window and template checks | This is an application gate, not a complete consent/pricing/capability engine |
 | Delivery | Separate accepted/sent/delivered/read/failed/unknown states; statuses matched by callback data or provider ID | Not every possible provider status has a dedicated UI state |
-| Scheduling | Shared PostgreSQL sender turn and in-memory pacing; bounded broadcast turns | Tests use the same budget but are still synchronous, rather than durable inbox intents |
+| Scheduling | Shared PostgreSQL sender turn and in-memory pacing; bounded broadcast turns | Tests use the same budget but are still synchronous, rather than queued inbox replies |
 | Attachments | Private upload/download, streamed incoming transfer, checksums/type/codec checks, retry and failure display | Media is off by default; local-volume storage supports one shared host |
 | Reactions | Incoming target-bubble updates; gated outgoing payload and a thumbs-up UI action | Version rules, target eligibility and a full reaction model need completion |
 | Quoted replies | Validate a local target, send its wamid, resolve incoming context | Legacy broadcast text was not snapshotted and cannot be reconstructed exactly |
@@ -73,14 +73,15 @@ flowchart TB
         W1 -->|"bubble, order, unread,<br/>pending downloads"| P1[("<b>PostgreSQL</b>")]
     end
 
-    subgraph L2["2. AN AGENT REPLIES: saved first, sent later by the send loop"]
+    subgraph L2["2. AN AGENT REPLIES: waits in Redis, sent by the number's RabbitMQ consumer"]
         direction LR
         U2(["👤 Agent<br/>presses Send"]) -->|"reply"| A2["<b>API</b>"]
-        A2 -->|"content<br/>snapshot"| C2[("<b>ClickHouse</b>")]
-        A2 -->|"QUEUED<br/>intent"| P2[("<b>PostgreSQL</b><br/>inbox_send_intents")]
-        P2 -->|"due intents"| S2[["<b>Send loop</b><br/>per-number turn"]]
-        Q2[/"<b>RabbitMQ</b><br/>queue send.&lt;number&gt;"/] -->|"broadcast slices<br/>share the turn"| S2
-        S2 -->|"intent IN_FLIGHT,<br/>then the message"| M2{{"<b>Meta</b><br/>WhatsApp"}}
+        A2 -->|"content +<br/>QUEUED event"| C2[("<b>ClickHouse</b>")]
+        A2 -->|"message ID"| R2[("<b>Redis</b><br/>waiting list per number")]
+        A2 -->|"reply job"| Q2[/"<b>RabbitMQ</b><br/>queue send.&lt;number&gt;"/]
+        Q2 -->|"reply jobs and<br/>broadcast slices"| S2[["<b>Number's consumer</b><br/>holds the sender turn"]]
+        R2 -->|"oldest first"| S2
+        S2 -->|"IN_FLIGHT event,<br/>then the message"| M2{{"<b>Meta</b><br/>WhatsApp"}}
     end
 
     subgraph L3["3. ATTACHMENTS AND BLUE TICKS: no job table, the rows say what's left"]
@@ -107,7 +108,8 @@ flowchart TB
 
 | Store | Owns |
 | --- | --- |
-| PostgreSQL | Conversations, identities, message keys, order and unread, send intents, media metadata and download state |
+| PostgreSQL | Conversations, identities, message keys, order and unread, media metadata and download state |
+| Redis | Inbox replies waiting to send (and being sent), per number; removed once Meta's outcome is recorded |
 | ClickHouse | Message content, status/reaction events, template usage |
 | RabbitMQ | Confirmed webhook intake and broadcast send jobs; no chat sends |
 | Private volume | Attachment bytes |
@@ -116,8 +118,8 @@ Delivered/read/failed reports for replies come back through step 1, like any oth
 
 Two different work mechanisms are in use:
 
-- **RabbitMQ** carries accepted raw webhook envelopes and existing broadcast/import jobs.
-- **The PostgreSQL rows themselves** say what inbox work is left. The send loop polls `QUEUED` intents that are due, the media loops poll `PENDING` assets, and maintenance repairs old `STAGING` intents. There is no job table and no RabbitMQ chat-send queue.
+- **RabbitMQ** carries accepted raw webhook envelopes, broadcast/import jobs and inbox reply jobs. A reply job only says "this number has replies waiting"; the replies themselves wait in a **Redis** list per number.
+- **The PostgreSQL rows themselves** say what media work is left: the media loops poll `PENDING` assets. There is no job table.
 
 The workers run as asynchronous tasks inside each API process. They are not separate services in Compose. Sender locks and row claims (`FOR UPDATE SKIP LOCKED`) coordinate competing API processes; each process still has its own worker/transfer limits.
 
@@ -135,7 +137,7 @@ flowchart LR
 
 HTTP acceptance means the broker confirmed the delivery. It does not mean the content is already visible. Browser visibility follows worker processing, WebSocket notification, and a reload of the latest page.
 
-There is no atomic transaction across PostgreSQL, ClickHouse, RabbitMQ, the filesystem and Meta. Stable logical IDs, conditional projection, intents committed before sending and retryable references bridge those boundaries. The system aims to prevent duplicate automatic sends; it cannot promise an exactly-once transaction with Meta.
+There is no atomic transaction across PostgreSQL, ClickHouse, RabbitMQ, the filesystem and Meta. Stable logical IDs, conditional projection, a sending marker in Redis before each Meta call and retryable references bridge those boundaries. The system aims to prevent duplicate automatic sends; it cannot promise an exactly-once transaction with Meta.
 
 ## 3. What is stored where
 
@@ -147,10 +149,11 @@ There is no atomic transaction across PostgreSQL, ClickHouse, RabbitMQ, the file
 | Inbound display summary | ClickHouse `inbox_content.payload.text` | Same content key |
 | Outgoing text/template variables and prepared dispatch snapshot | ClickHouse `inbox_content.payload` | Internal message UUID; not copied into a PostgreSQL transcript |
 | Inbox status, reaction, outcome and local-error payloads | ClickHouse `inbox_events.payload` | Message/event IDs |
-| Current send coordination state | PostgreSQL send intent row | Intent UUID and message UUID |
+| Replies waiting to send | Redis lists `<db>:inbox:<number>:waiting` and `:sending` | Message UUID |
+| A reply's state (queued, sending, Meta outcome, statuses) | ClickHouse `inbox_events` | Message UUID; the strongest event is the state |
 | Wamid lookup and broadcast reply context | PostgreSQL `inbox_message_keys.wamid` (replies); ClickHouse `message_events.message_id` (broadcasts) | Unique WABA + business phone-number ID + wamid |
 | Display order, unread, read watermark and revision | PostgreSQL | Per conversation |
-| Unfinished inbox work | PostgreSQL intent and asset rows | `QUEUED`/`STAGING` intent state and `due_at`; `PENDING` asset state, `attempts` and `due_at` |
+| Unfinished inbox work | Redis waiting list; PostgreSQL asset rows | Reply message IDs; `PENDING` asset state, `attempts` and `due_at` |
 | Incoming/outgoing attachment bytes | Private filesystem volume | Stable asset UUID used as object key |
 | Asset MIME, hash, size, state and source media ID | PostgreSQL `inbox_media_assets` | Asset UUID; content payload also references it |
 | Next send slot per number | Memory of the process holding the sender turn | Business `phone_number_id` |
@@ -175,11 +178,10 @@ UUID-like identifiers are stored as strings by the current models. Some IDs are 
 erDiagram
     CONTACTS o|--o{ INBOX_CONVERSATIONS : "optional contact"
     INBOX_CONVERSATIONS ||--o{ INBOX_MESSAGE_KEYS : "ordered messages"
-    INBOX_MESSAGE_KEYS ||--o| INBOX_SEND_INTENTS : "outgoing intent"
     INBOX_MESSAGE_KEYS o|--o{ INBOX_MEDIA_ASSETS : "optional owning message"
 ```
 
-This is a logical relationship diagram. Actual foreign keys are declared for conversation/contact, key/conversation, change/conversation, intent/message, intent/user, and attempt/intent. Asset/message links and several snapshot references are application-managed strings/IDs.
+This is a logical relationship diagram. Actual foreign keys are declared for conversation/contact, key/conversation, and change/conversation. Asset/message links and several snapshot references are application-managed strings/IDs.
 
 ### 4.2 `inbox_conversations`
 
@@ -223,18 +225,7 @@ Unique `(waba_id, phone_number_id, wamid)` handles provider-ID deduplication whe
 
 The ClickHouse content address is derived from this row's scope, conversation and internal message ID. There is no separate body/content-reference blob in PostgreSQL.
 
-### 4.4 `inbox_send_intents`
-
-| Columns | Meaning |
-| --- | --- |
-| `id`, `message_id` | Intent UUID and unique message FK |
-| `sent_by` | Actor FK |
-| `state` | Staging/queue/send/delivery coordination state |
-| `due_at`, `created_at` | Dispatch eligibility and reservation time |
-
-`(state, due_at)` supports due-work lookup. Replies are not deduplicated: each submission is a new message. Each reply is sent to Meta at most once; there is no attempt history or automatic retry. Full provider responses and errors are ClickHouse events.
-
-### 4.5 `inbox_media_assets`
+### 4.4 `inbox_media_assets`
 
 | Columns | Meaning |
 | --- | --- |
@@ -251,7 +242,7 @@ The ClickHouse content address is derived from this row's scope, conversation an
 
 There are no file bytes in this row. A cleanup index covers state/time. An outgoing upload can initially have no message association; normal staging associates it with a message.
 
-### 4.6 Existing tables the inbox reuses
+### 4.5 Existing tables the inbox reuses
 
 | Table | Inbox role |
 | --- | --- |
@@ -518,30 +509,25 @@ Text is nonempty and at most 4,096 characters. Image/video/document captions are
 
 Before staging, checks include active scope/configuration, destination, suppression, feature flag, local reply window or approved same-WABA template, scoped quote target and usable attachment. The same relevant conditions are rechecked at dispatch.
 
-### 11.2 Two-phase durable staging
+### 11.2 Staging
 
 ```mermaid
 sequenceDiagram
     participant UI
     participant API
-    participant PG as PostgreSQL
     participant CH as ClickHouse
-    participant Repair as Stage repair worker
+    participant PG as PostgreSQL
+    participant R as Redis
+    participant MQ as RabbitMQ
     UI->>API: Reply
-    API->>PG: Commit OUT key, STAGING intent
-    API->>CH: Store content + prepared dispatch snapshot
-    CH-->>API: Confirmed
-    API->>PG: Commit projected bubble, QUEUED intent
-    API-->>UI: 202 message_id + state
-    opt Crash before projection
-        Repair->>CH: Read content by stable message ID
-        Repair->>PG: Project and enqueue send, or FAILED if no content
-    end
+    API->>CH: Store content + prepared dispatch snapshot, QUEUED event
+    API->>PG: Commit OUT key, projected bubble
+    API->>R: Add message ID to the number's waiting list
+    API->>MQ: Reply job for the number
+    API-->>UI: 202 message_id + QUEUED
 ```
 
-Before anything is reserved, the request is validated and its dispatch prepared, so missing template values or other request errors return 422/409 without writing rows. Staging then commits the intent and key. The content snapshot then goes to ClickHouse before the bubble is projected/queued. A media asset is linked to the message and its retention timestamp refreshed in the normal completion path.
-
-If the HTTP request fails mid-stage, maintenance settles a `STAGING` intent older than a minute: it is queued when its content exists and marked `FAILED` when it does not, so it cannot block the conversation's later replies. The repair path also does not currently repeat the normal media-link/retention update, a gap that needs fixing.
+The request is validated and its dispatch prepared first, so missing template values or other request errors return 422/409 without writing anything. The content and QUEUED event go to ClickHouse before the key commits, so a visible reply always has both; if ClickHouse is down, nothing is created and the request returns 503. If Redis can't take the reply, it is recorded FAILED ("could not be queued") and the request returns 503. A lost RabbitMQ job is harmless: maintenance publishes another while replies are waiting. The sender's user ID is kept in the content snapshot. A media asset is linked to the message and its retention timestamp refreshed.
 
 For templates, the staged dispatch includes the prepared template components and the visible text after variable filling. The sender compares this against a freshly prepared template at dispatch and fails locally if the approved content has changed. The final wire request later adds the callback token and provider media ID, so the stored prepared dispatch is not a separate byte-for-byte final HTTP request archive.
 
@@ -549,52 +535,54 @@ For templates, the staged dispatch includes the prepared template components and
 
 After a failed submission the draft stays in the composer. Sending again creates a new message, so a request that reached the server before the error can be sent twice.
 
-An UNKNOWN provider outcome is never automatically retried as a new send. An operator may intentionally create a **separate** message using `resend_of` and `confirm_duplicate_risk=true`; the server validates that the original is UNKNOWN and belongs to the same conversation. The current UI offers this for text. The original remains part of the record.
+An UNKNOWN provider outcome is never automatically retried as a new send. An operator may intentionally create a **separate** message using `resend_of` and `confirm_duplicate_risk=true`; the server validates that the original's strongest event is UNKNOWN and that it belongs to the same conversation. The current UI offers this for text. The original remains part of the record.
 
 ## 12. Dispatch and statuses
 
 ### 12.1 Dispatch gates and the point of ambiguity
 
-The dispatcher obtains the shared per-number sender turn, locks the message, and respects FIFO among older STAGING/QUEUED/IN_FLIGHT intents in that conversation. A terminal UNKNOWN does not permanently block newer conversation messages.
+Replies are sent by the number's RabbitMQ consumer, the same single-active consumer that runs broadcasts, while it holds the shared per-number sender turn. It runs on a reply job, and before every broadcast slice. It takes waiting replies oldest first (Redis `LMOVE` from `waiting` to `sending`), so replies on a number go out in order.
 
-It loads the retained content, revalidates the destination/window/suppression/connection/template/asset, checks outside-window template allowance, prepares any provider media upload, reserves the pacing slot, and refreshes/revalidates the conversation after the pacing wait. Local policy rejection fails without contacting Meta. An exhausted known daily allowance defers the intent by an hour; an unknown allowance does not itself block sending.
+For each, it loads the retained content, revalidates the destination/window/suppression/connection/template/asset, checks outside-window template allowance, prepares any provider media upload, reserves the pacing slot, and refreshes/revalidates the conversation after the pacing wait. Local policy rejection fails without contacting Meta, with the reason shown. An exhausted known daily allowance fails the reply with that reason; an unknown allowance does not itself block sending. A dependency failure before the Meta call (ClickHouse, PostgreSQL, a transient media-upload error) puts the reply back at the end of the waiting list and stops this run; the next job or maintenance nudge tries again.
 
-Immediately before the message POST, the sender commits the intent as `IN_FLIGHT`. The provider request includes:
+Immediately before the message POST, the sender records an `IN_FLIGHT` event. The provider request includes:
 
 ```text
 biz_opaque_callback_data = inbox:v1:<conversation_id>:<message_id>
 ```
 
-The current implementation uses Graph `v21.0`; this work does not silently upgrade it. The message HTTP client has a 15-second timeout. A media upload occurs before the intent is committed IN_FLIGHT and is not the message-send acceptance boundary.
+Once Meta's outcome is recorded the reply leaves Redis. Only the turn's holder sends, so a reply still in `sending` when a holder starts was interrupted mid-call: it is recorded UNKNOWN and never sent again.
+
+The current implementation uses Graph `v21.0`; this work does not silently upgrade it. The message HTTP client has a 15-second timeout. A media upload occurs before the IN_FLIGHT event and is not the message-send acceptance boundary.
 
 ### 12.2 Acceptance and monotonic receipts
 
 ```mermaid
 sequenceDiagram
     participant Sender
-    participant PG as PostgreSQL
+    participant CH as ClickHouse
     participant Meta
     participant WH as Webhook worker
-    participant CH as ClickHouse
-    Sender->>PG: Commit intent IN_FLIGHT
+    participant PG as PostgreSQL
+    Sender->>CH: IN_FLIGHT event
     Sender->>Meta: Send message + callback token
     Meta->>WH: Early READ with same callback token
     WH->>CH: Persist READ event
-    WH->>PG: Bind provider ID, advance intent
+    WH->>PG: Bind provider ID on the message key
     Meta-->>Sender: HTTP success + provider ID
     Sender->>CH: Persist ACCEPTED result
-    Sender->>PG: Bind wamid and retain stronger READ
+    Note over CH: READ outranks ACCEPTED, so the thread still shows READ
 ```
 
 An HTTP success with a provider message ID means ACCEPTED. SENT, DELIVERED and READ require corresponding callbacks. Success without an ID is UNKNOWN. The state rank used to protect stronger evidence is:
 
 ```text
-STAGING < QUEUED < IN_FLIGHT < UNKNOWN < ACCEPTED < SENT < FAILED < DELIVERED < READ
+QUEUED < IN_FLIGHT < UNKNOWN < ACCEPTED < SENT < FAILED < DELIVERED < READ
 ```
 
-FAILED ranks above SENT, while an actual later DELIVERED/READ can correct a failure summary. This is an evidence precedence rule, not the chronological order of every send.
+FAILED ranks above SENT, while an actual later DELIVERED/READ can correct a failure summary. This is an evidence precedence rule, not the chronological order of every send. A reply's state is its strongest ClickHouse event under this rank; nothing about it is kept in PostgreSQL.
 
-Callbacks validate conversation/message membership, scope and recipient when supplied; callbacks from before attempts were dropped carry a fifth, ignored part. The intent is committed IN_FLIGHT before the message POST, so callback data matches a receipt even when it arrives before the HTTP response. Without callback data a scoped `(WABA, number, wamid)` route is used; a status with neither is logged and skipped. `PLAYED` is preserved as an event but is not promoted to READ by the status rank.
+Callbacks validate conversation/message membership, scope and recipient when supplied; callbacks from before attempts were dropped carry a fifth, ignored part. Callback data names the message, so a receipt matches even when it arrives before the HTTP response. Without callback data the scoped `(WABA, number, wamid)` on the outgoing message key is used; a status with neither is logged and skipped. `PLAYED` is preserved as an event but is not promoted to READ by the status rank.
 
 ### 12.3 Definite rejection versus uncertain acceptance
 
@@ -603,10 +591,10 @@ Callbacks validate conversation/message membership, scope and recipient when sup
 | Valid success with provider ID | ACCEPTED; store the wamid on the message key |
 | Explicit Meta 4xx rejection with error code, except HTTP 408 | FAILED, shown with Meta's error; the agent can send again. Throttles are not retried |
 | Timeout, transport failure, HTTP 5xx, success without ID, uncertain response | UNKNOWN; no automatic second message request |
-| Restart finds an intent left IN_FLIGHT | Record UNKNOWN; do not resend automatically |
-| Failure writing result after provider call | Retry bookkeeping/recovery, not the provider send |
+| A reply left in Redis `sending` (crash mid-call) | Record UNKNOWN; do not resend automatically |
+| Failure writing result after provider call | Left in `sending`; the next run records UNKNOWN, never a second send |
 
-Result events are confirmed in ClickHouse before their PostgreSQL outcome is committed. If recording fails, the intent already committed IN_FLIGHT provides the ambiguity guard on recovery. A ClickHouse outage can delay recording UNKNOWN, but must not turn that send into an automatic retransmission.
+A reply leaves Redis only after its outcome event is confirmed in ClickHouse. If recording fails, the `sending` marker provides the ambiguity guard on recovery. A ClickHouse outage can delay recording UNKNOWN, but must not turn that send into an automatic retransmission.
 
 The UI distinguishes ACCEPTED from SENT. SENT shows one grey tick, DELIVERED two grey ticks and READ two blue ticks. The database preserves fuller error payloads than the current generic UI summary consistently exposes.
 
@@ -640,23 +628,23 @@ Configured rate/concurrency caps can lower these. Capability results are cached 
 ```mermaid
 flowchart LR
     A[Claim shared number turn] --> W{Caller path}
-    W -->|Broadcast| B[Service up to 4 due interactive intents]
+    W -->|Broadcast| B[Send waiting inbox replies from Redis]
     B --> C[Run bounded broadcast slice]
     C --> P[Persist campaign progress]
     P --> D[Release number turn]
-    W -->|Inbox send loop| I[Dispatch due inbox intents]
+    W -->|Inbox reply job| I[Send waiting inbox replies from Redis]
     I --> D
     W -->|Template test| T[Run synchronous test send]
     T --> D
 ```
 
-The broadcast consumer runs in sliced mode. A normal slice is bounded by `min(BROADCAST_CHUNK_SIZE, max(1, int(rate × INBOX_BROADCAST_SLICE_SECONDS)))` messages (chunk size default 500). At the default one-second target and standard budget that is 72 messages. Before a campaign slice it services up to four due interactive intents when replies are enabled.
+The broadcast consumer runs in sliced mode. A normal slice is bounded by `min(BROADCAST_CHUNK_SIZE, max(1, int(rate × INBOX_BROADCAST_SLICE_SECONDS)))` messages (chunk size default 500). At the default one-second target and standard budget that is 72 messages. Before a campaign slice it sends the number's waiting inbox replies when replies are enabled.
 
 This is a **message-count bound**, not a guaranteed one-second wall-clock latency. Provider latency, database work and retry batches can stretch the turn; existing retry batches can include up to 500 entries. The retained smoke test is evidence for one workload, not a universal interactive latency guarantee.
 
 Between normal slices, a campaign remains queued with its persisted run time/progress and sender hold, rather than allowing another campaign to overtake it. Chat can still be serviced between turns. Claims increment a lease generation; campaign progress uses generation comparisons, heartbeats run every 15 seconds with a 60-second lease, and `_send_one` checks ownership/suppression again after pacing before its provider call.
 
-Template tests use the same number turn and pacing and return a busy response if unavailable. They retain their synchronous API; they are not durable inbox send intents. Existing broadcast recovery/history are preserved rather than rewritten into chat messages.
+Template tests use the same number turn and pacing and return a busy response if unavailable. They retain their synchronous API; they are not queued inbox replies. Existing broadcast recovery/history are preserved rather than rewritten into chat messages.
 
 ### 13.3 Daily template audience accounting
 
@@ -728,7 +716,7 @@ The API copies bounded chunks, computes the checksum, validates format/codecs, a
 
 The later message request references `asset_id`. It must be READY, of the selected kind, in the same business scope, and, if already linked, in the same conversation. At dispatch the server uploads the private bytes to `/{phone_number_id}/media` and uses the returned provider ID in the message payload. It does not send a public application URL. That provider upload result is not durably cached for reuse by every later attempt.
 
-An unused upload expires after a day. A normally staged message links the asset and advances its retention anchor. The incomplete staging-repair path and concurrent expiry/transfer cases need additional hardening before claiming complete attachment lifecycle safety.
+An unused upload expires after a day. A normally staged message links the asset and advances its retention anchor. Concurrent expiry/transfer cases need additional hardening before claiming complete attachment lifecycle safety.
 
 ### 14.4 Download behavior
 
@@ -782,7 +770,7 @@ Paths below are API paths. By default the frontend calls them through its `/api`
 | `POST /inbox/conversations` | `{ "contact_id": 123 }` | Start/reuse a shared-contact conversation; does not open the 24-hour window |
 | `GET /inbox/conversations/{cid}/messages` | `before_seq` ≥ 1; limit default 50, max 100 | Ascending page of latest eligible keys, hydrated content/events/media/quotes, conversation, `before_seq`, `through_seq`, revision |
 | `POST /inbox/conversations/{cid}/read` | `{ "through_seq": 12 }`, nonnegative | Advance shared watermark, recount unread, coalesce provider-read work |
-| `POST /inbox/conversations/{cid}/messages` | Typed send body | 202 with stable `message_id` and current intent state |
+| `POST /inbox/conversations/{cid}/messages` | Typed send body | 202 with stable `message_id` and state `QUEUED` |
 | `POST /inbox/media?kind=image` | Multipart `file` | 201 with READY private asset UUID; feature-gated |
 | `GET /inbox/media/{asset_id}` | Asset UUID | Scoped authenticated file response |
 | `POST /inbox/media/{asset_id}/retry` | Failed incoming asset UUID | 202, reset/requeue media work and publish revision |
@@ -822,7 +810,7 @@ Cookie: <application session cookie>
 | 413 | Webhook or media request too large |
 | 422 | Invalid body, cursor, key, quote, asset parameters or media validation |
 | 429 | Upload slots busy; shared sender unavailable for a synchronous test |
-| 503 | Broker confirmation failure, unavailable history/file, incomplete staging or missing required configuration |
+| 503 | Broker confirmation failure, unavailable history/file, a reply that couldn't be stored or queued, or missing required configuration |
 
 This is a guide to explicit handlers; it is not a claim that every unexpected dependency exception has a normalized public error. The remaining-work section includes that audit.
 
@@ -886,31 +874,29 @@ browser connection, heartbeat, visibility, and reconnect behavior.
 
 ### 18.1 Processes and loops
 
-API lifespan starts four top-level background tasks: broadcast consumer, contact-import consumer, webhook consumer and inbox scheduler. The inbox scheduler creates these child loops per API process:
+API lifespan starts four top-level background tasks: broadcast consumer (which also sends inbox replies), contact-import consumer, webhook consumer and inbox scheduler. The inbox scheduler creates these child loops per API process:
 
 | Loop | Work |
 | --- | --- |
-| One send loop | Due `QUEUED` intents, per number under its sender turn |
 | Two media loops | Incoming retrieval; sleep while media is disabled |
-| One maintenance loop | Bounded cleanup and staging repair, approximately every 60 seconds |
+| One maintenance loop | Bounded cleanup, and a new reply job for any number with replies still waiting, approximately every 60 seconds |
 
 Webhook ingress uses RabbitMQ prefetch 500, consumed as batches. These are bounded local concurrency defaults, not a cluster-wide four-delivery/two-media limit.
 
 ### 18.2 Finding and claiming work
 
-There is no job table. Each loop reads the rows that still have work:
+There is no job table:
 
-- **Sends:** numbers with a due `QUEUED` or `IN_FLIGHT` intent. For each, the loop takes the number's sender turn and dispatches up to four of its due intents, oldest first, the same call a broadcast makes between slices. Only the turn holder dispatches, so an `IN_FLIGHT` intent it finds was interrupted and becomes UNKNOWN.
+- **Sends:** the number's Redis waiting list, sent by its RabbitMQ consumer on a reply job and before each broadcast slice (section 12.1). Only the turn holder sends, so a reply it finds in `sending` was interrupted and becomes UNKNOWN.
 - **Downloads:** the earliest due `PENDING` asset, claimed with `FOR UPDATE SKIP LOCKED`; the claim adds an attempt and moves `due_at` five minutes ahead before the download starts, so a dead worker's claim is picked up again.
-- **Staging repair:** `STAGING` intents older than a minute, newest first, 100 per maintenance pass.
 
 A download has no lease heartbeat: one longer than five minutes can be claimed twice. Both write the same object key and the result is only applied while the asset is still `PENDING`. Multi-process and long-transfer fencing need further fault testing.
 
 ### 18.3 Deferral, retry and restart
 
-Worked loops wait about 50 ms; idle loops wait about 500 ms. Disabled media loops sleep one second. A reply waiting behind an older one in its conversation moves its `due_at` one second on, so the number's other conversations go first. A failed download waits `2^attempts` seconds, at most five minutes.
+Worked loops wait about 50 ms; idle loops wait about 500 ms. Disabled media loops sleep one second. Replies on a number go out in the order they were sent. A failed download waits `2^attempts` seconds, at most five minutes.
 
-A dispatch that raises a permanent error becomes FAILED if no attempt exists, or UNKNOWN if an attempt already exists. Any other error moves the intent's `due_at` 30 seconds on; this is not permission for a second ambiguous provider send, because an interrupted attempt becomes UNKNOWN on the next try. Downloads retry up to ten times; a permanent or tenth failure marks the asset FAILED and publishes a revision.
+A reply whose preparation fails permanently (local policy, unusable attachment) is FAILED with the reason. A dependency failure before the Meta call puts it back at the end of the waiting list; after the call, a recording failure leaves it in `sending`, so the next run records UNKNOWN rather than sending again. Downloads retry up to ten times; a permanent or tenth failure marks the asset FAILED and publishes a revision.
 
 | Interruption point | Recovery behavior |
 | --- | --- |
@@ -918,9 +904,10 @@ A dispatch that raises a permanent error becomes FAILED if no attempt exists, or
 | After confirmation, before commit | Persistent broker delivery remains available |
 | After inbound content, before projection commit | Stable scoped IDs prevent an extra logical bubble |
 | After one batch element commits | The retried webhook reapplies it as a no-op |
-| After send reservation, before content | STAGING; maintenance queues it if content was stored, else marks it FAILED |
-| After outgoing content, before projection | Stage repair can queue the retained request |
-| After the intent is committed IN_FLIGHT, before known outcome | UNKNOWN recovery; no automatic resend |
+| After outgoing content, before the key commits | No message exists; orphan ClickHouse rows expire with the 13-month TTL |
+| After the key commits, before Redis takes it | Recorded FAILED ("could not be queued"); the request returns 503 |
+| After Redis takes it, before the RabbitMQ job | Maintenance publishes a reply job within a minute |
+| After a reply moves to `sending`, before known outcome | UNKNOWN recovery; no automatic resend |
 | After private file commit, before READY commit | Retry can recover; orphan cleanup handles unreferenced objects |
 | During a claimed download | Claimed again after its five-minute `due_at`; applied only while still `PENDING` |
 
@@ -946,7 +933,7 @@ Each pass considers up to 200 message keys, 100 assets and 1,000 changes. The or
 
 Cleanup does not currently emit conversation revisions for key/asset expiration. An already loaded bubble can therefore show its old content/state until it is rehydrated; the download endpoint still enforces EXPIRED. Expiration refresh needs explicit coverage alongside media-completion refresh.
 
-Minimal keys, intents, attempts, conversations and consent rows do not all have a complete deletion/compaction policy. Their growth and personal-data footprint require explicit decisions. The system has no complete conversation-erasure endpoint or defined backup erasure workflow. A 13-month TTL is not an immediate legal-erasure guarantee.
+Minimal keys, conversations and consent rows do not all have a complete deletion/compaction policy. Their growth and personal-data footprint require explicit decisions. The system has no complete conversation-erasure endpoint or defined backup erasure workflow. A 13-month TTL is not an immediate legal-erasure guarantee.
 
 ## 20. Permissions and failure behavior
 
@@ -967,8 +954,8 @@ Raw operator access is intentionally more powerful and can expose customer conte
 | ClickHouse unavailable during receive | Confirmed ingress remains queued/retried; content is not projected before its write confirms |
 | ClickHouse unavailable during conversation list | Return PostgreSQL metadata with `content_unavailable`; previews may be absent |
 | ClickHouse unavailable during main thread hydration | Explicit 503 rather than pretending the thread is empty |
-| ClickHouse unavailable during reply staging | Incomplete STAGING can be retried with the same key; no invented content |
-| ClickHouse unavailable after a provider request | The IN_FLIGHT intent protects against automatic resend; outcome recording/recovery waits |
+| ClickHouse unavailable during reply staging | Nothing is created and the request returns 503; no invented content |
+| ClickHouse unavailable after a provider request | The Redis `sending` marker protects against automatic resend; the next run records UNKNOWN |
 | Private volume unavailable/missing object | Upload/retrieval fails or file download returns 503; metadata alone cannot restore lost bytes |
 | Invalid/expired provider token | Local UI/health can work while provider operations fail; requires credential correction |
 | Malformed batch element | Log and skip that element; preserve successful neighbors |
@@ -1047,23 +1034,23 @@ The milestones describe rollout gates, not proof that all acceptance work is com
 
 `/health` confirms the API process answers. `/health/analytics` returns an explicit ClickHouse status in a 200 response; an HTTP 200 alone is not proof that history is reachable. The dashboard returning HTML also does not prove login, provider credentials or background processing works.
 
-For read-only troubleshooting, inspect the following without manually resetting intents:
+For read-only troubleshooting, inspect the following without changing waiting replies:
 
 - RabbitMQ ready/unacknowledged deliveries, consumer count, reject/confirm failures and disk capacity.
 - Webhook worker logs: skipped elements, retries and webhooks dropped after ten tries.
-- Due intents by state, oldest STAGING/IN_FLIGHT intent, and PENDING/FAILED downloads.
+- Replies waiting or being sent per number in Redis, and PENDING/FAILED downloads.
 - ClickHouse availability, insert/query latency, table growth and TTL/delete backlog.
 - Asset state counts, private-volume capacity, missing-file errors and failed media validations.
 - Campaign slice progress and interactive latency.
 
-For example, this PostgreSQL query counts scheduled work without changing it:
+For example, these count waiting work without changing it:
+
+```text
+redis-cli LLEN openping:inbox:<phone_number_id>:waiting
+redis-cli LRANGE openping:inbox:<phone_number_id>:sending 0 -1
+```
 
 ```sql
-SELECT state, count(*) AS intents, min(due_at) AS earliest_due
-FROM inbox_send_intents
-WHERE state IN ('STAGING', 'QUEUED', 'IN_FLIGHT')
-GROUP BY state;
-
 SELECT state, count(*) AS assets, min(due_at) AS earliest_due
 FROM inbox_media_assets
 WHERE state IN ('PENDING', 'FAILED')
@@ -1182,8 +1169,9 @@ Fixed during this pass: a broadcast paused mid-chunk recorded contacts stopped b
 | ClickHouse inbox content/event/archive access | [inbox/storage.py](../api/modules/inbox/storage.py) |
 | ClickHouse schema including existing broadcasts | [analytics/clickhouse.py](../api/modules/analytics/clickhouse.py) |
 | Staging, dispatch, callback correlation | [inbox/sender.py](../api/modules/inbox/sender.py) |
+| Redis waiting list for replies | [inbox/pending.py](../api/modules/inbox/pending.py) |
 | Shared sender turn | [inbox/coordinator.py](../api/modules/inbox/coordinator.py) |
-| PostgreSQL scheduling, read acknowledgements, repair and cleanup | [inbox/worker.py](../api/modules/inbox/worker.py) |
+| Media downloads, read acknowledgements, reply-job nudges and cleanup | [inbox/worker.py](../api/modules/inbox/worker.py) |
 | Private file storage, upload/download, media validation/retrieval | [inbox/media.py](../api/modules/inbox/media.py) |
 | Multipart parsing admission and byte bounds | [inbox/upload_guard.py](../api/modules/inbox/upload_guard.py) |
 | Inbox API and history hydration | [inbox/route.py](../api/modules/inbox/route.py) |
@@ -1222,8 +1210,7 @@ The code covers the three milestone areas, but the following work prevents calli
 
 ### 24.2 Finish staging, coordination and ambiguous-outcome recovery
 
-- [ ] Provide an auditable resolution/cancellation path for STAGING intents whose content never arrived. *(Request validation failures no longer leave STAGING rows; crash-orphaned stages still need this.)* Prevent abandoned stages indefinitely blocking conversation FIFO while preserving same-key safety.
-- [ ] Make stage repair perform the same asset ownership/retention bookkeeping as normal staging, and test expiry against incomplete/reused attachment references.
+- [ ] Test attachment expiry against reused attachment references.
 - [ ] Persist pending client request keys/bodies and complete drafts through reload/reconnect, or provide a server-backed recovery flow that lets users recover an uncertain submission safely.
 - [ ] Test process kills and multiple API processes across every commit boundary, long pacing waits, broker confirmation uncertainty, file/metadata handoffs and five-minute download claim expiry. Add lease renewal/fencing where the evidence shows it is needed.
 - [ ] Recheck active credentials/scope and rollout-state transitions at the final dispatch boundary, including a connection changed during a pacing wait. Decide whether to retain a separate exact final provider-request snapshot.
@@ -1231,7 +1218,7 @@ The code covers the three milestone areas, but the following work prevents calli
 - [ ] Reconcile uncertain template acceptance and audience identities conservatively; document limits for external/portfolio activity. Add operator handling for account/template holds instead of assuming a complete automatic resume engine exists.
 - [ ] Normalize dependency errors consistently, including quote hydration, PostgreSQL intake failures and incomplete staging. Make schema initialization recover after ClickHouse was unavailable during first startup.
 
-**Exit evidence:** no automatic duplicate provider request after ambiguous outcomes, no invisible permanent FIFO blockage, consistent intent/bubble state, and recovery proven under actual fault injection.
+**Exit evidence:** no automatic duplicate provider request after ambiguous outcomes, no invisible permanent FIFO blockage, consistent event/bubble state, and recovery proven under actual fault injection.
 
 ### 24.3 Complete identity, window, consent and reaction rules
 
@@ -1262,8 +1249,8 @@ The code covers the three milestone areas, but the following work prevents calli
 - [ ] Add an object-storage implementation before distributing API/workers across hosts with separate disks. Verify backup/restore of files and metadata together.
 - [ ] Test concurrent cleanup/download/upload/retry and storage-outage races; publish expiration changes to open threads and add a continuation cursor for orphan scans. Validate long-media download/range behavior and disk-full admission.
 - [ ] Add stronger document/container validation, malware inspection and global upload/storage quotas if required by the deployment's accepted file policy. Current prefix checks are not those features.
-- [ ] Define minimal-tombstone, metadata-compaction, erasure and backup retention policies for keys, intents, receipt metadata and consent. Preserve deduplication while reducing retained personal data.
-- [ ] Provide an intent recovery console, queue-age and failure alerts, storage/TTL monitoring, and per-number latency/throttle visibility.
+- [ ] Define minimal-tombstone, metadata-compaction, erasure and backup retention policies for keys, receipt metadata and consent. Preserve deduplication while reducing retained personal data.
+- [ ] Provide a waiting-reply recovery console, queue-age and failure alerts, storage/TTL monitoring, and per-number latency/throttle visibility.
 
 **Exit evidence:** restore/failure drills, predictable cleanup over a large directory/dataset, usable incident tooling and an agreed retention/erasure policy.
 
@@ -1281,7 +1268,7 @@ The specification's targets remain targets. The 1,000-contact smoke run does not
 | Resource limits | Per-process and total PostgreSQL/ClickHouse/RabbitMQ/browser memory, CPU, WAL, disk, raw/content/event amplification and retention cost |
 | Durability | Duplicate correctness and loss protection during storage/broker/API failure and recovery at the measured rate |
 
-Measure before optimizing. Potential bottlenecks visible in the current design include per-element receipt progress writes, individual ClickHouse HTTP clients/inserts, frequent intent deferrals and cumulative browser history. Tune batching, pooling, indexes, worker counts and admission only with durability/idempotency regression coverage. Publish the tested hardware, payload distribution, replication, queue depth, resource budget and failure conditions with every capacity claim.
+Measure before optimizing. Potential bottlenecks visible in the current design include per-element receipt progress writes, individual ClickHouse HTTP clients/inserts (now also one per reply state) and cumulative browser history. Tune batching, pooling, indexes, worker counts and admission only with durability/idempotency regression coverage. Publish the tested hardware, payload distribution, replication, queue depth, resource budget and failure conditions with every capacity claim.
 
 ### 24.7 Later product extensions
 
@@ -1319,8 +1306,6 @@ Assignment, open/resolved workflows, internal notes, labels, canned replies, bot
 
 ### 25.4 Unfinished implementation
 
-- [ ] Recovery/cancellation for `STAGING` intents left by a crash between reservation and content write; maintenance settles them each minute.
-- [ ] Stage repair does not repeat the media-link/retention update of normal staging.
 - [ ] Reactions: target eligibility, per-actor model, removal semantics.
 - [ ] Verified allowlist of inbound types that open the 24-hour window; phone/opaque identity reconciliation.
 - [ ] JPEG/PNG checks cover outgoing images only; documents are signature-checked, with no malware scan or quotas.
@@ -1329,7 +1314,7 @@ Assignment, open/resolved workflows, internal notes, labels, canned replies, bot
 
 ### 25.5 Not yet tested for failures
 
-- [ ] Process kills at every commit boundary, and multiple API processes competing for the same intents, downloads and sender.
+- [ ] Process kills at every commit boundary, and multiple API processes competing for the same downloads and sender.
 - [ ] RabbitMQ, ClickHouse, PostgreSQL and private-volume outages during receive and send.
 - [ ] Disk-full, concurrent cleanup/download/upload races, and connection changes during a pacing wait.
 
@@ -1344,8 +1329,8 @@ Assignment, open/resolved workflows, internal notes, labels, canned replies, bot
 
 ### 25.7 Operations, retention and audit
 
-- [ ] Intent recovery console, queue-age and failure alerts, per-number latency/throttle visibility.
-- [ ] Erasure, backup-retention and compaction policy for keys, intents, receipts and consent records.
+- [ ] Waiting-reply recovery console, queue-age and failure alerts, per-number latency/throttle visibility.
+- [ ] Erasure, backup-retention and compaction policy for keys, receipts and consent records.
 - [ ] Orphan-file scan continuation cursor; expiry changes are not pushed to open threads.
 
 ### 25.8 Capacity not measured

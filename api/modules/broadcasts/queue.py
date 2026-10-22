@@ -54,6 +54,26 @@ async def get_channel() -> aio_pika.abc.AbstractChannel:
     return _channel
 
 
+async def publish_replies(phone_number_id: str) -> bool:
+    """Ask the number's consumer to send its waiting inbox replies. Never raises: inbox
+    maintenance publishes again while replies are waiting."""
+    try:
+        channel = await get_channel()
+        await declare_send_queue(channel, phone_number_id)
+        await channel.default_exchange.publish(
+            aio_pika.Message(
+                json.dumps({"inbox_replies": phone_number_id}).encode(),
+                content_type="application/json",
+                delivery_mode=aio_pika.DeliveryMode.PERSISTENT,
+            ),
+            routing_key=queue_name(phone_number_id),
+        )
+        return True
+    except Exception:
+        logger.warning("Inbox reply job for %s not published", phone_number_id, exc_info=True)
+        return False
+
+
 async def publish_broadcast(broadcast_id: int, phone_number_id: str | None) -> bool:
     """Publish only after commit; never raise on broker failure, since the scheduler republishes
     unconfirmed jobs."""

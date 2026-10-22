@@ -50,17 +50,6 @@ class MessageKey(SQLModel, table=True):
     created_at: datetime = timefield()
 
 
-class SendIntent(SQLModel, table=True):
-    __tablename__ = "inbox_send_intents"
-    __table_args__ = (Index("ix_inbox_send_due", "state", "due_at"),)
-    id: str = Field(default_factory=uid, primary_key=True)
-    message_id: str = Field(foreign_key="inbox_message_keys.id", unique=True)
-    sent_by: int = Field(foreign_key="users.id")
-    state: str = "STAGING"
-    due_at: datetime = timefield()
-    created_at: datetime = timefield()
-
-
 class MediaAsset(SQLModel, table=True):
     __tablename__ = "inbox_media_assets"
     __table_args__ = (Index("ix_inbox_media_cleanup", "state", "created_at"),)

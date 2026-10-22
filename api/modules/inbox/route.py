@@ -17,7 +17,7 @@ from modules.contacts.model import Contact
 from modules.inbox.service import inbox_session
 from modules.environment_variable_settings import settings
 from modules.inbox import sender, storage
-from modules.inbox.model import Conversation, MediaAsset, MessageKey, SendIntent
+from modules.inbox.model import Conversation, MediaAsset, MessageKey
 from modules.inbox.service import active_scope, changed, conversation_for, scoped_conversation
 from modules.middlewares.context import current_user_id
 from modules.templates.model import utcnow
@@ -91,20 +91,11 @@ async def hydrate(session, c, keys, actor=None):
     try:
         bodies = await storage.contents(c, [k.id for k in keys if not k.expired])
         # Errors are content too; retain only one summary per message in this bounded response.
-        events = await clickhouse.execute(
-            "SELECT message_id, argMaxIf(payload, tuple(transform(upper(JSONExtractString(payload, 'status')), "
-            "['READ','DELIVERED','FAILED','SENT','ACCEPTED','UNKNOWN'], [8,7,6,5,4,3], 0), created_at), JSONExtractString(payload, 'kind') != 'reaction') AS event_payload, "
-            "argMaxIf(payload, created_at, JSONExtractString(payload, 'kind') = 'reaction') AS reaction FROM inbox_events "
-            "WHERE waba_id = {w:String} AND phone_number_id = {p:String} AND conversation_id = {c:String} "
-            "AND message_id IN {ids:Array(String)} GROUP BY message_id FORMAT JSONEachRow",
-            params={"w": c.waba_id, "p": c.phone_number_id, "c": c.id, "ids": repr([k.id for k in keys])}) if keys else ""
+        event_map, reactions = await storage.events(c, [k.id for k in keys])
     except Exception as error:
         raise HTTPException(503, "Message history is temporarily unavailable") from error
-    event_rows = list(map(json.loads, events.splitlines()))
-    event_map = {r["message_id"]: json.loads(r["event_payload"]) if r["event_payload"] else None for r in event_rows}
-    reactions = {r["message_id"]: json.loads(r["reaction"]) if r["reaction"] else None for r in event_rows}
-    intents = (await session.exec(select(SendIntent).where(SendIntent.message_id.in_([k.id for k in keys])))).all() if keys else []
-    states = {i.message_id: i.state for i in intents}
+    # A reply's state is its strongest event; nothing about it stays in PostgreSQL.
+    states = {k.id: storage.status(event_map.get(k.id)) for k in keys if k.direction == "OUT"}
     refs = {body.get("asset_id") for body in bodies.values() if body.get("asset_id")}
     assets = (await session.exec(select(MediaAsset).where(MediaAsset.waba_id == c.waba_id, MediaAsset.phone_number_id == c.phone_number_id,
         or_(MediaAsset.message_id.in_([k.id for k in keys]), MediaAsset.id.in_(refs))))).all() if keys else []
@@ -279,8 +270,8 @@ async def read(cid: str, body: ReadBody, background: BackgroundTasks, session: A
 @router.post("/conversations/{cid}/messages", status_code=202)
 async def send(cid: str, body: SendBody, request: Request, session: AsyncSession = Depends(inbox_session)):
     try:
-        key, intent = await sender.stage(session, cid, current_user_id(request), body.model_dump())
+        key = await sender.stage(session, cid, current_user_id(request), body.model_dump())
     except (httpx.HTTPError, RuntimeError) as error:
-        raise HTTPException(503, "Reply staging is incomplete. Check the thread before sending again.") from error
-    return {"message_id": key.id, "state": intent.state}
+        raise HTTPException(503, "The reply could not be queued. Check the thread before sending again.") from error
+    return {"message_id": key.id, "state": "QUEUED"}
 

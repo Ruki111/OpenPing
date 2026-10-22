@@ -530,8 +530,9 @@ async def run_broadcast(broadcast_id: int, *, sliced: bool = False) -> bool:
         if not held:
             return False
         if sliced:
-            from modules.inbox.sender import service_interactive
-            await service_interactive(number)
+            # Waiting inbox replies go before each broadcast slice.
+            from modules.inbox.sender import drain
+            await drain(number)
         return await _run_broadcast(broadcast_id, sliced=sliced)
 
 
