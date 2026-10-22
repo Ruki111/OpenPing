@@ -27,8 +27,8 @@ from modules.auth.security import create_access_token
 from modules.broadcasts import queue as broadcast_queue
 from modules.db.session import engine, init_db
 from modules.environment_variable_settings import settings
-from modules.inbox import sender, storage, worker as jobs
-from modules.inbox.model import Conversation, MediaAsset, MessageKey, SendIntent
+from modules.inbox import pending, sender, storage, worker as jobs
+from modules.inbox.model import Conversation, MediaAsset, MessageKey
 from modules.templates.model import utcnow
 from modules.webhooks import worker as ingress
 from modules.whatsapp import client as whatsapp
@@ -59,6 +59,9 @@ async def run():
         tables = ", ".join(f'"{t.name}"' for t in SQLModel.metadata.sorted_tables)
         await conn.execute(text(f"TRUNCATE {tables} RESTART IDENTITY CASCADE"))
     await use_clickhouse("openping_tests_inbox")
+    from modules.uploads.audience import _redis
+    for leftover in await _redis().keys("openping_tests_inbox:inbox:*"):
+        await _redis().delete(leftover)
     actor, template_id, contacts = await seed()
     async with AsyncSession(engine, expire_on_commit=False) as session:
         connection = WhatsAppConnection(waba_id=settings.meta_waba_id, phone_number_id=settings.meta_phone_number_id,
@@ -100,13 +103,17 @@ async def run():
 
     async def state(mid):
         async with AsyncSession(engine) as session:
-            return (await session.exec(select(SendIntent).where(SendIntent.message_id == mid))).one().state
+            key = await session.get(MessageKey, mid)
+            c = await session.get(Conversation, key.conversation_id)
+        return storage.status((await storage.events(c, [mid]))[0].get(mid))
 
-    async def dispatch(mid):
+    async def dispatch(_mid=None):
+        """The number's RabbitMQ reply job, run inline: sends every waiting reply."""
+        return await sender.send_replies(settings.meta_phone_number_id)
+
+    async def keys_in(cid):
         async with AsyncSession(engine) as session:
-            intent = (await session.exec(select(SendIntent).where(SendIntent.message_id == mid))).one()
-            iid = intent.id
-        return await sender.dispatch(iid)
+            return len((await session.exec(select(MessageKey.id).where(MessageKey.conversation_id == cid))).all())
 
     send_calls = []
     async def meta_send(body, **kwargs):
@@ -120,7 +127,8 @@ async def run():
     try:
         with patch.object(whatsapp, "_request", new_callable=AsyncMock, side_effect=AssertionError("Unexpected real Meta call")), \
              patch.object(whatsapp, "get_sending_limits", new_callable=AsyncMock, return_value=UNLIMITED), \
-             patch.object(whatsapp, "send_message", side_effect=meta_send):
+             patch.object(whatsapp, "send_message", side_effect=meta_send), \
+             patch.object(broadcast_queue, "publish_replies", new_callable=AsyncMock, return_value=True) as publish_job:
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://tests") as client:
                 check("unauthenticated inbox access is rejected", (await client.get("/inbox/conversations")).status_code == 401)
                 client.cookies.set(settings.jwt_cookie_name, create_access_token(actor))
@@ -205,11 +213,19 @@ async def run():
                 check("late SENT never regresses READ", await state(mid) == "READ")
                 changes = (await client.get(f"/inbox/conversations/{cid}/messages")).json()
                 check("a reload shows the existing bubble's READ state", any(m["id"] == mid and m["state"] == "READ" for m in changes["messages"]))
-                # The send loop finds due replies from their intents.
-                response = await client.post(f"/inbox/conversations/{cid}/messages", json={"type": "text", "text": "Sent by the loop"})
+                # A reply waits in Redis and publishes a job; the number's consumer sends it.
+                publish_job.reset_mock()
+                response = await client.post(f"/inbox/conversations/{cid}/messages", json={"type": "text", "text": "Sent by the job"})
                 looped = response.json()["message_id"]
-                await jobs.send_due()
-                check("the send loop sends a queued reply", await state(looped) == "READ")
+                check("a sent reply shows QUEUED, waits in Redis and publishes a job", response.json()["state"] == "QUEUED" and await state(looped) == "QUEUED"
+                      and await pending.waiting(settings.meta_phone_number_id) == 1 and publish_job.await_args.args == (settings.meta_phone_number_id,))
+                from modules.broadcasts import consumer
+                class Job:
+                    body = json.dumps({"inbox_replies": settings.meta_phone_number_id}).encode()
+                    async def ack(self): pass
+                await consumer._on_message(Job())
+                check("the consumer's reply job sends it and clears Redis", await state(looped) == "READ" and await pending.waiting(settings.meta_phone_number_id) == 0
+                      and not await pending.interrupted(settings.meta_phone_number_id))
                 # Replies sent before attempts were dropped still match on their old callback.
                 legacy = (await client.post(f"/inbox/conversations/{cid}/messages", json={"type": "text", "text": "Legacy"})).json()["message_id"]
                 with patch.object(whatsapp, "send_message", new_callable=AsyncMock, return_value={"messages": [{"id": "wamid.legacy"}]}):
@@ -217,41 +233,38 @@ async def run():
                 await process(payload(statuses=[{"id": "wamid.legacy", "status": "delivered", "timestamp": "1",
                     "biz_opaque_callback_data": f"inbox:v1:{cid}:{legacy}:old-attempt"}]))
                 check("an old five-part callback still updates its reply", await state(legacy) == "DELIVERED")
-                # A request that dies after storing its content is finished by staging repair.
-                with patch.object(sender, "project", side_effect=RuntimeError("crash after content")):
-                    try:
-                        await client.post(f"/inbox/conversations/{cid}/messages", json={"type": "text", "text": "Repaired"})
-                    except RuntimeError:
-                        pass
-                async with AsyncSession(engine, expire_on_commit=False) as session:
-                    staged = (await session.exec(select(SendIntent).where(SendIntent.state == "STAGING").order_by(SendIntent.created_at.desc()))).first()
-                    staged.created_at = utcnow() - timedelta(minutes=2)
-                    session.add(staged); await session.commit()
-                await jobs.repair_staging()
-                repaired = await state(staged.message_id)
-                await jobs.send_due()
-                check("staging repair queues a reply whose request died after storing content", repaired == "QUEUED" and await state(staged.message_id) == "READ")
+                # A reply whose content can't be stored is not created at all.
+                before_keys = await keys_in(cid)
                 with patch.object(storage, "content", side_effect=httpx.ConnectError("CH down")):
                     lost = await client.post(f"/inbox/conversations/{cid}/messages", json={"type": "text", "text": "Lost"})
-                async with AsyncSession(engine, expire_on_commit=False) as session:
-                    staged = (await session.exec(select(SendIntent).where(SendIntent.state == "STAGING").order_by(SendIntent.created_at.desc()))).first()
-                    staged.created_at = utcnow() - timedelta(minutes=2)
-                    session.add(staged); await session.commit()
-                await jobs.repair_staging()
-                async with AsyncSession(engine) as session:
-                    check("staging repair fails a reply whose content never arrived", lost.status_code == 503 and (await session.get(SendIntent, staged.id)).state == "FAILED")
+                check("a reply whose content can't be stored is 503 and leaves nothing behind", lost.status_code == 503 and await keys_in(cid) == before_keys)
+                # Redis down when queuing: the reply shows FAILED instead of waiting forever.
+                with patch.object(pending, "add", side_effect=pending.RedisError("redis down")):
+                    unqueued = await client.post(f"/inbox/conversations/{cid}/messages", json={"type": "text", "text": "Unqueued"})
+                thread = (await client.get(f"/inbox/conversations/{cid}/messages")).json()["messages"]
+                check("a reply Redis couldn't queue is 503 and shows FAILED", unqueued.status_code == 503
+                      and any(m["content"]["text"] == "Unqueued" and m["state"] == "FAILED" for m in thread))
+                # A dependency down before the Meta call leaves the reply waiting for the next job.
+                response = await client.post(f"/inbox/conversations/{cid}/messages", json={"type": "text", "text": "Retried"})
+                retried = response.json()["message_id"]
+                with patch.object(storage, "contents", side_effect=httpx.ConnectError("CH down")):
+                    await dispatch(retried)
+                check("a reply not yet sent stays waiting in Redis", await state(retried) == "QUEUED" and await pending.waiting(settings.meta_phone_number_id) == 1)
+                publish_job.reset_mock()
+                await jobs.nudge_replies()
+                check("maintenance publishes a job while replies wait", publish_job.await_count == 1)
+                await dispatch(retried)
+                check("the next job sends it", await state(retried) == "READ" and await pending.waiting(settings.meta_phone_number_id) == 0)
                 async with AsyncSession(engine, expire_on_commit=False) as session:
                     c = await session.get(Conversation, cid)
                     c.last_inbound_at = utcnow() - timedelta(hours=25)
                     session.add(c); await session.commit()
                 response = await client.post(f"/inbox/conversations/{cid}/messages", json=body)
                 check("closed service window rejects text", response.status_code == 409)
+                before_keys = await keys_in(cid)
                 response = await client.post(f"/inbox/conversations/{cid}/messages", json={"type": "template", "template_id": template_id,
                     "variables": {"body": {"1": "Ada"}}})
-                async with AsyncSession(engine) as session:
-                    stuck = (await session.exec(select(SendIntent).join(MessageKey, MessageKey.id == SendIntent.message_id).where(
-                        MessageKey.conversation_id == cid, SendIntent.state == "STAGING"))).all()
-                check("template with missing values is 422 and leaves no STAGING reservation", response.status_code == 422 and not stuck)
+                check("template with missing values is 422 and leaves no message", response.status_code == 422 and await keys_in(cid) == before_keys)
                 response = await client.post(f"/inbox/conversations/{cid}/messages", json={"type": "template", "template_id": template_id,
                     "variables": {"body": {"1": "Ada", "2": "50%"}, "buttons": {"0": "SAVE50"}}})
                 check("approved template can be queued outside service window", response.status_code == 202)
@@ -262,16 +275,14 @@ async def run():
                 with patch.object(whatsapp, "send_message", side_effect=whatsapp.MetaApiError(502, {"error": {"message": "lost response"}})) as mock:
                     await dispatch(unknown); await dispatch(unknown)
                     check("ambiguous outcome is UNKNOWN and is never resent", await state(unknown) == "UNKNOWN" and mock.call_count == 1)
-                # A committed send interrupted before receiving any response.
+                # A worker that took a reply and died mid-call leaves it marked sending.
                 response = await client.post(f"/inbox/conversations/{cid}/messages", json=body)
                 interrupted = response.json()["message_id"]
-                async with AsyncSession(engine) as session:
-                    intent = (await session.exec(select(SendIntent).where(SendIntent.message_id == interrupted))).one()
-                    intent.state = "IN_FLIGHT"
-                    session.add(intent); await session.commit()
+                await pending.take(settings.meta_phone_number_id)
                 before = len(send_calls)
                 await dispatch(interrupted)
-                check("an interrupted committed send recovers UNKNOWN without HTTP", await state(interrupted) == "UNKNOWN" and len(send_calls) == before)
+                check("an interrupted send recovers UNKNOWN without HTTP", await state(interrupted) == "UNKNOWN" and len(send_calls) == before
+                      and not await pending.interrupted(settings.meta_phone_number_id))
                 # A status without callback data, before the provider response, is skipped.
                 async def early_unmatched(body, **kwargs):
                     await process(payload(statuses=[{"id": "wamid.no-callback", "status": "read", "timestamp": "1"}]))
@@ -414,6 +425,9 @@ async def run():
                 await process(payload(message("wamid.legacy-reply", body="About that campaign", context={"id": "wamid.legacy-quote"})))
                 page = (await client.get(f"/inbox/conversations/{cid}/messages")).json()
                 quoted = next(m for m in page["messages"] if m["wamid"] == "wamid.legacy-reply")
+                # A failing reply drain can't stall a broadcast slice.
+                with patch.object(sender, "drain", side_effect=RuntimeError("reply path down")):
+                    check("a reply failure doesn't break the broadcast slice", await legacy_sender.run_broadcast(legacy_id, sliced=True) is False)
                 check("a quoted broadcast shows its name and real sent text", quoted["quote"]["text"] == "Broadcast Private legacy campaign: Diwali sale: 20% off today")
                 real_execute = clickhouse.execute
                 async def broadcast_lookup_down(sql, **kwargs):

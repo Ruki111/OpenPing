@@ -13,7 +13,7 @@ from uuid import uuid4
 import httpx
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
-from sqlmodel import SQLModel, select
+from sqlmodel import SQLModel
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from modules.analytics import clickhouse
@@ -23,8 +23,7 @@ from modules.broadcasts.model import Broadcast
 from modules.contacts.model import Contact
 from modules.db.session import engine, init_db
 from modules.environment_variable_settings import settings
-from modules.inbox import worker as jobs
-from modules.inbox.model import SendIntent
+from modules.inbox import pending, sender as inbox_sender
 from modules.templates.model import utcnow
 from modules.webhooks import worker as ingress
 from modules.whatsapp import client as whatsapp
@@ -110,7 +109,8 @@ async def run(count, report):
              patch.object(whatsapp, "send_template_message", side_effect=broadcast_send), \
              patch.object(whatsapp, "send_message", side_effect=chat_send), \
              patch.object(whatsapp, "get_sending_limits", new_callable=AsyncMock, return_value=UNLIMITED), \
-             patch.object(controller, "publish_broadcast", new_callable=AsyncMock, return_value=False):
+             patch.object(controller, "publish_broadcast", new_callable=AsyncMock, return_value=False), \
+             patch.object(broadcast_queue, "publish_replies", new_callable=AsyncMock, return_value=True):
             backlog = await accept_and_drain()
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://load") as client:
                 client.cookies.set(settings.jwt_cookie_name, create_access_token(actor))
@@ -134,7 +134,8 @@ async def run(count, report):
                         await asyncio.sleep(.05)
                 async def chats():
                     while not completed.is_set():
-                        await jobs.send_due()
+                        # The number's RabbitMQ reply job, run inline.
+                        await inbox_sender.send_replies(settings.meta_phone_number_id)
                         await asyncio.sleep(.05)
                 async def interact():
                     for i in range(8):
@@ -149,13 +150,12 @@ async def run(count, report):
                             assert r.status_code == 200, r.text
                             reads.append(time.perf_counter() - before)
                 await asyncio.wait_for(asyncio.gather(campaign(), chats(), interact()), timeout=max(180, count / 10))
-                while await jobs.send_due():
-                    pass
+                while await pending.waiting(settings.meta_phone_number_id):
+                    await inbox_sender.send_replies(settings.meta_phone_number_id)
                 elapsed = time.perf_counter() - start
                 assert calls == count, (calls, count)
                 assert len(chat_times) == 8, len(chat_times)
-                async with AsyncSession(engine) as session:
-                    pending = len((await session.exec(select(SendIntent).where(SendIntent.state == "QUEUED"))).all())
+                waiting = await pending.waiting(settings.meta_phone_number_id)
                 sent = await clickhouse.execute("SELECT count(), uniqExact(contact_id) FROM message_events FINAL WHERE broadcast_id = {bid:UInt64} AND status = 'ACCEPTED'", params={"bid": bid})
                 total, distinct = map(int, sent.split())
                 assert total == distinct == count, (total, distinct, count)
@@ -163,7 +163,7 @@ async def run(count, report):
                     "campaign_calls": calls, "duplicate_campaign_calls": 0, "elapsed_seconds": round(elapsed, 2),
                     "interactive_dispatch": percentiles(chat_times), "list_and_thread_queries": percentiles(reads),
                     "broker_confirm": percentiles(publish_times), "max_sampled_webhook_backlog": backlog,
-                    "remaining_send_jobs": pending, "process_max_rss_mib": round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss/1024, 2),
+                    "remaining_send_jobs": waiting, "process_max_rss_mib": round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss/1024, 2),
                     "prefetch": 4, "media_workers": 2, "broadcast_slice_messages": 72,
                     "capacity_targets_validated": False}
                 report.write_text(json.dumps(result, indent=2) + "\n")

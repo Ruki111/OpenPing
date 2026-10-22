@@ -57,6 +57,28 @@ async def event(key, event_id, payload, *, created_at=None):
     }])
 
 
+async def events(conversation, ids):
+    """Each message's strongest status/error event and latest reaction. A reply's state is its
+    strongest event's status: QUEUED < IN_FLIGHT < UNKNOWN < ACCEPTED < SENT < FAILED < DELIVERED < READ."""
+    if not ids:
+        return {}, {}
+    rows = await clickhouse.execute(
+        "SELECT message_id, argMaxIf(payload, tuple(transform(upper(JSONExtractString(payload, 'status')), "
+        "['READ','DELIVERED','FAILED','SENT','ACCEPTED','UNKNOWN','IN_FLIGHT','QUEUED'], [8,7,6,5,4,3,2,1], 0), created_at), "
+        "JSONExtractString(payload, 'kind') != 'reaction') AS event_payload, "
+        "argMaxIf(payload, created_at, JSONExtractString(payload, 'kind') = 'reaction') AS reaction FROM inbox_events "
+        "WHERE waba_id = {w:String} AND phone_number_id = {p:String} AND conversation_id = {c:String} "
+        "AND message_id IN {ids:Array(String)} GROUP BY message_id FORMAT JSONEachRow",
+        params={"w": conversation.waba_id, "p": conversation.phone_number_id, "c": conversation.id, "ids": repr(ids)})
+    rows = list(map(json.loads, rows.splitlines()))
+    return ({r["message_id"]: json.loads(r["event_payload"]) if r["event_payload"] else None for r in rows},
+            {r["message_id"]: json.loads(r["reaction"]) if r["reaction"] else None for r in rows})
+
+
+def status(event):
+    return str((event or {}).get("status", "")).upper() or None
+
+
 async def previews(waba, number, ids):
     if not ids:
         return {}

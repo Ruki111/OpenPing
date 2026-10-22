@@ -1,4 +1,5 @@
-"""Consume one broadcast per number using single-active-consumer queues and prefetch 1.
+"""Consume one send job at a time per number (a broadcast, or the number's waiting inbox replies)
+using single-active-consumer queues and prefetch 1.
 PostgreSQL leases/progress make redelivery safe; the scheduler republishes due work."""
 
 import asyncio
@@ -48,10 +49,24 @@ async def _republish_soon(broadcast_id: int) -> None:
 
 async def _on_message(message: aio_pika.abc.AbstractIncomingMessage) -> None:
     try:
-        broadcast_id = int(json.loads(message.body)["broadcast_id"])
-    except (ValueError, KeyError, TypeError):
-        logger.error("Unreadable broadcast job %r; dead-lettering it", message.body[:200])
+        job = json.loads(message.body)
+        number = job.get("inbox_replies")
+        broadcast_id = None if number else int(job["broadcast_id"])
+    except (ValueError, KeyError, TypeError, AttributeError):
+        logger.error("Unreadable send job %r; dead-lettering it", message.body[:200])
         await message.reject()
+        return
+    if number:
+        from modules.inbox.sender import send_replies
+        try:
+            await send_replies(str(number))
+        except Exception:
+            # Unsent replies stay waiting in Redis; maintenance publishes another job.
+            logger.exception("Inbox replies for %s failed", number)
+        try:
+            await message.ack()
+        except Exception:
+            logger.warning("Could not ack inbox reply job for %s", number)
         return
     task = asyncio.current_task()
     _running.add(task)

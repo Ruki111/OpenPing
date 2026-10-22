@@ -1,5 +1,5 @@
-"""Background work, found from the rows that are still unfinished: QUEUED or STAGING intents and
-PENDING assets. There is no separate job table."""
+"""Background work: PENDING media downloads, cleanup, and a nudge for replies still waiting in
+Redis. Replies themselves are sent by the number's RabbitMQ consumer (see inbox/sender.py)."""
 import asyncio
 from datetime import timedelta
 import logging
@@ -9,54 +9,24 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from modules.db.session import engine
 from modules.environment_variable_settings import settings
-from modules.inbox import sender, storage
-from modules.inbox.coordinator import sender_turn
-from modules.inbox.model import Conversation, MediaAsset, MessageKey, SendIntent
-from modules.inbox.service import active_scope, changed, lock, project
+from modules.inbox import pending
+from modules.inbox.model import Conversation, MediaAsset, MessageKey
+from modules.inbox.service import active_scope, changed
 from modules.templates.model import utcnow
 from modules.whatsapp import client as whatsapp
 
 logger = logging.getLogger(__name__)
 
 
-async def send_due():
-    """Each number's due replies, under its sender turn. True if any finished."""
+async def nudge_replies():
+    """Replies whose RabbitMQ job was lost (broker down when sent) still go out: publish again."""
     if not settings.inbox_replies_enabled:
-        return False
+        return
     async with AsyncSession(engine) as session:
-        numbers = (await session.exec(select(MessageKey.phone_number_id).distinct()
-            .join(SendIntent, SendIntent.message_id == MessageKey.id)
-            .where(SendIntent.state.in_(["QUEUED", "IN_FLIGHT"]), SendIntent.due_at <= utcnow()))).all()
-    worked = False
-    for number in numbers:
-        async with sender_turn(number) as held:
-            if held:
-                worked = await sender.service_interactive(number) > 0 or worked
-    return worked
-
-
-async def repair_staging():
-    """Settle replies whose request died mid-stage. With stored content they are queued; without it
-    nothing can supply it, so they fail rather than block the conversation's later replies."""
-    async with AsyncSession(engine) as session:
-        ids = (await session.exec(select(SendIntent.id).where(SendIntent.state == "STAGING",
-            SendIntent.created_at < utcnow() - timedelta(minutes=1)).order_by(SendIntent.created_at.desc()).limit(100))).all()
-    for intent_id in ids:
-        async with AsyncSession(engine, expire_on_commit=False) as session:
-            intent = await session.get(SendIntent, intent_id)
-            key = await session.get(MessageKey, intent.message_id)
-            await lock(session, "send-message", key.id)
-            await session.refresh(intent)
-            if intent.state != "STAGING":
-                continue
-            c = await session.get(Conversation, key.conversation_id)
-            if (await storage.contents(c, [key.id])).get(key.id):
-                await project(session, key)
-                intent.state = "QUEUED"
-            else:
-                intent.state = "FAILED"
-            session.add(intent)
-            await session.commit()
+        _, number, _ = await active_scope(session)
+    if number and await pending.waiting(number):
+        from modules.broadcasts.queue import publish_replies
+        await publish_replies(number)
 
 
 async def download_due():
@@ -170,7 +140,7 @@ async def maintenance():
     while True:
         try:
             await cleanup()
-            await repair_staging()
+            await nudge_replies()
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -180,7 +150,6 @@ async def maintenance():
 
 async def run_forever():
     async with asyncio.TaskGroup() as tasks:
-        tasks.create_task(loop(send_due))
         for _ in range(2):
             tasks.create_task(loop(download_due, lambda: settings.inbox_media_enabled))
         tasks.create_task(maintenance())

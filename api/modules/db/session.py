@@ -28,12 +28,10 @@ _COLUMN_ADDITIONS = (
     "DROP TABLE IF EXISTS inbox_jobs",
     # A browser that reconnects reloads the latest messages; there is no change log to replay.
     "DROP TABLE IF EXISTS inbox_changes",
-    # Replies are not deduplicated by a client key.
-    "ALTER TABLE inbox_send_intents DROP COLUMN IF EXISTS request_key",
-    "ALTER TABLE inbox_send_intents DROP COLUMN IF EXISTS payload_hash",
     # A reply is sent to Meta once; a rejection is FAILED, with no attempt history or automatic retry.
-    "ALTER TABLE inbox_send_intents DROP COLUMN IF EXISTS attempt_id",
     "DROP TABLE IF EXISTS inbox_send_attempts",
+    # Replies wait in Redis and their states are ClickHouse events; no row per reply in PostgreSQL.
+    "DROP TABLE IF EXISTS inbox_send_intents",
     # Send spacing lives in memory with the sender turn's holder.
     "DROP TABLE IF EXISTS inbox_sender_budgets",
     # Meta IDs resolve from inbox_message_keys.wamid (replies) and ClickHouse message_events (broadcasts).
