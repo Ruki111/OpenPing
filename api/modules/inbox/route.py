@@ -109,6 +109,9 @@ async def hydrate(session, c, keys, actor=None):
     result = []
     for key in keys:
         content = bodies.get(key.id)
+        event = event_map.get(key.id)
+        if states.get(key.id) == "FAILED" and (why := storage.reason(event)):
+            event = {**event, "error": why}
         quote = None
         quote_id = ((content or {}).get("raw", {}).get("context") or {}).get("id")
         if quote_id:
@@ -137,7 +140,7 @@ async def hydrate(session, c, keys, actor=None):
         result.append({"id": key.id, "seq": key.seq, "direction": key.direction, "wamid": key.wamid,
             "created_at": key.created_at, "provider_at": key.provider_at,
             "content": content or {"type": "expired", "text": "Message content has expired or is unavailable"},
-            "state": states.get(key.id), "event": event_map.get(key.id), "reaction": reactions.get(key.id), "media": media.get(key.id), "quote": quote})
+            "state": states.get(key.id), "event": event, "reaction": reactions.get(key.id), "media": media.get(key.id), "quote": quote})
     return result
 
 

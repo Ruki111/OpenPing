@@ -44,7 +44,7 @@ _SENDABLE_STATUS = "APPROVED"
 # with something actionable to say — anything else shows Meta's own text.
 ERROR_LABELS = {
     10: "Meta denied sending for this WhatsApp Business Account — check the token's WABA access and sending-number registration",
-    130429: "Meta's throughput limit was hit; retried automatically",
+    130429: "Meta's throughput limit was hit — send again shortly",
     131026: "Not deliverable — the number may not be on WhatsApp",
     131047: "More than 24 hours since this person last messaged you",
     131053: "WhatsApp could not download the attachment — upload the file instead of using this URL",

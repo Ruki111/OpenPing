@@ -79,6 +79,25 @@ def status(event):
     return str((event or {}).get("status", "")).upper() or None
 
 
+def reason(event):
+    """Why a reply failed, as the thread shows it: a label for known Meta codes, else Meta's own
+    words. A failed webhook carries them in errors[]; a refused send under response.error.error."""
+    from modules.broadcasts.controller import ERROR_LABELS
+    event = event if isinstance(event, dict) else {}
+    errors = event.get("errors")
+    if isinstance(errors, list) and errors and isinstance(errors[0], dict):
+        error = errors[0]
+        data = error.get("error_data")
+        text = (data.get("details") if isinstance(data, dict) else None) or error.get("title") or error.get("message")
+    else:
+        response = event.get("response")
+        error = response.get("error") if isinstance(response, dict) else None
+        error = error.get("error") if isinstance(error, dict) else None
+        error = error if isinstance(error, dict) else {}
+        text = event.get("error")
+    return ERROR_LABELS.get(error.get("code")) or (text if isinstance(text, str) else None)
+
+
 async def previews(waba, number, ids):
     if not ids:
         return {}
