@@ -4,12 +4,13 @@ import { useEffect, useState } from "react"
 import { API } from "@/lib/api"
 import { formatError } from "@/lib/api-error"
 import { totals, week } from "@/lib/overview-stats"
-import { Arrow, PageHeader, PlusDisc, Soon, card, outlineBtn, primaryBtn } from "@/components/op"
+import { Arrow, Avatar, PageHeader, PlusDisc, Soon, card, outlineBtn, primaryBtn } from "@/components/op"
 import type { Broadcast, Counts } from "./broadcasts/-delivery"
 
 export const Route = createFileRoute("/dashboard/")({ component: Overview })
 
 type Row = Broadcast & { counts: Counts }
+type Chat = { id: string; profile_name: string; phone: string | null; preview?: string | null; unread_count: number; can_reply: boolean; last_activity_at?: string | null }
 
 // ponytail: totals cover the latest 200 campaigns (the list endpoint's max); add a stats endpoint if accounts outgrow it.
 const LIMIT = 200
@@ -25,6 +26,14 @@ function Overview() {
   const [rows, setRows] = useState<Row[] | null>(null)
   const [total, setTotal] = useState(0)
   const [error, setError] = useState("")
+  const [chats, setChats] = useState<Chat[] | null>(null)
+  const [unread, setUnread] = useState<{ n: number; more: boolean } | null>(null)
+
+  useEffect(() => {
+    const get = (q: string) => fetch(`${API}/inbox/conversations${q}`, { credentials: "include" }).then((r) => (r.ok ? r.json() : null))
+    get("").then((d) => setChats(d?.conversations?.slice(0, 4) ?? [])).catch(() => setChats([]))
+    get("?unread=true").then((d) => d && setUnread({ n: d.conversations.length, more: !!d.next_cursor })).catch(() => {})
+  }, [])
 
   useEffect(() => {
     fetch(`${API}/broadcasts?limit=${LIMIT}`, { credentials: "include" })
@@ -85,9 +94,12 @@ function Overview() {
           </div>
         ))}
         <div className={`${card} flex flex-col gap-3 px-5 pt-5 pb-[18px]`}>
-          <span className="text-base font-semibold">Replies</span>
-          <div className="op-display text-[50px] leading-none font-semibold tracking-[-0.04em] text-[#DADAD6]">–</div>
-          <div><Soon /></div>
+          <div className="flex items-center justify-between">
+            <span className="text-base font-semibold">Unread chats</span>
+            <Link to="/dashboard/inbox" aria-label="Open the Inbox" className="flex size-9 items-center justify-center rounded-full border border-[#DADAD6]"><Arrow /></Link>
+          </div>
+          <div className="op-display text-[50px] leading-none font-semibold tracking-[-0.04em]">{unread ? `${unread.n}${unread.more ? "+" : ""}` : "–"}</div>
+          <div className="text-[13px] text-[#9A3412]">{unread?.n ? "Waiting for a reply in the Inbox" : "You're all caught up"}</div>
         </div>
       </section>
 
@@ -165,12 +177,37 @@ function Overview() {
       </div>
 
       <div className="flex flex-wrap gap-3.5">
-        <section aria-label="Team" className={`${card} flex min-w-0 flex-[1.3_1_360px] flex-col gap-2.5 px-[22px] pt-5 pb-5`}>
-          <h2 className={h2}>Team on the inbox</h2>
-          <div className="op-soon flex flex-1 flex-col items-center justify-center gap-2 rounded-2xl p-4 text-center text-[13px] text-[#6E6E73]">
-            <Soon />
-            See who is chatting with whom, live.
+        <section aria-label="Recent conversations" className={`${card} flex min-w-0 flex-[1.3_1_360px] flex-col gap-1 px-[22px] pt-5 pb-3`}>
+          <div className="flex items-center justify-between pb-2">
+            <h2 className={h2}>Recent conversations</h2>
+            <Link to="/dashboard/inbox" className={smallOutline}>Inbox</Link>
           </div>
+          {chats === null ? (
+            <p className="m-0 text-[13px] text-[#6E6E73]">Loading…</p>
+          ) : chats.length ? (
+            chats.map((c) => {
+              const name = c.profile_name || (c.phone ? `+${c.phone}` : "Customer")
+              return (
+                <Link key={c.id} to="/dashboard/inbox" search={{ c: c.id }} className="-mx-2 flex items-center gap-3 rounded-2xl px-2 py-[7px] text-[#141414] no-underline hover:bg-[#FAFAF8]">
+                  <span className="relative flex-none">
+                    <Avatar name={name} size={42} />
+                    {c.can_reply && <span className="absolute right-0 bottom-0 box-content size-2.5 rounded-full border-2 border-white bg-[#22A04B]" />}
+                  </span>
+                  <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                    <span className={`truncate text-sm ${c.unread_count ? "font-bold" : "font-semibold"}`}>{name}</span>
+                    <span className="truncate text-xs text-[#6E6E73]">{c.preview || (c.phone ? `+${c.phone}` : "")}</span>
+                  </span>
+                  {c.unread_count > 0 ? (
+                    <span className="flex h-5 min-w-5 flex-none items-center justify-center rounded-full bg-[#C2410C] px-1.5 text-[11px] font-bold text-white">{c.unread_count}</span>
+                  ) : (
+                    <span className="flex-none text-xs text-[#6E6E73]">{c.last_activity_at ? new Date(c.last_activity_at).toLocaleDateString([], { day: "numeric", month: "short" }) : ""}</span>
+                  )}
+                </Link>
+              )
+            })
+          ) : (
+            <p className="m-0 py-4 text-center text-[13px] text-[#6E6E73]">No conversations yet. Customer messages show up here.</p>
+          )}
         </section>
 
         <section aria-label="Delivery" className={`${card} flex min-w-0 flex-[1_1_280px] flex-col gap-1.5 px-[22px] pt-5 pb-[18px]`}>
