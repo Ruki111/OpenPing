@@ -33,7 +33,7 @@ async def acquire(number, rate):
         now = utcnow()
         await session.execute(insert(SenderBudget).values(phone_number_id=number, next_at=now).on_conflict_do_nothing())
         budget = (await session.exec(select(SenderBudget).where(SenderBudget.phone_number_id == number).with_for_update())).one()
-        slot = max(now, budget.next_at, budget.blocked_until or now)
+        slot = max(now, budget.next_at)
         budget.next_at = slot + timedelta(seconds=1 / rate)
         session.add(budget)
         await session.commit()
@@ -41,11 +41,3 @@ async def acquire(number, rate):
     if wait > 0:
         await asyncio.sleep(wait)
 
-
-async def block(number, until):
-    async with AsyncSession(engine, expire_on_commit=False) as session:
-        await session.execute(insert(SenderBudget).values(phone_number_id=number, next_at=utcnow()).on_conflict_do_nothing())
-        budget = (await session.exec(select(SenderBudget).where(SenderBudget.phone_number_id == number).with_for_update())).one()
-        budget.blocked_until = max(until, budget.blocked_until or until)
-        session.add(budget)
-        await session.commit()

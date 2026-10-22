@@ -192,7 +192,7 @@ async def inbound(session, waba, number, value, message, received_at):
         target = (await session.exec(select(MessageKey).where(MessageKey.waba_id == waba, MessageKey.phone_number_id == number,
             MessageKey.wamid == message["reaction"].get("message_id"), MessageKey.conversation_id == key.conversation_id))).first()
         if target and not target.expired:
-            await storage.event(target, "", stable("reaction", key.id), {"kind": "reaction", "emoji": message["reaction"].get("emoji", ""), "sender": identity}, created_at=received_at)
+            await storage.event(target, stable("reaction", key.id), {"kind": "reaction", "emoji": message["reaction"].get("emoji", ""), "sender": identity}, created_at=received_at)
             conversation = await session.get(Conversation, key.conversation_id)
             await changed(session, conversation, "reaction", target.id)
     return key

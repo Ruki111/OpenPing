@@ -46,12 +46,13 @@ async def contents(conversation, ids):
     return {r["message_id"]: json.loads(r["payload"]) for r in map(json.loads, rows.splitlines())}
 
 
-async def event(key, attempt_id, event_id, payload, *, created_at=None):
+async def event(key, event_id, payload, *, created_at=None):
     from modules.templates.model import utcnow
     await clickhouse.insert("inbox_events", [{
         "waba_id": key.waba_id, "phone_number_id": key.phone_number_id,
         "conversation_id": key.conversation_id, "message_id": key.id,
-        "attempt_id": attempt_id or "", "event_id": event_id,
+        # ponytail: attempt_id is unused but in the sort key; dropping it means rebuilding the table.
+        "attempt_id": "", "event_id": event_id,
         "created_at": created_at or utcnow(), "payload": json.dumps(payload, ensure_ascii=False),
     }])
 
