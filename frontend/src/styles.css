@@ -181,25 +181,150 @@ body {
     @apply font-sans;
   }
 }
-/* Dashboard palette (warm light). Scoped with :has so Radix portals and toasts pick it up too. */
+/* Warm palette tokens. Pages use var(--op-*) so one list drives light and dark.
+   Light is the default; dark applies when <html> has .dark (next-themes, following the OS by default). */
+:root {
+  --op-bg: #EDEDEB;
+  --op-panel: #FAFAF8;
+  --op-panel-2: #FCFCFB;
+  --op-card: #FFFFFF;
+  --op-ink: #141414;
+  --op-ink-2: #3A3A3C;
+  --op-ink-3: #57575B;
+  --op-muted: #6E6E73;
+  --op-muted-2: #8A8A8E;
+  --op-line: #EEEEEA;
+  --op-line-2: #F1F1EF;
+  --op-chip: #F4F4F2;
+  --op-bubble: #F2F2F0;
+  --op-field: #F0EFEB;
+  --op-field-hover: #EBEAE5;
+  --op-line-3: #DADAD6;
+  --op-line-4: #E3E3DF;
+  --op-sand: #F4F1EC;
+  --op-peach: #FFE6D5;
+  --op-peach-2: #FFF5EE;
+  --op-peach-3: #FFF7F1;
+  --op-peach-4: #FFFAF6;
+  --op-peach-5: #FFF8F3;
+  --op-peach-line: #F1CDB3;
+  --op-peach-line-2: #F8DCC8;
+  --op-rust: #9A3412;
+  --op-rust-2: #7C2D12;
+  --op-ok-bg: #EEF8F1;
+  --op-ok-line: #C7E6D1;
+  --op-ok: #16692E;
+  --op-bad-bg: #FDF0F0;
+  --op-bad-line: #F2CFCF;
+  --op-bad: #A12A2A;
+  --op-warn-bg: #FFF8E6;
+  --op-warn-line: #F3DFAE;
+  --op-warn: #8A5A00;
+  --op-solid: #141414;
+}
+
+:root.dark {
+  --op-bg: #0F0E0D;
+  --op-panel: #171513;
+  --op-panel-2: #1B1917;
+  --op-card: #1F1C1A;
+  --op-ink: #F2EFEC;
+  --op-ink-2: #D9D4CF;
+  --op-ink-3: #BDB7B1;
+  --op-muted: #A39D97;
+  --op-muted-2: #8C8681;
+  --op-line: #2E2A27;
+  --op-line-2: #2A2623;
+  --op-chip: #2A2623;
+  --op-bubble: #2A2623;
+  --op-field: #26221F;
+  --op-field-hover: #2E2A26;
+  --op-line-3: #3D3833;
+  --op-line-4: #3D3833;
+  --op-sand: #23201D;
+  --op-peach: #3B2316;
+  --op-peach-2: #2A1D15;
+  --op-peach-3: #251A13;
+  --op-peach-4: #221913;
+  --op-peach-5: #241A14;
+  --op-peach-line: #5A3420;
+  --op-peach-line-2: #4A2C1B;
+  --op-rust: #F48B4A;
+  --op-rust-2: #FFB27A;
+  --op-ok-bg: #12271A;
+  --op-ok-line: #1F4A2E;
+  --op-ok: #6FD08F;
+  --op-bad-bg: #2E1515;
+  --op-bad-line: #5A2626;
+  --op-bad: #F29191;
+  --op-warn-bg: #2B2210;
+  --op-warn-line: #5A4A1E;
+  --op-warn: #E8B54D;
+  --op-solid: #3A3530;
+  color-scheme: dark;
+}
+
+/* The orange and ember cards look the same in both modes, so anything inside them keeps light tokens
+   (peach captions, white buttons with dark text). */
+:root.dark :is(.op-flame, .op-ember) {
+  --op-bg: #EDEDEB;
+  --op-panel: #FAFAF8;
+  --op-panel-2: #FCFCFB;
+  --op-card: #FFFFFF;
+  --op-ink: #141414;
+  --op-ink-2: #3A3A3C;
+  --op-ink-3: #57575B;
+  --op-muted: #6E6E73;
+  --op-muted-2: #8A8A8E;
+  --op-line: #EEEEEA;
+  --op-line-2: #F1F1EF;
+  --op-chip: #F4F4F2;
+  --op-bubble: #F2F2F0;
+  --op-field: #F0EFEB;
+  --op-field-hover: #EBEAE5;
+  --op-line-3: #DADAD6;
+  --op-line-4: #E3E3DF;
+  --op-sand: #F4F1EC;
+  --op-peach: #FFE6D5;
+  --op-peach-2: #FFF5EE;
+  --op-peach-3: #FFF7F1;
+  --op-peach-4: #FFFAF6;
+  --op-peach-5: #FFF8F3;
+  --op-peach-line: #F1CDB3;
+  --op-peach-line-2: #F8DCC8;
+  --op-rust: #9A3412;
+  --op-rust-2: #7C2D12;
+  --op-ok-bg: #EEF8F1;
+  --op-ok-line: #C7E6D1;
+  --op-ok: #16692E;
+  --op-bad-bg: #FDF0F0;
+  --op-bad-line: #F2CFCF;
+  --op-bad: #A12A2A;
+  --op-warn-bg: #FFF8E6;
+  --op-warn-line: #F3DFAE;
+  --op-warn: #8A5A00;
+  --op-solid: #141414;
+}
+
+/* Dashboard palette for shadcn primitives. Scoped with :has so Radix portals and toasts pick it up too. */
 :root:has(.op-app) {
-  --background: #fafaf8;
-  --foreground: #141414;
-  --card: #ffffff;
-  --card-foreground: #141414;
-  --popover: #ffffff;
-  --popover-foreground: #141414;
+  --background: var(--op-panel);
+  --foreground: var(--op-ink);
+  --card: var(--op-card);
+  --card-foreground: var(--op-ink);
+  --popover: var(--op-card);
+  --popover-foreground: var(--op-ink);
   --primary: #c2410c;
   --primary-foreground: #ffffff;
-  --secondary: #f4f4f2;
-  --secondary-foreground: #141414;
-  --muted: #f4f4f2;
-  --muted-foreground: #6e6e73;
-  --accent: #ffe6d5;
-  --accent-foreground: #7c2d12;
+  --secondary: var(--op-chip);
+  --secondary-foreground: var(--op-ink);
+  --muted: var(--op-chip);
+  --muted-foreground: var(--op-muted);
+  --accent: var(--op-peach);
+  --accent-foreground: var(--op-rust-2);
   --destructive: #c0262d;
-  --border: #eeeeea;
-  --input: #dadad6;
+  --border: var(--op-line);
+  --input: var(--op-line-3);
   --ring: #e8a57e;
   --chart-1: #e2560f;
   --chart-2: #7c2d12;
@@ -235,10 +360,26 @@ body {
   box-shadow: inset 0 0 0 1px #f1cdb3;
 }
 
+:root.dark .op-hatch {
+  background: repeating-linear-gradient(135deg, rgba(237, 190, 156, 0.35) 0 2px, rgba(0, 0, 0, 0) 2px 7px), #2a1d15;
+  box-shadow: inset 0 0 0 1px #5a3420;
+}
+
+/* Striped bars inside the orange card keep their light look. */
+:root.dark .op-flame .op-hatch {
+  background: repeating-linear-gradient(135deg, #edbe9c 0 2px, rgba(255, 255, 255, 0) 2px 7px), #fff7f1;
+  box-shadow: inset 0 0 0 1px #f1cdb3;
+}
+
 /* Softer hatch for larger "coming soon" areas (the design's note card). */
 .op-soon {
   background: repeating-linear-gradient(135deg, rgba(237, 190, 156, 0.25) 0 2px, rgba(255, 255, 255, 0) 2px 8px), #fff7f1;
   box-shadow: inset 0 0 0 1px #f8dcc8;
+}
+
+:root.dark .op-soon {
+  background: repeating-linear-gradient(135deg, rgba(237, 190, 156, 0.12) 0 2px, rgba(0, 0, 0, 0) 2px 8px), #221913;
+  box-shadow: inset 0 0 0 1px #4a2c1b;
 }
 
 /* Dark card with the dotted orange glow (MCP promo, API card). */
@@ -268,9 +409,9 @@ body {
    Unlayered on purpose so it beats the primitives' own utility classes. */
 .op-app [data-slot="card"] {
   border-radius: 22px;
-  border: 1px solid #eeeeea;
+  border: 1px solid var(--op-line);
   box-shadow: none;
-  background: #ffffff;
+  background: var(--op-card);
 }
 
 .op-app [data-slot="card-title"] {
@@ -303,7 +444,7 @@ body {
   align-items: center;
   justify-content: center;
   border-radius: 999px;
-  background: #141414;
+  background: var(--op-solid);
   color: #ffffff;
   font-size: 12px;
   font-weight: 600;
