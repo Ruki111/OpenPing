@@ -86,7 +86,6 @@ through onboarding are disabled in that mode.
 Delivery and inbound messages require a reachable HTTPS callback at
 `/webhooks/whatsapp`, the relevant webhook fields, and the WABA's app
 subscription. Localhost alone cannot receive Meta callbacks. See the
-[API guide](api/README.md) for local webhook setup and
 [deployment guide](deployment/README.md) for a stable HTTPS callback.
 
 Sync templates from the connected WABA before selecting one for a broadcast.
@@ -149,8 +148,7 @@ uv run python -m tests.contacts.test_contacts_parser
 Tests are grouped by feature under [`api/tests/`](api/tests/README.md).
 Integration suites also exercise PostgreSQL, RabbitMQ, Redis, and ClickHouse.
 Use isolated test databases and the instructions in each suite; never point
-them at production data. The [API guide](api/README.md) describes additional
-checks.
+them at production data.
 
 ## Repository guide
 

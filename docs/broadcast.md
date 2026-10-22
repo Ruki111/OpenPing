@@ -284,7 +284,6 @@ Each contact contributes only its strongest event to the counts:
 | Limits and shared sender | [pacing](../api/modules/broadcasts/pacing.py), [allowance](../api/modules/broadcasts/allowance.py), [coordinator](../api/modules/inbox/coordinator.py) |
 | Receipt processing and reports | [webhook worker](../api/modules/webhooks/worker.py), [analytics](../api/modules/analytics/) |
 
-See [inbox architecture](inbox.md) for sender integration,
-[API documentation](../api/README.md) for endpoints and checks, and
+See [inbox architecture](inbox.md) for sender integration and
 [environment settings](../api/.env.example) for configuration. Run integration
 suites against isolated test databases, never production data.
