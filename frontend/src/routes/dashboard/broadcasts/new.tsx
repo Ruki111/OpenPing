@@ -1,4 +1,5 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { BackHeader, BackIcon, backBtn } from "@/components/op";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
@@ -418,17 +419,11 @@ function NewBroadcastPage() {
 
   return (
     <div className="flex flex-1 flex-col gap-4 px-6 pt-[26px] pb-6">
-      <header className="flex items-start gap-3">
-        <Link to="/dashboard/broadcasts" aria-label="Back to campaigns" className="mt-1.5 flex size-10 flex-none items-center justify-center rounded-full border border-[#DADAD6] bg-white">
-          <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#141414" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="m15 6-6 6 6 6" /></svg>
-        </Link>
-        <div>
-          <h1 className="op-display m-0 text-[30px] leading-tight font-bold tracking-[0.011em]">New campaign</h1>
-          <p className="m-0 mt-1.5 text-[15px] text-[#6E6E73]">
-            WhatsApp only accepts a pre-approved template outside the 24-hour customer service window, so a campaign is always a template send.
-          </p>
-        </div>
-      </header>
+      <BackHeader
+        back={<Link to="/dashboard/broadcasts" aria-label="Back to campaigns" className={backBtn}><BackIcon /></Link>}
+        title="New campaign"
+        subtitle="WhatsApp only accepts a pre-approved template outside the 24-hour customer service window, so a campaign is always a template send."
+      />
       <Card>
         <CardHeader>
           <CardTitle>Basics</CardTitle>

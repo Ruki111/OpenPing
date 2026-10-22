@@ -1,15 +1,10 @@
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { BackHeader, BackIcon, backBtn } from "@/components/op";
 import { useEffect, useState } from "react";
 
 import { API } from "@/lib/api";
 import { formatError } from "@/lib/api-error";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { TemplateForm } from "./-template-form";
 import { StoredTemplate, useTemplateBuilder } from "@/stores/template-builder";
 
@@ -66,15 +61,13 @@ function EditTemplatePage() {
   }
 
   return (
-    <div className="flex flex-1 flex-col gap-4 p-4 md:gap-6 md:p-6">
+    <div className="flex flex-1 flex-col gap-4 px-6 pt-[26px] pb-6">
+      <BackHeader
+        back={<Link to="/dashboard/templates" aria-label="Back to templates" className={backBtn}><BackIcon /></Link>}
+        title="Edit template"
+        subtitle="Meta replaces every component on an edit, so this form submits the whole template, not just what changed."
+      />
       <Card>
-        <CardHeader>
-          <CardTitle>Edit template</CardTitle>
-          <CardDescription>
-            Meta replaces every component on an edit, so this form submits the
-            whole template — not just what changed.
-          </CardDescription>
-        </CardHeader>
         <CardContent>
           {loading ? (
             <p className="text-sm text-muted-foreground">Loading…</p>

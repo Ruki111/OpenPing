@@ -94,3 +94,24 @@ export const STATUS = {
 export function Chip({ tone, children }: { tone: keyof typeof STATUS; children: React.ReactNode }) {
   return <span className={`rounded-md px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap ${STATUS[tone]}`}>{children}</span>
 }
+
+// Title row for pages one level down (new/edit/detail forms): back button, title, subtitle.
+export function BackHeader({ back, title, subtitle }: { back: React.ReactNode; title: string; subtitle?: React.ReactNode }) {
+  return (
+    <header className="flex items-start gap-3">
+      {back}
+      <div className="min-w-0">
+        <h1 className="op-display m-0 text-[30px] leading-tight font-bold tracking-[0.011em]">{title}</h1>
+        {subtitle && <p className="m-0 mt-1.5 text-[15px] text-[#6E6E73]">{subtitle}</p>}
+      </div>
+    </header>
+  )
+}
+
+export const backBtn = "mt-1.5 flex size-10 flex-none items-center justify-center rounded-full border border-[#DADAD6] bg-white"
+
+export function BackIcon() {
+  return (
+    <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#141414" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="m15 6-6 6 6 6" /></svg>
+  )
+}
