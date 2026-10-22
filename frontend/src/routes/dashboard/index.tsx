@@ -4,7 +4,7 @@ import { useEffect, useState } from "react"
 import { API } from "@/lib/api"
 import { formatError } from "@/lib/api-error"
 import { totals, week } from "@/lib/overview-stats"
-import { Arrow, Avatar, PageHeader, PlusDisc, Soon, card, outlineBtn, primaryBtn } from "@/components/op"
+import { Arrow, Avatar, PageHeader, PlusDisc, card, outlineBtn, primaryBtn } from "@/components/op"
 import type { Broadcast, Counts } from "./broadcasts/-delivery"
 
 export const Route = createFileRoute("/dashboard/")({ component: Overview })
@@ -164,15 +164,33 @@ function Overview() {
           )}
         </section>
 
-        <section aria-label="Live flows" className={`${card} flex min-w-0 flex-[1_1_250px] flex-col gap-2.5 px-5 pt-5 pb-3.5`}>
-          <div className="flex items-center justify-between">
-            <h2 className={h2}>Live flows</h2>
-            <Link to="/dashboard/automation" className={smallOutline}>Open</Link>
+        <section aria-label="Recent campaigns" className={`${card} flex min-w-0 flex-[1_1_250px] flex-col gap-1 px-5 pt-5 pb-3`}>
+          <div className="flex items-center justify-between pb-2">
+            <h2 className={h2}>Recent campaigns</h2>
+            <Link to="/dashboard/broadcasts" className={smallOutline}>All</Link>
           </div>
-          <div className="op-soon flex flex-1 flex-col items-center justify-center gap-2 rounded-2xl p-4 text-center text-[13px] text-[#6E6E73]">
-            <Soon />
-            Automated flows will be listed here.
-          </div>
+          {(rows ?? []).slice(0, 5).map((b) => {
+            const sent = ["SENT", "DELIVERED", "READ"].reduce((n, k) => n + (b.counts[k] ?? 0), 0)
+            const failed = b.counts.FAILED ?? 0
+            const tile = failed && !sent ? "bg-[#FDF0F0] text-[#A12A2A]" : b.status === "QUEUED" || b.status === "SENDING" ? "bg-[#FFF8E6] text-[#8A5A00]" : "bg-[#FFE6D5] text-[#C2410C]"
+            return (
+              <Link key={b.id} to="/dashboard/broadcasts/$id" params={{ id: String(b.id) }} className="-mx-2 flex items-center gap-3 rounded-2xl px-2 py-[7px] text-[#141414] no-underline hover:bg-[#FAFAF8]">
+                <span className={`flex size-[30px] flex-none items-center justify-center rounded-[10px] ${tile}`}>
+                  <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M4 10.5v3A1.5 1.5 0 0 0 5.5 15H8l7 4V5L8 9H5.5A1.5 1.5 0 0 0 4 10.5zM18.5 9.5a3.5 3.5 0 0 1 0 5" /></svg>
+                </span>
+                <span className="flex min-w-0 flex-col">
+                  <span className="truncate text-sm font-semibold">{b.name}</span>
+                  <span className="truncate text-xs text-[#6E6E73]">
+                    {b.status === "QUEUED" && new Date(b.run_after) > new Date()
+                      ? `Scheduled · ${b.total.toLocaleString()} contacts`
+                      : `${sent.toLocaleString()} sent · ${pct(b.counts.READ ?? 0, sent + failed)}% read${failed ? ` · ${failed} failed` : ""}`}
+                  </span>
+                </span>
+              </Link>
+            )
+          })}
+          {rows && !rows.length && <p className="m-0 py-4 text-center text-[13px] text-[#6E6E73]">No campaigns yet.</p>}
+          {!rows && <p className="m-0 text-[13px] text-[#6E6E73]">Loading…</p>}
         </section>
       </div>
 
