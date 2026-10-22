@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router"
 
 import { Logo } from "@/components/dashboard-shell"
+import { ThemeToggle } from "@/components/theme-toggle"
 
 // Shared frame for sign-in, sign-up, email verification and onboarding.
 export function AuthLayout({
@@ -19,10 +20,13 @@ export function AuthLayout({
   return (
     <div className="op-app flex min-h-dvh gap-3 bg-[var(--op-bg)] p-3 text-sm text-[var(--op-ink)]">
       <main className="flex flex-1 flex-col rounded-3xl bg-[var(--op-panel)] px-6 py-6 sm:px-10">
+<div className="flex items-center justify-between gap-3">
         <Link to="/" className="flex items-center gap-2.5 self-start text-[var(--op-ink)] no-underline">
           <Logo size={30} />
           <span className="op-display text-lg font-bold tracking-[-0.035em]">OpenPing</span>
         </Link>
+          <ThemeToggle />
+        </div>
         <div className={`m-auto w-full py-10 ${wide ? "max-w-xl" : "max-w-sm"}`}>
           {eyebrow && <p className="m-0 mb-2 text-xs font-semibold text-[var(--op-rust)]">{eyebrow}</p>}
           <h1 className="op-display m-0 text-[34px] leading-tight font-bold tracking-[0.011em]">{title}</h1>

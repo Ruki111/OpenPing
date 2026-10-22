@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router"
 
 import { Logo } from "@/components/dashboard-shell"
+import { ThemeToggle } from "@/components/theme-toggle"
 
 // Public site chrome (home, features, developers, roadmap) in the dashboard's warm style.
 
@@ -31,6 +32,7 @@ function SiteHeader() {
         ))}
       </nav>
       <div className="flex items-center gap-2">
+        <ThemeToggle />
         <Link to="/login" className="hidden rounded-full px-4 py-2 text-[15px] font-semibold text-[var(--op-ink)] no-underline hover:bg-[var(--op-card)] sm:block">
           Sign in
         </Link>

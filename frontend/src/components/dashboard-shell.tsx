@@ -3,6 +3,7 @@ import { Link, useNavigate, useRouteContext, useRouterState } from "@tanstack/re
 
 import { API } from "@/lib/api"
 import { Avatar } from "@/components/op"
+import { ThemeToggle } from "@/components/theme-toggle"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -211,6 +212,7 @@ function TopBar() {
         </label>
       </form>
       <div className="flex items-center gap-2.5">
+        <ThemeToggle />
         <Link
           to="/dashboard/inbox"
           aria-label={unread ? "Inbox, unread messages" : "Inbox"}
