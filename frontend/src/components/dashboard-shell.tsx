@@ -73,14 +73,16 @@ function Sidebar() {
   )
 
   return (
-    <div className="relative hidden w-[76px] flex-none self-stretch md:block">
+    <div className="sticky top-3 hidden h-[calc(100dvh-24px)] w-[76px] flex-none self-start md:block">
       <nav
         aria-label="Primary"
         onMouseEnter={() => setOpen(true)}
         onMouseLeave={() => setOpen(false)}
-        onFocus={() => setOpen(true)}
+        // Keyboard focus only: a clicked link keeps focus, and the browser refocuses it when the
+        // window is reactivated, which would reopen the rail with no mouse over it to close it.
+        onFocus={(e) => e.target.matches(":focus-visible") && setOpen(true)}
         onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && setOpen(false)}
-        className="absolute inset-y-0 left-0 z-20 flex flex-col gap-0.5 overflow-hidden whitespace-nowrap rounded-3xl bg-[#FAFAF8] px-3 pt-5 pb-3.5 transition-[width,box-shadow] duration-[240ms] ease-[cubic-bezier(.2,.8,.2,1)]"
+        className="absolute inset-y-0 left-0 z-20 flex flex-col gap-0.5 overflow-x-hidden overflow-y-auto [scrollbar-width:none] whitespace-nowrap rounded-3xl bg-[#FAFAF8] px-3 pt-5 pb-3.5 transition-[width,box-shadow] duration-[240ms] ease-[cubic-bezier(.2,.8,.2,1)]"
         style={{ width: open ? 236 : 76, boxShadow: open ? "0 18px 40px rgba(20,20,20,0.14), 0 0 0 1px rgba(20,20,20,0.04)" : "none" }}
       >
         <Link to="/dashboard" className="flex items-center gap-2.5 pb-[22px] pl-[9px] text-[#141414] no-underline">
@@ -121,7 +123,7 @@ function Sidebar() {
 
         <div className="min-h-5 flex-1" />
         {open ? (
-          <div className="op-ember flex flex-col gap-1.5 rounded-[20px] px-4 pt-[18px] pb-4">
+          <div className="op-ember flex flex-none flex-col gap-1.5 rounded-[20px] px-4 pt-[18px] pb-4 whitespace-normal">
             <span className="flex size-[30px] items-center justify-center rounded-full bg-white/12">
               <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#FFB27A" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={ICON.mcp} /></svg>
             </span>
@@ -130,7 +132,7 @@ function Sidebar() {
             <span className="mt-2 flex min-h-[38px] items-center justify-center rounded-full bg-white/12 text-[13px] font-semibold">Coming soon</span>
           </div>
         ) : (
-          <span title="MCP server, coming soon" className="op-ember flex size-12 items-center justify-center self-center rounded-2xl">
+          <span title="MCP server, coming soon" className="op-ember flex size-12 flex-none items-center justify-center self-center rounded-2xl">
             <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#FFB27A" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={ICON.mcp} /></svg>
           </span>
         )}
