@@ -2,6 +2,8 @@ import { HeadContent, Outlet, Scripts, createRootRoute } from "@tanstack/react-r
 
 import { ThemeProvider } from "next-themes";
 
+import { SITE_URL } from "@/lib/seo";
+
 import appCss from "../styles.css?url";
 
 export const Route = createRootRoute({
@@ -21,6 +23,12 @@ export const Route = createRootRoute({
       { property: "og:site_name", content: "OpenPing" },
       { property: "og:locale", content: "en_US" },
       { name: "twitter:card", content: "summary_large_image" },
+      // Crawlers need an absolute URL for the share image.
+      { property: "og:image", content: `${SITE_URL}/og-image.png` },
+      { property: "og:image:width", content: "1200" },
+      { property: "og:image:height", content: "630" },
+      { property: "og:image:alt", content: "OpenPing: every WhatsApp conversation, in one place" },
+      { name: "twitter:image", content: `${SITE_URL}/og-image.png` },
     ],
     links: [
       { rel: "stylesheet", href: appCss },
