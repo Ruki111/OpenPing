@@ -17,6 +17,34 @@ const TITLE = "OpenPing · Open-source WhatsApp shared inbox and broadcasts"
 const DESCRIPTION =
   "Self-hosted WhatsApp workspace on the official Cloud API: template broadcasts, a shared team inbox, contact imports and delivery tracking. Apache 2.0."
 
+// Answers to what people search before trying OpenPing. Keep every answer true to the README.
+const FAQ: [string, string][] = [
+  [
+    "What is OpenPing?",
+    "An open-source WhatsApp workspace for businesses. Send template broadcasts, answer customers together in a shared team inbox, import contacts and manage message templates, all on Meta's official WhatsApp Cloud API.",
+  ],
+  [
+    "Is OpenPing free?",
+    "Yes. OpenPing is open source under the Apache 2.0 licence and you run it on your own server. Meta's own WhatsApp messaging charges still apply to your business account.",
+  ],
+  [
+    "Does it use the official WhatsApp Business API?",
+    "Yes. OpenPing talks to the WhatsApp Business Cloud API from Meta, not WhatsApp Web, so broadcasts use Meta-approved templates and delivery and read receipts come from Meta's own webhooks.",
+  ],
+  [
+    "What do I need to get started?",
+    "A server with Docker, a WhatsApp Business Account with a phone number in Meta, and an HTTPS address Meta can send webhooks to. After you sign up, onboarding walks you through the Meta credentials.",
+  ],
+  [
+    "Where is my data stored?",
+    "On your own server, in your own PostgreSQL, ClickHouse and Redis databases. Contacts and message history never pass through a third-party service besides Meta.",
+  ],
+  [
+    "Can I import my existing contacts?",
+    "Yes. Upload a CSV or Excel (.xlsx) file, map its columns, and OpenPing imports the rows in the background, removes duplicate phone numbers and opts out anyone who replies STOP.",
+  ],
+]
+
 // Tells search engines what OpenPing is (schema.org). No ratings: only facts that are true today.
 const STRUCTURED_DATA = {
   "@context": "https://schema.org",
@@ -101,6 +129,22 @@ function Home() {
         <TemplatesCard className="lg:col-span-4" />
         <StepsCard className="lg:col-span-4" />
         <SelfHostCard className="md:col-span-2 lg:col-span-4" />
+      </section>
+
+      <section className="rounded-[24px] bg-[var(--op-panel)] p-6 sm:p-10">
+        <h2 className="op-display m-0 text-[28px] leading-tight font-bold tracking-[-0.02em] sm:text-[40px]">Questions</h2>
+        <div className="mt-6 flex flex-col gap-2">
+          {FAQ.map(([q, a]) => (
+            // Native disclosure: answers stay in the HTML for crawlers, no JS needed to open them.
+            <details key={q} className="group rounded-2xl bg-[var(--op-card)] px-5 py-4 shadow-[0_0_0_1px_var(--op-line)]">
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-4 text-[16px] font-semibold text-[var(--op-ink)] [&::-webkit-details-marker]:hidden">
+                <h3 className="m-0 text-[16px] font-semibold">{q}</h3>
+                <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--op-muted)" strokeWidth="2" strokeLinecap="round" className="flex-none transition-transform group-open:rotate-45"><path d="M12 5v14M5 12h14" /></svg>
+              </summary>
+              <p className="m-0 mt-3 max-w-3xl text-[15px] leading-relaxed text-[var(--op-ink-3)]">{a}</p>
+            </details>
+          ))}
+        </div>
       </section>
 
       <section className="op-ember flex flex-col items-stretch gap-6 rounded-[24px] p-6 sm:flex-row sm:items-center sm:justify-between sm:p-10">
