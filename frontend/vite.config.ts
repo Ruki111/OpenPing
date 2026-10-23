@@ -3,12 +3,13 @@ import { tanstackStart } from "@tanstack/react-start/plugin/vite"
 import viteReact from "@vitejs/plugin-react"
 import { defineConfig, type ProxyOptions } from "vite"
 
+import { SITE_URL } from "./src/lib/seo"
+
 // API address reachable from the Vite server.
 const API_ORIGIN = process.env.API_INTERNAL_URL ?? "http://localhost:8000"
 
 // Public marketing pages: prerendered and listed in sitemap.xml.
 const PUBLIC_PAGES = ["/", "/features", "/developers", "/roadmap"]
-const SITE_URL = "https://openping.in"
 
 // Proxy /api on the app origin to keep auth cookies first-party and avoid CORS preflights.
 const proxy: Record<string, ProxyOptions> = {
