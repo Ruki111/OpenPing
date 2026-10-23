@@ -27,7 +27,3 @@ Key facts:
 - [Features](https://openping.in/features): everything OpenPing ships today
 - [Self-hosting guide](https://openping.in/developers): run OpenPing with Docker Compose and connect WhatsApp
 - [Roadmap](https://openping.in/roadmap): what's shipped and what's next
-
-## Source
-
-- [GitHub repository](https://github.com/Ruki111/OpenPing): source code, README and setup instructions

@@ -68,7 +68,7 @@ All three live in `frontend/public/` (except the sitemap) and are copied to the 
 
 The home page emits one JSON-LD `@graph` (in `src/routes/index.tsx`) with:
 
-- `Organization`: name, URL, logo (`apple-touch-icon.png`, 180×180) and the GitHub repository.
+- `Organization`: name, URL and logo (`apple-touch-icon.png`, 180×180). Add `sameAs` with the GitHub URL once the repository is public.
 - `WebSite`: linked to the organisation.
 - `SoftwareApplication`: description, category, operating systems, licence, feature list and a free `Offer`.
 
@@ -117,7 +117,7 @@ After the site is live on `https://openping.in`:
 
 ## 10. Known gaps
 
-- The GitHub repository linked from the structured data and `llms.txt` returned 404 (private) when this was written.
+- The GitHub repository is private, so it is not linked from the structured data or `llms.txt` yet. Add it to both when it goes public.
 - On the home page, the Campaigns card's `h3` sits under the `h1` without an `h2` (Lighthouse "heading order").
 - Some 12px muted text fails colour contrast (Lighthouse accessibility).
 - The share image is a static PNG; regenerate it by hand if the headline changes.

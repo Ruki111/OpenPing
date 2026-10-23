@@ -55,7 +55,6 @@ const STRUCTURED_DATA = {
       name: "OpenPing",
       url: SITE_URL,
       logo: `${SITE_URL}/apple-touch-icon.png`,
-      sameAs: ["https://github.com/Ruki111/OpenPing"],
     },
     {
       "@type": "WebSite",
