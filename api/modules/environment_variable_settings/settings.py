@@ -39,6 +39,9 @@ class Settings(BaseSettings):
     # onboarding. Falls back to the request's own base URL.
     public_api_url: str = ""
 
+    # Temporal server the API and the flow worker connect to.
+    temporal_address: str = "localhost:7233"
+
     meta_graph_version: str = "v21.0"
     # auto: env credentials in development if set, otherwise the onboarding DB row.
     meta_credentials_source: Literal["auto", "environment", "database"] = "auto"

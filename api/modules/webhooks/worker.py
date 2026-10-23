@@ -163,7 +163,8 @@ async def process_batch(envelopes):
     retry. Malformed elements are logged and skipped; nothing else is kept about a webhook."""
     from modules.webhooks import controller
     from modules.inbox.sender import apply_status
-    work, retry = {}, []
+    from modules.flow_workflow.trigger import start_flows
+    work, retry, flow_messages = {}, [], []
     for envelope in envelopes:
         raw = base64.b64decode(envelope["body"], validate=True)
         if hashlib.sha256(raw).hexdigest() != envelope["digest"]:
@@ -193,6 +194,9 @@ async def process_batch(envelopes):
                         if family == "messages":
                             await inbound(session, waba, number, value, item, received_at)
                             await consent(session, waba, item, received_at)
+                            # Opt-out and opt-in words are handled by consent, never by a flow.
+                            if controller._reply_text(item) not in controller._OPT_OUT_WORDS | controller._OPT_IN_WORDS:
+                                flow_messages.append(item)
                         elif family == "statuses":
                             if stopped_marketing(item):
                                 await marketing_preference(session, waba, item.get("recipient_id"), True,
@@ -224,6 +228,11 @@ async def process_batch(envelopes):
                         retry.append(receipt_id)
         await clickhouse.insert("message_events", events)
         await session.commit()
+        try:
+            # Best-effort, and safe on a retried batch: each run is keyed on the wamid.
+            await start_flows(session, flow_messages)
+        except Exception:
+            logger.exception("Could not start flows for inbound messages")
     return retry
 
 

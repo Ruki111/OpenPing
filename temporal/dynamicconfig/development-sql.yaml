@@ -1,0 +1,8 @@
+# Runtime overrides for the temporal service (docker-compose.yml). The server
+# reads this file on start and re-reads it every 60s.
+limit.maxIDLength:
+  - value: 255
+    constraints: {}
+system.forceSearchAttributesCacheRefreshOnRead:
+  - value: true # Dev only: don't turn this on in production.
+    constraints: {}

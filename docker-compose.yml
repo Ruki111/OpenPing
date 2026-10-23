@@ -1,3 +1,7 @@
+# Temporal (workflow server, its Postgres and UI) lives in its own file.
+include:
+  - temporal/docker-compose.yml
+
 services:
   db:
     image: postgres:16
@@ -85,6 +89,7 @@ services:
       CLICKHOUSE_URL: http://openping:openping@clickhouse:8123/
       REDIS_URL: redis://redis:6379/0
       INBOX_MEDIA_DIR: /private-media
+      TEMPORAL_ADDRESS: temporal:7233
     ports:
       - "8000:8000"
     volumes:
@@ -105,6 +110,24 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      temporal-namespace:
+        condition: service_completed_successfully
+
+  # Runs the Temporal flow workflows the API starts for inbound messages.
+  # No hot reload: restart it after changing workflow or activity code.
+  flow-worker:
+    build: ./api
+    command: ["uv", "run", "python", "-m", "modules.temporal.workers.flow_worker"]
+    env_file:
+      - ./api/.env
+    environment:
+      TEMPORAL_ADDRESS: temporal:7233
+    volumes:
+      - ./api:/app
+      - /app/.venv
+    depends_on:
+      temporal-namespace:
+        condition: service_completed_successfully
 
   frontend:
     build: ./frontend
