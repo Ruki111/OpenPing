@@ -1,6 +1,9 @@
 User-agent: *
 Disallow: /dashboard
 Disallow: /onboarding
+Disallow: /login
+Disallow: /signup
+Disallow: /verify-email
 Disallow: /api/
 
 Sitemap: https://openping.in/sitemap.xml
