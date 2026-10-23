@@ -1,10 +1,18 @@
 import { createFileRoute, Link } from "@tanstack/react-router"
 
 import { CampaignsCard, ContactsCard, DeliveryCard, InboxCard, SelfHostCard, StepsCard, TemplatesCard } from "@/components/site-cards"
+import { seo } from "@/lib/seo"
 import { SiteLayout, sitePrimary } from "@/components/site"
 
 export const Route = createFileRoute("/")({
   ssr: true,
+  head: () =>
+    seo({
+      path: "/",
+      title: "OpenPing · Open-source WhatsApp shared inbox and broadcasts",
+      description:
+        "Self-hosted WhatsApp workspace on the official Cloud API: template broadcasts, a shared team inbox, contact imports and delivery tracking. Apache 2.0.",
+    }),
   component: Home,
 })
 

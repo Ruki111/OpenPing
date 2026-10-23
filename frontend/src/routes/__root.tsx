@@ -17,6 +17,10 @@ export const Route = createRootRoute({
         content:
           "A self-hosted WhatsApp workspace on the official Cloud API: campaigns, a shared inbox, contacts and templates. Apache 2.0 licensed.",
       },
+      { property: "og:type", content: "website" },
+      { property: "og:site_name", content: "OpenPing" },
+      { property: "og:locale", content: "en_US" },
+      { name: "twitter:card", content: "summary_large_image" },
     ],
     links: [
       { rel: "stylesheet", href: appCss },
@@ -24,6 +28,8 @@ export const Route = createRootRoute({
       { rel: "icon", href: "/favicon.ico", sizes: "48x48" },
       { rel: "apple-touch-icon", href: "/apple-touch-icon.png" },
       { rel: "preconnect", href: "https://fonts.googleapis.com" },
+      // The font files themselves come from gstatic; connecting early shortens first paint.
+      { rel: "preconnect", href: "https://fonts.gstatic.com", crossOrigin: "anonymous" },
       {
         rel: "stylesheet",
         href: "https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Inter+Tight:wght@500;600;700&family=JetBrains+Mono:wght@400;500&display=swap",
