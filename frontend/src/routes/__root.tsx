@@ -5,6 +5,8 @@ import { ThemeProvider } from "next-themes";
 import appCss from "../styles.css?url";
 
 export const Route = createRootRoute({
+  // Root has no loaders or guards; it must render on the server for the public pages beneath it to.
+  ssr: true,
   head: () => ({
     meta: [
       { charSet: "utf-8" },

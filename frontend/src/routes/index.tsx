@@ -4,6 +4,7 @@ import { CampaignsCard, ContactsCard, DeliveryCard, InboxCard, SelfHostCard, Ste
 import { SiteLayout, sitePrimary } from "@/components/site"
 
 export const Route = createFileRoute("/")({
+  ssr: true,
   component: Home,
 })
 

@@ -4,6 +4,7 @@ import { SiteLayout, SoonChip, sitePrimary } from "@/components/site"
 import { CampaignsCard, ContactsCard, Glyph, ICON, InboxCard, TemplatesCard, type IconName } from "@/components/site-cards"
 
 export const Route = createFileRoute("/features")({
+  ssr: true,
   head: () => ({ meta: [{ title: "Features · OpenPing" }] }),
   component: Features,
 })

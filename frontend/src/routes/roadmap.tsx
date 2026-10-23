@@ -4,6 +4,7 @@ import { SiteLayout, SoonChip, sitePrimary } from "@/components/site"
 import { Glyph, ICON, type IconName } from "@/components/site-cards"
 
 export const Route = createFileRoute("/roadmap")({
+  ssr: true,
   head: () => ({ meta: [{ title: "Roadmap · OpenPing" }] }),
   component: Roadmap,
 })
