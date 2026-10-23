@@ -34,7 +34,7 @@ The app is a TanStack Start SPA: `src/start.ts` sets `defaultSsr: false`, so rou
 
 - `__root.tsx` sets `ssr: true`. A child route cannot render on the server unless its parent does; the root has no loaders or guards, so this is safe.
 - Each public route sets `ssr: true`.
-- `vite.config.ts` lists the public paths in `PUBLIC_PAGES` and enables `prerender`. `vite build` writes `dist/client/index.html`, `dist/client/features/index.html`, and so on.
+- `vite.config.ts` lists the public paths in `PUBLIC_PAGES` and enables `prerender`. `vite build` writes `dist/client/index.html`, `dist/client/features.html`, and so on. Flat files (`autoSubfolderIndex: false`) because many static servers redirect a directory `/features` to `/features/`, which would move the page off its canonical URL.
 - `crawlLinks` and `autoStaticPathsDiscovery` are off, so only the listed pages are prerendered. App routes are never rendered on the server.
 
 The SPA shell is written to `dist/client/_shell.html`. It is rendered from `spa.maskPath: "/dashboard"` because `/` is now a real page, and because the shell must not inherit a route's head (rendering it from `/login` put that page's title and `noindex` into the shell).
@@ -94,13 +94,13 @@ Lighthouse (mobile, against `vite preview`) on 23 October 2026:
 2. Add its path to `PUBLIC_PAGES` in `vite.config.ts` (this also adds it to the sitemap).
 3. Link to it from `SiteLayout` in `components/site.tsx` and list it in `public/llms.txt`.
 4. Keep it free of browser-only code at render time (`window`, `localStorage`); the build fails if a prerendered page throws.
-5. Run `pnpm --dir frontend build` and check that `dist/client/<path>/index.html` contains the page text.
+5. Run `pnpm --dir frontend build` and check that `dist/client/<path>.html` contains the page text.
 
 ## 8. Deployment requirements
 
 Prerendering only helps if production serves the build output:
 
-- Serve `frontend/dist/client` as static files, so `/features` returns `features/index.html`.
+- Serve `frontend/dist/client` as static files, so `/features` returns `features.html` with no redirect (for nginx: `try_files $uri $uri.html /_shell.html`).
 - Fall back to `_shell.html` for any other path, so `/dashboard/...` still loads the app.
 - Proxy `/api` to the API as the Vite config does.
 
