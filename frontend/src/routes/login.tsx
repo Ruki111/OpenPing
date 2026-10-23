@@ -6,6 +6,8 @@ import { redirectIfSignedIn } from "@/lib/auth";
 import { AuthLayout, authInput, authLabel, authLink, authPrimary, authSecondary } from "@/components/auth-layout";
 
 export const Route = createFileRoute("/login")({
+  // Sign-in pages stay out of search results.
+  head: () => ({ meta: [{ title: "Sign in · OpenPing" }, { name: "robots", content: "noindex" }] }),
   validateSearch: (search: Record<string, unknown>): { from?: string } => ({
     from: typeof search.from === "string" ? search.from : undefined,
   }),

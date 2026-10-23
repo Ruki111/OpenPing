@@ -36,7 +36,7 @@ export default defineConfig({
     tanstackStart({
       // App routes render in the browser from the HTML shell.
       // Shell is rendered from a client-only route; "/" is taken by the prerendered home page.
-      spa: { enabled: true, maskPath: "/login" },
+      spa: { enabled: true, maskPath: "/dashboard" },
       // Public pages ship as full static HTML so search engines and link previews see the content.
       prerender: { enabled: true, crawlLinks: false, autoStaticPathsDiscovery: false, failOnError: true },
       pages: PUBLIC_PAGES.map((path) => ({ path, sitemap: { changefreq: "weekly", priority: path === "/" ? 1 : 0.8 } })),
