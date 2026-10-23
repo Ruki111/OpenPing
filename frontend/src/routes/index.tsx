@@ -1,20 +1,62 @@
 import { createFileRoute, Link } from "@tanstack/react-router"
 
 import { CampaignsCard, ContactsCard, DeliveryCard, InboxCard, SelfHostCard, StepsCard, TemplatesCard } from "@/components/site-cards"
-import { seo } from "@/lib/seo"
+import { SITE_URL, seo } from "@/lib/seo"
 import { SiteLayout, sitePrimary } from "@/components/site"
 
 export const Route = createFileRoute("/")({
   ssr: true,
-  head: () =>
-    seo({
-      path: "/",
-      title: "OpenPing · Open-source WhatsApp shared inbox and broadcasts",
-      description:
-        "Self-hosted WhatsApp workspace on the official Cloud API: template broadcasts, a shared team inbox, contact imports and delivery tracking. Apache 2.0.",
-    }),
+  head: () => ({
+    ...seo({ path: "/", title: TITLE, description: DESCRIPTION }),
+    scripts: [{ type: "application/ld+json", children: JSON.stringify(STRUCTURED_DATA) }],
+  }),
   component: Home,
 })
+
+const TITLE = "OpenPing · Open-source WhatsApp shared inbox and broadcasts"
+const DESCRIPTION =
+  "Self-hosted WhatsApp workspace on the official Cloud API: template broadcasts, a shared team inbox, contact imports and delivery tracking. Apache 2.0."
+
+// Tells search engines what OpenPing is (schema.org). No ratings: only facts that are true today.
+const STRUCTURED_DATA = {
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "Organization",
+      "@id": `${SITE_URL}/#organization`,
+      name: "OpenPing",
+      url: SITE_URL,
+      logo: `${SITE_URL}/apple-touch-icon.png`,
+      sameAs: ["https://github.com/Ruki111/OpenPing"],
+    },
+    {
+      "@type": "WebSite",
+      "@id": `${SITE_URL}/#website`,
+      name: "OpenPing",
+      url: SITE_URL,
+      publisher: { "@id": `${SITE_URL}/#organization` },
+    },
+    {
+      "@type": "SoftwareApplication",
+      name: "OpenPing",
+      url: SITE_URL,
+      description: DESCRIPTION,
+      applicationCategory: "BusinessApplication",
+      operatingSystem: "Linux, macOS, Windows (Docker)",
+      image: `${SITE_URL}/og-image.png`,
+      license: "https://www.apache.org/licenses/LICENSE-2.0",
+      featureList: [
+        "WhatsApp template broadcasts with scheduling",
+        "Shared team inbox with live updates",
+        "CSV and Excel contact imports with opt-out handling",
+        "Template builder with Meta approval",
+        "Delivery reports from WhatsApp Cloud API webhooks",
+      ],
+      offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
+      publisher: { "@id": `${SITE_URL}/#organization` },
+    },
+  ],
+}
 
 function Home() {
   return (
