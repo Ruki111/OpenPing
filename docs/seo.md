@@ -85,7 +85,7 @@ Lighthouse (mobile, against `vite preview`) on 23 October 2026:
 
 | Page | Performance | Accessibility | Best practices | SEO |
 | --- | --- | --- | --- | --- |
-| `/` | 94 | 94 | 100 | 100 |
+| `/` | 94 | 96 | 100 | 100 |
 | `/features` | 93 | 96 | 100 | 100 |
 
 ## 7. Adding a public page
