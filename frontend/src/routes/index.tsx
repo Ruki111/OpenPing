@@ -89,13 +89,15 @@ function Home() {
         <CampaignsCard className="md:col-span-2 lg:col-span-5" />
       </section>
 
-      <section aria-label="What's inside" className="grid gap-3 md:grid-cols-2 lg:grid-cols-12">
+      <section className="grid gap-3 md:grid-cols-2 lg:grid-cols-12">
+        <h2 className="sr-only">What's inside</h2>
         <InboxCard className="md:col-span-2 lg:col-span-5" />
         <ContactsCard className="lg:col-span-4" />
         <DeliveryCard className="lg:col-span-3" />
       </section>
 
-      <section aria-label="Getting started" className="grid gap-3 md:grid-cols-2 lg:grid-cols-12">
+      <section className="grid gap-3 md:grid-cols-2 lg:grid-cols-12">
+        <h2 className="sr-only">Getting started</h2>
         <TemplatesCard className="lg:col-span-4" />
         <StepsCard className="lg:col-span-4" />
         <SelfHostCard className="md:col-span-2 lg:col-span-4" />
