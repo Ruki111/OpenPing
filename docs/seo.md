@@ -118,6 +118,5 @@ After the site is live on `https://openping.in`:
 ## 10. Known gaps
 
 - The GitHub repository is private, so it is not linked from the structured data or `llms.txt` yet. Add it to both when it goes public.
-- On the home page, the Campaigns card's `h3` sits under the `h1` without an `h2` (Lighthouse "heading order").
 - Some 12px muted text fails colour contrast (Lighthouse accessibility).
 - The share image is a static PNG; regenerate it by hand if the headline changes.

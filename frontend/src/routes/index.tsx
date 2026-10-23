@@ -113,11 +113,12 @@ function Home() {
             </Link>
           </div>
         </div>
+        {/* Feature cards start here, so their h3s need an h2 above them. */}
+        <h2 className="sr-only">What's inside</h2>
         <CampaignsCard className="md:col-span-2 lg:col-span-5" />
       </section>
 
       <section className="grid gap-3 md:grid-cols-2 lg:grid-cols-12">
-        <h2 className="sr-only">What's inside</h2>
         <InboxCard className="md:col-span-2 lg:col-span-5" />
         <ContactsCard className="lg:col-span-4" />
         <DeliveryCard className="lg:col-span-3" />
@@ -137,7 +138,7 @@ function Home() {
             // Native disclosure: answers stay in the HTML for crawlers, no JS needed to open them.
             <details key={q} className="group rounded-2xl bg-[var(--op-card)] px-5 py-4 shadow-[0_0_0_1px_var(--op-line)]">
               <summary className="flex cursor-pointer list-none items-center justify-between gap-4 text-[16px] font-semibold text-[var(--op-ink)] [&::-webkit-details-marker]:hidden">
-                <h3 className="m-0 text-[16px] font-semibold">{q}</h3>
+                {q}
                 <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--op-muted)" strokeWidth="2" strokeLinecap="round" className="flex-none transition-transform group-open:rotate-45"><path d="M12 5v14M5 12h14" /></svg>
               </summary>
               <p className="m-0 mt-3 max-w-3xl text-[15px] leading-relaxed text-[var(--op-ink-3)]">{a}</p>
