@@ -1,10 +1,18 @@
 import { createFileRoute, Link } from "@tanstack/react-router"
 
+import { seo } from "@/lib/seo"
 import { SiteLayout, SoonChip, sitePrimary } from "@/components/site"
 import { CampaignsCard, ContactsCard, Glyph, ICON, InboxCard, TemplatesCard, type IconName } from "@/components/site-cards"
 
 export const Route = createFileRoute("/features")({
-  head: () => ({ meta: [{ title: "Features · OpenPing" }] }),
+  ssr: true,
+  head: () =>
+    seo({
+      path: "/features",
+      title: "Features · WhatsApp broadcasts, inbox and contacts | OpenPing",
+      description:
+        "Scheduled WhatsApp template broadcasts, a live shared inbox, CSV and Excel contact imports with opt-outs, Meta template approval and delivery reports.",
+    }),
   component: Features,
 })
 

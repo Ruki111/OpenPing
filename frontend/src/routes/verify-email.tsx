@@ -5,6 +5,8 @@ import { API } from "@/lib/api";
 import { AuthLayout, authLink } from "@/components/auth-layout";
 
 export const Route = createFileRoute("/verify-email")({
+  // Sign-in pages stay out of search results.
+  head: () => ({ meta: [{ title: "Verify email · OpenPing" }, { name: "robots", content: "noindex" }] }),
   validateSearch: (search: Record<string, unknown>): { token?: string } => ({
     token: typeof search.token === "string" ? search.token : undefined,
   }),

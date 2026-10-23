@@ -1,10 +1,18 @@
 import { createFileRoute, Link } from "@tanstack/react-router"
 
+import { seo } from "@/lib/seo"
 import { SiteLayout, SoonChip, sitePrimary } from "@/components/site"
 import { Glyph, ICON, type IconName } from "@/components/site-cards"
 
 export const Route = createFileRoute("/roadmap")({
-  head: () => ({ meta: [{ title: "Roadmap · OpenPing" }] }),
+  ssr: true,
+  head: () =>
+    seo({
+      path: "/roadmap",
+      title: "Roadmap · What's shipped and what's next | OpenPing",
+      description:
+        "See what OpenPing ships today and what's coming next: WhatsApp automation, Instagram messaging and a developer SDK for the open-source WhatsApp workspace.",
+    }),
   component: Roadmap,
 })
 

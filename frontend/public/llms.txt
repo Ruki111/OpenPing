@@ -1,0 +1,29 @@
+# OpenPing
+
+> OpenPing is an open-source, self-hosted WhatsApp workspace for businesses, built on Meta's official WhatsApp Business Cloud API. Teams use it to send WhatsApp template broadcasts, answer customers in a shared inbox, import and manage contacts, and build templates for Meta approval. It is free under the Apache 2.0 licence and runs on your own server with Docker.
+
+Key facts:
+
+- Uses the official WhatsApp Business Cloud API from Meta, not WhatsApp Web.
+- Self-hosted: data stays in your own PostgreSQL, ClickHouse and Redis databases.
+- Free and open source (Apache 2.0). Meta's own WhatsApp messaging charges still apply.
+- Requires a server with Docker, a WhatsApp Business Account with a phone number, and a public HTTPS address for Meta webhooks.
+
+## Features available today
+
+- Broadcasts: send Meta-approved WhatsApp templates to many contacts, now or on a schedule, with personal variables, media headers, pause/resume and per-recipient delivery reports.
+- Shared inbox: every customer conversation live for the whole team, with the 24-hour reply window shown and sent/delivered/read ticks.
+- Contacts: CSV and Excel (.xlsx) imports with column mapping, phone-number deduplication, and automatic opt-out when a contact replies STOP.
+- Templates: build templates with a live phone preview, submit them for Meta review, and sync review status and quality ratings.
+- Delivery tracking: sent, delivered, read and failed statuses from Meta's webhooks.
+
+## Planned (not shipped yet)
+
+- Automation flows, Instagram DMs, team assignment, a public API with a typed SDK, and an MCP server for AI agents.
+
+## Pages
+
+- [Home](https://openping.in/): overview and FAQ
+- [Features](https://openping.in/features): everything OpenPing ships today
+- [Self-hosting guide](https://openping.in/developers): run OpenPing with Docker Compose and connect WhatsApp
+- [Roadmap](https://openping.in/roadmap): what's shipped and what's next

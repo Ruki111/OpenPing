@@ -1,10 +1,18 @@
 import { createFileRoute, Link } from "@tanstack/react-router"
 
+import { seo } from "@/lib/seo"
 import { SiteLayout, SoonChip, sitePrimary } from "@/components/site"
 import { Glyph, ICON, type IconName } from "@/components/site-cards"
 
 export const Route = createFileRoute("/developers")({
-  head: () => ({ meta: [{ title: "Developers · OpenPing" }] }),
+  ssr: true,
+  head: () =>
+    seo({
+      path: "/developers",
+      title: "Self-host OpenPing · Docker setup for the WhatsApp Cloud API",
+      description:
+        "Run OpenPing on your own server with Docker Compose, then connect your WhatsApp Business number through Meta's official Cloud API. Open source.",
+    }),
   component: Developers,
 })
 

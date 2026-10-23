@@ -3,6 +3,8 @@
 @import "shadcn/tailwind.css";
 @import "@fontsource-variable/geist";
 @import "@fontsource-variable/geist-mono";
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/inter-tight";
 
 @custom-variant dark (&:is(.dark *));
 
@@ -332,11 +334,11 @@ body {
   --chart-4: #fdba8c;
   --chart-5: #9a3412;
   --radius: 0.75rem;
-  --font-display: "SF Pro Display", "Inter Tight", -apple-system, sans-serif;
+  --font-display: "SF Pro Display", "Inter Tight Variable", -apple-system, sans-serif;
 }
 
 .op-app {
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, system-ui, sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter Variable", system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
 }
 
