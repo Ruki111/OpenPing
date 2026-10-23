@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router"
 
-import { Logo } from "@/components/dashboard-shell"
+import { Logo } from "@/components/logo"
 import { ThemeToggle } from "@/components/theme-toggle"
 
 // Shared frame for sign-in, sign-up, email verification and onboarding.

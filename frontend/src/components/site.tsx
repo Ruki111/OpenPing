@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router"
 
-import { Logo } from "@/components/dashboard-shell"
+import { Logo } from "@/components/logo"
 import { ThemeToggle } from "@/components/theme-toggle"
 
 // Public site chrome (home, features, developers, roadmap) in the dashboard's warm style.
