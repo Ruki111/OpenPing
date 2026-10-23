@@ -13,6 +13,7 @@ from modules.broadcasts import queue as broadcast_queue
 from modules.broadcasts.route import router as broadcasts_router
 from modules.broadcasts.sender import backfill_sender_numbers
 from modules.contacts.route import router as contacts_router
+from modules.flow_workflow.route import router as flows_router
 from modules.db import init_db
 from modules.db.session import engine
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -75,6 +76,7 @@ if cors_origins:
 app.include_router(auth_router)
 app.include_router(broadcasts_router)
 app.include_router(contacts_router)
+app.include_router(flows_router)
 app.include_router(templates_router)
 app.include_router(uploads_router)
 app.include_router(webhooks_router)
