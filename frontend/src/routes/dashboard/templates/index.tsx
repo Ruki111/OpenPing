@@ -6,10 +6,9 @@ import { API } from "@/lib/api";
 import { formatError } from "@/lib/api-error";
 import { TEMPLATES_CHANGED } from "@/lib/inbox-live";
 import { PageHeader, PlusDisc, card, outlineBtn, primaryBtn } from "@/components/op";
-import {
-  TEMPLATE_TYPE_LABELS,
-  TemplateType,
-} from "@/stores/template-builder";
+import { TemplatePreview } from "@/components/template-preview";
+import type { TemplateComponents } from "@/lib/template-preview";
+import { TEMPLATE_TYPE_LABELS } from "@/stores/template-builder";
 
 export const Route = createFileRoute("/dashboard/templates/")({
   component: TemplatesPage,
@@ -25,7 +24,7 @@ type Template = {
   rejected_reason: string | null;
   quality_score: string | null;
   meta_template_id: string | null;
-  components: ({ type?: TemplateType } & NonNullable<Components>) | null;
+  components: TemplateComponents | null;
 };
 
 // Only these Meta states permit edits.
@@ -233,7 +232,7 @@ function TemplatesPage() {
                 <span className={`flex-none rounded-md border px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap ${STATUS_STYLES[t.status] ?? "border-transparent bg-[var(--op-chip)] text-[var(--op-ink-2)]"}`}>{t.status.replace(/_/g, " ")}</span>
               </div>
 
-              <Preview c={t.components} />
+              <TemplatePreview components={t.components} clamp />
 
               {t.rejected_reason && <p className="m-0 rounded-xl bg-[var(--op-bad-bg)] px-3 py-2 text-xs text-[var(--op-bad)]">{t.rejected_reason}</p>}
 
@@ -274,49 +273,6 @@ function TemplatesPage() {
           )}
         </div>
       )}
-    </div>
-  );
-}
-
-type Components = {
-  header?: { format?: string | null; text?: string | null } | null;
-  body?: { text?: string | null } | null;
-  footer?: { text?: string | null } | null;
-  buttons?: { type?: string; text?: string }[] | null;
-} | null;
-
-const BUTTON_LABELS: Record<string, string> = { COPY_CODE: "Copy code", OTP: "Copy code", FLOW: "Open form", CATALOG: "View catalog", MPM: "View items" };
-
-// {{1}} / {{name}} placeholders as chips, so the parts filled at send time stand out.
-function marks(text: string) {
-  return text.split(/(\{\{\s*[\w.]+\s*\}\})/).map((part, i) =>
-    /^\{\{/.test(part) ? <span key={i} className="rounded bg-[var(--op-peach)] px-1 font-mono text-[11px] text-[var(--op-rust)]">{part}</span> : part,
-  );
-}
-
-// A WhatsApp-style bubble of the stored template, so you can tell templates apart at a glance.
-function Preview({ c }: { c: Components }) {
-  const header = c?.header;
-  return (
-    <div className="rounded-2xl bg-[var(--op-sand)] p-2.5">
-      <div className="overflow-hidden rounded-[14px_14px_14px_4px] bg-[var(--op-card)] text-[13px] leading-[1.45] text-[var(--op-ink-2)] shadow-[0_1px_1px_rgba(20,20,20,0.06)]">
-        {header?.format && header.format !== "TEXT" && (
-          <div className="op-soon flex h-16 items-center justify-center text-[11px] font-semibold tracking-wide text-[var(--op-rust)] uppercase">{header.format.toLowerCase()} header</div>
-        )}
-        <div className="px-3 py-2.5">
-          {header?.format === "TEXT" && header.text && <b className="mb-1 block font-semibold text-[var(--op-ink)]">{marks(header.text)}</b>}
-          <p className="m-0 line-clamp-5 break-words whitespace-pre-wrap">{c?.body?.text ? marks(c.body.text) : <span className="text-[var(--op-muted-2)]">No body text</span>}</p>
-          {c?.footer?.text && <p className="m-0 mt-1.5 text-[11px] text-[var(--op-muted-2)]">{c.footer.text}</p>}
-        </div>
-        {!!c?.buttons?.length && (
-          <div className="flex flex-col border-t border-[var(--op-line-2)]">
-            {c.buttons.slice(0, 3).map((b, i) => (
-              <span key={i} className="border-b border-[var(--op-line-2)] py-1.5 text-center text-[12px] font-semibold text-[#C2410C] last:border-b-0">{b.text || BUTTON_LABELS[b.type ?? ""] || "Button"}</span>
-            ))}
-            {c.buttons.length > 3 && <span className="py-1 text-center text-[11px] text-[var(--op-muted-2)]">+{c.buttons.length - 3} more</span>}
-          </div>
-        )}
-      </div>
     </div>
   );
 }

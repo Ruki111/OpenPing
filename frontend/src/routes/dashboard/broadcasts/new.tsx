@@ -5,6 +5,8 @@ import { toast } from "sonner";
 
 import { API } from "@/lib/api";
 import { formatError } from "@/lib/api-error";
+import type { PreviewValue, TemplateComponents } from "@/lib/template-preview";
+import { TemplatePreview } from "@/components/template-preview";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -33,13 +35,6 @@ export const Route = createFileRoute("/dashboard/broadcasts/new")({
   component: NewBroadcastPage,
 });
 
-// {{1}} / {{name}} placeholders as chips, so the parts filled at send time stand out.
-function marks(text: string) {
-  return text.split(/(\{\{\s*[\w.]+\s*\}\})/).map((part, i) =>
-    /^\{\{/.test(part) ? <span key={i} className="rounded bg-[var(--op-peach)] px-1 font-mono text-[11px] text-[var(--op-rust)]">{part}</span> : part,
-  );
-}
-
 // Use API-declared variables so placeholder rules stay in the backend.
 type RequiredVariables = {
   parameter_format: "POSITIONAL" | "NAMED";
@@ -57,7 +52,7 @@ type SendableTemplate = {
   type: string;
   sendable: boolean;
   reason: string | null;
-  components: { body?: { text?: string }; header?: { text?: string; format?: string } } | null;
+  components: TemplateComponents | null;
   variables: RequiredVariables;
 };
 
@@ -153,6 +148,17 @@ function VariableInput({
 }
 
 type Values = { header: Record<string, string>; body: Record<string, string>; buttons: Record<string, string> };
+
+// Shared text shows as typed; contact.<field> differs per recipient, so it shows as a labelled chip.
+function forPreview(values: Record<string, string>): Record<string, PreviewValue> {
+  return Object.fromEntries(
+    Object.entries(values).map(([token, value]) => {
+      if (!value.startsWith("contact.")) return [token, value];
+      const field = value.slice("contact.".length);
+      return [token, { label: CONTACT_FIELD_LABELS[field] ?? field }];
+    }),
+  );
+}
 
 const NO_REMINDER = "__none__";
 
@@ -327,6 +333,11 @@ function NewBroadcastPage() {
   const scheduledDate = scheduleAt ? new Date(scheduleAt) : null;
   const scheduleInPast = !!scheduledDate && scheduledDate <= new Date();
   const variables = { header, body, buttons };
+  const previewValues = {
+    header: forPreview(header),
+    body: forPreview(body),
+    media: { url: header.media, name: header.filename || header.media?.split(/[?#]/)[0].split("/").pop() },
+  };
 
   const blocked =
     uploadingMedia ||
@@ -939,25 +950,7 @@ function NewBroadcastPage() {
       <aside className="flex flex-col gap-4 lg:sticky lg:top-4">
         <div className="rounded-[22px] border border-[var(--op-line)] bg-[var(--op-card)] p-5">
           <p className="m-0 mb-3 text-sm font-medium">Message</p>
-          <div className="rounded-2xl bg-[var(--op-sand)] p-3">
-            <div className="overflow-hidden rounded-[14px_14px_14px_4px] bg-[var(--op-card)] text-[13px] leading-[1.45] text-[var(--op-ink-2)] shadow-[0_1px_1px_rgba(20,20,20,0.06)]">
-              {template?.components?.header?.format && template.components.header.format !== "TEXT" && (
-                <div className="op-soon flex h-16 items-center justify-center text-[11px] font-semibold tracking-wide text-[var(--op-rust)] uppercase">
-                  {template.components.header.format.toLowerCase()} header
-                </div>
-              )}
-              <div className="px-3 py-2.5">
-                {template?.components?.header?.format === "TEXT" && template.components.header.text && (
-                  <b className="mb-1 block font-semibold text-[var(--op-ink)]">{marks(template.components.header.text)}</b>
-                )}
-                {template?.components?.body?.text ? (
-                  <p className="m-0 break-words whitespace-pre-wrap">{marks(template.components.body.text)}</p>
-                ) : (
-                  <p className="m-0 text-[var(--op-muted-2)]">Pick a template to see the message.</p>
-                )}
-              </div>
-            </div>
-          </div>
+          <TemplatePreview components={template?.components} values={previewValues} emptyText="Pick a template to see the message." />
         </div>
 
         <div className="flex flex-col gap-3 rounded-[22px] border border-[var(--op-line)] bg-[var(--op-card)] p-5">

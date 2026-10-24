@@ -2,6 +2,7 @@
 // truth for node kinds, ports and default properties; the panels here only render them.
 import { API } from "@/lib/api"
 import { formatError } from "@/lib/api-error"
+import type { TemplateComponents } from "@/lib/template-preview"
 
 export type FlowNode = { id: string; type: string; position: { x: number; y: number }; properties: Record<string, unknown> }
 export type FlowEdge = { id: string; source: string; source_port: string; target: string }
@@ -37,14 +38,7 @@ export type Template = {
   category: string
   language: string
   status: string
-  components: {
-    type?: string
-    unsupported?: boolean
-    header?: { format?: string; text?: string }
-    body?: { text?: string }
-    footer?: { text?: string }
-    buttons?: { type?: string; text?: string; url?: string }[]
-  }
+  components: TemplateComponents | null
 }
 
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
@@ -99,14 +93,14 @@ export function localProblems(graph: Graph, catalog: Catalog): Map<string, strin
 
 const VARIABLE =/\{\{\s*([A-Za-z0-9_]+)\s*\}\}/g
 
-export function variableTokens(text = ""): string[] {
-  return [...new Set([...text.matchAll(VARIABLE)].map((m) => m[1]))]
+export function variableTokens(text?: string | null): string[] {
+  return [...new Set([...(text ?? "").matchAll(VARIABLE)].map((m) => m[1]))]
 }
 
 /** Why a flow can't send this template yet, or null. Flows only fill body text variables for now. */
 export function unsupportedReason(t: Template): string | null {
   const c = t.components ?? {}
-  if ((c.type ?? "STANDARD") !== "STANDARD" || c.unsupported) return "special template type"
+  if ((c.type ?? "STANDARD") !== "STANDARD" || c.unsupported?.length) return "special template type"
   if (c.header && (c.header.format !== "TEXT" || variableTokens(c.header.text).length)) return "media or variable header"
   if ((c.buttons ?? []).some((b) => b.type === "COPY_CODE" || (b.type === "URL" && variableTokens(b.url).length))) {
     return "button with a variable"
