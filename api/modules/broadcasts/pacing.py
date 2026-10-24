@@ -22,8 +22,10 @@ LATENCY = 0.25
 MAX_CONCURRENCY = 256
 # How long a number's limits are trusted before asking Meta again.
 CACHE_SECONDS = 600
+# A failed ask (an expired token, a Meta blip) is retried sooner, so a reconnect takes effect.
+FAILURE_CACHE_SECONDS = 60
 
-_limits: dict[str, tuple[float, dict | None]] = {}
+_limits: dict[str, tuple[float, dict | None]] = {}  # number -> (expires at, Meta's answer)
 _limiters: dict[str, "RateLimiter"] = {}
 
 
@@ -57,14 +59,14 @@ async def meta_limits(phone_number_id: str) -> dict | None:
     """Meta's answer for the number (see whatsapp.get_sending_limits),
     cached; None if Meta couldn't be asked."""
     cached = _limits.get(phone_number_id)
-    if cached and time.monotonic() - cached[0] < CACHE_SECONDS:
+    if cached and time.monotonic() < cached[0]:
         return cached[1]
     try:
         limits = await whatsapp.get_sending_limits(phone_number_id)
     except Exception as error:
         logger.warning("Could not read Meta's limits for number %s: %s", phone_number_id, error)
         limits = None
-    _limits[phone_number_id] = (time.monotonic(), limits)
+    _limits[phone_number_id] = (time.monotonic() + (CACHE_SECONDS if limits else FAILURE_CACHE_SECONDS), limits)
     return limits
 
 
@@ -125,4 +127,17 @@ if __name__ == "__main__":
         assert 0.45 < elapsed < 0.7, elapsed  # 50 gaps of 10 ms
 
     asyncio.run(spacing())
+
+    async def failure_is_retried_sooner():
+        from unittest.mock import AsyncMock, patch
+        _limits.clear()
+        with patch.object(whatsapp, "get_sending_limits", AsyncMock(side_effect=RuntimeError("expired token"))):
+            assert await meta_limits("n") is None
+        assert _limits["n"][0] - time.monotonic() <= FAILURE_CACHE_SECONDS
+        _limits["n"] = (time.monotonic() - 1, None)  # the failure window has passed
+        with patch.object(whatsapp, "get_sending_limits", AsyncMock(return_value=standard)):
+            assert await meta_limits("n") == standard  # asked again, and the answer kept long
+        assert _limits["n"][0] - time.monotonic() > FAILURE_CACHE_SECONDS
+
+    asyncio.run(failure_is_retried_sooner())
     print("pacing: all checks passed")
