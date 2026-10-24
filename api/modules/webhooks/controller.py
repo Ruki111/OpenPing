@@ -14,7 +14,12 @@ from modules.analytics import clickhouse
 from modules.analytics.model import RANKS, WEBHOOK_EVENTS
 from modules.broadcasts.model import Broadcast
 from modules.environment_variable_settings import settings
-from modules.templates.controller import apply_meta_state, imported_template, notify_templates_changed
+from modules.templates.controller import (
+    _waba_scope,
+    apply_meta_state,
+    imported_template,
+    notify_templates_changed,
+)
 from modules.templates.meta_payload import from_meta_components, merge_media_handles
 from modules.templates.model import Template, utcnow
 from modules.whatsapp import client as whatsapp
@@ -134,13 +139,18 @@ def verify_signature(raw_body: bytes, signature_header: str | None, *, app_secre
 
 
 async def _template_for(session: AsyncSession, meta_template_id: str, waba_id: str) -> Template | None:
-    return (
+    template = (
         await session.exec(
             select(Template).where(
-                Template.meta_template_id == meta_template_id, Template.waba_id == waba_id
+                Template.meta_template_id == meta_template_id, _waba_scope(waba_id)
             )
         )
     ).first()
+    if template is not None and template.waba_id is None:
+        # Rows from before waba_id existed; meta_template_id is unique, so importing a
+        # second copy would fail forever. Claim the row for the WABA Meta named.
+        template.waba_id = waba_id
+    return template
 
 
 async def _fetch_template(meta_template_id: str) -> dict | None:
