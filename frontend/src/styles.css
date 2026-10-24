@@ -384,6 +384,34 @@ body {
   box-shadow: inset 0 0 0 1px #4a2c1b;
 }
 
+/* WhatsApp's own chat colours for template previews (components/template-preview.tsx), light and dark,
+   so a preview looks like the message the contact gets. */
+.op-wa {
+  --wa-chat: #EFEAE2;
+  --wa-bar: #F0F2F5;
+  --wa-bubble: #FFFFFF;
+  --wa-ink: #111B21;
+  --wa-muted: #667781;
+  --wa-action: #1DAA61;
+  --wa-line: rgba(11, 20, 26, 0.1);
+  --wa-media: #DFE5E7;
+  --wa-media-ink: rgba(11, 20, 26, 0.3);
+  --wa-code: rgba(11, 20, 26, 0.06);
+}
+
+:root.dark .op-wa {
+  --wa-chat: #0B141A;
+  --wa-bar: #202C33;
+  --wa-bubble: #202C33;
+  --wa-ink: #E9EDEF;
+  --wa-muted: #8696A0;
+  --wa-action: #21C063;
+  --wa-line: rgba(233, 237, 239, 0.12);
+  --wa-media: rgba(255, 255, 255, 0.06);
+  --wa-media-ink: rgba(233, 237, 239, 0.3);
+  --wa-code: rgba(255, 255, 255, 0.08);
+}
+
 /* Dark card with the dotted orange glow (MCP promo, API card). */
 .op-ember {
   background:

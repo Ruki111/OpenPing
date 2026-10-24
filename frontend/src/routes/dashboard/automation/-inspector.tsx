@@ -1,6 +1,8 @@
 // Right-hand panel: settings for the selected step, or the flow's to-do list when nothing is selected.
 import { useState } from "react"
 
+import { TemplatePreview } from "@/components/template-preview"
+
 import {
   ICONS,
   bodyComponents,
@@ -256,14 +258,14 @@ function TemplatePanel({ props, templates, onChange, onDelete }: {
 }) {
   const key = (t: { name: string; language: string }) => `${t.name}|${t.language}`
   const selected = templates.find((t) => t.name === props.template_name && t.language === props.language_code)
-  const body = selected?.components.body?.text ?? ""
+  const body = selected?.components?.body?.text ?? ""
   const tokens = variableTokens(body)
   const values = bodyValues(props)
 
   const pick = (value: string) => {
     const t = templates.find((x) => key(x) === value)
     if (!t) return onChange({ template_name: "", language_code: "", components: [] })
-    const fresh = variableTokens(t.components.body?.text)
+    const fresh = variableTokens(t.components?.body?.text)
     onChange({ template_name: t.name, language_code: t.language, components: bodyComponents(fresh, fresh.map(() => "")) })
   }
 
@@ -307,11 +309,7 @@ function TemplatePanel({ props, templates, onChange, onDelete }: {
       {selected && (
         <div className="flex flex-col gap-2">
           <span className={label}>Preview</span>
-          <div className="rounded-[14px_14px_14px_4px] bg-[var(--op-bubble)] px-3 py-2.5 text-[13px] leading-relaxed whitespace-pre-line">
-            {selected.components.header?.text && <div className="mb-1 font-semibold">{selected.components.header.text}</div>}
-            {body}
-            {selected.components.footer?.text && <div className="mt-1 text-xs text-[var(--op-muted)]">{selected.components.footer.text}</div>}
-          </div>
+          <TemplatePreview components={selected.components} values={{ body: Object.fromEntries(tokens.map((token, i) => [token, values[i] ?? ""])) }} />
         </div>
       )}
 

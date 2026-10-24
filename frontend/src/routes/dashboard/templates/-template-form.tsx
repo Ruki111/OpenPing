@@ -1,23 +1,8 @@
-import {
-  ArrowLeftIcon,
-  BuildingIcon,
-  ClockIcon,
-  CopyIcon,
-  CornerUpLeftIcon,
-  ExternalLinkIcon,
-  FileIcon,
-  ImageIcon,
-  KeyRoundIcon,
-  LayoutGridIcon,
-  MapPinIcon,
-  PhoneIcon,
-  ShoppingBagIcon,
-  VideoIcon,
-} from "lucide-react";
-
 import { useState } from "react";
 
 import { API } from "@/lib/api";
+import type { TemplateComponents } from "@/lib/template-preview";
+import { TemplatePreview } from "@/components/template-preview";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -368,7 +353,7 @@ export function TemplateForm({
       {/* Preview and the save button stay in view while the form scrolls. */}
       <aside className="flex flex-col gap-4 lg:sticky lg:top-4">
         <div className="rounded-[22px] border border-[var(--op-line)] bg-[var(--op-card)] p-5">
-          <TemplatePreview />
+          <BuilderPreview />
         </div>
         <div className="flex flex-col gap-3 rounded-[22px] border border-[var(--op-line)] bg-[var(--op-card)] p-5">
           {notice && <p className="m-0 text-[13px] leading-relaxed text-[var(--op-muted)]">{notice}</p>}
@@ -1034,220 +1019,14 @@ function CarouselFields() {
   );
 }
 
-const BUTTON_ICONS: Record<ButtonType, typeof CopyIcon> = {
-  QUICK_REPLY: CornerUpLeftIcon,
-  URL: ExternalLinkIcon,
-  PHONE_NUMBER: PhoneIcon,
-  COPY_CODE: CopyIcon,
-  FLOW: ExternalLinkIcon,
-  VOICE_CALL: PhoneIcon,
-};
-
-const MEDIA_ICONS: Record<string, typeof ImageIcon> = {
-  IMAGE: ImageIcon,
-  VIDEO: VideoIcon,
-  DOCUMENT: FileIcon,
-  LOCATION: MapPinIcon,
-  PRODUCT: ShoppingBagIcon,
-};
-
-function MediaHeader({ format, height = "h-32" }: { format: string; height?: string }) {
-  const Icon = MEDIA_ICONS[format] ?? ImageIcon;
-  if (format === "DOCUMENT") {
-    return (
-      <div className="flex items-center gap-2 rounded-md bg-white/5 p-2">
-        <Icon className="size-6 text-white/40" />
-        <span className="text-xs text-white/60">document.pdf</span>
-      </div>
-    );
-  }
-  return (
-    <div
-      className={`flex ${height} items-center justify-center rounded-md bg-white/5`}
-    >
-      <Icon className="size-8 text-white/25" />
-    </div>
-  );
-}
-
-function PreviewButtons({
-  buttons,
-  fixed,
-}: {
-  buttons: { type: ButtonType; text: string }[];
-  fixed?: string;
-}) {
-  if (!buttons.length && !fixed) return null;
-  return (
-    <div className="mt-1 border-t border-white/10">
-      {buttons.map((button, index) => {
-        const Icon = BUTTON_ICONS[button.type];
-        return (
-          <div
-            key={index}
-            className="flex items-center justify-center gap-1.5 border-b border-white/5 py-2 text-[13px] font-medium text-[#53bdeb] last:border-b-0"
-          >
-            <Icon className="size-3.5" />
-            {button.text || (button.type === "COPY_CODE" ? "Copy code" : "Button")}
-          </div>
-        );
-      })}
-      {fixed && (
-        <div className="flex items-center justify-center gap-1.5 py-2 text-[13px] font-medium text-[#53bdeb]">
-          <ShoppingBagIcon className="size-3.5" />
-          {fixed}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function TemplatePreview() {
+// Built from the same payload the form saves, so the preview is exactly what the list shows later.
+function BuilderPreview() {
   const s = useTemplateBuilder();
-  const type = s.templateType;
-  const rules = TYPE_RULES[type];
-  const auth = s.authentication;
-
+  const payload = s.buildPayload() as Omit<TemplateComponents, "type"> & { template_type: TemplateType };
   return (
     <div className="flex flex-col gap-3">
-      <p className="text-sm font-medium">Preview</p>
-
-      <div className="mx-auto w-full max-w-[300px] rounded-[2.2rem] border-[6px] border-neutral-800 bg-neutral-800 shadow-xl">
-        <div className="overflow-hidden rounded-[1.7rem]">
-          <div className="flex items-center gap-2 bg-[#202c33] px-3 py-2.5 text-[#e9edef]">
-            <ArrowLeftIcon className="size-4 shrink-0" />
-            <div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-[#6a7175] text-xs font-semibold text-white">
-              <BuildingIcon className="size-4" />
-            </div>
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-semibold leading-tight">
-                Your business
-              </p>
-              <p className="truncate text-[10px] leading-tight text-[#8696a0]">
-                online
-              </p>
-            </div>
-            <VideoIcon className="size-4 shrink-0" />
-            <PhoneIcon className="size-4 shrink-0" />
-          </div>
-
-          <div className="min-h-[320px] bg-[#0b141a] p-3">
-            <div className="max-w-[92%] rounded-lg rounded-tl-none bg-[#202c33] p-1.5 text-[13px] text-[#e9edef] shadow-sm">
-              {type === "AUTHENTICATION" ? (
-                <>
-                  <p className="flex items-center gap-1.5 px-1 leading-snug">
-                    <KeyRoundIcon className="size-3.5 text-[#8696a0]" />
-                    <span>
-                      <span className="font-semibold">123456</span> is your
-                      verification code.
-                    </span>
-                  </p>
-                  {auth.addSecurityRecommendation && (
-                    <p className="px-1 pt-1 leading-snug">
-                      For your security, do not share this code.
-                    </p>
-                  )}
-                  {auth.codeExpirationMinutes && (
-                    <p className="mt-1 px-1 text-[11px] text-[#8696a0]">
-                      This code expires in {auth.codeExpirationMinutes} minutes.
-                    </p>
-                  )}
-                  <div className="flex justify-end px-1 pt-0.5">
-                    <span className="text-[10px] text-[#8696a0]">12:00 PM</span>
-                  </div>
-                  <div className="mt-1 border-t border-white/10">
-                    <div className="flex items-center justify-center gap-1.5 py-2 text-[13px] font-medium text-[#53bdeb]">
-                      <CopyIcon className="size-3.5" />
-                      {auth.otpType === "COPY_CODE"
-                        ? auth.buttonText || "Copy code"
-                        : auth.autofillText || auth.buttonText || "Autofill"}
-                    </div>
-                  </div>
-                </>
-              ) : (
-                <>
-                  {type === "LIMITED_TIME_OFFER" && (
-                    <div className="mb-1 flex items-center gap-1.5 rounded-md bg-white/5 px-2 py-1.5 text-[11px] text-[#e9edef]">
-                      <ClockIcon className="size-3.5 text-[#53bdeb]" />
-                      <span>{s.offerText || "Expiring offer!"}</span>
-                      {s.offerHasExpiration && (
-                        <span className="ml-auto text-[#8696a0]">02:14:59</span>
-                      )}
-                    </div>
-                  )}
-
-                  {s.headerFormat !== "NONE" && rules.headers.includes(s.headerFormat) && (
-                    <div className="mb-1">
-                      {s.headerFormat === "TEXT" ? (
-                        <p className="px-1 pt-0.5 font-semibold text-[#e9edef]">
-                          {s.headerText || "Header text"}
-                        </p>
-                      ) : (
-                        <MediaHeader format={s.headerFormat} />
-                      )}
-                    </div>
-                  )}
-
-                  {type === "SPM" && (
-                    <div className="mb-1">
-                      <MediaHeader format="PRODUCT" height="h-24" />
-                    </div>
-                  )}
-
-                  <p className="whitespace-pre-wrap px-1 leading-snug text-[#e9edef]">
-                    {s.bodyText || "Body text goes here."}
-                  </p>
-
-                  {rules.footer && s.footerText && (
-                    <p className="mt-1 px-1 text-[11px] text-[#8696a0]">
-                      {s.footerText}
-                    </p>
-                  )}
-
-                  <div className="flex justify-end px-1 pt-0.5">
-                    <span className="text-[10px] text-[#8696a0]">12:00 PM</span>
-                  </div>
-
-                  <PreviewButtons
-                    buttons={rules.buttons.length ? s.buttons : []}
-                    fixed={FIXED_BUTTON_TEXT[type]}
-                  />
-                </>
-              )}
-            </div>
-
-            {type === "CAROUSEL" && (
-              <div className="mt-2 flex gap-2 overflow-x-auto pb-1">
-                {s.cards.map((card, index) => (
-                  <div
-                    key={index}
-                    className="w-[150px] shrink-0 rounded-lg bg-[#202c33] p-1.5 text-[12px] text-[#e9edef]"
-                  >
-                    <MediaHeader format={card.headerFormat} height="h-20" />
-                    {card.headerFormat === "PRODUCT" ? (
-                      <p className="px-1 pt-1 leading-snug text-[#8696a0]">
-                        Product name · price
-                      </p>
-                    ) : (
-                      <p className="px-1 pt-1 leading-snug">
-                        {card.bodyText || `Card ${index + 1}`}
-                      </p>
-                    )}
-                    <PreviewButtons buttons={card.buttons} />
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {type === "CATALOG" || type === "MPM" ? (
-              <p className="mt-2 flex items-center gap-1.5 text-[10px] text-[#8696a0]">
-                <LayoutGridIcon className="size-3" />
-                Products are chosen at send time.
-              </p>
-            ) : null}
-          </div>
-        </div>
-      </div>
+      <p className="m-0 text-sm font-medium">Preview</p>
+      <TemplatePreview components={{ ...payload, type: payload.template_type }} draft frame="phone" />
     </div>
   );
 }
