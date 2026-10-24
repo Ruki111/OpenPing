@@ -21,15 +21,32 @@ from modules.whatsapp.connection import load_into_settings
 logger = logging.getLogger(__name__)
 
 
+# The worker reconnects to Temporal by itself after an outage, so the sweep repeats instead of
+# running only at start.
+SWEEP_SECONDS = 60
+
+
 async def start_unfinished_broadcasts() -> None:
-    """Start any broadcast whose workflow never started (Temporal was down when it was created).
-    A no-op for those already running. Paused ones wait for Resume."""
+    """Start any broadcast whose workflow never started (Temporal was down when it was created or
+    resumed). A no-op for those already running. Paused ones wait for Resume."""
     async with AsyncSession(engine) as session:
         ids = (await session.exec(
             select(Broadcast.id).where(Broadcast.status.in_(("QUEUED", "SENDING", "WAITING")))
         )).all()
     for broadcast_id in ids:
-        await start_broadcast(broadcast_id)
+        if not await start_broadcast(broadcast_id):
+            return  # Temporal is still down: try them all again next sweep
+
+
+async def sweep_forever() -> None:
+    # ponytail: one start call per unfinished broadcast per sweep; list open workflows instead if
+    # thousands sit scheduled at once.
+    while True:
+        try:
+            await start_unfinished_broadcasts()
+        except Exception:
+            logger.exception("Broadcast sweep failed")
+        await asyncio.sleep(SWEEP_SECONDS)
 
 
 async def main() -> None:
@@ -49,8 +66,9 @@ async def main() -> None:
     # Leaving the block shuts the worker down: running broadcast chunks are cancelled, hand their
     # contacts back, and are retried on the next worker.
     async with worker:
-        await start_unfinished_broadcasts()
+        sweep = asyncio.create_task(sweep_forever())
         await stop.wait()
+        sweep.cancel()
 
 
 if __name__ == "__main__":
