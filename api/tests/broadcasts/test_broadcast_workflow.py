@@ -1,0 +1,157 @@
+"""The broadcast workflow's decisions, against Temporal's time-skipping test server with stub
+activities: no database, no Meta. Hours of timers run in milliseconds.
+
+    .venv/bin/python -m tests.broadcasts.test_broadcast_workflow
+
+The first run downloads Temporal's test server.
+"""
+
+import asyncio
+import sys
+from datetime import timedelta
+from uuid import uuid4
+
+from temporalio import activity
+from temporalio.client import WorkflowHandle
+from temporalio.exceptions import ApplicationError
+from temporalio.testing import WorkflowEnvironment
+from temporalio.worker import Worker
+
+from modules.temporal.activities.broadcast import Allowance, Chunk
+from modules.temporal.workflows.broadcast_workflow import BroadcastWorkflow
+
+failures: list[str] = []
+
+
+def check(label: str, ok: bool) -> None:
+    print(("PASS " if ok else "FAIL ") + label)
+    if not ok:
+        failures.append(label)
+
+
+class Stub:
+    """Scripted activity results, and a log of what the workflow did."""
+
+    def __init__(self, *, due=(0,), allowance=("ok",), chunks=("done",), broken=False):
+        self.due, self.allowance, self.chunks = list(due), list(allowance), list(chunks)
+        self.broken = broken
+        self.log: list[str] = []
+        self.statuses: list[str] = []
+
+    def activities(self):
+        @activity.defn(name="broadcast_due_in")
+        async def due_in(broadcast_id: int) -> float:
+            return self.due.pop(0) if len(self.due) > 1 else self.due[0]
+
+        @activity.defn(name="broadcast_prepare")
+        async def prepare(broadcast_id: int) -> str | None:
+            self.log.append("prepare")
+            return None
+
+        @activity.defn(name="broadcast_check_allowance")
+        async def check_allowance(broadcast_id: int) -> Allowance:
+            decision = self.allowance.pop(0) if len(self.allowance) > 1 else self.allowance[0]
+            return Allowance(decision)
+
+        @activity.defn(name="broadcast_send_chunk")
+        async def send_chunk(broadcast_id: int, budget: int | None) -> Chunk:
+            if self.broken:
+                raise ApplicationError("ClickHouse is down")
+            self.log.append("chunk")
+            await asyncio.sleep(0.05)
+            return Chunk(self.chunks.pop(0) if len(self.chunks) > 1 else self.chunks[0])
+
+        @activity.defn(name="broadcast_save_status")
+        async def save_status(broadcast_id: int, status: str, reason: str | None = None,
+                              wait: float | None = None) -> None:
+            self.statuses.append(status)
+
+        @activity.defn(name="broadcast_complete")
+        async def complete(broadcast_id: int) -> None:
+            self.log.append("complete")
+
+        return [due_in, prepare, check_allowance, send_chunk, save_status, complete]
+
+
+async def start(env: WorkflowEnvironment, queue: str) -> WorkflowHandle:
+    return await env.client.start_workflow(BroadcastWorkflow.run, 1, id=f"broadcast-{uuid4()}", task_queue=queue)
+
+
+async def run(env: WorkflowEnvironment, stub: Stub, steer=None) -> None:
+    queue = f"test-{uuid4()}"
+    async with Worker(env.client, task_queue=queue, workflows=[BroadcastWorkflow], activities=stub.activities()):
+        handle = await start(env, queue)
+        if steer:
+            await steer(env, handle)
+        await asyncio.wait_for(handle.result(), timeout=30)
+
+
+async def main() -> int:
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        # 1. Scheduled: nothing runs before its time, then it sends until done and completes.
+        stub = Stub(due=(7200, 0), chunks=("more", "more", "done"))
+        before = await env.get_current_time()
+        await run(env, stub)
+        waited = await env.get_current_time() - before
+        check("scheduled: waited for its start time", waited >= timedelta(hours=2))
+        check("scheduled: sent every chunk, then completed", stub.log == ["prepare", "chunk", "chunk", "chunk", "complete"])
+        check("scheduled: shown SENDING while sending", stub.statuses == ["SENDING"])
+
+        # 2. Throttled: WAITING, a 2 minute backoff, then validated and sending again.
+        stub = Stub(chunks=("throttled", "done"))
+        await run(env, stub)
+        check("throttled: WAITING, then SENDING again", stub.statuses == ["SENDING", "WAITING", "SENDING"])
+        check("throttled: re-validated after the backoff", stub.log.count("prepare") == 2)
+
+        # 3. Pause mid-send, then resume: no chunks while paused, then it finishes.
+        stub = Stub(chunks=("more",))
+
+        async def pause_then_resume(env, handle):
+            await asyncio.sleep(0.3)
+            await handle.signal(BroadcastWorkflow.pause)
+            await asyncio.sleep(0.5)
+            paused_at = stub.log.count("chunk")
+            await asyncio.sleep(0.5)
+            check("pause: no chunk runs while paused", stub.log.count("chunk") == paused_at)
+            check("pause: shown PAUSED", stub.statuses[-1] == "PAUSED")
+            stub.chunks = ["done"]
+            await handle.signal(BroadcastWorkflow.resume)
+
+        await run(env, stub, pause_then_resume)
+        check("resume: finished after resuming", stub.log[-1] == "complete" and stub.statuses[-1] == "SENDING")
+
+        # 4. Cancel while scheduled: ends at once, nothing sent.
+        stub = Stub(due=(86400,))
+
+        async def cancel(env, handle):
+            await asyncio.sleep(0.3)
+            await handle.signal(BroadcastWorkflow.cancel)
+
+        await run(env, stub, cancel)
+        check("cancel while scheduled: CANCELLED, nothing sent", stub.statuses == ["CANCELLED"] and not stub.log)
+
+        # 5. An outage that outlasts the retries: FAILED, for Resume.
+        stub = Stub(broken=True)
+        await run(env, stub)
+        check("outage: FAILED after the retries run out", stub.statuses == ["SENDING", "FAILED"])
+
+        # 6. Daily limit: "wait" rechecks after an hour; "over" pauses.
+        stub = Stub(allowance=("wait", "ok"))
+        await run(env, stub)
+        check("allowance wait: WAITING, rechecked, then sent", stub.statuses == ["WAITING", "SENDING"]
+              and stub.log == ["prepare", "prepare", "chunk", "complete"])
+        stub = Stub(allowance=("over",))
+
+        async def over(env, handle):
+            await asyncio.sleep(0.5)
+            check("allowance over: PAUSED, nothing sent", stub.statuses == ["PAUSED"] and "chunk" not in stub.log)
+            await handle.signal(BroadcastWorkflow.cancel)
+
+        await run(env, stub, over)
+
+    print(f"\n{len(failures)} failed" if failures else "\nall checks passed")
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(asyncio.run(main()))
