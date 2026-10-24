@@ -1,15 +1,20 @@
 export type InboxLiveState = "connecting" | "live" | "reconnecting" | "offline";
 
-export function inboxSocketUrl(api: string, base: string) {
-  const url = new URL(`${api.replace(/\/$/, "")}/inbox/live`, base);
+export type TemplateChange = { type: "templates.changed"; template: string; status: string; field: string };
+export const TEMPLATES_CHANGED = "openping:templates-changed";
+
+export function inboxSocketUrl(api: string, base: string, events?: "templates") {
+  const url = new URL(`${api.replace(/\/$/, "")}/inbox/live${events ? `?events=${events}` : ""}`, base);
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   return url.toString();
 }
 
+// events="templates" listens for template status changes instead of inbox ones.
 export function connectInboxLive(
   api: string,
-  changed: () => void,
+  changed: (change?: TemplateChange) => void,
   status: (state: InboxLiveState) => void,
+  events?: "templates",
 ) {
   let stopped = false;
   let socket: WebSocket | null = null;
@@ -24,7 +29,7 @@ export function connectInboxLive(
     }
     status(failures ? "reconnecting" : "connecting");
     try {
-      socket = new WebSocket(inboxSocketUrl(api, window.location.href));
+      socket = new WebSocket(inboxSocketUrl(api, window.location.href, events));
     } catch {
       reconnect();
       return;
@@ -47,8 +52,8 @@ export function connectInboxLive(
         failures = 0;
         status("live");
         changed();
-      } else if (data.type === "inbox.changed") {
-        changed();
+      } else if (data.type === (events ? "templates.changed" : "inbox.changed")) {
+        changed(events ? (data as TemplateChange) : undefined);
       }
     };
     current.onerror = () => current.close();

@@ -3,10 +3,12 @@ Parsing helpers also serve broadcast reports and template lifecycle events."""
 
 import hashlib
 import hmac
+import json
 import logging
 from datetime import datetime, timezone
 
 from fastapi import HTTPException, Request, Response, status
+from sqlalchemy import text
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -279,6 +281,9 @@ async def _handle_change(
         return None
 
     session.add(template)
+    # Delivered on commit; open dashboards toast it without a manual sync.
+    await session.execute(text("SELECT pg_notify('openping_inbox', :payload)"), {"payload": json.dumps(
+        {"template": template.name, "status": template.status, "field": field})})
     return {
         "template_id": template.id,
         "meta_template_id": template.meta_template_id,
