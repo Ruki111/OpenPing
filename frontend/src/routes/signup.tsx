@@ -37,9 +37,18 @@ function SignupPage() {
     setForm((prev) => ({ ...prev, [key]: e.target.value }));
   const phoneCountry = COUNTRIES.find((c) => c.iso === form.phone_country);
 
-  // The dialing code already says where they are, so prefill the address country.
+  // Each picker prefills the other, but never over one the user chose themselves:
+  // a phone from one country and an address in another is normal.
+  const [picked, setPicked] = useState({ phone: false, address: false });
+
   function pickPhoneCountry(c: Country) {
-    setForm((prev) => ({ ...prev, phone_country: c.iso, address_country: c.name }));
+    setPicked((p) => ({ ...p, phone: true }));
+    setForm((prev) => ({ ...prev, phone_country: c.iso, address_country: picked.address ? prev.address_country : c.name }));
+  }
+
+  function pickAddressCountry(c: Country) {
+    setPicked((p) => ({ ...p, address: true }));
+    setForm((prev) => ({ ...prev, address_country: c.name, phone_country: picked.phone ? prev.phone_country : c.iso }));
   }
 
   async function onSubmit(e: React.FormEvent) {
@@ -141,7 +150,7 @@ function SignupPage() {
           <CountryPicker
             label="Country"
             selected={COUNTRIES.find((c) => c.name === form.address_country)}
-            onPick={(c) => setForm((prev) => ({ ...prev, address_country: c.name }))}
+            onPick={pickAddressCountry}
             show={(c) => c.name}
             hideDial
           />
