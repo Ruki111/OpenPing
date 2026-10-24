@@ -90,8 +90,10 @@ class BroadcastWorkflow:
                     budget -= chunk.counted
                 if chunk.outcome == "done":
                     return await self._act(broadcast_complete, self.id)
-                if chunk.outcome == "account":
+                if chunk.outcome in ("account", "paused"):
                     self.paused = True
+                elif chunk.outcome == "cancelled":
+                    self.cancelled = True
                 elif chunk.outcome == "throttled":
                     await self._save("WAITING", "Meta rate-limited the send", THROTTLE_BACKOFF)
                     await self._wait(THROTTLE_BACKOFF)

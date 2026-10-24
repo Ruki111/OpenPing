@@ -22,7 +22,7 @@ from modules.broadcasts.payload import (
     required_variables,
     unsupported_reason,
 )
-from modules.broadcasts.queue import publish_broadcast
+from modules.broadcasts.queue import resume_broadcast, signal_broadcast, start_broadcast
 from modules.broadcasts.schemas import BroadcastCreate, BroadcastPreview, BroadcastTest
 from modules.contacts.model import Contact
 from modules.environment_variable_settings import settings
@@ -431,10 +431,8 @@ async def create_broadcast(
     await session.commit()
     await session.refresh(broadcast)
 
-    # Nothing is sent from here. A send-now goes straight to RabbitMQ; a
-    # scheduled one waits for run_after; the scheduler publishes it then.
-    if not body.scheduled_at:
-        await publish_broadcast(broadcast.id, broadcast.phone_number_id)
+    # Nothing is sent from here: the broadcast's workflow waits for run_after, then sends.
+    await start_broadcast(broadcast.id)
     logger.info(
         "Queued broadcast %s (%s) to %d contacts",
         broadcast.id,
@@ -709,8 +707,8 @@ async def _set_status(
     new_status: str,
     allowed: tuple[str, ...],
 ) -> dict:
-    """Conditionally pause/cancel without racing the worker's final write; sending stops after
-    the current chunk."""
+    """Conditionally pause/cancel, then tell the broadcast's workflow; sending stops after the
+    current chunk."""
     owner_id = current_user_id(request)
     broadcast = await _owned_broadcast(session, broadcast_id, owner_id)
 
@@ -729,6 +727,8 @@ async def _set_status(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"A {broadcast.status.lower()} broadcast cannot be {new_status.lower()}",
         )
+    # The row already shows it; the workflow stops after its current chunk.
+    await signal_broadcast(broadcast_id, "pause" if new_status == "PAUSED" else "cancel")
     return {"message": f"Broadcast {new_status.lower()}", "status": new_status}
 
 
@@ -800,15 +800,12 @@ async def retry_broadcast(
         await session.rollback()
         return {"message": "Every recipient has already been sent to", "queued": 0}
 
-    # Read before the commit expires it. Pre-snapshot rows send from the
-    # connected number.
-    phone_number_id = broadcast.phone_number_id or settings.meta_phone_number_id
     broadcast.status = "QUEUED"
     broadcast.run_after = utcnow()
     broadcast.updated_at = utcnow()
     session.add(broadcast)
     await session.commit()
-    await publish_broadcast(broadcast_id, phone_number_id)
+    await resume_broadcast(broadcast_id)
 
     message = f"Resuming {remaining} recipients"
     if released:

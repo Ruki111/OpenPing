@@ -508,7 +508,8 @@ async def check_allowance(broadcast_id: int) -> tuple[str, int | None]:
 
 async def send_chunk(broadcast_id: int, budget: int | None) -> tuple[str, int]:
     """Send the next chunk under the number's sender turn. Returns (outcome, counted): outcome is
-    "more", "done", "busy" (the number is held), "throttled" or "account"; counted is what Meta may
+    "more", "done", "busy" (the number is held), "throttled", "account", or "paused"/"cancelled"
+    when the row says an operator stopped it; counted is what Meta may
     count against the daily limit. Raises if ClickHouse or Redis fails, so Temporal retries; the
     retry recovers whatever this attempt left in flight."""
     from modules.inbox.coordinator import sender_turn
@@ -541,6 +542,8 @@ async def _send_chunk(session: AsyncSession, broadcast_id: int, number: str, bud
     if budget is not None and budget <= 0:
         if not await _skip_rest(session, broadcast):
             raise RuntimeError("ClickHouse is unavailable, so skipped contacts could not be recorded")
+        if stopped := await _stopped(session, broadcast):
+            return stopped, 0
         logger.info("Broadcast %s: Meta's daily limit was reached; the remaining contacts were skipped", broadcast_id)
         return "done", 0
 
@@ -570,9 +573,10 @@ async def _send_chunk(session: AsyncSession, broadcast_id: int, number: str, bud
         ids = [t.contact.id for t in targets]
         taken = await _cas(session, _TAKE_NEXT, id=broadcast_id, old=broadcast.taken_through, new=ids[-1], ids=ids)
     if not taken:
-        # Paused or cancelled meanwhile, or an earlier attempt still finishing: the workflow decides.
+        # Paused or cancelled meanwhile (the row is written before the signal), or an earlier
+        # attempt still finishing.
         logger.info("Broadcast %s: contacts already taken or the broadcast stopped", broadcast_id)
-        return "more", 0
+        return await _stopped(session, broadcast) or "more", 0
 
     # Checked per chunk, not only at create: a scheduled broadcast can sit for days, and a STOP in
     # that time still counts.
@@ -623,6 +627,12 @@ async def _send_chunk(session: AsyncSession, broadcast_id: int, number: str, bud
                        broadcast_id, len(again))
         return "throttled", counted
     return "more", counted
+
+
+async def _stopped(session: AsyncSession, broadcast: Broadcast) -> str | None:
+    """"paused" or "cancelled" if an operator stopped the broadcast, even if their signal was lost."""
+    await session.refresh(broadcast)
+    return broadcast.status.lower() if broadcast.status in ("PAUSED", "CANCELLED") else None
 
 
 async def save_status(broadcast_id: int, status: str, reason: str | None = None, wait: float | None = None) -> None:

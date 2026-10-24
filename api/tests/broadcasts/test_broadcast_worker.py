@@ -1,21 +1,18 @@
-"""End-to-end checks of the RabbitMQ broadcast path, against real Postgres and
-RabbitMQ, with only the Graph send stubbed.
+"""End-to-end checks of broadcasts as Temporal workflows, against a local Temporal dev server and
+real Postgres, Redis and ClickHouse, with only the Graph send stubbed.
 
-Covers: two broadcasts on one number never send at the same time (through
-RabbitMQ with two competing workers, and through the PostgreSQL claim alone);
-two numbers send in parallel; duplicate jobs never resend; a worker killed
-with SIGKILL mid-send is recovered without resending anyone; scheduled
-broadcasts and rate-limit backoffs go through the scheduler; unreadable jobs
-are dead-lettered; a dead broker does not fail publishing loudly.
+Covers: two broadcasts on one number never send at the same moment; two numbers send in parallel;
+starting a broadcast twice sends once; a scheduled broadcast waits and can be cancelled; a rate limit
+backs off as WAITING and resumes; pause and resume; a worker killed with SIGKILL mid-send is
+recovered without resending anyone; a worker stopped with SIGTERM hands its chunk back; unreadable
+inbox-reply jobs are dead-lettered.
 
-    docker compose up -d db rabbitmq
+    docker compose up -d db rabbitmq redis clickhouse
     DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/openping_tests \
-        .venv/bin/python -m tests.broadcasts.test_broadcast_consumer
+        .venv/bin/python -m tests.broadcasts.test_broadcast_worker
 
-Refuses any database but openping_tests: its worker process runs the real
-consume loop, which would pick up any unfinished broadcast it finds.
-
-Rows and queues it creates are removed at the end.
+Refuses any database but openping_tests: its workers run every broadcast they are given. The first
+run downloads Temporal's dev server. Rows and queues it creates are removed at the end.
 """
 
 import asyncio
@@ -34,9 +31,15 @@ import aio_pika
 from sqlalchemy import text as sql_text
 from sqlmodel.ext.asyncio.session import AsyncSession
 
+from temporalio.testing import WorkflowEnvironment
+from temporalio.worker import Worker
+
 from modules.analytics import clickhouse, reports
 from modules.auth.security import hash_password
 from modules.broadcasts import consumer, queue, sender
+from modules.temporal import client as temporal_client
+from modules.temporal.activities.broadcast import ACTIVITIES
+from modules.temporal.workflows.broadcast_workflow import BroadcastWorkflow
 from modules.broadcasts.model import Broadcast
 from modules.uploads import audience
 from modules.uploads.model import Upload
@@ -55,6 +58,7 @@ NUMBER_B = f"pnid-b-{RUN}"
 # Sends take long enough that overlapping broadcasts would be visible.
 SEND_SECONDS = 0.03
 RECIPIENTS = 120  # three chunks of 50 (sender._CHUNK is set to 50 below)
+QUEUE = temporal_client.FLOW_TASK_QUEUE
 
 COMPONENTS = {
     "type": "STANDARD", "header": None,
@@ -208,23 +212,22 @@ async def reached(broadcast_id: int) -> set[str]:
 async def wait_for(broadcast_ids, status="COMPLETED", seconds=60) -> bool:
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
-        rows = [(await state(b))[0] for b in broadcast_ids]
-        if all(r.status == status for r in rows) and (status != "QUEUED" or all(r.run_after > utcnow() + timedelta(minutes=1) for r in rows)):
+        if all([(await state(b))[0].status == status for b in broadcast_ids]):
             return True
-        await consumer.publish_due()  # bounded turns are republished by the production scheduler
         await asyncio.sleep(0.1)
     return False
 
 
-async def tick_until(broadcast_ids, seconds=60) -> bool:
-    """wait_for, while ticking the scheduler the way run_forever does."""
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
-        if all([(await state(b))[0].status == "COMPLETED" for b in broadcast_ids]):
-            return True
-        await consumer.publish_due()
-        await asyncio.sleep(0.5)
-    return False
+def worker_here() -> Worker:
+    """A broadcast worker in this process (stub sends)."""
+    return Worker(temporal_client._client, task_queue=QUEUE, workflows=[BroadcastWorkflow], activities=ACTIVITIES)
+
+
+def overlapping(stub: "SendStub", first: str, second: str) -> bool:
+    """Whether any send of one broadcast was in flight at the same moment as one of the other's."""
+    a = [(s, e) for p, s, e in stub.calls if p.startswith(first)]
+    b = [(s, e) for p, s, e in stub.calls if p.startswith(second)]
+    return any(s1 < e2 and s2 < e1 for s1, e1 in a for s2, e2 in b)
 
 
 async def sql(statement: str, **params) -> None:
@@ -240,38 +243,15 @@ def sent_once(stub: SendStub, prefix: str, count: int = RECIPIENTS) -> bool:
 
 
 async def test_same_number(user_id, template_id, stub) -> None:
-    # Two "processes": two connections competing for the same queue. Single
-    # active consumer must give the queue to one of them only.
     x = await make_broadcast(user_id, template_id, NUMBER_A, f"1{RUN_N}1")
     y = await make_broadcast(user_id, template_id, NUMBER_A, f"1{RUN_N}2")
-    workers = [await aio_pika.connect_robust(settings.rabbitmq_url) for _ in range(2)]
-    try:
-        for connection in workers:
-            await consumer.consume(connection, NUMBER_A)
-        await queue.publish_broadcast(x, NUMBER_A)
-        await queue.publish_broadcast(y, NUMBER_A)
+    async with worker_here():
+        await queue.start_broadcast(x)
+        await queue.start_broadcast(y)
         check("same number: both broadcasts complete", await wait_for([x, y]))
-    finally:
-        for connection in workers:
-            await connection.close()
-    (xs, xe), (ys, ye) = stub.window(f"1{RUN_N}1"), stub.window(f"1{RUN_N}2")
-    check("same number: sends never overlap", xe <= ys or ye <= xs)
+    check("same number: sends never in flight at the same moment", not overlapping(stub, f"1{RUN_N}1", f"1{RUN_N}2"))
     check("same number: every recipient sent exactly once",
           sent_once(stub, f"1{RUN_N}1") and sent_once(stub, f"1{RUN_N}2"))
-
-
-async def test_same_number_postgres_only(user_id, template_id, stub) -> None:
-    # Bypass RabbitMQ entirely: the PostgreSQL claim must still refuse the
-    # second broadcast while the first holds the number.
-    x = await make_broadcast(user_id, template_id, NUMBER_A, f"2{RUN_N}1")
-    y = await make_broadcast(user_id, template_id, NUMBER_A, f"2{RUN_N}2")
-    await asyncio.gather(sender.run_broadcast(x), sender.run_broadcast(y))
-    statuses = sorted([(await state(x))[0].status, (await state(y))[0].status])
-    check("postgres claim: one ran, the other stayed QUEUED", statuses == ["COMPLETED", "QUEUED"])
-    loser = x if (await state(x))[0].status == "QUEUED" else y
-    await sender.run_broadcast(loser)
-    check("postgres claim: the waiting one runs once the number is free",
-          (await state(loser))[0].status == "COMPLETED")
 
 
 async def test_different_numbers(user_id, template_id, stub) -> None:
@@ -279,95 +259,81 @@ async def test_different_numbers(user_id, template_id, stub) -> None:
     a = await make_broadcast(user_id, template_id, NUMBER_A, f"3{RUN_N}1")
     b = await make_broadcast(user_id, template_id, NUMBER_B, f"3{RUN_N}2")
     stranger = await make_broadcast(user_id, template_id, f"pnid-x-{RUN}", f"3{RUN_N}3", count=5)
-    connection = await aio_pika.connect_robust(settings.rabbitmq_url)
-    try:
-        for number in (NUMBER_A, NUMBER_B, f"pnid-x-{RUN}"):
-            await consumer.consume(connection, number)
-        for broadcast_id, number in ((a, NUMBER_A), (b, NUMBER_B), (stranger, f"pnid-x-{RUN}")):
-            await queue.publish_broadcast(broadcast_id, number)
+    async with worker_here():
+        for broadcast_id in (a, b, stranger):
+            await queue.start_broadcast(broadcast_id)
         check("different numbers: both complete", await wait_for([a, b]))
         check("number outside the WABA: fails without sending", await wait_for([stranger], "FAILED", 10))
-    finally:
-        await connection.close()
-    (as_, ae), (bs, be) = stub.window(f"3{RUN_N}1"), stub.window(f"3{RUN_N}2")
-    check("different numbers: sends overlap in time", as_ < be and bs < ae)
+    check("different numbers: sends overlap in time", overlapping(stub, f"3{RUN_N}1", f"3{RUN_N}2"))
     check("different numbers: each sent from its own number",
           {stub.sent_from[p] for p in stub.ok if p.startswith(f"3{RUN_N}1")} == {NUMBER_A}
           and {stub.sent_from[p] for p in stub.ok if p.startswith(f"3{RUN_N}2")} == {NUMBER_B})
     check("number outside the WABA: nobody messaged", not any(p.startswith(f"3{RUN_N}3") for p, _, _ in stub.calls))
 
-async def test_duplicate_jobs(user_id, template_id, stub) -> None:
+
+async def test_duplicate_starts(user_id, template_id, stub) -> None:
     x = await make_broadcast(user_id, template_id, NUMBER_A, f"4{RUN_N}1")
-    connection = await aio_pika.connect_robust(settings.rabbitmq_url)
-    try:
-        await consumer.consume(connection, NUMBER_A)
+    async with worker_here():
         for _ in range(3):
-            await queue.publish_broadcast(x, NUMBER_A)
-        check("duplicate jobs: broadcast completes", await wait_for([x]))
-        await asyncio.sleep(1)  # let the two extra jobs be consumed
-        # Same again after completion: a late duplicate must also be a no-op.
-        await queue.publish_broadcast(x, NUMBER_A)
+            await queue.start_broadcast(x)
+        check("duplicate starts: broadcast completes", await wait_for([x]))
+        await queue.start_broadcast(x)  # a late one, after completion
+        await asyncio.sleep(2)
+    check("duplicate starts: every recipient sent exactly once", sent_once(stub, f"4{RUN_N}1"))
+
+
+async def test_schedule_backoff_pause(user_id, template_id, stub) -> None:
+    later = await make_broadcast(user_id, template_id, NUMBER_A, f"5{RUN_N}1", count=5,
+                                 run_after=utcnow() + timedelta(hours=1))
+    limited = await make_broadcast(user_id, template_id, NUMBER_B, f"5{RUN_N}2", count=5)
+    stub.rate_limit_once.add(f"5{RUN_N}20002")
+    paused = await make_broadcast(user_id, template_id, NUMBER_A, f"5{RUN_N}3")
+    async with worker_here():
+        for broadcast_id in (later, limited, paused):
+            await queue.start_broadcast(broadcast_id)
+        # Rate-limited: WAITING, retried two minutes later; Resume retries now.
+        check("rate limit: backs off as WAITING", await wait_for([limited], "WAITING", 20))
+        check("rate limit: retry is minutes away", (await state(limited))[0].run_after > utcnow() + timedelta(minutes=1))
+        await sql("UPDATE broadcasts SET status = 'QUEUED', run_after = now() WHERE id = :b", b=limited)
+        await queue.resume_broadcast(limited)
+        check("rate limit: Resume finishes it", await wait_for([limited], seconds=20))
+        check("rate limit: the throttled contact is sent once, later",
+              stub.ok.count(f"5{RUN_N}20002") == 1 and sent_once(stub, f"5{RUN_N}2", 5))
+
+        # Pause mid-send, as the controller does: the row first, then the signal.
+        deadline = time.monotonic() + 20
+        while not any(p.startswith(f"5{RUN_N}3") for p in stub.ok) and time.monotonic() < deadline:
+            await asyncio.sleep(0.01)
+        await sql("UPDATE broadcasts SET status = 'PAUSED' WHERE id = :b", b=paused)
+        await queue.signal_broadcast(paused, "pause")
+        await asyncio.sleep(2)
+        sent_while_paused = sum(p.startswith(f"5{RUN_N}3") for p in stub.ok)
         await asyncio.sleep(1)
-        declared = await (await connection.channel()).declare_queue(
-            queue.queue_name(NUMBER_A), durable=True, arguments=queue.QUEUE_ARGUMENTS
-        )
-        check("duplicate jobs: all consumed", declared.declaration_result.message_count == 0)
-    finally:
-        await connection.close()
-    check("duplicate jobs: every recipient sent exactly once", sent_once(stub, f"4{RUN_N}1"))
+        check("pause: stays PAUSED and stops sending", (await state(paused))[0].status == "PAUSED"
+              and sum(p.startswith(f"5{RUN_N}3") for p in stub.ok) == sent_while_paused < RECIPIENTS)
+        await sql("UPDATE broadcasts SET status = 'QUEUED', run_after = now() WHERE id = :b", b=paused)
+        await queue.resume_broadcast(paused)
+        check("resume: finishes", await wait_for([paused], seconds=30))
+        check("resume: every recipient sent exactly once", sent_once(stub, f"5{RUN_N}3"))
 
+        # Scheduled an hour out: nothing sent; cancelling ends it at once.
+        check("schedule: still QUEUED, nothing sent", (await state(later))[0].status == "QUEUED"
+              and not any(p.startswith(f"5{RUN_N}1") for p in stub.ok))
+        await sql("UPDATE broadcasts SET status = 'CANCELLED' WHERE id = :b", b=later)
+        await queue.signal_broadcast(later, "cancel")
+        handle = temporal_client._client.get_workflow_handle(f"broadcast-{later}")
+        await asyncio.wait_for(handle.result(), timeout=10)
+        check("schedule: cancelled before its time, nobody messaged",
+              (await state(later))[0].status == "CANCELLED" and not any(p.startswith(f"5{RUN_N}1") for p, _, _ in stub.calls))
 
-async def test_scheduler(user_id, template_id, stub) -> None:
-    later = await make_broadcast(user_id, template_id, NUMBER_A, f"5{RUN_N}1",
-                                 count=5, run_after=utcnow() + timedelta(hours=1))
-    limited = await make_broadcast(user_id, template_id, NUMBER_A, f"5{RUN_N}2", count=60)
-    stub.rate_limit_once.add(f"5{RUN_N}2{55:04d}")  # in the second chunk
-    connection = await aio_pika.connect_robust(settings.rabbitmq_url)
-    try:
-        await consumer.consume(connection, NUMBER_A)
-
-        await consumer.publish_due()
-        check("scheduler: future broadcast not published", (await state(later))[0].published_at is None)
-        check("scheduler: due broadcast published", (await state(limited))[0].published_at is not None)
-        check("scheduler: rate limit puts it back to QUEUED", await wait_for([limited], "QUEUED", 30)
-              and (await state(limited))[0].run_after > utcnow() + timedelta(minutes=1))
-        check("rate limit: the number stays held", (await state(limited))[0].sender_hold)
-        published = (await state(limited))[0].published_at
-        await consumer.publish_due()
-        check("scheduler: backoff not republished early", (await state(limited))[0].published_at == published)
-
-        # A broadcast queued behind the throttled one must not start during
-        # its backoff, and its no-op job is marked for a prompt republish.
-        behind = await make_broadcast(user_id, template_id, NUMBER_A, f"5{RUN_N}3", count=20)
-        await queue.publish_broadcast(behind, NUMBER_A)
-        await asyncio.sleep(1.5)
-        broadcast, counts = await state(behind)
-        check("rate limit: the next broadcast waits during the backoff",
-              broadcast.status == "QUEUED" and counts == {"PENDING": 20})
-        check("busy number: skipped job is marked for the next tick", broadcast.published_at is None)
-
-        # The backoff ends (time passes for the throttled one only).
-        await sql("UPDATE broadcasts SET run_after = now() - interval '1 second' WHERE id IN (:a, :b)",
-                  a=later, b=limited)
-        await consumer.publish_due()
-        check("scheduler: everything due completes", await tick_until([later, limited, behind]))
-        published = (await state(limited))[0].published_at
-        await consumer.publish_due()
-        check("scheduler: completed broadcast not republished", (await state(limited))[0].published_at == published)
-    finally:
-        await connection.close()
-    check("scheduler: rate-limited recipient sent once after backoff", sent_once(stub, f"5{RUN_N}2", 60))
-    resumed_end = stub.window(f"5{RUN_N}2")[1]
-    check("rate limit: the throttled broadcast finished before the next one started",
-          resumed_end <= stub.window(f"5{RUN_N}3")[0])
 
 async def start_worker() -> subprocess.Popen:
-    """A separate worker process running the real consume + scheduler loop."""
+    """A separate worker process with slow sends."""
     child = subprocess.Popen(
-        [sys.executable, "-m", "tests.broadcasts.test_broadcast_consumer", "worker"],
-        env={**os.environ, "CONSUMER_TEST_RUN": RUN},
+        [sys.executable, "-m", "tests.broadcasts.test_broadcast_worker", "worker"],
+        env={**os.environ, "CONSUMER_TEST_RUN": RUN, "TEMPORAL_ADDRESS": settings.temporal_address},
     )
-    await asyncio.sleep(3)  # let it connect and consume
+    await asyncio.sleep(3)  # let it connect and poll
     return child
 
 
@@ -386,7 +352,7 @@ async def test_crash_recovery(user_id, template_id, stub) -> None:
     x = await make_broadcast(user_id, template_id, NUMBER_A, prefix)
     child = await start_worker()
     try:
-        await queue.publish_broadcast(x, NUMBER_A)
+        await queue.start_broadcast(x)
         await until_mid_chunk(x)
     finally:
         child.send_signal(signal.SIGKILL)
@@ -399,21 +365,10 @@ async def test_crash_recovery(user_id, template_id, stub) -> None:
     check("crash: worker killed mid-send leaves it SENDING", broadcast.status == "SENDING")
     check("crash: the taken chunk is left in flight", killed_mid_chunk > 0)
 
-    connection = await aio_pika.connect_robust(settings.rabbitmq_url)
-    try:
-        await consumer.consume(connection, NUMBER_A)
-        await asyncio.sleep(2)  # the redelivered job arrives and no-ops
-        check("crash: redelivery does not steal a live lease", (await state(x))[0].status == "SENDING")
-        # Real time, no backdating: tick the scheduler like run_forever does.
-        while (await state(x))[0].status != "COMPLETED" and time.monotonic() - killed_at < 120:
-            await consumer.publish_due()
-            await asyncio.sleep(1)
-        recovered_after = time.monotonic() - killed_at
-        check(f"crash: resumed by another worker after {recovered_after:.0f}s (lease 60s + one tick)",
-              (await state(x))[0].status == "COMPLETED" and recovered_after < 60 + consumer.SCHEDULER_SECONDS + 10)
-    finally:
-        await connection.close()
-
+    async with worker_here():
+        check("crash: another worker finishes it", await wait_for([x], seconds=90))
+    recovered_after = time.monotonic() - killed_at
+    check(f"crash: resumed after {recovered_after:.0f}s (heartbeat timeout 30s)", recovered_after < 50)
     resent = [p for p in stub.ok if p.startswith(prefix)]
     check("crash: nobody the dead worker sent or claimed was sent again",
           not set(resent) & reached_by_dead_worker
@@ -427,43 +382,27 @@ async def test_graceful_shutdown(user_id, template_id, stub) -> None:
     x = await make_broadcast(user_id, template_id, NUMBER_A, prefix)
     child = await start_worker()
     try:
-        await queue.publish_broadcast(x, NUMBER_A)
+        await queue.start_broadcast(x)
         await until_mid_chunk(x)
     finally:
         child.send_signal(signal.SIGTERM)
         child.wait(timeout=30)
 
     broadcast, counts = await state(x)
-    check("shutdown: broadcast handed back as QUEUED at once", broadcast.status == "QUEUED")
-    check("shutdown: only sends cut off mid-request stay IN_FLIGHT",
-          0 < counts.get("SENT", 0) and counts.get("IN_FLIGHT", 0) <= settings.broadcast_concurrency
-          and counts.get("SENT", 0) >= 50)
+    check("shutdown: the cut-off chunk is handed back, not left in flight", not broadcast.in_flight)
+    check("shutdown: only sends cut off mid-request are UNKNOWN",
+          counts.get("SENT", 0) >= 50 and counts.get("IN_FLIGHT", 0) <= settings.broadcast_concurrency)
     reached_by_old_worker = await reached(x)
-
-    connection = await aio_pika.connect_robust(settings.rabbitmq_url)
     started = time.monotonic()
-    try:
-        await consumer.consume(connection, NUMBER_A)
-        # The unacked job is redelivered on its own; no scheduler, no lease.
-        check("shutdown: next worker finishes it without waiting for a lease", await wait_for([x], seconds=20)
-              and time.monotonic() - started < 20)
-    finally:
-        await connection.close()
+    async with worker_here():
+        check("shutdown: next worker finishes it without waiting for a timeout",
+              await wait_for([x], seconds=20) and time.monotonic() - started < 20)
     resent = [p for p in stub.ok if p.startswith(prefix)]
     check("shutdown: nobody the old worker sent or claimed was sent again",
           not set(resent) & reached_by_old_worker and len(set(resent)) == len(resent))
 
 
-async def test_backfill(user_id, template_id) -> None:
-    legacy = await make_broadcast(user_id, template_id, None, f"8{RUN_N}1", count=1,
-                                  run_after=utcnow() + timedelta(days=1))
-    from modules.db.session import engine
-
-    async with AsyncSession(engine) as session:
-        await sender.backfill_sender_numbers(session)
-    check("legacy broadcast gets the connected number", (await state(legacy))[0].phone_number_id == NUMBER_A)
-
-async def test_dead_letter_and_broker_down() -> None:
+async def test_dead_letter_and_temporal_down() -> None:
     connection = await aio_pika.connect_robust(settings.rabbitmq_url)
     try:
         channel = await connection.channel()
@@ -471,23 +410,21 @@ async def test_dead_letter_and_broker_down() -> None:
         await dead.purge()
         await consumer.consume(connection, NUMBER_A)
         await queue.declare_send_queue(channel, NUMBER_A)
-        await channel.default_exchange.publish(
-            aio_pika.Message(b"not json"), routing_key=queue.queue_name(NUMBER_A)
-        )
+        for body in (b"not json", b'{"broadcast_id": 1}'):
+            await channel.default_exchange.publish(aio_pika.Message(body), routing_key=queue.queue_name(NUMBER_A))
         await asyncio.sleep(1)
-        message = await dead.get(timeout=5, fail=False)
-        check("unreadable job is dead-lettered", message is not None and message.body == b"not json")
-        if message:
+        bodies = []
+        while message := await dead.get(timeout=5, fail=False):
+            bodies.append(message.body)
             await message.ack()
+        check("unreadable and stale broadcast jobs are dead-lettered", bodies == [b"not json", b'{"broadcast_id": 1}'])
     finally:
         await connection.close()
 
-    check("no sending number: not published", not await queue.publish_broadcast(1, ""))
-    url, settings.rabbitmq_url = settings.rabbitmq_url, "amqp://openping:openping@localhost:1/"
-    await queue.close()
-    check("broker down: publish returns False instead of raising", not await queue.publish_broadcast(1, NUMBER_A))
-    settings.rabbitmq_url = url
-    await queue.close()
+    client, temporal_client._client = temporal_client._client, None
+    address, settings.temporal_address = settings.temporal_address, "localhost:1"
+    check("Temporal down: start returns False instead of raising", not await queue.start_broadcast(1))
+    temporal_client._client, settings.temporal_address = client, address
 
 
 async def cleanup(user_id: int) -> None:
@@ -510,8 +447,8 @@ async def cleanup(user_id: int) -> None:
 
 
 async def worker() -> None:
-    """The crash-test child: the real run_forever loop with slow sends,
-    stopped by SIGKILL or (gracefully, as uvicorn would) SIGTERM."""
+    """The crash-test child: a real Temporal worker with slow sends, stopped by SIGKILL or
+    (gracefully, as docker stop would) SIGTERM."""
     configure()
 
     async def slow_send(*, to, **_):
@@ -519,12 +456,12 @@ async def worker() -> None:
         return {"messages": [{"id": f"wamid.{RUN}.{uuid4().hex}"}]}
 
     whatsapp.send_template_message = slow_send
-    task = asyncio.create_task(consumer.run_forever())
-    asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, task.cancel)
-    try:
-        await task
-    except asyncio.CancelledError:
-        pass
+    stop = asyncio.Event()
+    asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, stop.set)
+    async with Worker(await temporal_client.get_client(), task_queue=QUEUE,
+                      workflows=[BroadcastWorkflow], activities=ACTIVITIES):
+        await stop.wait()
+
 
 async def main() -> int:
     configure()
@@ -533,8 +470,11 @@ async def main() -> int:
     try:
         await init_db()
     except OSError as error:
-        print(f"SKIP: no database ({type(error).__name__}). docker compose up -d db rabbitmq")
+        print(f"SKIP: no database ({type(error).__name__}). docker compose up -d db rabbitmq redis clickhouse")
         return 0
+    env = await WorkflowEnvironment.start_local()
+    temporal_client._client = env.client
+    settings.temporal_address = env.client.service_client.config.target_host
     clickhouse.DATABASE = "default"
     await clickhouse.execute(f"DROP DATABASE IF EXISTS {CH_DB}")
     await clickhouse.execute(f"CREATE DATABASE {CH_DB}")
@@ -553,21 +493,20 @@ async def main() -> int:
     whatsapp_connection.validate_credentials = validate
     try:
         await test_same_number(user_id, template_id, stub)
-        await test_same_number_postgres_only(user_id, template_id, stub)
         await test_different_numbers(user_id, template_id, stub)
-        await test_duplicate_jobs(user_id, template_id, stub)
-        await test_scheduler(user_id, template_id, stub)
+        await test_duplicate_starts(user_id, template_id, stub)
+        await test_schedule_backoff_pause(user_id, template_id, stub)
         await test_crash_recovery(user_id, template_id, stub)
         await test_graceful_shutdown(user_id, template_id, stub)
-        await test_backfill(user_id, template_id)
-        await test_dead_letter_and_broker_down()
+        await test_dead_letter_and_temporal_down()
     finally:
         whatsapp.send_template_message = original_send
         await queue.close()
+        await env.shutdown()
         await cleanup(user_id)
         clickhouse.DATABASE = "default"
         await clickhouse.execute(f"DROP DATABASE IF EXISTS {CH_DB}")
-    print(f"\nbroadcast consumer: {len(failures)} failure(s)")
+    print(f"\nbroadcast worker: {len(failures)} failure(s)")
     return 1 if failures else 0
 
 

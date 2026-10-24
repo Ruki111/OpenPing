@@ -16,7 +16,7 @@ class Allowance:
 
 @dataclass
 class Chunk:
-    outcome: str  # "more" | "done" | "busy" | "throttled" | "account"
+    outcome: str  # "more" | "done" | "busy" | "throttled" | "account" | "paused" | "cancelled"
     counted: int = 0  # sends Meta may count against the daily limit
 
 
