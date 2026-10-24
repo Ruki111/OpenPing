@@ -110,7 +110,9 @@ async def run():
 
             with patch.object(connection, "validate_credentials", new_callable=AsyncMock) as validate, patch(
                 "modules.whatsapp.client.send_template_message", new_callable=AsyncMock
-            ) as send:
+            ) as send, patch(
+                "modules.inbox.service.active_scope", new_callable=AsyncMock, return_value=("222", "333", None)
+            ):
                 validate.side_effect = MetaApiError(400, {"error": {"code": 100, "message": "Wrong WABA"}})
                 await connection.load_into_settings(None, validate_environment=True)
                 response = await client.post(

@@ -1,8 +1,9 @@
+import json
 import logging
 from datetime import timedelta
 
 from fastapi import HTTPException, Request, UploadFile, status
-from sqlalchemy import func, or_
+from sqlalchemy import func, or_, text
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -32,9 +33,46 @@ _NAME_REUSE_LOCKOUT = timedelta(days=30)
 _GONE_STATUSES = ("DELETED", "PENDING_DELETION")
 
 
-def _active_waba_id() -> str | None:
-    """The deployment-wide onboarding WABA, mirrored into settings by whatsapp/connection.py."""
-    return settings.meta_waba_id or None
+async def _active_waba_id(session: AsyncSession) -> str | None:
+    """The connected WABA, read from the stored row: another API process may have changed it
+    since this one mirrored it into settings."""
+    from modules.inbox.service import active_scope
+    from modules.whatsapp.connection import apply_to_settings, uses_environment
+
+    waba_id, _, connection = await active_scope(session)
+    if connection is not None and not uses_environment():
+        # Graph calls read settings; keep them on the WABA these queries are scoped to.
+        apply_to_settings(connection)
+    return waba_id or None
+
+
+async def notify_templates_changed(
+    session: AsyncSession, waba_id: str | None, field: str, template: Template | None = None
+) -> None:
+    """Tell this WABA's open dashboards to reload. Postgres sends it only on commit."""
+    payload = {"waba": waba_id or "", "field": field,
+               "template": template.name if template else "", "status": template.status if template else ""}
+    await session.execute(text("SELECT pg_notify('openping_inbox', :payload)"), {"payload": json.dumps(payload)})
+
+
+def imported_template(item: dict, waba_id: str | None) -> Template:
+    """A local row for a template created outside OpenPing (WhatsApp Manager, another tool)."""
+    reason = item.get("rejected_reason")
+    mapped = _map_components(item)
+    return Template(
+        owner_id=None,
+        channel="whatsapp",
+        name=item.get("name"),
+        category=item.get("category") or "UTILITY",
+        language=item.get("language") or "en_US",
+        components=mapped if mapped is not None else from_meta_components([]),
+        status=item.get("status") or "APPROVED",
+        meta_template_id=str(item["id"]),
+        waba_id=waba_id,
+        quality_score=_quality_score(item),
+        rejected_reason=None if not reason or reason.upper() == "NONE" else reason,
+        status_updated_at=utcnow(),
+    )
 
 
 def _waba_scope(waba_id: str | None):
@@ -168,7 +206,7 @@ async def list_templates(
     offset: int = 0,
     template_status: str | None = None,
 ) -> dict:
-    query = select(Template).where(_waba_scope(_active_waba_id()))
+    query = select(Template).where(_waba_scope(await _active_waba_id(session)))
     if template_status:
         query = query.where(Template.status == template_status.upper())
     else:
@@ -232,7 +270,7 @@ async def create_template(
     request: Request, body: TemplateCreate, session: AsyncSession
 ) -> dict:
     owner_id = current_user_id(request)
-    waba_id = _active_waba_id()
+    waba_id = await _active_waba_id(session)
 
     template = Template(
         owner_id=owner_id,
@@ -292,6 +330,7 @@ async def create_template(
 
     session.add(template)
     try:
+        await notify_templates_changed(session, waba_id, "created", template)
         await session.commit()
     except Exception:
         await session.rollback()
@@ -380,13 +419,12 @@ async def _fetch_remote_templates() -> tuple[dict[str, dict], bool]:
 async def sync_templates(request: Request, session: AsyncSession) -> dict:
     """Reconcile with Meta, repairing missed webhooks and importing templates created outside
     OpenPing."""
+    waba_id = await _active_waba_id(session)
     if not settings.meta_configured:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="WhatsApp Cloud API is not configured",
         )
-
-    waba_id = _active_waba_id()
 
     # Fetch Meta pages before opening a DB transaction so slow Graph calls cannot exhaust the
     # connection pool.
@@ -444,21 +482,7 @@ async def sync_templates(request: Request, session: AsyncSession) -> dict:
             continue
 
         # Unknown locally — created in WhatsApp Manager or by another tool.
-        reason = item.get("rejected_reason")
-        imported = Template(
-            owner_id=None,
-            channel="whatsapp",
-            name=item.get("name"),
-            category=item.get("category") or "UTILITY",
-            language=item.get("language") or "en_US",
-            components=mapped if mapped is not None else from_meta_components([]),
-            status=item.get("status") or "APPROVED",
-            meta_template_id=meta_id,
-            waba_id=waba_id,
-            quality_score=quality,
-            rejected_reason=None if not reason or reason.upper() == "NONE" else reason,
-            status_updated_at=utcnow(),
-        )
+        imported = imported_template(item, waba_id)
         session.add(imported)
         imported_rows.append(imported)
 
@@ -472,6 +496,7 @@ async def sync_templates(request: Request, session: AsyncSession) -> dict:
                     updated_rows.append(template)
 
     if updated_rows or imported_rows:
+        await notify_templates_changed(session, waba_id, "sync")
         try:
             await session.commit()
         except IntegrityError:
@@ -498,7 +523,7 @@ async def sync_templates(request: Request, session: AsyncSession) -> dict:
 async def delete_template(
     request: Request, template_id: int, session: AsyncSession
 ) -> dict:
-    waba_id = _active_waba_id()
+    waba_id = await _active_waba_id(session)
     template = await _scoped_template(session, template_id, waba_id)
 
     if template.status in _GONE_STATUSES:
@@ -508,6 +533,7 @@ async def delete_template(
         # Never submitted, so there is nothing to withdraw and no name held
         # upstream — and therefore nothing for a tombstone to explain later.
         await session.delete(template)
+        await notify_templates_changed(session, waba_id, "deleted", template)
         await session.commit()
         return {"message": "Template deleted"}
 
@@ -542,6 +568,7 @@ async def delete_template(
     # PENDING_DELETION.
     apply_meta_state(template, new_status="DELETED")
     session.add(template)
+    await notify_templates_changed(session, waba_id, "deleted", template)
     await session.commit()
     return {"message": "Template deleted"}
 
@@ -550,7 +577,7 @@ async def update_template(
     request: Request, template_id: int, body: TemplateCreate, session: AsyncSession
 ) -> dict:
     """Resubmit the full component replacement; name and language are immutable."""
-    waba_id = _active_waba_id()
+    waba_id = await _active_waba_id(session)
     template = await _scoped_template(session, template_id, waba_id)
 
     if template.status not in EDITABLE_STATUSES:
@@ -631,6 +658,7 @@ async def update_template(
     template.updated_at = utcnow()
 
     session.add(template)
+    await notify_templates_changed(session, waba_id, "updated", template)
     await session.commit()
     await session.refresh(template)
 

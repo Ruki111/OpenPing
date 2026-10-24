@@ -3,12 +3,10 @@ Parsing helpers also serve broadcast reports and template lifecycle events."""
 
 import hashlib
 import hmac
-import json
 import logging
 from datetime import datetime, timezone
 
 from fastapi import HTTPException, Request, Response, status
-from sqlalchemy import text
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -16,7 +14,12 @@ from modules.analytics import clickhouse
 from modules.analytics.model import RANKS, WEBHOOK_EVENTS
 from modules.broadcasts.model import Broadcast
 from modules.environment_variable_settings import settings
-from modules.templates.controller import apply_meta_state
+from modules.templates.controller import (
+    _waba_scope,
+    apply_meta_state,
+    imported_template,
+    notify_templates_changed,
+)
 from modules.templates.meta_payload import from_meta_components, merge_media_handles
 from modules.templates.model import Template, utcnow
 from modules.whatsapp import client as whatsapp
@@ -135,29 +138,38 @@ def verify_signature(raw_body: bytes, signature_header: str | None, *, app_secre
         )
 
 
-async def _template_for(session: AsyncSession, meta_template_id: str) -> Template | None:
-    return (
+async def _template_for(session: AsyncSession, meta_template_id: str, waba_id: str) -> Template | None:
+    template = (
         await session.exec(
-            select(Template).where(Template.meta_template_id == meta_template_id)
+            select(Template).where(
+                Template.meta_template_id == meta_template_id, _waba_scope(waba_id)
+            )
         )
     ).first()
+    if template is not None and template.waba_id is None:
+        # Rows from before waba_id existed; meta_template_id is unique, so importing a
+        # second copy would fail forever. Claim the row for the WABA Meta named.
+        template.waba_id = waba_id
+    return template
+
+
+async def _fetch_template(meta_template_id: str) -> dict | None:
+    if not settings.meta_configured:
+        return None
+    try:
+        return await whatsapp.get_message_template(
+            meta_template_id, timeout=_COMPONENT_FETCH_TIMEOUT
+        )
+    except whatsapp.MetaApiError as error:
+        logger.warning("Could not fetch template %s: %s", meta_template_id, error)
+        return None
 
 
 async def _fetch_components(meta_template_id: str) -> dict | None:
     """Refetch full components from Meta; partial components_update events omit examples/formats
     and vary by API version."""
-    if not settings.meta_configured:
-        return None
-    try:
-        item = await whatsapp.get_message_template(
-            meta_template_id, timeout=_COMPONENT_FETCH_TIMEOUT
-        )
-    except whatsapp.MetaApiError as error:
-        logger.warning(
-            "Could not refetch components for template %s: %s",
-            meta_template_id,
-            error,
-        )
+    item = await _fetch_template(meta_template_id)
+    if item is None:
         return None
     try:
         return from_meta_components(item.get("components") or [])
@@ -240,18 +252,29 @@ async def _own_broadcasts(session: AsyncSession, rows: list[dict]) -> list[dict]
 
 
 async def _handle_change(
-    session: AsyncSession, field: str, value: dict, budget: list[int]
+    session: AsyncSession, field: str, value: dict, budget: list[int], waba_id: str
 ) -> dict | None:
     meta_template_id = value.get("message_template_id")
     if meta_template_id is None:
         return None
 
-    template = await _template_for(session, str(meta_template_id))
+    template = await _template_for(session, str(meta_template_id), waba_id)
     if template is None:
-        # Business Manager templates are imported by sync; avoid Graph calls for arbitrary IDs from
-        # this public endpoint.
-        logger.info("Webhook for unknown template %s — ignored", meta_template_id)
-        return None
+        # Created outside OpenPing. The worker already matched this signed event to our WABA,
+        # so fetching it is safe and saves waiting for the next sync.
+        if _status_from_event(value.get("event")) in {"DELETED", "PENDING_DELETION"}:
+            return None
+        if budget[0] <= 0:
+            raise RuntimeError("Template fetch budget exhausted; retry this element")
+        budget[0] -= 1
+        item = await _fetch_template(str(meta_template_id))
+        if item is None:
+            raise RuntimeError("Unknown template could not be fetched; retry this element")
+        template = imported_template(item, waba_id)
+        session.add(template)
+        await notify_templates_changed(session, waba_id, "created", template)
+        return {"template_id": None, "meta_template_id": template.meta_template_id,
+                "name": template.name, "status": template.status, "field": field}
 
     if field == "message_template_status_update":
         changed = apply_meta_state(
@@ -281,9 +304,7 @@ async def _handle_change(
         return None
 
     session.add(template)
-    # Delivered on commit; open dashboards toast it without a manual sync.
-    await session.execute(text("SELECT pg_notify('openping_inbox', :payload)"), {"payload": json.dumps(
-        {"template": template.name, "status": template.status, "field": field})})
+    await notify_templates_changed(session, waba_id, field, template)
     return {
         "template_id": template.id,
         "meta_template_id": template.meta_template_id,
