@@ -125,8 +125,8 @@ recipient alone. Picked contacts become an upload using the same send path.
 
 Preview sends nothing; test-send sends a real message to one contact.
 Creating a campaign does not send from the HTTP request. If Temporal is down
-when it is created, its saved `QUEUED` row is started when the worker next
-starts.
+when it is created, its saved `QUEUED` row is started by the worker's sweep
+within a minute of Temporal coming back.
 
 ### Optional reminder
 
@@ -168,7 +168,9 @@ flowchart TD
 shared PostgreSQL sender turn, sends waiting inbox replies, recovers anything a
 previous attempt left in flight, takes the next contacts with a
 compare-and-set (retries first), sends them, and records the results. Different
-numbers send in parallel. Two broadcasts on one number take turns chunk by chunk.
+numbers send in parallel. Broadcasts on one number never send at the same moment: the
+one holding the turn takes it again straight after each chunk, so in practice the others
+wait (checking every second) until it finishes, then go one at a time.
 
 | Limit | Behavior |
 | --- | --- |
@@ -315,9 +317,10 @@ expires, upload the file again to create another broadcast.
 
 - The worker has no hot reload: `docker compose restart flow-worker` after
   changing workflow, activity or sender code.
-- On start it starts a workflow for every `QUEUED`, `SENDING` or `WAITING`
-  broadcast that has none (a no-op for the rest), so one created while Temporal
-  was down still runs. `PAUSED` ones wait for Resume.
+- Every minute (and on start) it starts a workflow for every `QUEUED`,
+  `SENDING` or `WAITING` broadcast that has none (a no-op for the rest), so one
+  created or resumed while Temporal was down still runs. `PAUSED` ones wait for
+  Resume.
 - `docker compose stop flow-worker` hands the chunk in progress back; the next
   worker continues it.
 - Delivery receipts need Meta to reach the API. Locally, tunnel port 8000

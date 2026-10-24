@@ -642,7 +642,7 @@ Each broadcast workflow step (`send_chunk`) is one slice. A normal slice is boun
 
 This is a **message-count bound**, not a guaranteed one-second wall-clock latency. Provider latency, database work and retry batches can stretch the turn; existing retry batches can include up to 500 entries. The retained smoke test is evidence for one workload, not a universal interactive latency guarantee.
 
-Between slices the number's turn is released, so chat is serviced between them; two campaigns on one number take turns slice by slice. Progress uses compare-and-set updates, the step heartbeats to Temporal (a dead worker's step is retried after 30 seconds), and `_send_one` checks suppression again after pacing before its provider call. See [broadcasts](broadcast.md).
+Between slices the number's turn is released, so chat is serviced between them; a second campaign on the same number waits (checking every second) until the first finishes. Progress uses compare-and-set updates, the step heartbeats to Temporal (a dead worker's step is retried after 30 seconds), and `_send_one` checks suppression again after pacing before its provider call. See [broadcasts](broadcast.md).
 
 Template tests use the same number turn and pacing and return a busy response if unavailable. They retain their synchronous API; they are not queued inbox replies. Existing broadcast recovery/history are preserved rather than rewritten into chat messages.
 
