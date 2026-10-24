@@ -179,8 +179,9 @@ _COLUMN_ADDITIONS = (
 )
 
 
-async def init_db() -> None:
-    # Import models so they register with SQLModel.metadata before create_all.
+def load_models() -> None:
+    """Register every table with SQLModel.metadata. Needed before create_all, and in any process
+    that inserts rows, so foreign keys to tables it never imports (users) resolve."""
     from modules.aws_credentials import model as aws_credentials_model  # noqa: F401
     from modules.broadcasts import model as broadcasts_model  # noqa: F401
     from modules.contacts import model as contacts_model  # noqa: F401
@@ -193,6 +194,9 @@ async def init_db() -> None:
 
     from modules.inbox import model as inbox_model  # noqa: F401
 
+
+async def init_db() -> None:
+    load_models()
     async with engine.begin() as conn:
         # Serialize create_all across processes; its existence check races.
         await conn.execute(text("SELECT pg_advisory_xact_lock(711946205)"))

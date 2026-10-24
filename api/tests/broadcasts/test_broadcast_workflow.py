@@ -86,7 +86,18 @@ async def run(env: WorkflowEnvironment, stub: Stub, steer=None) -> None:
         await asyncio.wait_for(handle.result(), timeout=30)
 
 
+def models_registered_for_the_worker() -> bool:
+    """A fresh process that imports only the broadcast steps, as the worker does, must know every
+    table a broadcast row points at, or inserting a reminder fails."""
+    import subprocess
+    code = ("import modules.temporal.activities.broadcast; from sqlmodel import SQLModel; "
+            "t = SQLModel.metadata.tables['broadcasts']; "
+            "assert all(fk.column.table.name in SQLModel.metadata.tables for fk in t.foreign_keys)")
+    return subprocess.run([sys.executable, "-c", code], capture_output=True).returncode == 0
+
+
 async def main() -> int:
+    check("worker process registers every table a broadcast references", models_registered_for_the_worker())
     async with await WorkflowEnvironment.start_time_skipping() as env:
         # 1. Scheduled: nothing runs before its time, then it sends until done and completes.
         stub = Stub(due=(7200, 0), chunks=("more", "more", "done"))

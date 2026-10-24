@@ -6,6 +6,11 @@ from dataclasses import dataclass
 from temporalio import activity
 
 from modules.broadcasts import sender
+from modules.db.session import load_models
+
+# These steps insert broadcast rows (reminders) in the worker process, which imports no other
+# models: their foreign keys (users) need every table registered.
+load_models()
 
 
 @dataclass
