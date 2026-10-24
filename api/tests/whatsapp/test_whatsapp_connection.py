@@ -131,7 +131,9 @@ async def run():
             assert response.status_code == 200, response.text
             assert response.json()["source"] == "database"
             assert "frontend-token" not in response.text and "frontend-secret" not in response.text
-            validate.assert_awaited_once_with(access_token="frontend-token", waba_id="444", phone_number_id="555")
+            validate.assert_awaited_once_with(
+                access_token="frontend-token", waba_id="444", phone_number_id="555", app_secret="frontend-secret"
+            )
             subscribe.assert_awaited_once()
             save.assert_awaited_once()
 
@@ -142,8 +144,9 @@ async def run():
                 edit = dict(body, access_token="", app_secret=None, waba_id="777")
                 response = await client.put("/whatsapp/connection", json=edit)
                 assert response.status_code == 200, response.text
-                validate.assert_awaited_once_with(access_token="old-database-token", waba_id="777", phone_number_id="555")
-                assert save.await_args.kwargs["app_secret"] == "database-secret"
+                validate.assert_awaited_once_with(
+                    access_token="old-database-token", waba_id="777", phone_number_id="555", app_secret="database-secret"
+                )
                 assert "old-database-token" not in response.text
             with patch.object(connection, "get_connection", new_callable=AsyncMock, return_value=None):
                 response = await client.put("/whatsapp/connection", json=dict(body, app_secret=""))

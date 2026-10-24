@@ -83,6 +83,7 @@ async def put_connection(
             access_token=access_token,
             waba_id=body.waba_id,
             phone_number_id=body.phone_number_id,
+            app_secret=app_secret,
         )
         await connections.subscribe_waba(
             access_token=access_token, waba_id=body.waba_id
