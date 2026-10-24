@@ -76,6 +76,74 @@ function CopyRow({ label, value }: { label: string; value: string }) {
   )
 }
 
+const field = "min-h-10 w-full rounded-xl border border-[var(--op-line-3)] bg-[var(--op-card)] px-3 text-sm outline-none focus:border-[#E8A57E] focus:shadow-[0_0_0_4px_rgba(226,86,15,0.12)]"
+
+function EditConnection({ conn, onDone }: { conn: Connection; onDone: (saved: boolean) => void }) {
+  const [form, setForm] = useState({
+    access_token: "",
+    app_secret: "",
+    waba_id: conn.waba_id ?? "",
+    phone_number_id: conn.phone_number_id ?? "",
+    webhook_verify_token: conn.webhook_verify_token ?? "",
+  })
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState("")
+  const set = (key: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) => setForm((f) => ({ ...f, [key]: e.target.value }))
+
+  async function save(e: React.FormEvent) {
+    e.preventDefault()
+    setError("")
+    setSaving(true)
+    try {
+      const res = await fetch(`${API}/whatsapp/connection`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify(form),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        setError(formatError(data.detail, "Could not save the connection"))
+        return
+      }
+      toast.success("WhatsApp connection updated")
+      onDone(true)
+    } catch {
+      setError("Could not reach the server")
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const input = (key: keyof typeof form, label: string, extra: React.ComponentProps<"input"> & { hint?: string } = {}) => {
+    const { hint, ...props } = extra
+    return (
+      <label className="flex flex-col gap-1.5 text-[13px] font-medium text-[var(--op-ink-2)]">
+        {label}
+        <input value={form[key]} onChange={set(key)} autoComplete="off" spellCheck={false} className={`${field} font-mono`} {...props} />
+        {hint && <span className="text-[12px] font-normal text-[var(--op-muted)]">{hint}</span>}
+      </label>
+    )
+  }
+
+  return (
+    <form onSubmit={save} className="mt-4 flex flex-col gap-4">
+      <div className="grid gap-4 md:grid-cols-2">
+        {input("access_token", "Access token", { type: "password", placeholder: `Leave blank to keep ${conn.token_hint ?? "the current one"}` })}
+        {input("app_secret", "App secret", { type: "password", placeholder: "Leave blank to keep the current one" })}
+        {input("waba_id", "Business Account ID", { required: true, inputMode: "numeric" })}
+        {input("phone_number_id", "Phone number ID", { required: true, inputMode: "numeric" })}
+        {input("webhook_verify_token", "Webhook verify token", { hint: "If you change this, paste the new one into Meta's webhook settings too." })}
+      </div>
+      {error && <p role="alert" className="m-0 rounded-2xl bg-[var(--op-bad-bg)] px-4 py-3 text-[13px] text-[var(--op-bad)]">{error}</p>}
+      <div className="flex gap-2">
+        <button type="submit" disabled={saving} className={`${btn} bg-[#C2410C] text-white`}>{saving ? "Verifying with Meta…" : "Save"}</button>
+        <button type="button" disabled={saving} onClick={() => onDone(false)} className={`${btn} border border-[var(--op-line-3)] bg-[var(--op-card)] text-[var(--op-ink)]`}>Cancel</button>
+      </div>
+    </form>
+  )
+}
+
 function Settings() {
   const navigate = useNavigate()
   const { user } = useRouteContext({ from: "/dashboard" })
@@ -84,9 +152,13 @@ function Settings() {
   const [conn, setConn] = useState<Connection | null>(null)
   const [room, setRoom] = useState<Allowance | null>(null)
   const [busy, setBusy] = useState(false)
+  const [editing, setEditing] = useState(false)
+
+  const loadConnection = () =>
+    fetch(`${API}/whatsapp/connection`, { credentials: "include" }).then((r) => (r.ok ? r.json() : null)).then(setConn).catch(() => {})
 
   useEffect(() => {
-    fetch(`${API}/whatsapp/connection`, { credentials: "include" }).then((r) => (r.ok ? r.json() : null)).then(setConn).catch(() => {})
+    loadConnection()
     fetch(`${API}/broadcasts/allowance`, { credentials: "include" }).then((r) => (r.ok ? r.json() : null)).then(setRoom).catch(() => {})
   }, [])
 
@@ -200,9 +272,13 @@ function Settings() {
             ) : (
               <>
                 <CardHead title="WhatsApp connection" sub="The number OpenPing sends from, and where Meta posts updates.">
-                  {conn.source !== "environment" && (
+                  {conn.source !== "environment" && !editing && (
                     <span className="flex gap-2">
-                      <Link to="/onboarding" className={`${btn} bg-[#C2410C] text-white`}>{conn.connected ? "Update" : "Connect"}</Link>
+                      {conn.connected ? (
+                        <button type="button" onClick={() => setEditing(true)} className={`${btn} bg-[#C2410C] text-white`}>Edit</button>
+                      ) : (
+                        <Link to="/onboarding" className={`${btn} bg-[#C2410C] text-white`}>Connect</Link>
+                      )}
                       {conn.connected && (
                         <button type="button" onClick={disconnect} disabled={busy} className={`${btn} border border-[var(--op-line-3)] bg-[var(--op-card)] text-[var(--op-bad)]`}>
                           {busy ? "…" : "Disconnect"}
@@ -211,9 +287,19 @@ function Settings() {
                     </span>
                   )}
                 </CardHead>
-                {problem && <p className="m-0 mt-4 rounded-2xl bg-[var(--op-bad-bg)] px-4 py-3 text-[13px] leading-relaxed text-[var(--op-bad)]">{problem}</p>}
+                {problem && !editing && <p className="m-0 mt-4 rounded-2xl bg-[var(--op-bad-bg)] px-4 py-3 text-[13px] leading-relaxed text-[var(--op-bad)]">{problem}</p>}
 
-                {conn.connected && (
+                {editing && (
+                  <EditConnection
+                    conn={conn}
+                    onDone={(saved) => {
+                      setEditing(false)
+                      if (saved) loadConnection()
+                    }}
+                  />
+                )}
+
+                {conn.connected && !editing && (
                   <>
                     <Heading>Number</Heading>
                     <div className="grid gap-x-10 md:grid-cols-2">
@@ -229,7 +315,7 @@ function Settings() {
                   </>
                 )}
 
-                {conn.webhook_url && (
+                {conn.webhook_url && !editing && (
                   <>
                     <Heading>Webhook</Heading>
                     <CopyRow label="Callback URL" value={conn.webhook_url} />

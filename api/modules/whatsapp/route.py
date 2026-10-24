@@ -67,14 +67,26 @@ async def put_connection(
     _check_permissions(request, RolePermission.MANAGE_WHATSAPP)
     _require_database_source()
 
+    access_token, app_secret = body.access_token, body.app_secret
+    if not access_token or not app_secret:
+        stored = await connections.get_connection(session)
+        access_token = access_token or (stored.access_token if stored else None)
+        app_secret = app_secret or (stored.app_secret if stored else None)
+    if not access_token or not app_secret:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Access token and app secret are required to connect",
+        )
+
     try:
         phone = await connections.validate_credentials(
-            access_token=body.access_token,
+            access_token=access_token,
             waba_id=body.waba_id,
             phone_number_id=body.phone_number_id,
+            app_secret=app_secret,
         )
         await connections.subscribe_waba(
-            access_token=body.access_token, waba_id=body.waba_id
+            access_token=access_token, waba_id=body.waba_id
         )
     except whatsapp.MetaApiError as error:
         raise HTTPException(
@@ -91,8 +103,8 @@ async def put_connection(
         user_id=current_user_id(request),
         waba_id=body.waba_id,
         phone_number_id=body.phone_number_id,
-        access_token=body.access_token,
-        app_secret=body.app_secret,
+        access_token=access_token,
+        app_secret=app_secret,
         webhook_verify_token=body.webhook_verify_token,
         phone=phone,
     )

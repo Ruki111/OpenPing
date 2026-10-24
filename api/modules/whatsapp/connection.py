@@ -1,6 +1,8 @@
 """Resolve env or DB credentials without mixing; mirror per process into settings.meta_*,
 refreshed by connection GET."""
 
+import hashlib
+import hmac
 import logging
 import secrets
 from datetime import datetime
@@ -101,16 +103,24 @@ async def load_into_settings(
 
 
 async def validate_credentials(
-    *, access_token: str, waba_id: str, phone_number_id: str
+    *, access_token: str, waba_id: str, phone_number_id: str, app_secret: str | None = None
 ) -> dict:
     """Verify token access and number ownership; return the number's Graph record or raise
     MetaApiError."""
-    numbers = await whatsapp._request(
-        "GET",
-        f"{waba_id}/phone_numbers",
-        access_token=access_token,
-        params={"fields": "id,display_phone_number,verified_name", "limit": 100},
-    )
+    params = {"fields": "id,display_phone_number,verified_name", "limit": 100}
+    if app_secret:
+        # Meta rejects a wrong proof, so a secret from another app fails here instead of
+        # silently failing every webhook signature later.
+        params["appsecret_proof"] = hmac.new(app_secret.encode(), access_token.encode(), hashlib.sha256).hexdigest()
+    try:
+        numbers = await whatsapp._request(
+            "GET", f"{waba_id}/phone_numbers", access_token=access_token, params=params
+        )
+    except whatsapp.MetaApiError as error:
+        if "appsecret_proof" in error.message:
+            raise whatsapp.MetaApiError(400, {"error": {"code": error.code, "message": (
+                "The app secret doesn't match this access token's Meta app.")}}) from error
+        raise
     for number in numbers.get("data") or []:
         if str(number.get("id")) == phone_number_id:
             return number

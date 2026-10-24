@@ -5,15 +5,14 @@ from sqlmodel import SQLModel
 
 
 class ConnectionRequest(SQLModel):
-    access_token: str
     waba_id: str
     phone_number_id: str
-    app_secret: str
+    # Secrets never leave the API, so an edit leaves them blank to keep the stored ones.
+    access_token: Optional[str] = None
+    app_secret: Optional[str] = None
     webhook_verify_token: Optional[str] = None
 
-    @field_validator(
-        "access_token", "waba_id", "phone_number_id", "app_secret", mode="before"
-    )
+    @field_validator("waba_id", "phone_number_id", mode="before")
     @classmethod
     def _required(cls, value):
         value = str(value or "").strip()
@@ -28,7 +27,7 @@ class ConnectionRequest(SQLModel):
             raise ValueError("Must be the numeric ID shown in the Meta dashboard")
         return value
 
-    @field_validator("webhook_verify_token", mode="before")
+    @field_validator("access_token", "app_secret", "webhook_verify_token", mode="before")
     @classmethod
     def _blank_is_none(cls, value):
         value = (str(value).strip() if value is not None else "")
