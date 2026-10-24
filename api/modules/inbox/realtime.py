@@ -20,6 +20,8 @@ from modules.user_roles.model import Role
 
 logger = logging.getLogger(__name__)
 CHANNEL = "openping_inbox"
+# Template status changes are WABA-wide and carry a toast, so they get their own queue.
+TEMPLATES = ("templates",)
 AUTH_INTERVAL = 15
 router = APIRouter(prefix="/inbox", tags=["inbox"])
 
@@ -40,18 +42,23 @@ class InboxNotifications:
         if not listeners:
             self.listeners.pop(scope, None)
 
-    def publish(self, scope=None, *, kind="inbox.changed"):
+    def publish(self, scope=None, *, kind="inbox.changed", **data):
         groups = [self.listeners.get(scope, set())] if scope else list(self.listeners.values())
         for listeners in groups:
             for queue in listeners:
                 # Notifications only say "reload"; coalescing them loses nothing.
                 if queue.full():
                     queue.get_nowait()
-                queue.put_nowait({"type": kind})
+                queue.put_nowait({"type": kind, **data})
 
     def notified(self, connection, pid, channel, payload):
         try:
-            waba, number = json.loads(payload)
+            message = json.loads(payload)
+            if isinstance(message, dict) and isinstance(message.get("template"), str):
+                self.publish(TEMPLATES, kind="templates.changed", template=message["template"],
+                             status=message.get("status"), field=message.get("field"))
+                return
+            waba, number = message
             if isinstance(waba, str) and isinstance(number, str):
                 self.publish((waba, number))
         except (ValueError, TypeError):
@@ -140,7 +147,8 @@ async def live(websocket: WebSocket):
     if not notifications.available:
         await websocket.close(code=1013, reason="Live updates temporarily unavailable")
         return
-    queue = notifications.subscribe(scope)
+    channel = TEMPLATES if websocket.query_params.get("events") == "templates" else scope
+    queue = notifications.subscribe(channel)
     receive = asyncio.create_task(websocket.receive())
     pending = asyncio.create_task(queue.get())
     next_auth = monotonic() + AUTH_INTERVAL
@@ -192,7 +200,7 @@ async def live(websocket: WebSocket):
         with suppress(Exception):
             await websocket.close(code=1013, reason="Live updates temporarily unavailable")
     finally:
-        notifications.unsubscribe(scope, queue)
+        notifications.unsubscribe(channel, queue)
         receive.cancel()
         pending.cancel()
         await asyncio.gather(receive, pending, return_exceptions=True)

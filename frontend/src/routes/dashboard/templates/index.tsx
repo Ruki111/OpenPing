@@ -4,6 +4,7 @@ import { toast } from "sonner";
 
 import { API } from "@/lib/api";
 import { formatError } from "@/lib/api-error";
+import { TEMPLATES_CHANGED } from "@/lib/inbox-live";
 import { PageHeader, PlusDisc, card, outlineBtn, primaryBtn } from "@/components/op";
 import {
   TEMPLATE_TYPE_LABELS,
@@ -87,6 +88,12 @@ function TemplatesPage() {
   // Templates live on Meta, so pull them in on open instead of waiting for a Sync click.
   useEffect(() => {
     void onSync(true);
+  }, []);
+
+  useEffect(() => {
+    const reload = () => setRefreshKey((k) => k + 1);
+    window.addEventListener(TEMPLATES_CHANGED, reload);
+    return () => window.removeEventListener(TEMPLATES_CHANGED, reload);
   }, []);
 
   async function onDelete(id: number) {
