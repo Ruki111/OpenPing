@@ -3,6 +3,7 @@ import { useState } from "react";
 
 import { API } from "@/lib/api";
 import { redirectIfSignedIn } from "@/lib/auth";
+import { COUNTRIES } from "@/lib/countries";
 import { AuthLayout, authInput, authLabel, authLink, authPrimary } from "@/components/auth-layout";
 
 export const Route = createFileRoute("/signup")({
@@ -20,7 +21,7 @@ function SignupPage() {
     email: "",
     password: "",
     org_name: "",
-    phone_country_code: "",
+    phone_country: "",
     phone_number: "",
     address_country: "",
     address_postal_code: "",
@@ -30,8 +31,15 @@ function SignupPage() {
   const [loading, setLoading] = useState(false);
   const [verifyEmail, setVerifyEmail] = useState(false);
 
-  const set = (key: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) =>
+  const set = (key: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
     setForm((prev) => ({ ...prev, [key]: e.target.value }));
+  const phoneCountry = COUNTRIES.find((c) => c.iso === form.phone_country);
+
+  // The dialing code already says where they are, so prefill the address country.
+  function pickPhoneCountry(e: React.ChangeEvent<HTMLSelectElement>) {
+    const c = COUNTRIES.find((x) => x.iso === e.target.value);
+    setForm((prev) => ({ ...prev, phone_country: e.target.value, address_country: c?.name ?? prev.address_country }));
+  }
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -49,7 +57,7 @@ function SignupPage() {
           password: form.password,
           org_name: form.org_name,
           phone: {
-            country_code: form.phone_country_code,
+            country_code: phoneCountry?.dial ?? "",
             number: form.phone_number,
           },
           address: {
@@ -114,13 +122,29 @@ function SignupPage() {
         <Field label="Email" type="email" autoComplete="email" value={form.email} onChange={set("email")} />
         <Field label="Password" type="password" autoComplete="new-password" value={form.password} onChange={set("password")} />
         <Field label="Organization name" autoComplete="organization" value={form.org_name} onChange={set("org_name")} />
-        <div className="grid grid-cols-[7rem_1fr] gap-3">
-          <Field label="Country code" inputMode="numeric" value={form.phone_country_code} onChange={set("phone_country_code")} />
+        <div className="grid grid-cols-[10rem_1fr] gap-3">
+          <label className={`${authLabel} h-full`}>
+            <span className="leading-tight">Country code</span>
+            <select required className={`${authInput} mt-auto`} value={form.phone_country} onChange={pickPhoneCountry}>
+              <option value="" disabled>Select</option>
+              {COUNTRIES.map((c) => (
+                <option key={c.iso} value={c.iso}>+{c.dial} {c.name}</option>
+              ))}
+            </select>
+          </label>
           <Field label="Phone number" type="tel" autoComplete="tel-national" value={form.phone_number} onChange={set("phone_number")} />
         </div>
         <Field label="Address" autoComplete="address-line1" value={form.address_line_1} onChange={set("address_line_1")} />
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <Field label="Country" autoComplete="country-name" value={form.address_country} onChange={set("address_country")} />
+          <label className={`${authLabel} h-full`}>
+            <span className="leading-tight">Country</span>
+            <select required autoComplete="country-name" className={`${authInput} mt-auto`} value={form.address_country} onChange={set("address_country")}>
+              <option value="" disabled>Select</option>
+              {COUNTRIES.map((c) => (
+                <option key={c.iso} value={c.name}>{c.name}</option>
+              ))}
+            </select>
+          </label>
           <Field label="Postal code" autoComplete="postal-code" value={form.address_postal_code} onChange={set("address_postal_code")} />
         </div>
 
