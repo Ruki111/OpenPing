@@ -11,7 +11,6 @@ from modules.auth.route import router as auth_router
 from modules.broadcasts import consumer as broadcast_consumer
 from modules.broadcasts import queue as broadcast_queue
 from modules.broadcasts.route import router as broadcasts_router
-from modules.broadcasts.sender import backfill_sender_numbers
 from modules.contacts.route import router as contacts_router
 from modules.flow_workflow.route import router as flows_router
 from modules.db import init_db
@@ -45,7 +44,6 @@ async def lifespan(app: FastAPI):
     await clickhouse.init_clickhouse()
     async with AsyncSession(engine) as session:
         await load_whatsapp_connection(session, validate_environment=True)
-        await backfill_sender_numbers(session)
     worker = asyncio.create_task(broadcast_consumer.run_forever())
     inbox = asyncio.create_task(inbox_worker.run_forever())
     webhooks = asyncio.create_task(webhook_worker.run_forever())
