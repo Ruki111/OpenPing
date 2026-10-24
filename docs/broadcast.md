@@ -17,12 +17,12 @@ flowchart TB
         IW -->|"every number +<br/>its row's columns"| R1[("<b>Redis</b><br/>the upload's list")]
     end
 
-    subgraph L2["2. SEND A BROADCAST: one send job, the worker does the rest"]
+    subgraph L2["2. SEND A BROADCAST: one Temporal workflow per broadcast"]
         direction LR
         U2(["👤 User<br/>presses Send"]) --> A2["<b>API</b>"]
-        A2 -->|"send job:<br/>broadcast id"| Q2[/"<b>RabbitMQ</b><br/>queue send.&lt;number&gt;"/]
-        Q2 -->|"one broadcast per<br/>number at a time"| BW[["<b>Broadcast worker</b><br/>500 at a time"]]
-        R2[("<b>Redis</b><br/>the upload's list")] -->|"next 500 +<br/>their columns"| BW
+        A2 -->|"start workflow<br/>broadcast-&lt;id&gt;"| Q2[/"<b>Temporal</b>"/]
+        Q2 -->|"one chunk per number<br/>at a time"| BW[["<b>Worker</b><br/>(flow-worker)"]]
+        R2[("<b>Redis</b><br/>the upload's list")] -->|"next chunk +<br/>their columns"| BW
         P2[("<b>PostgreSQL</b>")] <-->|"numbers, opt-outs,<br/>progress"| BW
         BW -->|"messages, paced to<br/>the number's limit"| M2{{"<b>Meta</b><br/>WhatsApp"}}
         BW -->|"result per<br/>contact"| C2[("<b>ClickHouse</b>")]
@@ -43,13 +43,14 @@ flowchart TB
 
 | Store | Owns |
 | --- | --- |
-| PostgreSQL | Contacts, templates, broadcast decisions, progress, and leases |
+| PostgreSQL | Contacts, templates, broadcast status (for the UI) and per-contact progress |
+| Temporal | Each broadcast's lifecycle: schedule, sending, backoffs, pause/resume/cancel, reminders |
 | Redis | Each upload's audience and per-contact file values |
-| RabbitMQ | Import batches, broadcast jobs, and confirmed webhook intake |
+| RabbitMQ | Import batches, inbox-reply jobs, and confirmed webhook intake |
 | ClickHouse | Message events, webhook archives, and delivery reports |
 
-The overview illustrates the original 500-contact chunks. Current consumers
-use smaller campaign slices to share the sender with the [inbox](inbox.md).
+A chunk is about one second of sending (at most `BROADCAST_CHUNK_SIZE`), so waiting
+[inbox](inbox.md) replies go out between chunks.
 
 ## Import an audience
 
@@ -111,12 +112,11 @@ flowchart TD
     D --> E{"Valid, and within the full daily<br/>limit or on_limit: skip?"}
     E -- No --> F["Return validation error; do not queue"]
     E -- Yes --> G["Commit QUEUED broadcast<br/>Snapshot WABA and sending number"]
-    G --> H{"Send now?"}
-    H -- Yes --> I["Publish to send.number queue"]
-    H -- No --> J["Wait in PostgreSQL until run_after"]
-    J --> K["Scheduler publishes due work"]
-    K --> I
-    I --> L["Worker claims before sending"]
+    G --> H["Start workflow broadcast-&lt;id&gt;"]
+    H --> I{"run_after<br/>in the future?"}
+    I -- Yes --> J["Durable timer until run_after<br/>(cancel wakes it)"]
+    J --> K
+    I -- No --> K["Validate again, check the daily limit, send"]
 ```
 
 `contact.<field>` resolves from the upload row first, then the contact. Other
@@ -124,8 +124,9 @@ values are literals shared by everyone. Missing recipient values fail that
 recipient alone. Picked contacts become an upload using the same send path.
 
 Preview sends nothing; test-send sends a real message to one contact.
-Creating a campaign does not send from the HTTP request. If publication fails,
-its saved `QUEUED` row lets the scheduler publish it later.
+Creating a campaign does not send from the HTTP request. If Temporal is down
+when it is created, its saved `QUEUED` row is started when the worker next
+starts.
 
 ### Optional reminder
 
@@ -137,48 +138,54 @@ skips (`SKIPPED`) anyone whose first message wasn't SENT/DELIVERED/READ, or who
 messaged the number after it was sent (`inbox_conversations.last_inbound_at`).
 A broadcast that completes again (re-sending unknowns) keeps its one reminder,
 pushed back 24 hours if it hasn't started. If ClickHouse is down when replies
-are checked, the chunk waits as retries and nothing is sent.
+are checked, the chunk goes back as retries, nothing is sent, and the step is
+retried.
 Paused, failed or cancelled broadcasts queue none until they complete.
 
-## Share the sending number
+## Run the broadcast
+
+Each broadcast is one workflow, `broadcast-<id>`
+([workflow](../api/modules/temporal/workflows/broadcast_workflow.py)). It is the
+only writer of `broadcasts.status`, which the UI reads.
 
 ```mermaid
 flowchart TD
-    A["Broadcast job for a number"] --> B{"Acquire shared<br/>PostgreSQL sender turn?"}
-    B -- Busy --> C["Leave due work for republishing"]
-    B -- Acquired --> D["Service bounded interactive inbox work"]
-    D --> E{"Claim due broadcast<br/>with a valid lease?"}
-    E -- No --> F["Release sender turn"]
-    E -- Yes --> G["Recover interrupted work;<br/>check stores, sender, and daily allowance"]
-    G --> H["Take retries first, then untaken contacts<br/>Commit in_flight before network calls"]
-    H --> I["Send a bounded campaign slice<br/>using the shared per-number rate budget"]
-    I --> J["Record results in ClickHouse<br/>Clear recorded in_flight contacts"]
-    J --> K{"More work and<br/>no blocking error?"}
-    K -- Yes --> L["Requeue campaign; keep its place"]
-    K -- No --> M["Complete, pause, or back off"]
-    L --> F
-    M --> F
+    A["QUEUED: timer until run_after"] --> B["Validate: template approved,<br/>connection, WABA, number, audience"]
+    B -- problem --> F["FAILED"]
+    B --> C{"Daily limit"}
+    C -- "over the full limit" --> P["PAUSED"]
+    C -- "no room today" --> W1["WAITING 1 h, then check again"] --> B
+    C -- ok --> S["SENDING: send_chunk"]
+    S -- "more" --> S
+    S -- "Meta rate limit" --> W2["WAITING 2 min"] --> B
+    S -- "account or template refused" --> P
+    S -- "done" --> D["COMPLETED; queue the reminder<br/>and start its workflow"]
+    P -- "Resume" --> B
 ```
 
-Different numbers can send in parallel. A number shares exclusion and pacing
-between inbox and broadcast traffic. A lease and conditional progress updates
-prevent competing workers from taking the same recipients.
+`send_chunk` ([sender](../api/modules/broadcasts/sender.py)) takes the number's
+shared PostgreSQL sender turn, sends waiting inbox replies, recovers anything a
+previous attempt left in flight, takes the next contacts with a
+compare-and-set (retries first), sends them, and records the results. Different
+numbers send in parallel. Two broadcasts on one number take turns chunk by chunk.
 
 | Limit | Behavior |
 | --- | --- |
 | Throughput | Pace at 90% of the detected limit; unknown levels use the standard fallback |
-| Daily allowance exhausted (`on_limit: wait`, default) | Keep queued and recheck; pause if remaining work exceeds the full limit |
+| Daily allowance exhausted (`on_limit: wait`, default) | `WAITING` and rechecked hourly; `PAUSED` if remaining work exceeds the full limit |
 | Daily allowance exhausted (`on_limit: skip`) | Send to as many as fit now, then record the rest `SKIPPED` and complete |
 | `BROADCAST_RATE_LIMIT` / `BROADCAST_CONCURRENCY` | Lower sending rate or cap in-flight calls; `0` selects automatically |
-| `INBOX_BROADCAST_SLICE_SECONDS` | Bounds normal campaign slices; defaults to one second |
-| `BROADCAST_CHUNK_SIZE` | Contacts taken per chunk (default 500); also the most a crash can leave UNKNOWN |
-| `BROADCAST_SCHEDULER_BATCH` | Due broadcasts published per scheduler tick (default 500) |
+| `INBOX_BROADCAST_SLICE_SECONDS` | Seconds of sending per chunk; defaults to one second |
+| `BROADCAST_CHUNK_SIZE` | Most contacts per chunk (default 500); also the most a crash can leave UNKNOWN |
 | `IMPORT_CHUNK_SIZE` | Contact-import rows per queued batch (default 5000) |
 
-Daily usage includes accepted broadcasts and inbox templates recorded by
-OpenPing. Overlapping recipients can overcount; activity outside OpenPing is
-unseen. An unreadable limit is logged and sending continues with fallback
-pacing.
+The daily limit is checked whenever sending (re)starts. Daily usage includes
+accepted broadcasts and inbox templates recorded by OpenPing. Overlapping
+recipients can overcount; activity outside OpenPing is unseen. An unreadable
+limit is logged and sending continues with fallback pacing.
+
+Pacing is per number inside the worker process, so run one worker process. A
+second one needs a shared limiter or a task queue per number.
 
 ## Decide each send's outcome
 
@@ -191,7 +198,7 @@ flowchart TD
     D -- Yes --> F["Paced Meta request<br/>with broadcast:contact callback data"]
     F --> G{"Provider outcome"}
     G -- "Accepted with message ID" --> H["ACCEPTED event<br/>Shown as SENT"]
-    G -- "Explicit rate-limit rejection" --> I["Retry recipient;<br/>requeue campaign with backoff"]
+    G -- "Explicit rate-limit rejection" --> I["Retry recipient;<br/>WAITING, then resume"]
     G -- "Account or template rejection" --> J["Retry recipient;<br/>PAUSE until corrected"]
     G -- "Timeout, 5xx, or missing message ID" --> K["UNKNOWN<br/>Never retry automatically"]
     G -- "Permanent recipient rejection" --> L["FAILED; continue with others"]
@@ -236,15 +243,12 @@ delivery. A callback must match the broadcast's WABA to update its report.
 
 ## Recover after interruption
 
-The original crash diagram uses 500-contact chunks; the same recovery rule
-applies to smaller slices.
-
 ```mermaid
 flowchart TD
-    A["Worker takes 500 contacts<br/>taken_through moves, in_flight = the 500"] --> B["Sends to Meta<br/>results recorded every 100"]
+    A["send_chunk takes contacts<br/>taken_through moves, in_flight = the chunk"] --> B["Sends to Meta<br/>results recorded every 100"]
     B --> C{"Worker dies<br/>mid-chunk?"}
     C -- no --> D["Results to ClickHouse<br/>in_flight cleared"] --> A
-    C -- yes --> E["Lease expires after 60 s<br/>another worker claims the broadcast"]
+    C -- yes --> E["Heartbeats stop; after 30 s<br/>Temporal retries the step on another worker"]
     E --> F["Recover: each in_flight contact<br/>with no ClickHouse row yet → UNKNOWN<br/>nothing is resent"]
     F --> G["in_flight cleared<br/>carry on after taken_through"] --> A
     F -.-> H["If Meta did get it, its webhook<br/>(with callback data) turns<br/>UNKNOWN into SENT / DELIVERED"]
@@ -252,22 +256,23 @@ flowchart TD
 
 | Situation | Response |
 | --- | --- |
-| Hard crash | Expired lease permits takeover; unrecorded taken contacts become UNKNOWN |
-| Graceful shutdown | Keep known results, retry unstarted sends, mark interrupted requests UNKNOWN |
-| ClickHouse unavailable before sending | Wait without sending |
-| Recording fails after sending | Retain in_flight; resume recovers uncertain outcomes |
-| Redis unavailable | Wait and retry; a lost audience requires a new upload |
-| Duplicate job | Claim/progress checks prevent a second send |
+| Hard crash | Temporal retries the step after 30 s without heartbeats; unrecorded taken contacts become UNKNOWN |
+| Graceful shutdown (SIGTERM) | Keep known results, retry unstarted sends, mark interrupted requests UNKNOWN; the next worker continues at once |
+| ClickHouse or Redis unavailable | The step fails and Temporal retries it with backoff; after about 10 minutes the broadcast is `FAILED` and Resume continues it |
+| Recording fails after sending | Retain in_flight; the retry recovers uncertain outcomes |
+| A lost audience | `FAILED`; upload the file again |
+| Started twice | One workflow per broadcast; compare-and-set progress prevents a second send |
 
 | Operator action | Effect |
 | --- | --- |
-| Pause | Stop further dispatch as the worker observes the change; requests already sent may finish |
+| Pause | The row is set, then the workflow is signalled; it stops after the current chunk (about a second) |
 | Cancel | Final; pending recipients are not sent |
-| Resume | Continue retries and untaken contacts; skip uncertain outcomes |
+| Resume | Wakes the workflow, or starts a new run; continues retries and untaken contacts, skipping uncertain outcomes |
 | Resend unknown | Explicitly allow uncertain recipients to retry; may duplicate messages and charges |
 
-These actions need the retained audience. Once it expires, upload the file
-again to create another broadcast.
+Pause and cancel are also read from the row at every chunk, so they hold even
+if the signal is lost. These actions need the retained audience. Once it
+expires, upload the file again to create another broadcast.
 
 ## Read the dashboard correctly
 
@@ -293,7 +298,8 @@ Each contact contributes only its strongest event to the counts:
 | Imports and audience cleanup | [uploads](../api/modules/uploads/), [file reader](../api/modules/uploads/reader.py) |
 | Create, actions, and reports | [broadcast controller](../api/modules/broadcasts/controller.py), [routes](../api/modules/broadcasts/route.py) |
 | Payloads and dispatch | [payload builder](../api/modules/broadcasts/payload.py), [sender](../api/modules/broadcasts/sender.py) |
-| Queues and due work | [queue](../api/modules/broadcasts/queue.py), [consumer](../api/modules/broadcasts/consumer.py) |
+| Lifecycle | [workflow](../api/modules/temporal/workflows/broadcast_workflow.py), [activities](../api/modules/temporal/activities/broadcast.py), [worker](../api/modules/temporal/workers/flow_worker.py), [start/signal](../api/modules/broadcasts/queue.py) |
+| Inbox-reply jobs | [consumer](../api/modules/broadcasts/consumer.py) |
 | Limits and shared sender | [pacing](../api/modules/broadcasts/pacing.py), [allowance](../api/modules/broadcasts/allowance.py), [coordinator](../api/modules/inbox/coordinator.py) |
 | Receipt processing and reports | [webhook worker](../api/modules/webhooks/worker.py), [analytics](../api/modules/analytics/) |
 
