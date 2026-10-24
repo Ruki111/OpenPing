@@ -617,6 +617,9 @@ async def _send_chunk(session: AsyncSession, broadcast_id: int, number: str, bud
     await _cas(session, _RECORDED, id=broadcast_id, ids=ids, again=again)
     # What Meta may have counted: opted out, failed and throttled weren't sent.
     counted = sum(t.row is not None and t.row["status"] in ("ACCEPTED", "UNKNOWN") for t in targets)
+    # An operator's pause or cancel wins over whatever this chunk ran into.
+    if stopped := await _stopped(session, broadcast):
+        return stopped, counted
     if account := next((t for t in targets if t.retry == "account"), None):
         logger.warning("Broadcast %s paused: Meta refused the send: %s. Fix it, then press Resume.",
                        broadcast_id, account.error)
