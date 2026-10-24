@@ -63,6 +63,7 @@ class BroadcastWorkflow:
                 return await self._save("CANCELLED")
 
         while not self.cancelled:
+            self.woken = False
             if self.paused:
                 await self._save("PAUSED")
                 await workflow.wait_condition(lambda: not self.paused or self.cancelled)
@@ -81,7 +82,9 @@ class BroadcastWorkflow:
 
             budget = allowance.budget
             await self._save("SENDING")
-            while not (self.paused or self.cancelled):
+            # A resume (even one that lands with a pause inside the same chunk) goes back through
+            # validation, which also writes SENDING over the QUEUED the resume endpoint set.
+            while not (self.paused or self.cancelled or self.woken):
                 chunk: Chunk = await self._act(
                     broadcast_send_chunk, self.id, budget,
                     start_to_close_timeout=timedelta(minutes=10), heartbeat_timeout=timedelta(seconds=30),

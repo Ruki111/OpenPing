@@ -32,9 +32,9 @@ def check(label: str, ok: bool) -> None:
 class Stub:
     """Scripted activity results, and a log of what the workflow did."""
 
-    def __init__(self, *, due=(0,), allowance=("ok",), chunks=("done",), broken=False):
+    def __init__(self, *, due=(0,), allowance=("ok",), chunks=("done",), broken=False, chunk_seconds=0.05):
         self.due, self.allowance, self.chunks = list(due), list(allowance), list(chunks)
-        self.broken = broken
+        self.broken, self.chunk_seconds = broken, chunk_seconds
         self.log: list[str] = []
         self.statuses: list[str] = []
 
@@ -58,7 +58,7 @@ class Stub:
             if self.broken:
                 raise ApplicationError("ClickHouse is down")
             self.log.append("chunk")
-            await asyncio.sleep(0.05)
+            await asyncio.sleep(self.chunk_seconds)
             return Chunk(self.chunks.pop(0) if len(self.chunks) > 1 else self.chunks[0])
 
         @activity.defn(name="broadcast_save_status")
@@ -119,6 +119,19 @@ async def main() -> int:
 
         await run(env, stub, pause_then_resume)
         check("resume: finished after resuming", stub.log[-1] == "complete" and stub.statuses[-1] == "SENDING")
+
+        # 3b. Pause and Resume inside one chunk: the Resume endpoint left the row QUEUED, so the
+        # workflow must go back through validation and write SENDING again, not keep looping.
+        stub = Stub(chunks=("more", "more", "done"), chunk_seconds=1.0)
+
+        async def pause_and_resume(env, handle):
+            await asyncio.sleep(0.3)
+            await handle.signal(BroadcastWorkflow.pause)
+            await handle.signal(BroadcastWorkflow.resume)
+
+        await run(env, stub, pause_and_resume)
+        check("pause+resume in one chunk: validated again and SENDING written again",
+              stub.statuses == ["SENDING", "SENDING"] and stub.log.count("prepare") == 2 and stub.log[-1] == "complete")
 
         # 4. Cancel while scheduled: ends at once, nothing sent.
         stub = Stub(due=(86400,))
