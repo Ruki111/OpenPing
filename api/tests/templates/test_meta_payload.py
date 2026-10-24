@@ -7,6 +7,7 @@ from pydantic import ValidationError
 
 from modules.templates.meta_payload import (
     from_meta_components,
+    merge_media_handles,
     to_meta_components,
     to_stored_components,
 )
@@ -291,6 +292,21 @@ def main() -> int:
         except ValidationError:
             continue
         failures.append(f"accepted a payload Meta rejects: {label}")
+
+    # Meta re-signs header CDN URLs on every read; that alone must not look like an edit.
+    cdn = "https://scontent.whatsapp.net/v/a.jpg?_nc_gid="
+    merged = merge_media_handles(
+        {"header": {"format": "IMAGE", "example": cdn + "new"}},
+        {"header": {"format": "IMAGE", "example": cdn + "old"}},
+    )
+    if merged["header"]["example"] != cdn + "old":
+        failures.append("re-signed header URL counted as a change")
+    moved = merge_media_handles(
+        {"header": {"format": "IMAGE", "example": "https://scontent.whatsapp.net/v/b.jpg"}},
+        {"header": {"format": "IMAGE", "example": cdn + "old"}},
+    )
+    if moved["header"]["example"] != "https://scontent.whatsapp.net/v/b.jpg":
+        failures.append("a replaced header image kept the old URL")
 
     for line in failures:
         print("FAIL", line)

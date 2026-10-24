@@ -408,12 +408,15 @@ def merge_media_handles(mapped: dict, stored: dict | None) -> dict:
     def keep(new: dict | None, old) -> None:
         if not isinstance(new, dict) or not isinstance(old, dict):
             return
-        if _is_upload_handle(new.get("example")) or not _is_upload_handle(
-            old.get("example")
-        ):
+        if new.get("format") != old.get("format"):
             return
-        if new.get("format") == old.get("format"):
-            new["example"] = old["example"]
+        fresh, saved = new.get("example"), old.get("example")
+        if _is_upload_handle(fresh) or not isinstance(saved, str):
+            return
+        # Meta re-signs CDN URLs on every read; the same asset must not count as a change.
+        same_asset = isinstance(fresh, str) and fresh.split("?")[0] == saved.split("?")[0]
+        if _is_upload_handle(saved) or same_asset:
+            new["example"] = saved
 
     keep(mapped.get("header"), stored.get("header"))
 
