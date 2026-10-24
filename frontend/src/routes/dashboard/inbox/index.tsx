@@ -3,7 +3,9 @@ import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { ArrowDown, Check, CheckCheck, LoaderCircle, MessageCircle, Paperclip, Reply, Search, Send, X } from "lucide-react";
 import { API } from "@/lib/api";
 import { connectInboxLive, type InboxLiveState } from "@/lib/inbox-live";
+import type { TemplateComponents } from "@/lib/template-preview";
 import { Avatar, Soon } from "@/components/op";
+import { TemplatePreview } from "@/components/template-preview";
 
 export const Route = createFileRoute("/dashboard/inbox/")({
   // ?c=<conversation id> opens that chat, e.g. from Message on the Contacts page.
@@ -31,7 +33,7 @@ type Thread = { conversation: Conversation; messages: Message[]; broadcasts: Bro
 // From GET /broadcasts/templates: the API derives which values each template needs.
 type Template = {
   id: number; name: string; language: string; category: string; sendable: boolean; reason: string | null;
-  components: { body?: { text?: string }; header?: { text?: string; format?: string } } | null;
+  components: TemplateComponents | null;
   variables: { header: { tokens: string[]; media: boolean; location: boolean }; body: { tokens: string[] }; buttons: { index: number; label: string }[] };
 };
 type Values = { header: Record<string, string>; body: Record<string, string>; buttons: Record<string, string> };
@@ -436,15 +438,6 @@ function missingValues(t: Template, v: Values) {
   ];
 }
 
-// {{1}} / {{name}} in the template text, swapped for whatever has been typed so far.
-function fill(text: string, values: Record<string, string>) {
-  return text.split(/(\{\{\s*[\w.]+\s*\}\})/).map((part, i) => {
-    const key = part.match(/^\{\{\s*([\w.]+)\s*\}\}$/)?.[1];
-    if (!key) return part;
-    return values[key]?.trim() ? <b key={i} className="font-semibold text-[var(--op-rust-2)]">{values[key]}</b> : <span key={i} className="rounded bg-[var(--op-peach)] px-1 font-mono text-[12px] text-[var(--op-rust)]">{part}</span>;
-  });
-}
-
 function TemplatePicker({ templates, template, values, disabled, required, onPick, onChange, onClose }: {
   templates: Template[]; template?: Template; values: Values; disabled: boolean; required: boolean;
   onPick: (id: string) => void; onChange: (section: keyof Values, key: string, value: string) => void; onClose: () => void;
@@ -468,10 +461,7 @@ function TemplatePicker({ templates, template, values, disabled, required, onPic
     </div>
     {required && !template && <p className="m-0 text-xs text-[var(--op-warn)]">Their last message was over 24 hours ago, so WhatsApp only allows an approved template.</p>}
     {template && <>
-      {template.components?.body?.text && <p className="m-0 rounded-xl bg-[var(--op-card)] px-3 py-2.5 text-[13px] leading-[1.5] whitespace-pre-wrap text-[var(--op-ink-2)] shadow-[inset_0_0_0_1px_var(--op-line)]">
-        {template.components.header?.format === "TEXT" && template.components.header.text && <b className="mb-1 block font-semibold text-[var(--op-ink)]">{fill(template.components.header.text, values.header)}</b>}
-        {fill(template.components.body.text, values.body)}
-      </p>}
+      <TemplatePreview components={template.components} values={{ header: values.header, body: values.body }} />
       {inputs.length > 0 && <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         {inputs.map((x) => <label key={`${x.section}-${x.key}`} className="flex flex-col gap-1 text-xs font-medium text-[var(--op-ink-3)]">{x.label}<input value={values[x.section][x.key] ?? ""} disabled={disabled} onChange={(e) => onChange(x.section, x.key, e.target.value)} className={field} /></label>)}
       </div>}
