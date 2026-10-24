@@ -84,6 +84,11 @@ function TemplatesPage() {
       .finally(() => setLoading(false));
   }, [refreshKey]);
 
+  // Templates live on Meta, so pull them in on open instead of waiting for a Sync click.
+  useEffect(() => {
+    void onSync(true);
+  }, []);
+
   async function onDelete(id: number) {
     try {
       const res = await fetch(`${API}/templates/${id}`, {
@@ -103,7 +108,8 @@ function TemplatesPage() {
   }
 
   // Reconcile changes and import templates created outside OpenPing.
-  async function onSync() {
+  // Quiet runs (on page open) skip the "up to date" toast; errors still show so an empty list is explained.
+  async function onSync(quiet = false) {
     setSyncing(true);
     try {
       const res = await fetch(`${API}/templates/sync`, {
@@ -120,6 +126,7 @@ function TemplatesPage() {
 
       const updated = data.updated?.length ?? 0;
       const imported = data.imported?.length ?? 0;
+      if (quiet && !updated && !imported) return;
       toast.success(
         updated || imported
           ? `${updated} updated, ${imported} imported`
@@ -153,7 +160,7 @@ function TemplatesPage() {
           <PlusDisc />
           New template
         </Link>
-        <button type="button" className={outlineBtn} onClick={onSync} disabled={syncing}>
+        <button type="button" className={outlineBtn} onClick={() => onSync()} disabled={syncing}>
           {syncing ? "Syncing…" : "Sync status"}
         </button>
       </PageHeader>
