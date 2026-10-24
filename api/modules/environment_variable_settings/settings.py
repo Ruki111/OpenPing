@@ -75,8 +75,6 @@ class Settings(BaseSettings):
     import_chunk_size: PositiveInt = 5000
     # Contacts a broadcast takes per chunk; also how many a crash can leave UNKNOWN.
     broadcast_chunk_size: PositiveInt = 500
-    # Due broadcasts the scheduler publishes per tick.
-    broadcast_scheduler_batch: PositiveInt = 500
     # Webhooks the worker takes from RabbitMQ at once (its prefetch).
     webhook_batch_size: PositiveInt = 500
 

@@ -147,8 +147,7 @@ function BroadcastPage() {
   const status = broadcast?.status ?? "";
   const idle = !!broadcast && status !== "SENDING" && status !== "CANCELLED";
   const scheduled =
-    broadcast && status === "QUEUED" && !broadcast.sender_hold &&
-    new Date(broadcast.run_after) > new Date();
+    broadcast && status === "QUEUED" && new Date(broadcast.run_after) > new Date();
 
   const sent = (counts.SENT ?? 0) + (counts.DELIVERED ?? 0) + (counts.READ ?? 0);
   const delivered = (counts.DELIVERED ?? 0) + (counts.READ ?? 0);
@@ -202,7 +201,7 @@ function BroadcastPage() {
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {status === "QUEUED" || status === "SENDING" ? (
+          {status === "QUEUED" || status === "SENDING" || status === "WAITING" ? (
             <button type="button" className={`${pill} border-[var(--op-rust)] bg-transparent text-[var(--op-rust)]`} onClick={() => act("pause", "Paused")} disabled={busy}>Pause</button>
           ) : null}
           {pending > 0 && (status === "PAUSED" || status === "FAILED") ? (
@@ -211,7 +210,7 @@ function BroadcastPage() {
           {unknown > 0 && idle ? (
             <button type="button" className={`${pill} border-[var(--op-rust)] bg-transparent text-[var(--op-rust)]`} onClick={() => onRetry(true)} disabled={busy}>{`Re-send ${unknown} unknown`}</button>
           ) : null}
-          {status === "QUEUED" || status === "SENDING" || status === "PAUSED" ? (
+          {status === "QUEUED" || status === "SENDING" || status === "WAITING" || status === "PAUSED" ? (
             <button type="button" className={`${pill} border-[var(--op-bad-line)] bg-[var(--op-bad-bg)] text-[var(--op-bad)]`} onClick={onCancel} disabled={busy}>Cancel</button>
           ) : null}
           {broadcast ? (

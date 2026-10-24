@@ -696,8 +696,8 @@ async def export_broadcast(
     )
 
 
-_PAUSABLE = ("QUEUED", "SENDING")
-_CANCELLABLE = ("QUEUED", "SENDING", "PAUSED")
+_PAUSABLE = ("QUEUED", "SENDING", "WAITING")
+_CANCELLABLE = ("QUEUED", "SENDING", "WAITING", "PAUSED")
 
 
 async def _set_status(

@@ -26,10 +26,6 @@ services:
       # container needs its own user.
       RABBITMQ_DEFAULT_USER: openping
       RABBITMQ_DEFAULT_PASS: openping
-      # One send job is a whole campaign and stays unacked while it sends,
-      # which outlasts the default 30-minute consumer timeout. See
-      # docs/Messaging/queue-decision.md.
-      RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS: "-rabbit consumer_timeout undefined"
     ports:
       - "5672:5672"
       - "15672:15672"

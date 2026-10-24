@@ -39,29 +39,18 @@ class Broadcast(SQLModel, table=True):
     # contact; other values are literals.
     variables: dict = Field(default_factory=dict, sa_column=Column(JSONB, nullable=False))
 
-    # Worker completion is separate from recipient delivery. Throttles requeue with run_after;
-    # operator actions pause or cancel.
+    # Written by the broadcast's workflow, for the UI: QUEUED, SENDING, WAITING (backing off),
+    # PAUSED, COMPLETED, FAILED or CANCELLED. Separate from recipient delivery.
     status: str = Field(default="QUEUED", index=True)
-    # When the worker may pick this up. A future value is either a schedule or
-    # a rate-limit backoff — one column, because both just mean "not yet".
+    # When it starts (a schedule or a reminder's delay), or when a WAITING broadcast retries.
     run_after: datetime = Field(
         default_factory=utcnow, sa_column=Column(DateTime(timezone=True), nullable=False)
     )
-    # Sending number snapshotted at creation; serializes broadcasts and selects their queue. Legacy
-    # rows may be NULL.
+    # Sending number snapshotted at creation. NULL sends from the connected number.
     phone_number_id: Optional[str] = None
-    # When a job for this broadcast was last confirmed by RabbitMQ. The
-    # scheduler republishes once the broadcast is due again after this.
-    published_at: Optional[datetime] = Field(
-        default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
-    )
-    # Set while QUEUED in a backoff or a daily-limit wait: the number stays
-    # this broadcast's, so nothing queued behind it starts first. Cleared on claim.
-    sender_hold: bool = Field(default=False)
     # Over Meta's daily limit: "wait" until there is room for everyone, or "skip": send to as many
     # as fit now and mark the rest SKIPPED.
     on_limit: str = "wait"
-    lease_generation: int = Field(default=0)
     total: int = Field(default=0)
 
     # Last contact ID taken; compare-and-set progress prevents workers taking the same contact

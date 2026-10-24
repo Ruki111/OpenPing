@@ -62,7 +62,7 @@ async def _numbers_to_consume() -> set[str]:
                 await session.exec(
                     select(Broadcast.phone_number_id)
                     .where(
-                        Broadcast.status.in_(("QUEUED", "SENDING")),
+                        Broadcast.status.in_(("QUEUED", "SENDING", "WAITING")),
                         Broadcast.phone_number_id.is_not(None),
                     )
                     .distinct()
