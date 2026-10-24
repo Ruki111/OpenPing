@@ -8,3 +8,5 @@ const names = new Intl.DisplayNames(["en"], { type: "region" });
 export const COUNTRIES = DIAL.split(" ")
   .map((s) => ({ iso: s.slice(0, 2), dial: s.slice(2), name: names.of(s.slice(0, 2)) ?? s.slice(0, 2) }))
   .sort((a, b) => a.name.localeCompare(b.name));
+
+export type Country = (typeof COUNTRIES)[number];
