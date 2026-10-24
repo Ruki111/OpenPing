@@ -1237,6 +1237,8 @@ async def run() -> int:
     settings.meta_waba_id = f"waba-{RUN}"
     settings.meta_phone_number_id = f"pnid-{RUN}"
     settings.meta_use_mm_lite = True
+    # Webhooks are signed with it; never rely on a developer .env having one.
+    settings.meta_app_secret = "broadcasts-test-secret"
     import main
 
     skip_rabbitmq()
