@@ -82,7 +82,6 @@ async def run():
 
     app = FastAPI()
     app.add_middleware(AuthenticationMiddleware)
-    app.include_router(realtime.router)
     app.include_router(route.router)
     listener = asyncio.create_task(realtime.notifications.run())
     second = realtime.InboxNotifications()

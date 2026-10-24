@@ -6,7 +6,7 @@ from contextlib import suppress
 from time import monotonic
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from fastapi import WebSocket, WebSocketDisconnect
 from jwt import InvalidTokenError
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -26,7 +26,6 @@ def templates_channel(waba: str) -> tuple[str, str]:
     return ("templates", waba)
 
 AUTH_INTERVAL = 15
-router = APIRouter(prefix="/inbox", tags=["inbox"])
 
 
 class InboxNotifications:
@@ -136,7 +135,6 @@ async def authorized_scope(token):
         return waba, number
 
 
-@router.websocket("/live")
 async def live(websocket: WebSocket):
     # HTTP middleware does not authenticate WebSockets; validate cookies and Origin explicitly.
     if not allowed_origin(websocket):

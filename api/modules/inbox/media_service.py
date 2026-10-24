@@ -11,16 +11,15 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 import httpx
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi import HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from modules.inbox.service import active_scope, inbox_session
+from modules.inbox.service import active_scope
 from modules.environment_variable_settings import settings
 from modules.inbox.model import MediaAsset
 from modules.whatsapp import client_service as whatsapp
 
-router = APIRouter(prefix="/inbox/media", tags=["inbox"])
 LIMITS = {"image": 5 * 1024**2, "audio": 16 * 1024**2, "video": 16 * 1024**2, "document": 100 * 1024**2, "sticker": 100 * 1024}
 MIMES = {
     "image": {"image/jpeg", "image/png"}, "audio": {"audio/aac", "audio/amr", "audio/mpeg", "audio/mp4", "audio/ogg"},
@@ -138,8 +137,7 @@ def checksum_matches(expected, actual):
     return expected in {actual.hex(), base64.b64encode(actual).decode()}
 
 
-@router.post("", status_code=201)
-async def upload(file: UploadFile = File(), kind: str = Query(), session: AsyncSession = Depends(inbox_session)):
+async def upload(file: UploadFile, kind: str, session: AsyncSession):
     if not settings.inbox_media_enabled:
         raise HTTPException(409, "Attachments are not enabled")
     waba, number, _ = await active_scope(session)
@@ -179,8 +177,7 @@ async def upload(file: UploadFile = File(), kind: str = Query(), session: AsyncS
     return {"id": asset_id, "state": "READY", "kind": kind, "filename": asset.filename}
 
 
-@router.get("/{asset_id}")
-async def download(asset_id: str, session: AsyncSession = Depends(inbox_session)):
+async def download(asset_id: str, session: AsyncSession):
     asset = await session.get(MediaAsset, asset_id)
     waba, number, _ = await active_scope(session)
     if not asset or (asset.waba_id, asset.phone_number_id) != (waba, number):
@@ -262,8 +259,7 @@ async def provider_upload(asset, *, client=None, access_token=None):
     return str(result["id"])
 
 
-@router.post("/{asset_id}/retry", status_code=202)
-async def retry_download(asset_id: str, session: AsyncSession = Depends(inbox_session)):
+async def retry_download(asset_id: str, session: AsyncSession):
     from sqlmodel import select
     from modules.inbox.model import Conversation, MessageKey
     from modules.inbox.service import changed

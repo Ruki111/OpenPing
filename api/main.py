@@ -29,9 +29,8 @@ from modules.whatsapp.route import router as whatsapp_router
 
 from modules.inbox.upload_guard_utility import InboxUploadGuard
 from modules.inbox.route import router as inbox_router
-from modules.inbox.media_service import router as inbox_media_router
 from modules.inbox import worker_service as inbox_worker
-from modules.inbox.realtime_service import notifications, router as inbox_live_router
+from modules.inbox.realtime_service import notifications
 from modules.webhooks import worker_service as webhook_worker
 
 logger = logging.getLogger(__name__)
@@ -82,8 +81,6 @@ app.include_router(uploads_router)
 app.include_router(webhooks_router)
 app.include_router(whatsapp_router)
 app.include_router(inbox_router)
-app.include_router(inbox_live_router)
-app.include_router(inbox_media_router)
 
 
 @app.get("/health")

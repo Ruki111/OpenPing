@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 import httpx
 from typing import Literal
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, Request, UploadFile, WebSocket
 from pydantic import BaseModel, ConfigDict, Field as PydanticField, model_validator
 from sqlalchemy import and_, func, or_
 from sqlmodel import select
@@ -16,7 +16,7 @@ from modules.broadcasts.model import Broadcast
 from modules.contacts.model import Contact
 from modules.inbox.service import inbox_session
 from modules.environment_variable_settings import settings
-from modules.inbox import sender_service as sender, storage_service as storage
+from modules.inbox import media_service as media, realtime_service as realtime, sender_service as sender, storage_service as storage
 from modules.inbox.model import Conversation, MediaAsset, MessageKey
 from modules.inbox.service import active_scope, changed, conversation_for, scoped_conversation
 from modules.middlewares.context import current_user_id
@@ -278,3 +278,22 @@ async def send(cid: str, body: SendBody, request: Request, session: AsyncSession
         raise HTTPException(503, "The reply could not be queued. Check the thread before sending again.") from error
     return {"message_id": key.id, "state": "QUEUED"}
 
+
+@router.post("/media", status_code=201)
+async def upload_media(file: UploadFile = File(), kind: str = Query(), session: AsyncSession = Depends(inbox_session)):
+    return await media.upload(file, kind, session)
+
+
+@router.get("/media/{asset_id}")
+async def download_media(asset_id: str, session: AsyncSession = Depends(inbox_session)):
+    return await media.download(asset_id, session)
+
+
+@router.post("/media/{asset_id}/retry", status_code=202)
+async def retry_media(asset_id: str, session: AsyncSession = Depends(inbox_session)):
+    return await media.retry_download(asset_id, session)
+
+
+@router.websocket("/live")
+async def live(websocket: WebSocket):
+    await realtime.live(websocket)
