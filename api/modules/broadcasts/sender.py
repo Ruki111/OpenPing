@@ -574,10 +574,20 @@ async def _send_chunk(session: AsyncSession, broadcast_id: int, number: str, bud
         taken = await _cas(session, _TAKE_NEXT, id=broadcast_id, old=broadcast.taken_through, new=ids[-1], ids=ids)
     if not taken:
         # Paused or cancelled meanwhile (the row is written before the signal), or an earlier
-        # attempt still finishing.
+        # attempt still finishing: wait a moment rather than spin.
         logger.info("Broadcast %s: contacts already taken or the broadcast stopped", broadcast_id)
-        return await _stopped(session, broadcast) or "more", 0
+        return await _stopped(session, broadcast) or "busy", 0
+    try:
+        return await _send_taken(session, run, targets, ids, number)
+    except asyncio.CancelledError:
+        # Worker shutdown, at any point after the take. Shielded so the cleanup itself is not
+        # cancelled.
+        await asyncio.shield(_hand_back(broadcast, targets, ids, run.started))
+        raise
 
+
+async def _send_taken(session: AsyncSession, run: _Run, targets: list[_Target], ids: list[int], number: str) -> tuple[str, int]:
+    broadcast, broadcast_id = run.broadcast, run.broadcast.id
     # Checked per chunk, not only at create: a scheduled broadcast can sit for days, and a STOP in
     # that time still counts.
     opted_out = dict((await session.exec(
@@ -601,14 +611,9 @@ async def _send_chunk(session: AsyncSession, broadcast_id: int, number: str, bud
             await _cas(session, _RECORDED, id=broadcast_id, ids=ids, again=ids)
             raise
 
-    try:
-        async with httpx.AsyncClient(timeout=_SEND_TIMEOUT) as client:
-            run.client = client
-            recorded = await _send_and_record(run, targets)
-    except asyncio.CancelledError:
-        # Worker shutdown. Shielded so the cleanup itself is not cancelled.
-        await asyncio.shield(_hand_back(broadcast, targets, ids, run.started))
-        raise
+    async with httpx.AsyncClient(timeout=_SEND_TIMEOUT) as client:
+        run.client = client
+        recorded = await _send_and_record(run, targets)
     if not recorded:
         # in_flight stays set: the retry recovers this chunk, and Meta's webhooks still record
         # what was sent.
@@ -640,7 +645,8 @@ async def _stopped(session: AsyncSession, broadcast: Broadcast) -> str | None:
 
 async def save_status(broadcast_id: int, status: str, reason: str | None = None, wait: float | None = None) -> None:
     """The workflow's status, for the UI. wait: seconds until a WAITING broadcast retries. The reason
-    goes to the log, not the row. A cancelled broadcast stays cancelled."""
+    goes to the log, not the row. A cancelled broadcast stays cancelled, and an in-progress status
+    never replaces a pause: Resume sets QUEUED before it wakes the workflow."""
     if reason:
         logger.warning("Broadcast %s -> %s: %s", broadcast_id, status, reason)
     values = {"status": status, "updated_at": utcnow()}
@@ -648,9 +654,10 @@ async def save_status(broadcast_id: int, status: str, reason: str | None = None,
         values["run_after"] = utcnow() + timedelta(seconds=wait)
     if status in _TERMINAL:
         values["completed_at"] = utcnow()
+    keep = ("CANCELLED", "PAUSED") if status in ("QUEUED", "SENDING", "WAITING") else ("CANCELLED",)
     async with AsyncSession(engine) as session:
         await session.execute(
-            update(Broadcast).where(Broadcast.id == broadcast_id, Broadcast.status != "CANCELLED").values(**values)
+            update(Broadcast).where(Broadcast.id == broadcast_id, Broadcast.status.not_in(keep)).values(**values)
         )
         await session.commit()
 
