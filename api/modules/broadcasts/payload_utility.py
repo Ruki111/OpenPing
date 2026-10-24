@@ -1,9 +1,9 @@
-"""Build send-time values for a stored template; templates/meta_payload.py builds its definition.
+"""Build send-time values for a stored template; templates/meta_payload_utility.py builds its definition.
 Placeholder names determine parameter_name."""
 
 import re
 
-from modules.templates.schemas import VARIABLE_PATTERN, variable_tokens
+from modules.templates.schema import VARIABLE_PATTERN, variable_tokens
 
 # Only STANDARD has supported send-time inputs. Add other types only alongside the UI that collects
 # their required parameters.

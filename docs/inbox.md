@@ -258,7 +258,7 @@ The inbox adds `broadcasts.lease_generation` for stale-worker fencing. Existing 
 
 ## 5. ClickHouse: content, events, raw history and usage
 
-Source: [inbox/storage.py](../api/modules/inbox/storage.py), using [analytics/clickhouse.py](../api/modules/analytics/clickhouse.py).
+Source: [inbox/storage_service.py](../api/modules/inbox/storage_service.py), using [analytics/clickhouse_service.py](../api/modules/analytics/clickhouse_service.py).
 
 Four new tables complement existing broadcast `message_events`.
 
@@ -1166,24 +1166,24 @@ Fixed during this pass: a broadcast paused mid-chunk recorded contacts stopped b
 | --- | --- |
 | Operational records, indexes and uniqueness | [inbox/model.py](../api/modules/inbox/model.py) |
 | Scope, identity, contact association, projection and revision helpers | [inbox/service.py](../api/modules/inbox/service.py) |
-| ClickHouse inbox content/event/archive access | [inbox/storage.py](../api/modules/inbox/storage.py) |
-| ClickHouse schema including existing broadcasts | [analytics/clickhouse.py](../api/modules/analytics/clickhouse.py) |
-| Staging, dispatch, callback correlation | [inbox/sender.py](../api/modules/inbox/sender.py) |
-| Redis waiting list for replies | [inbox/pending.py](../api/modules/inbox/pending.py) |
-| Shared sender turn | [inbox/coordinator.py](../api/modules/inbox/coordinator.py) |
-| Media downloads, read acknowledgements, reply-job nudges and cleanup | [inbox/worker.py](../api/modules/inbox/worker.py) |
-| Private file storage, upload/download, media validation/retrieval | [inbox/media.py](../api/modules/inbox/media.py) |
-| Multipart parsing admission and byte bounds | [inbox/upload_guard.py](../api/modules/inbox/upload_guard.py) |
+| ClickHouse inbox content/event/archive access | [inbox/storage_service.py](../api/modules/inbox/storage_service.py) |
+| ClickHouse schema including existing broadcasts | [analytics/clickhouse_service.py](../api/modules/analytics/clickhouse_service.py) |
+| Staging, dispatch, callback correlation | [inbox/sender_service.py](../api/modules/inbox/sender_service.py) |
+| Redis waiting list for replies | [inbox/pending_service.py](../api/modules/inbox/pending_service.py) |
+| Shared sender turn | [inbox/coordinator_service.py](../api/modules/inbox/coordinator_service.py) |
+| Media downloads, read acknowledgements, reply-job nudges and cleanup | [inbox/worker_service.py](../api/modules/inbox/worker_service.py) |
+| Private file storage, upload/download, media validation/retrieval | [inbox/media_service.py](../api/modules/inbox/media_service.py) |
+| Multipart parsing admission and byte bounds | [inbox/upload_guard_utility.py](../api/modules/inbox/upload_guard_utility.py) |
 | Inbox API and history hydration | [inbox/route.py](../api/modules/inbox/route.py) |
-| WebSocket delivery across workers | [inbox/realtime.py](../api/modules/inbox/realtime.py), [browser connection](../frontend/src/lib/inbox-live.ts) |
+| WebSocket delivery across workers | [inbox/realtime_service.py](../api/modules/inbox/realtime_service.py), [browser connection](../frontend/src/lib/inbox-live.ts) |
 | Signed webhook intake and publication | [webhooks/controller.py](../api/modules/webhooks/controller.py) |
-| Idempotent per-element receiver | [webhooks/worker.py](../api/modules/webhooks/worker.py) |
-| Provider HTTP client and Graph payloads | [whatsapp/client.py](../api/modules/whatsapp/client.py) |
-| Connection resolution and environment mode | [whatsapp/connection.py](../api/modules/whatsapp/connection.py) |
-| Broadcast slice scheduling/claim generations | [broadcasts/consumer.py](../api/modules/broadcasts/consumer.py) |
-| Broadcast sender integration/fencing | [broadcasts/sender.py](../api/modules/broadcasts/sender.py) |
-| Capability defaults and headroom | [broadcasts/pacing.py](../api/modules/broadcasts/pacing.py) |
-| Shared local audience accounting | [broadcasts/allowance.py](../api/modules/broadcasts/allowance.py) |
+| Idempotent per-element receiver | [webhooks/worker_service.py](../api/modules/webhooks/worker_service.py) |
+| Provider HTTP client and Graph payloads | [whatsapp/client_service.py](../api/modules/whatsapp/client_service.py) |
+| Connection resolution and environment mode | [whatsapp/connection_service.py](../api/modules/whatsapp/connection_service.py) |
+| Broadcast slice scheduling/claim generations | [broadcasts/consumer_service.py](../api/modules/broadcasts/consumer_service.py) |
+| Broadcast sender integration/fencing | [broadcasts/sender_service.py](../api/modules/broadcasts/sender_service.py) |
+| Capability defaults and headroom | [broadcasts/pacing_service.py](../api/modules/broadcasts/pacing_service.py) |
+| Shared local audience accounting | [broadcasts/allowance_service.py](../api/modules/broadcasts/allowance_service.py) |
 | PostgreSQL startup schema lifecycle | [db/session.py](../api/modules/db/session.py) |
 | API startup/background tasks/router wiring | [main.py](../api/main.py) |
 | Settings and rollout gates | [settings.py](../api/modules/environment_variable_settings/settings.py), [.env.example](../api/.env.example) |

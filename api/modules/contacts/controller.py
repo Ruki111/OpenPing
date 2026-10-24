@@ -5,10 +5,10 @@ from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from modules.broadcasts.model import OptOut
-from modules.broadcasts.payload import phone_digits
+from modules.broadcasts.payload_utility import phone_digits
 from modules.contacts.model import Contact
-from modules.contacts.parser import normalize_phone
-from modules.contacts.schemas import ContactCreate
+from modules.contacts.parser_utility import normalize_phone
+from modules.contacts.schema import ContactCreate
 from modules.inbox.service import lock
 from modules.middlewares import current_user_id
 from modules.templates.controller import _active_waba_id

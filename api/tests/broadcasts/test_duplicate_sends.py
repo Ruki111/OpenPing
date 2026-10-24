@@ -7,7 +7,7 @@ import httpx
 from sqlalchemy import text
 
 from modules.environment_variable_settings import settings
-from modules.uploads import audience
+from modules.uploads import audience_service as audience
 from tests.broadcasts.test_broadcasts_api import PASSWORD, RUN, USER, VARIABLES, cleanup, seed, skip_rabbitmq
 
 

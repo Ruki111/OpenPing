@@ -2,7 +2,7 @@
 
 import json
 
-from modules.analytics import clickhouse
+from modules.analytics import clickhouse_service as clickhouse
 
 _COUNTS = f"""
     SELECT broadcast_id, state, count() FROM (

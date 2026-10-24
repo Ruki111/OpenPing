@@ -1,1 +1,1 @@
-"""Import modules.whatsapp.client directly."""
+"""Import modules.whatsapp.client_service directly."""

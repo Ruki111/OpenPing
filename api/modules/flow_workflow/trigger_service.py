@@ -12,7 +12,7 @@ from modules.inbox.service import active_scope
 from modules.temporal.client import FLOW_TASK_QUEUE, get_client
 from modules.temporal.workflows.flow_workflow import FlowWorkflow as FlowRun
 from modules.temporal.workflows.flow_workflow import FlowWorkflowInput
-from modules.whatsapp.connection import uses_environment
+from modules.whatsapp.connection_service import uses_environment
 
 
 def _text_and_source(message: dict) -> tuple[str, str] | None:

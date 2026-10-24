@@ -11,15 +11,15 @@ from sqlalchemy import case, func, not_, text, update
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from modules.broadcasts.payload import phone_digits
-from modules.broadcasts.queue import get_channel
+from modules.broadcasts.payload_utility import phone_digits
+from modules.broadcasts.queue_service import get_channel
 from modules.contacts.controller import insert_new
 from modules.contacts.model import Contact
-from modules.contacts.parser import read_rows
+from modules.contacts.parser_utility import read_rows
 from modules.db.session import engine
 from modules.environment_variable_settings import settings
 from modules.templates.model import utcnow
-from modules.uploads import audience
+from modules.uploads import audience_service as audience
 from modules.uploads.model import Upload
 
 logger = logging.getLogger(__name__)

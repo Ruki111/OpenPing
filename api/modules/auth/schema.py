@@ -3,7 +3,7 @@ from typing import Optional
 from pydantic import field_validator
 from sqlmodel import SQLModel
 
-from modules.auth.security import PASSWORD_MAX_BYTES
+from modules.auth.security_utility import PASSWORD_MAX_BYTES
 from modules.user.model import Address, PhoneNumber
 
 

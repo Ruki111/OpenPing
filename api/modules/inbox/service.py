@@ -12,10 +12,10 @@ from sqlmodel import select
 
 from modules.contacts.model import Contact
 from modules.environment_variable_settings import settings
-from modules.inbox import storage
+from modules.inbox import storage_service as storage
 from modules.inbox.model import Conversation, MediaAsset, MessageKey
 from modules.templates.model import utcnow
-from modules.whatsapp.connection import get_connection, uses_environment
+from modules.whatsapp.connection_service import get_connection, uses_environment
 
 
 async def inbox_session():

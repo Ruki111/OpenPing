@@ -5,10 +5,10 @@ from modules.db.session import get_session
 from modules.environment_variable_settings import settings
 from modules.middlewares import current_user_id
 from modules.middlewares.permissions import _check_permissions
-from modules.user_roles.enums import RolePermission
-from modules.whatsapp import client as whatsapp
-from modules.whatsapp import connection as connections
-from modules.whatsapp.schemas import ConnectionRequest
+from modules.user_roles.enums_model import RolePermission
+from modules.whatsapp import client_service as whatsapp
+from modules.whatsapp import connection_service as connections
+from modules.whatsapp.schema import ConnectionRequest
 
 router = APIRouter(prefix="/whatsapp", tags=["whatsapp"])
 

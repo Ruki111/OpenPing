@@ -1,7 +1,7 @@
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from modules.user_roles.enums import RolePermission, UserRoleType
+from modules.user_roles.enums_model import RolePermission, UserRoleType
 from modules.user_roles.model import Role
 
 ADMIN_ROLE_NAME = "admin"

@@ -55,11 +55,11 @@ class Settings(BaseSettings):
     # Enable MM Lite only after WABA onboarding; otherwise marketing sends receive 403s.
     meta_use_mm_lite: bool = False
     # Follow Meta throughput by default; rate_limit lowers sends/s and concurrency caps in-flight
-    # requests. Zero selects automatic values; see broadcasts/pacing.py.
+    # requests. Zero selects automatic values; see broadcasts/pacing_service.py.
     broadcast_rate_limit: float = 0
     broadcast_concurrency: int = 0
     # Country code for imported numbers that come without one. Only added to
-    # a bare 10-digit number; see contacts/parser.py normalize_phone.
+    # a bare 10-digit number; see contacts/parser_utility.py normalize_phone.
     default_country_code: str = "91"
     inbox_media_dir: str = "data/inbox-media"
     inbox_contact_actor_id: int | None = None

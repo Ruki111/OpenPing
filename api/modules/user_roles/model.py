@@ -4,7 +4,7 @@ from sqlalchemy import Column, String
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
 
-from modules.user_roles.enums import RolePermission, UserRoleType
+from modules.user_roles.enums_model import RolePermission, UserRoleType
 
 
 class Role(SQLModel, table=True):

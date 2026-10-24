@@ -4,7 +4,7 @@ from functools import wraps
 from fastapi import HTTPException, Request, status
 
 from modules.middlewares.context import current_role
-from modules.user_roles.enums import RolePermission, UserRoleType
+from modules.user_roles.enums_model import RolePermission, UserRoleType
 
 
 def _check_permissions(request: Request, *required_permissions: RolePermission) -> None:

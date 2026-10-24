@@ -2,7 +2,7 @@
 
 from datetime import datetime, timezone
 
-from modules.broadcasts.sender import reminder_skip
+from modules.broadcasts.sender_service import reminder_skip
 
 SENT = {"status": "DELIVERED", "sent_at": "2026-10-22 10:00:00.000"}
 BEFORE = datetime(2026, 10, 22, 9, 0, tzinfo=timezone.utc)

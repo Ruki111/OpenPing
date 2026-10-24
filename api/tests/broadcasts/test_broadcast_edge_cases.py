@@ -9,10 +9,10 @@ import httpx
 from sqlalchemy import text
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from modules.broadcasts import sender
+from modules.broadcasts import sender_service as sender
 from modules.db.session import engine
 from modules.environment_variable_settings import settings
-from modules.whatsapp import client as whatsapp
+from modules.whatsapp import client_service as whatsapp
 from modules.contacts.model import Contact
 from tests.broadcasts.test_broadcasts_api import (
     PASSWORD, RUN, USER, VARIABLES, SendStub, cleanup, drain, post_webhook,
@@ -181,7 +181,7 @@ async def run():
                     # The name lives on the contact and on the upload's row for it.
                     await conn.execute(text("UPDATE contacts SET name='' WHERE id=:id"), {"id": missing["contact_id"]})
                     upload_id = (await conn.execute(text("SELECT upload_id FROM broadcasts WHERE id=:b"), {"b": mixed_id})).scalar_one()
-                from modules.uploads import audience
+                from modules.uploads import audience_service as audience
                 await audience._redis().hset(audience._keys(upload_id)[1], missing["contact_id"], "{}")
                 stub.calls.clear()
                 stub.fail_for = {permanent["phone"]}

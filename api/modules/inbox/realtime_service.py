@@ -11,7 +11,7 @@ from jwt import InvalidTokenError
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from modules.auth.security import decode_access_token
+from modules.auth.security_utility import decode_access_token
 from modules.db.session import engine
 from modules.environment_variable_settings import settings
 from modules.inbox.service import active_scope

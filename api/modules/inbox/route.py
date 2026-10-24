@@ -11,12 +11,12 @@ from sqlalchemy import and_, func, or_
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from modules.analytics import clickhouse
+from modules.analytics import clickhouse_service as clickhouse
 from modules.broadcasts.model import Broadcast
 from modules.contacts.model import Contact
 from modules.inbox.service import inbox_session
 from modules.environment_variable_settings import settings
-from modules.inbox import sender, storage
+from modules.inbox import sender_service as sender, storage_service as storage
 from modules.inbox.model import Conversation, MediaAsset, MessageKey
 from modules.inbox.service import active_scope, changed, conversation_for, scoped_conversation
 from modules.middlewares.context import current_user_id
@@ -66,7 +66,7 @@ class SendBody(BaseModel):
             raise ValueError("Attachment captions must be at most 1024 characters")
         if self.type != "reaction" and self.emoji:
             raise ValueError("Emoji fields require a reaction message")
-        from modules.broadcasts.schemas import BroadcastVariables
+        from modules.broadcasts.schema import BroadcastVariables
         BroadcastVariables(variables=self.variables)
         if len(json.dumps(self.variables, allow_nan=False)) > 16384:
             raise ValueError("Template variables exceed the size limit")
@@ -264,7 +264,7 @@ async def read(cid: str, body: ReadBody, background: BackgroundTasks, session: A
             MessageKey.conversation_id == cid, MessageKey.projected == True, MessageKey.direction == "IN", MessageKey.seq > through))).one()
         await changed(session, c, "read")
         await session.commit()
-        from modules.inbox.worker import acknowledge_read
+        from modules.inbox.worker_service import acknowledge_read
         background.add_task(acknowledge_read, cid)
         await session.refresh(c)
     return conversation_json(c)

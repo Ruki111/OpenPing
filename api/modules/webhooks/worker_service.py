@@ -12,9 +12,9 @@ import aio_pika
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from modules.analytics import clickhouse
+from modules.analytics import clickhouse_service as clickhouse
 from modules.broadcasts.model import OptOut
-from modules.broadcasts.queue import get_channel
+from modules.broadcasts.queue_service import get_channel
 from modules.db.session import engine
 from modules.environment_variable_settings import settings
 from modules.inbox.service import inbound, lock, provider_time
@@ -162,8 +162,8 @@ async def process_batch(envelopes):
     """Apply every element in one transaction, a savepoint each; return the ids of webhooks to
     retry. Malformed elements are logged and skipped; nothing else is kept about a webhook."""
     from modules.webhooks import controller
-    from modules.inbox.sender import apply_status
-    from modules.flow_workflow.trigger import start_flows
+    from modules.inbox.sender_service import apply_status
+    from modules.flow_workflow.trigger_service import start_flows
     work, retry, flow_messages = {}, [], []
     for envelope in envelopes:
         raw = base64.b64decode(envelope["body"], validate=True)

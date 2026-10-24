@@ -4,7 +4,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from modules.db.session import get_session
 from modules.middlewares import require_permissions
 from modules.uploads import controller
-from modules.user_roles.enums import RolePermission
+from modules.user_roles.enums_model import RolePermission
 
 router = APIRouter(prefix="/contacts/uploads", tags=["contacts"])
 

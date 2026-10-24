@@ -4,10 +4,10 @@ from fastapi import APIRouter, Depends, Query, Request
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from modules.contacts import controller
-from modules.contacts.schemas import ContactCreate
+from modules.contacts.schema import ContactCreate
 from modules.db.session import get_session
 from modules.middlewares import require_permissions
-from modules.user_roles.enums import RolePermission
+from modules.user_roles.enums_model import RolePermission
 
 router = APIRouter(prefix="/contacts", tags=["contacts"])
 

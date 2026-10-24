@@ -22,11 +22,11 @@ import httpx
 from sqlalchemy import text as sql_text
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from modules.auth.security import hash_password
+from modules.auth.security_utility import hash_password
 from modules.environment_variable_settings import settings
 from modules.user.model import User
 from modules.user_roles.service import get_or_create_admin_role
-from modules.whatsapp import client as whatsapp
+from modules.whatsapp import client_service as whatsapp
 
 RUN = uuid4().hex[:8]
 PASSWORD = secrets.token_urlsafe(24)

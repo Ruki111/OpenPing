@@ -3,7 +3,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from modules.db.session import get_session
 from modules.flow_workflow import controller
-from modules.flow_workflow.schemas import FlowWorkflowCreate, FlowWorkflowUpdate
+from modules.flow_workflow.schema import FlowWorkflowCreate, FlowWorkflowUpdate
 
 router = APIRouter(prefix="/flows", tags=["flows"])
 

@@ -1,6 +1,6 @@
 """Bounded, scoped ClickHouse reads and immutable content/event writes."""
 import json
-from modules.analytics import clickhouse
+from modules.analytics import clickhouse_service as clickhouse
 
 SCHEMA = (
     """CREATE TABLE IF NOT EXISTS inbox_template_usage (

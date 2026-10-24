@@ -10,15 +10,15 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from modules.environment_variable_settings import settings
 from modules.middlewares import current_user_id
-from modules.templates.meta_payload import (
+from modules.templates.meta_payload_utility import (
     from_meta_components,
     merge_media_handles,
     to_meta_components,
     to_stored_components,
 )
 from modules.templates.model import Template, utcnow
-from modules.templates.schemas import EDITABLE_STATUSES, TemplateCreate
-from modules.whatsapp import client as whatsapp
+from modules.templates.schema import EDITABLE_STATUSES, TemplateCreate
+from modules.whatsapp import client_service as whatsapp
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +37,7 @@ async def _active_waba_id(session: AsyncSession) -> str | None:
     """The connected WABA, read from the stored row: another API process may have changed it
     since this one mirrored it into settings."""
     from modules.inbox.service import active_scope
-    from modules.whatsapp.connection import apply_to_settings, uses_environment
+    from modules.whatsapp.connection_service import apply_to_settings, uses_environment
 
     waba_id, _, connection = await active_scope(session)
     if connection is not None and not uses_environment():

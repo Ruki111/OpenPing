@@ -7,9 +7,9 @@ import httpx
 from sqlalchemy import text
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from modules.auth.security import hash_password
+from modules.auth.security_utility import hash_password
 
-from modules.contacts.parser import normalize_phone
+from modules.contacts.parser_utility import normalize_phone
 from modules.environment_variable_settings import settings
 from modules.user.model import User
 from modules.user_roles.service import get_or_create_admin_role

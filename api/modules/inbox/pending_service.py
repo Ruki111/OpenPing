@@ -4,7 +4,7 @@ reply still in "sending" when a holder starts was interrupted by a crash."""
 from redis.exceptions import RedisError  # noqa: F401  callers catch pending.RedisError
 
 from modules.environment_variable_settings import settings
-from modules.uploads.audience import _redis
+from modules.uploads.audience_service import _redis
 
 
 def _key(number, which):

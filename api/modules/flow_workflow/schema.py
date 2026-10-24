@@ -3,7 +3,7 @@ from typing import Literal, Optional
 from pydantic import model_validator
 from sqlmodel import Field, SQLModel
 
-from modules.flow_workflow.node_catalog import NODE_CATALOG
+from modules.flow_workflow.node_catalog_schema import NODE_CATALOG
 
 FlowStatus = Literal["draft", "live"]
 

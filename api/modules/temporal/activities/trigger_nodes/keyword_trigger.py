@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 
 from temporalio import activity
 
-from modules.flow_workflow.node_catalog import MatchMode, Source
+from modules.flow_workflow.node_catalog_schema import MatchMode, Source
 
 
 @dataclass

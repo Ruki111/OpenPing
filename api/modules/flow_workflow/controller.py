@@ -3,8 +3,8 @@ from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from modules.flow_workflow.model import FlowWorkflow
-from modules.flow_workflow.node_catalog import NODE_CATALOG
-from modules.flow_workflow.schemas import FlowGraph, FlowWorkflowCreate, FlowWorkflowUpdate
+from modules.flow_workflow.node_catalog_schema import NODE_CATALOG
+from modules.flow_workflow.schema import FlowGraph, FlowWorkflowCreate, FlowWorkflowUpdate
 from modules.middlewares import current_user_id
 from modules.templates.model import utcnow
 

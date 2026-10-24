@@ -1,7 +1,7 @@
 """Translate stored header/body/footer/buttons to Meta's typed components. Local type names
 select builder forms; Meta infers types from component shape."""
 
-from modules.templates.schemas import TemplateCreate, variable_tokens
+from modules.templates.schema import TemplateCreate, variable_tokens
 
 _MEDIA_FORMATS = {"IMAGE", "VIDEO", "DOCUMENT"}
 

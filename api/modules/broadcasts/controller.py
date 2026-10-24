@@ -11,10 +11,10 @@ from sqlalchemy.exc import IntegrityError
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from modules.analytics import reports
-from modules.broadcasts import allowance
+from modules.analytics import reports_service as reports
+from modules.broadcasts import allowance_service as allowance
 from modules.broadcasts.model import Broadcast, OptOut, blocks
-from modules.broadcasts.payload import (
+from modules.broadcasts.payload_utility import (
     MissingValue,
     build_components,
     missing_variables,
@@ -22,17 +22,17 @@ from modules.broadcasts.payload import (
     required_variables,
     unsupported_reason,
 )
-from modules.broadcasts.queue import publish_broadcast
-from modules.broadcasts.schemas import BroadcastCreate, BroadcastPreview, BroadcastTest
+from modules.broadcasts.queue_service import publish_broadcast
+from modules.broadcasts.schema import BroadcastCreate, BroadcastPreview, BroadcastTest
 from modules.contacts.model import Contact
 from modules.environment_variable_settings import settings
 from modules.middlewares import current_user_id
 from modules.templates.controller import _active_waba_id, _scoped_template, _waba_scope
 from modules.templates.model import Template, utcnow
-from modules.uploads import audience
+from modules.uploads import audience_service as audience
 from modules.uploads.model import Upload
-from modules.whatsapp import client as whatsapp
-from modules.whatsapp.connection import configuration_error
+from modules.whatsapp import client_service as whatsapp
+from modules.whatsapp.connection_service import configuration_error
 
 logger = logging.getLogger(__name__)
 
@@ -493,8 +493,8 @@ async def send_test(request: Request, body: BroadcastTest, session: AsyncSession
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error)
         ) from error
 
-    from modules.inbox.coordinator import sender_turn
-    from modules.broadcasts.pacing import pace
+    from modules.inbox.coordinator_service import sender_turn
+    from modules.broadcasts.pacing_service import pace
     try:
         async with sender_turn(settings.meta_phone_number_id) as held:
             if not held:

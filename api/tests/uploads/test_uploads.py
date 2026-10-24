@@ -9,7 +9,7 @@ import httpx
 from sqlalchemy import text
 
 from modules.environment_variable_settings import settings
-from modules.uploads import audience, reader
+from modules.uploads import audience_service as audience, reader_utility as reader
 from tests.broadcasts.test_broadcasts_api import (
     PASSWORD, RUN, USER, cleanup, csv_bytes, drop_audiences, post_file, seed, send_sheet, skip_rabbitmq,
 )
@@ -37,7 +37,7 @@ async def run() -> int:
     if not settings.database_url.rsplit("/", 1)[-1].startswith("openping_tests"):
         raise RuntimeError("Set DATABASE_URL to the isolated openping_tests database")
     import main
-    from modules.uploads import importer
+    from modules.uploads import importer_service as importer
 
     real_publish = importer.publish
     skip_rabbitmq()
@@ -221,7 +221,7 @@ async def run() -> int:
                     await asyncio.gather(worker, return_exceptions=True)
                     channel = await importer.get_channel()
                     await channel.queue_delete(importer.QUEUE)
-                    from modules.broadcasts import queue as broadcast_queue
+                    from modules.broadcasts import queue_service as broadcast_queue
 
                     await broadcast_queue.close()
 

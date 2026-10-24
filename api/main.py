@@ -6,33 +6,33 @@ import uvicorn
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from modules.analytics import clickhouse
+from modules.analytics import clickhouse_service as clickhouse
 from modules.auth.route import router as auth_router
-from modules.broadcasts import consumer as broadcast_consumer
-from modules.broadcasts import queue as broadcast_queue
+from modules.broadcasts import consumer_service as broadcast_consumer
+from modules.broadcasts import queue_service as broadcast_queue
 from modules.broadcasts.route import router as broadcasts_router
-from modules.broadcasts.sender import backfill_sender_numbers
+from modules.broadcasts.sender_service import backfill_sender_numbers
 from modules.contacts.route import router as contacts_router
 from modules.flow_workflow.route import router as flows_router
 from modules.db import init_db
 from modules.db.session import engine
 from sqlmodel.ext.asyncio.session import AsyncSession
-from modules.whatsapp.connection import load_into_settings as load_whatsapp_connection
+from modules.whatsapp.connection_service import load_into_settings as load_whatsapp_connection
 from modules.environment_variable_settings import settings
 from modules.middlewares import AuthenticationMiddleware
 from modules.middlewares.access_logging import RedactQuerySecrets
 from modules.templates.route import router as templates_router
-from modules.uploads import importer as upload_importer
+from modules.uploads import importer_service as upload_importer
 from modules.uploads.route import router as uploads_router
 from modules.webhooks.route import router as webhooks_router
 from modules.whatsapp.route import router as whatsapp_router
 
-from modules.inbox.upload_guard import InboxUploadGuard
+from modules.inbox.upload_guard_utility import InboxUploadGuard
 from modules.inbox.route import router as inbox_router
-from modules.inbox.media import router as inbox_media_router
-from modules.inbox import worker as inbox_worker
-from modules.inbox.realtime import notifications, router as inbox_live_router
-from modules.webhooks import worker as webhook_worker
+from modules.inbox.media_service import router as inbox_media_router
+from modules.inbox import worker_service as inbox_worker
+from modules.inbox.realtime_service import notifications, router as inbox_live_router
+from modules.webhooks import worker_service as webhook_worker
 
 logger = logging.getLogger(__name__)
 

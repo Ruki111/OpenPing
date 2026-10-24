@@ -1,5 +1,5 @@
 """Background work: PENDING media downloads, cleanup, and a nudge for replies still waiting in
-Redis. Replies themselves are sent by the number's RabbitMQ consumer (see inbox/sender.py)."""
+Redis. Replies themselves are sent by the number's RabbitMQ consumer (see inbox/sender_service.py)."""
 import asyncio
 from datetime import timedelta
 import logging
@@ -9,11 +9,11 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from modules.db.session import engine
 from modules.environment_variable_settings import settings
-from modules.inbox import pending
+from modules.inbox import pending_service as pending
 from modules.inbox.model import Conversation, MediaAsset, MessageKey
 from modules.inbox.service import active_scope, changed
 from modules.templates.model import utcnow
-from modules.whatsapp import client as whatsapp
+from modules.whatsapp import client_service as whatsapp
 
 logger = logging.getLogger(__name__)
 
@@ -25,14 +25,14 @@ async def nudge_replies():
     async with AsyncSession(engine) as session:
         _, number, _ = await active_scope(session)
     if number and await pending.waiting(number):
-        from modules.broadcasts.queue import publish_replies
+        from modules.broadcasts.queue_service import publish_replies
         await publish_replies(number)
 
 
 async def download_due():
     """Claim one due incoming download. The claim pushes due_at out five minutes, so a worker
     that dies mid-download leaves it for another to pick up."""
-    from modules.inbox.media import retrieve
+    from modules.inbox.media_service import retrieve
     async with AsyncSession(engine, expire_on_commit=False) as session:
         asset = (await session.exec(select(MediaAsset).where(MediaAsset.state == "PENDING", MediaAsset.due_at <= utcnow())
             .order_by(MediaAsset.due_at).limit(1).with_for_update(skip_locked=True))).first()
@@ -78,7 +78,7 @@ async def acknowledge_read(cid):
                 MessageKey.direction == "IN", MessageKey.projected == True, MessageKey.expired == False,
                 MessageKey.seq <= c.read_seq, MessageKey.wamid.is_not(None)).order_by(MessageKey.seq.desc()).limit(1))).first()
             if key and key.created_at > utcnow() - timedelta(days=30):
-                from modules.whatsapp.connection import uses_environment
+                from modules.whatsapp.connection_service import uses_environment
                 token = connection.access_token if connection and not uses_environment() else settings.meta_access_token
                 await whatsapp.mark_message_read(key.wamid, phone_number_id=c.phone_number_id, access_token=token)
     except Exception as error:
@@ -87,7 +87,7 @@ async def acknowledge_read(cid):
 
 async def cleanup():
     """Bounded cleanup; tombstones and unresolved receipts survive expiry."""
-    from modules.inbox.media import LocalObjects
+    from modules.inbox.media_service import LocalObjects
     async with AsyncSession(engine) as session:
         # SQL calendar intervals match ClickHouse's 13-month TTL.
         from sqlalchemy import text

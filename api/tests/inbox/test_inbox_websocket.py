@@ -14,18 +14,18 @@ import uvicorn
 from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed, InvalidStatus
 
-from modules.auth.security import create_access_token, create_email_verification_token
+from modules.auth.security_utility import create_access_token, create_email_verification_token
 from modules.db.session import engine, init_db
 from modules.environment_variable_settings import settings
-from modules.inbox import realtime, route
+from modules.inbox import realtime_service as realtime, route
 from modules.inbox.model import Conversation
 from modules.inbox.service import changed
 from modules.middlewares.auth import AuthenticationMiddleware
 from modules.templates.model import utcnow
 from modules.user.model import User
-from modules.user_roles.enums import UserRoleType
+from modules.user_roles.enums_model import UserRoleType
 from modules.user_roles.model import Role
-from modules.whatsapp import connection as connections
+from modules.whatsapp import connection_service as connections
 from modules.whatsapp.model import WhatsAppConnection
 
 

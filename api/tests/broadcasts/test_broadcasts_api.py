@@ -28,13 +28,13 @@ import httpx
 from sqlalchemy import text as sql_text
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from modules.auth.security import hash_password
+from modules.auth.security_utility import hash_password
 from modules.contacts.model import Contact
 from modules.environment_variable_settings import settings
 from modules.templates.model import Template, utcnow
 from modules.user.model import User
 from modules.user_roles.service import get_or_create_admin_role
-from modules.whatsapp import client as whatsapp
+from modules.whatsapp import client_service as whatsapp
 
 RUN = uuid4().hex[:8]
 PASSWORD = secrets.token_urlsafe(24)
@@ -242,7 +242,7 @@ async def queue_webhook(raw, **kwargs):
 
 
 async def drain_webhooks():
-    from modules.webhooks.worker import process
+    from modules.webhooks.worker_service import process
     while PENDING_WEBHOOKS:
         envelope = PENDING_WEBHOOKS.pop(0)
         try:
@@ -256,17 +256,17 @@ def skip_rabbitmq() -> None:
     """Creates publish nothing; drain() runs due broadcasts in-process instead.
     RabbitMQ itself is covered by test_broadcast_consumer.py."""
     from modules.broadcasts import controller
-    from modules.whatsapp import connection
+    from modules.whatsapp import connection_service as connection
     # Fixtures intentionally replace credentials; never reload a developer's .env.
     connection._configured.meta_credentials_source = "database"
-    from modules.webhooks import worker
+    from modules.webhooks import worker_service as worker
     worker.publish = queue_webhook
 
     controller.publish_broadcast = AsyncMock(return_value=False)
     # No real Meta to ask for the number's limits: the documented default
     # speed and no daily limit (test_broadcast_pacing.py covers both).
     whatsapp.get_sending_limits = AsyncMock(return_value=UNLIMITED)
-    from modules.uploads import importer
+    from modules.uploads import importer_service as importer
 
     # No import worker: each queued batch is saved at once, in-process.
     # test_uploads.py covers the real queue.
@@ -295,7 +295,7 @@ async def send_sheet(client, name: str, sheet: list[list[str]], mapping=None) ->
 async def use_clickhouse(database: str) -> None:
     """Counts and delivery statuses live in ClickHouse: give the suite its own
     database there, emptied first. drop_clickhouse() removes it."""
-    from modules.analytics import clickhouse
+    from modules.analytics import clickhouse_service as clickhouse
 
     clickhouse.DATABASE = "default"
     await clickhouse.execute(f"DROP DATABASE IF EXISTS {database}")
@@ -305,7 +305,7 @@ async def use_clickhouse(database: str) -> None:
 
 
 async def drop_clickhouse(database: str) -> None:
-    from modules.analytics import clickhouse
+    from modules.analytics import clickhouse_service as clickhouse
 
     clickhouse.DATABASE = "default"
     await clickhouse.execute(f"DROP DATABASE IF EXISTS {database}")
@@ -316,7 +316,7 @@ async def drain() -> None:
     from sqlmodel import select
 
     from modules.broadcasts.model import Broadcast
-    from modules.broadcasts.sender import claimable, run_broadcast, sender_free
+    from modules.broadcasts.sender_service import claimable, run_broadcast, sender_free
     from modules.db import engine
     from modules.templates.model import utcnow
 
@@ -573,7 +573,7 @@ async def broadcast_flow(client, stub, template_id, contact_ids, fail) -> None:
 
     # The worker's claim must prevent racing fan-outs; a request-time status check cannot serialize
     # background tasks.
-    from modules.broadcasts.sender import run_broadcast
+    from modules.broadcasts.sender_service import run_broadcast
 
     stub.calls.clear()
     response = await client.post(
@@ -728,7 +728,7 @@ async def broadcast_flow(client, stub, template_id, contact_ids, fail) -> None:
 async def upload_flow(client, stub, template_id, fail) -> None:
     """Send to an upload: values come from the file's own row."""
     sheet = [["Name", "Phone", "Coupon"], ["Ada From File", "+919876543210", "ADA20"], ["Grace", "+919000000001", "GR30"]]
-    from modules.uploads import importer
+    from modules.uploads import importer_service as importer
 
     held = []
     with patch.object(importer, "publish", AsyncMock(side_effect=held.append)):
@@ -1069,7 +1069,7 @@ async def reminder_flow(client, stub, template_id, fail) -> None:
 
     # Re-sending a completed parent's unknowns completes it again: still one reminder, pushed back
     # a full day so the newly sent get time to reply.
-    from modules.broadcasts import sender
+    from modules.broadcasts import sender_service as sender
     async with engine.begin() as conn:
         await conn.execute(sql_text("UPDATE broadcasts SET run_after = NOW() + INTERVAL '1 hour' WHERE id = :id"),
                            {"id": child_id})
@@ -1092,7 +1092,7 @@ async def reminder_flow(client, stub, template_id, fail) -> None:
 
     # ClickHouse down when checking replies: nothing sent, the chunk waits as retries.
     stub.calls.clear()
-    with patch("modules.analytics.reports.states", AsyncMock(side_effect=RuntimeError("down"))):
+    with patch("modules.analytics.reports_service.states", AsyncMock(side_effect=RuntimeError("down"))):
         await sender.run_broadcast(child_id)
     async with engine.connect() as conn:
         row = (await conn.execute(sql_text(
@@ -1174,7 +1174,7 @@ async def seed() -> tuple[int, int, list[int]]:
 async def drop_audiences(user_id: int) -> None:
     """Delete the Redis audiences of every upload this user made."""
     from modules.db import engine
-    from modules.uploads import audience
+    from modules.uploads import audience_service as audience
 
     async with engine.connect() as conn:
         uploads = (await conn.execute(

@@ -2,10 +2,10 @@ from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from modules.broadcasts import controller
-from modules.broadcasts.schemas import BroadcastCreate, BroadcastPreview, BroadcastTest
+from modules.broadcasts.schema import BroadcastCreate, BroadcastPreview, BroadcastTest
 from modules.db.session import get_session
 from modules.middlewares import require_permissions
-from modules.user_roles.enums import RolePermission
+from modules.user_roles.enums_model import RolePermission
 
 router = APIRouter(prefix="/broadcasts", tags=["broadcasts"])
 

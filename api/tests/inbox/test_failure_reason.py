@@ -1,5 +1,5 @@
 """Offline: the reason a failed inbox reply shows. uv run python -m tests.inbox.test_failure_reason"""
-from modules.inbox.storage import reason
+from modules.inbox.storage_service import reason
 
 
 def run():

@@ -5,7 +5,7 @@ import asyncio
 import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from modules.inbox.realtime import InboxNotifications, templates_channel
+from modules.inbox.realtime_service import InboxNotifications, templates_channel
 from modules.webhooks import controller
 
 REMOTE = {"id": "900", "name": "made_in_manager", "language": "en_US", "category": "UTILITY",

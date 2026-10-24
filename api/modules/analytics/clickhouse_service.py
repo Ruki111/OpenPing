@@ -97,7 +97,7 @@ async def init_clickhouse() -> bool:
             await execute("RENAME TABLE message_events TO message_events_v1")
         for table in _RETIRED:
             await execute(f"DROP TABLE IF EXISTS {table}")
-        from modules.inbox.storage import SCHEMA as INBOX_SCHEMA
+        from modules.inbox.storage_service import SCHEMA as INBOX_SCHEMA
         for statement in (*_SCHEMA, *INBOX_SCHEMA):
             await execute(statement)
     except (httpx.HTTPError, RuntimeError) as error:

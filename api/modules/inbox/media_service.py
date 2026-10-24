@@ -18,7 +18,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from modules.inbox.service import active_scope, inbox_session
 from modules.environment_variable_settings import settings
 from modules.inbox.model import MediaAsset
-from modules.whatsapp import client as whatsapp
+from modules.whatsapp import client_service as whatsapp
 
 router = APIRouter(prefix="/inbox/media", tags=["inbox"])
 LIMITS = {"image": 5 * 1024**2, "audio": 16 * 1024**2, "video": 16 * 1024**2, "document": 100 * 1024**2, "sticker": 100 * 1024}
@@ -199,7 +199,7 @@ async def download(asset_id: str, session: AsyncSession = Depends(inbox_session)
 
 async def retrieve(asset):
     from modules.db.session import engine
-    from modules.whatsapp.connection import uses_environment
+    from modules.whatsapp.connection_service import uses_environment
     async with AsyncSession(engine) as session:
         waba, number, connection = await active_scope(session)
     if (asset.waba_id, asset.phone_number_id) != (waba, number):

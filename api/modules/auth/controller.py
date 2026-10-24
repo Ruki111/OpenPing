@@ -6,14 +6,14 @@ from starlette.concurrency import run_in_threadpool
 
 from jwt import InvalidTokenError
 
-from modules.auth.email import send_verification_email
-from modules.auth.schemas import (
+from modules.auth.email_service import send_verification_email
+from modules.auth.schema import (
     LoginRequest,
     ResendVerificationRequest,
     SignupRequest,
     VerifyEmailRequest,
 )
-from modules.auth.security import (
+from modules.auth.security_utility import (
     create_access_token,
     decode_email_verification_token,
     hash_password,

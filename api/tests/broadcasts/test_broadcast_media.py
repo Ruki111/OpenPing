@@ -9,8 +9,8 @@ from fastapi import FastAPI
 
 from modules.broadcasts.route import router
 from modules.environment_variable_settings import settings
-from modules.user_roles.enums import UserRoleType
-from modules.whatsapp import client as whatsapp
+from modules.user_roles.enums_model import UserRoleType
+from modules.whatsapp import client_service as whatsapp
 
 
 async def run():

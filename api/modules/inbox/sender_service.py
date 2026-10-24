@@ -10,16 +10,16 @@ from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from modules.broadcasts.model import OptOut
-from modules.broadcasts.payload import MissingValue, build_components
+from modules.broadcasts.payload_utility import MissingValue, build_components
 from modules.contacts.model import Contact
 from modules.db.session import engine
 from modules.environment_variable_settings import settings
-from modules.inbox import pending, storage
-from modules.inbox.coordinator import sender_turn
+from modules.inbox import pending_service as pending, storage_service as storage
+from modules.inbox.coordinator_service import sender_turn
 from modules.inbox.model import Conversation, MediaAsset, MessageKey
 from modules.inbox.service import active_scope, changed, project, scoped_conversation, stable
 from modules.templates.model import Template, utcnow
-from modules.whatsapp import client as whatsapp
+from modules.whatsapp import client_service as whatsapp
 
 logger = logging.getLogger(__name__)
 
@@ -138,7 +138,7 @@ async def stage(session, cid, actor, body):
     except pending.RedisError as error:
         await fail(session, key, "The reply could not be queued. Send it again.")
         raise RuntimeError("Reply waiting list unavailable") from error
-    from modules.broadcasts.queue import publish_replies
+    from modules.broadcasts.queue_service import publish_replies
     await publish_replies(key.phone_number_id)
     return key
 
@@ -273,7 +273,7 @@ async def send(mid, *, client=None):
         # A top-level error is what the thread shows under a failed reply.
         await storage.event(key, stable("outcome", key.id), {"status": state, "response": response, **({"error": reason} if reason else {})})
         if state == "ACCEPTED" and business_initiated:
-            from modules.analytics import clickhouse
+            from modules.analytics import clickhouse_service as clickhouse
             conversation = await session.get(Conversation, key.conversation_id)
             await clickhouse.insert("inbox_template_usage", [{"message_id": key.id, "waba_id": key.waba_id,
                 "phone_number_id": key.phone_number_id, "contact_id": conversation.contact_id,
@@ -303,17 +303,17 @@ async def prepare(session, key, conversation, client):
         return None
     business_initiated = content["type"] == "template" and (conversation.last_inbound_at is None or conversation.last_inbound_at <= utcnow() - timedelta(hours=24))
     if business_initiated:
-        from modules.broadcasts import allowance
+        from modules.broadcasts import allowance_service as allowance
         room = await allowance.check(key.phone_number_id, 1)
         if room.status in {"wait", "over"}:
             await fail(session, key, "The number's daily limit for business-initiated messages is reached. Send it again later.")
             return None
     _, _, connection = await active_scope(session)
-    from modules.whatsapp.connection import uses_environment
+    from modules.whatsapp.connection_service import uses_environment
     token = connection.access_token if connection and not uses_environment() else settings.meta_access_token
     payload = dict(content["dispatch"])
     if content.get("asset_id"):
-        from modules.inbox.media import provider_upload
+        from modules.inbox.media_service import provider_upload
         asset = await session.get(MediaAsset, content["asset_id"])
         try:
             provider_id = await provider_upload(asset, client=client, access_token=token)
@@ -324,7 +324,7 @@ async def prepare(session, key, conversation, client):
             return None
         payload[content["type"]] = {k: v for k, v in payload[content["type"]].items() if k != "asset_id"}
         payload[content["type"]]["id"] = provider_id
-    from modules.broadcasts.pacing import pace
+    from modules.broadcasts.pacing_service import pace
     speed = await pace(key.phone_number_id)
     await speed.limiter.acquire()
     # Pacing waits can outlive admission permission.

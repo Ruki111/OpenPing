@@ -9,10 +9,10 @@ from unittest.mock import AsyncMock, patch
 import httpx
 from sqlalchemy import text
 
-from modules.analytics import clickhouse
-from modules.broadcasts import sender
+from modules.analytics import clickhouse_service as clickhouse
+from modules.broadcasts import sender_service as sender
 from modules.environment_variable_settings import settings
-from modules.whatsapp import client as whatsapp
+from modules.whatsapp import client_service as whatsapp
 from modules.broadcasts.controller import delivery_outcome
 from tests.broadcasts.test_broadcasts_api import (
     PASSWORD, RUN, USER, VARIABLES, SendStub, cleanup, drain, post_webhook,

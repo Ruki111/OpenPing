@@ -6,9 +6,9 @@ from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 from starlette.requests import ClientDisconnect
 
-from modules.contacts.parser import check_headers
+from modules.contacts.parser_utility import check_headers
 from modules.middlewares import current_user_id
-from modules.uploads import importer, reader
+from modules.uploads import importer_service as importer, reader_utility as reader
 from modules.uploads.model import Upload
 
 logger = logging.getLogger(__name__)

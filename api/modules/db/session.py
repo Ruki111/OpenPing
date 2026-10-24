@@ -76,7 +76,7 @@ _COLUMN_ADDITIONS = (
     "ALTER TABLE uploads DROP COLUMN IF EXISTS error",
     "ALTER TABLE uploads DROP COLUMN IF EXISTS invalid_rows",
     "ALTER TABLE uploads DROP COLUMN IF EXISTS new_contacts",
-    # An upload's contacts live in Redis now (uploads/audience.py). Uploads
+    # An upload's contacts live in Redis now (uploads/audience_service.py). Uploads
     # whose list was only here can't send any more.
     "UPDATE uploads SET status = 'EXPIRED' WHERE status = 'DONE' AND to_regclass('upload_contacts') IS NOT NULL",
     "DROP TABLE IF EXISTS upload_contacts",

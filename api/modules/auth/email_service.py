@@ -7,7 +7,7 @@ from urllib.parse import quote
 
 from starlette.concurrency import run_in_threadpool
 
-from modules.auth.security import create_email_verification_token
+from modules.auth.security_utility import create_email_verification_token
 from modules.environment_variable_settings import settings
 
 logger = logging.getLogger(__name__)

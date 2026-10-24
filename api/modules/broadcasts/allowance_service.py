@@ -8,8 +8,8 @@ from dataclasses import dataclass
 import httpx
 
 from modules.environment_variable_settings import settings
-from modules.analytics import clickhouse
-from modules.broadcasts import pacing
+from modules.analytics import clickhouse_service as clickhouse
+from modules.broadcasts import pacing_service as pacing
 
 logger = logging.getLogger(__name__)
 

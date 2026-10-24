@@ -13,7 +13,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from modules.environment_variable_settings import settings
 from modules.environment_variable_settings.settings import Settings
 from modules.templates.model import utcnow
-from modules.whatsapp import client as whatsapp
+from modules.whatsapp import client_service as whatsapp
 from modules.whatsapp.model import WhatsAppConnection
 
 logger = logging.getLogger(__name__)

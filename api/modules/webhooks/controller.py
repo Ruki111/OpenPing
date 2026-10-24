@@ -10,7 +10,7 @@ from fastapi import HTTPException, Request, Response, status
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from modules.analytics import clickhouse
+from modules.analytics import clickhouse_service as clickhouse
 from modules.analytics.model import RANKS, WEBHOOK_EVENTS
 from modules.broadcasts.model import Broadcast
 from modules.environment_variable_settings import settings
@@ -20,9 +20,9 @@ from modules.templates.controller import (
     imported_template,
     notify_templates_changed,
 )
-from modules.templates.meta_payload import from_meta_components, merge_media_handles
+from modules.templates.meta_payload_utility import from_meta_components, merge_media_handles
 from modules.templates.model import Template, utcnow
-from modules.whatsapp import client as whatsapp
+from modules.whatsapp import client_service as whatsapp
 
 logger = logging.getLogger(__name__)
 
@@ -315,7 +315,7 @@ async def _handle_change(
 
 
 async def receive_event(request: Request, session: AsyncSession) -> dict:
-    from modules.webhooks.worker import publish
+    from modules.webhooks.worker_service import publish
     raw = bytearray()
     async for chunk in request.stream():
         raw.extend(chunk)
@@ -323,7 +323,7 @@ async def receive_event(request: Request, session: AsyncSession) -> dict:
             raise HTTPException(413, "Webhook body exceeds configured limit")
     body = bytes(raw)
     from modules.inbox.service import active_scope
-    from modules.whatsapp.connection import uses_environment
+    from modules.whatsapp.connection_service import uses_environment
     waba, number, connection = await active_scope(session)
     if not waba or not number:
         raise HTTPException(503, "WhatsApp is not connected")

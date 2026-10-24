@@ -17,7 +17,7 @@ class Contact(SQLModel, table=True):
 
     id: Optional[int] = Field(default=None, primary_key=True)
     name: str = Field(index=True)
-    # {country_code, number} as stored: rows load it as a dict; contacts/schemas.py validates input.
+    # {country_code, number} as stored: rows load it as a dict; contacts/schema.py validates input.
     phone: dict = Field(sa_column=Column(JSONB, nullable=False))
     phone_digits: Optional[str] = Field(
         default=None, sa_column=Column(String, Computed(PHONE_DIGITS_SQL, persisted=True))

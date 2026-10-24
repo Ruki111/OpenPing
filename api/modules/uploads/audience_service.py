@@ -72,7 +72,7 @@ async def drop(upload_id: int) -> None:
 
 
 if __name__ == "__main__":
-    # Self-check against a running Redis: python -m modules.uploads.audience
+    # Self-check against a running Redis: python -m modules.uploads.audience_service
     import asyncio
 
     async def check():

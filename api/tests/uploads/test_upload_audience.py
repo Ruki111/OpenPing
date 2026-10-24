@@ -8,8 +8,8 @@ import httpx
 from sqlalchemy import text
 
 from modules.environment_variable_settings import settings
-from modules.uploads import audience, importer
-from modules.whatsapp import client as whatsapp
+from modules.uploads import audience_service as audience, importer_service as importer
+from modules.whatsapp import client_service as whatsapp
 from tests.broadcasts.test_broadcasts_api import (
     PASSWORD, RUN, USER, VARIABLES, SendStub, cleanup, drain, drop_clickhouse, seed, skip_rabbitmq,
     use_clickhouse,

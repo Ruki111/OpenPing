@@ -23,16 +23,16 @@ from sqlalchemy.engine import make_url
 from sqlmodel import SQLModel, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from modules.analytics import clickhouse
-from modules.auth.security import create_access_token
-from modules.broadcasts import queue as broadcast_queue
+from modules.analytics import clickhouse_service as clickhouse
+from modules.auth.security_utility import create_access_token
+from modules.broadcasts import queue_service as broadcast_queue
 from modules.db.session import engine, init_db
 from modules.environment_variable_settings import settings
-from modules.inbox import pending, sender, storage, worker as jobs
+from modules.inbox import pending_service as pending, sender_service as sender, storage_service as storage, worker_service as jobs
 from modules.inbox.model import Conversation, MediaAsset, MessageKey
 from modules.templates.model import utcnow
-from modules.webhooks import worker as ingress
-from modules.whatsapp import client as whatsapp
+from modules.webhooks import worker_service as ingress
+from modules.whatsapp import client_service as whatsapp
 from modules.whatsapp.model import WhatsAppConnection
 from tests.broadcasts.test_broadcasts_api import seed, UNLIMITED, use_clickhouse, drop_clickhouse
 
@@ -48,7 +48,7 @@ async def run():
     settings.meta_waba_id = "inbox-waba"
     settings.meta_phone_number_id = "inbox-number"
     settings.meta_use_mm_lite = False
-    from modules.whatsapp import connection as connections
+    from modules.whatsapp import connection_service as connections
     connections._configured.meta_credentials_source = "database"  # seeded connection row, never the developer .env
     settings.email_verification_required = False
     settings.inbox_replies_enabled = True
@@ -60,7 +60,7 @@ async def run():
         tables = ", ".join(f'"{t.name}"' for t in SQLModel.metadata.sorted_tables)
         await conn.execute(text(f"TRUNCATE {tables} RESTART IDENTITY CASCADE"))
     await use_clickhouse("openping_tests_inbox")
-    from modules.uploads.audience import _redis
+    from modules.uploads.audience_service import _redis
     for leftover in await _redis().keys("openping_tests_inbox:inbox:*"):
         await _redis().delete(leftover)
     actor, template_id, contacts = await seed()
@@ -220,7 +220,7 @@ async def run():
                 looped = response.json()["message_id"]
                 check("a sent reply shows QUEUED, waits in Redis and publishes a job", response.json()["state"] == "QUEUED" and await state(looped) == "QUEUED"
                       and await pending.waiting(settings.meta_phone_number_id) == 1 and publish_job.await_args.args == (settings.meta_phone_number_id,))
-                from modules.broadcasts import consumer
+                from modules.broadcasts import consumer_service as consumer
                 class Job:
                     body = json.dumps({"inbox_replies": settings.meta_phone_number_id}).encode()
                     async def ack(self): pass
@@ -345,7 +345,7 @@ async def run():
                 original_client = httpx.AsyncClient
                 transport = httpx.MockTransport(lambda request: httpx.Response(200, content=pdf))
                 with patch.object(whatsapp, "_request", new_callable=AsyncMock, return_value={"url": "https://lookaside.fbsbx.com/private", "mime_type": "application/pdf", "file_size": len(pdf), "sha256": pdf_hash}), \
-                     patch("modules.inbox.media.httpx.AsyncClient", side_effect=lambda **kwargs: original_client(transport=transport, **kwargs)):
+                     patch("modules.inbox.media_service.httpx.AsyncClient", side_effect=lambda **kwargs: original_client(transport=transport, **kwargs)):
                     await jobs.download_due()
                 response = await client.get(f"/inbox/media/{incoming_aid}")
                 check("incoming attachment streams to the durable private volume", response.status_code == 200 and response.content == pdf)
@@ -354,7 +354,7 @@ async def run():
                 bad_media = message("wamid.bad-media", type="document", document={"id": "provider-bad-hash", "mime_type": "application/pdf", "sha256": "0" * 64})
                 await process(payload(bad_media))
                 with patch.object(whatsapp, "_request", new_callable=AsyncMock, return_value={"url": "https://lookaside.fbsbx.com/private", "mime_type": "application/pdf", "file_size": len(pdf)}), \
-                     patch("modules.inbox.media.httpx.AsyncClient", side_effect=lambda **kwargs: original_client(transport=transport, **kwargs)):
+                     patch("modules.inbox.media_service.httpx.AsyncClient", side_effect=lambda **kwargs: original_client(transport=transport, **kwargs)):
                     await jobs.download_due()
                 async with AsyncSession(engine) as session:
                     bad_key = (await session.exec(select(MessageKey).where(MessageKey.wamid == "wamid.bad-media"))).one()
@@ -447,7 +447,7 @@ async def run():
                     check("a duplicate webhook creates no duplicate inbound or automatic send", len(count) == 1 and len(send_calls) == before)
                 # A reply quoting a broadcast shows the text that broadcast actually sent.
                 from modules.broadcasts.model import Broadcast
-                from modules.broadcasts import sender as legacy_sender
+                from modules.broadcasts import sender_service as legacy_sender
                 async with AsyncSession(engine, expire_on_commit=False) as session:
                     legacy = Broadcast(owner_id=actor, waba_id=settings.meta_waba_id, phone_number_id=settings.meta_phone_number_id,
                         name="Private legacy campaign", template_id=template_id, template_name="legacy", language="en", category="UTILITY", status="COMPLETED")

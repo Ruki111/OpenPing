@@ -16,17 +16,17 @@ from sqlalchemy.engine import make_url
 from sqlmodel import SQLModel
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from modules.analytics import clickhouse
-from modules.auth.security import create_access_token
-from modules.broadcasts import controller, sender as broadcast_sender, queue as broadcast_queue
+from modules.analytics import clickhouse_service as clickhouse
+from modules.auth.security_utility import create_access_token
+from modules.broadcasts import controller, sender_service as broadcast_sender, queue_service as broadcast_queue
 from modules.broadcasts.model import Broadcast
 from modules.contacts.model import Contact
 from modules.db.session import engine, init_db
 from modules.environment_variable_settings import settings
-from modules.inbox import pending, sender as inbox_sender
+from modules.inbox import pending_service as pending, sender_service as inbox_sender
 from modules.templates.model import utcnow
-from modules.webhooks import worker as ingress
-from modules.whatsapp import client as whatsapp
+from modules.webhooks import worker_service as ingress
+from modules.whatsapp import client_service as whatsapp
 from modules.whatsapp.model import WhatsAppConnection
 from modules.uploads.model import Upload
 from tests.broadcasts.test_broadcasts_api import seed, use_clickhouse, drop_clickhouse, UNLIMITED, VARIABLES
@@ -44,7 +44,7 @@ async def run(count, report):
     import main
     settings.meta_waba_id, settings.meta_phone_number_id = "load-waba", "load-number"
     settings.meta_access_token, settings.meta_app_secret = "stub-only", "stub-only-secret"
-    from modules.whatsapp import connection as connections
+    from modules.whatsapp import connection_service as connections
     connections._configured.meta_credentials_source = "database"  # the seeded connection row, never the developer .env
     settings.jwt_secret_key = "load-only-secret-with-at-least-32-bytes"
     settings.inbox_replies_enabled = True
@@ -71,7 +71,7 @@ async def run(count, report):
             session.add_all(contacts)
             await session.flush()
             await session.commit()
-            from modules.uploads import audience
+            from modules.uploads import audience_service as audience
             await audience.add(upload_id, [(c.id, {}) for c in contacts])
     calls, chat_times, publish_times, reads = 0, [], [], []
     async def broadcast_send(**kwargs):

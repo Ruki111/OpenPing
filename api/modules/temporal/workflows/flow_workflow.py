@@ -5,7 +5,7 @@ from temporalio import workflow
 from temporalio.common import RetryPolicy
 
 with workflow.unsafe.imports_passed_through():
-    from modules.flow_workflow.node_catalog import NODE_CATALOG
+    from modules.flow_workflow.node_catalog_schema import NODE_CATALOG
     from modules.temporal.activities.send_template_message import (
         SendTemplateMessageInput,
         send_template_message,

@@ -6,7 +6,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.responses import Response
 
-from modules.auth.security import decode_access_token
+from modules.auth.security_utility import decode_access_token
 from modules.db.session import engine
 from modules.environment_variable_settings import settings
 from modules.user.model import User

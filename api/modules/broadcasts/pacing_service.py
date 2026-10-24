@@ -8,7 +8,7 @@ import time
 from dataclasses import dataclass
 
 from modules.environment_variable_settings import settings
-from modules.whatsapp import client as whatsapp
+from modules.whatsapp import client_service as whatsapp
 
 logger = logging.getLogger(__name__)
 

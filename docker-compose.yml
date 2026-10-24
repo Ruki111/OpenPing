@@ -60,7 +60,7 @@ services:
       timeout: 5s
       retries: 10
 
-  # Who is in each upload, until its broadcasts are done (api/modules/uploads/audience.py).
+  # Who is in each upload, until its broadcasts are done (api/modules/uploads/audience_service.py).
   # It's the only copy of that list, so nothing may be evicted (noeviction: a
   # full Redis refuses writes instead of dropping keys) and every write is on
   # disk within a second (appendonly).

@@ -51,7 +51,7 @@ class HttpError extends Error {
   }
 }
 
-// The file itself is the request body; the API reads it (api/modules/uploads/reader.py).
+// The file itself is the request body; the API reads it (api/modules/uploads/reader_utility.py).
 async function sendFile(path: string, file: Blob, params: Record<string, string>) {
   const res = await fetch(`${API}${path}?${new URLSearchParams(params)}`, {
     method: "POST",

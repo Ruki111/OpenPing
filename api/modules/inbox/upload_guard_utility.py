@@ -3,7 +3,7 @@ from urllib.parse import parse_qs
 
 from fastapi import HTTPException
 from starlette.responses import JSONResponse
-from modules.inbox.media import LIMITS
+from modules.inbox.media_service import LIMITS
 
 
 class InboxUploadGuard:

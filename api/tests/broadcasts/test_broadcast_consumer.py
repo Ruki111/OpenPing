@@ -34,18 +34,18 @@ import aio_pika
 from sqlalchemy import text as sql_text
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from modules.analytics import clickhouse, reports
-from modules.auth.security import hash_password
-from modules.broadcasts import consumer, queue, sender
+from modules.analytics import clickhouse_service as clickhouse, reports_service as reports
+from modules.auth.security_utility import hash_password
+from modules.broadcasts import consumer_service as consumer, queue_service as queue, sender_service as sender
 from modules.broadcasts.model import Broadcast
-from modules.uploads import audience
+from modules.uploads import audience_service as audience
 from modules.uploads.model import Upload
 from modules.environment_variable_settings import settings
 from modules.templates.model import Template, utcnow
 from modules.user.model import User
 from modules.user_roles.service import get_or_create_admin_role
-from modules.whatsapp import client as whatsapp
-from modules.whatsapp import connection as whatsapp_connection
+from modules.whatsapp import client_service as whatsapp
+from modules.whatsapp import connection_service as whatsapp_connection
 
 RUN = os.environ.get("CONSUMER_TEST_RUN") or uuid4().hex[:8]
 # Phone prefixes must be digits: numbers are stored as digits, and unique.
@@ -105,7 +105,7 @@ def configure() -> None:
     if not settings.database_url.endswith(("/openping_tests", "/openping_tests_inbox_consumer")):
         raise RuntimeError("Set DATABASE_URL to the isolated openping_tests database")
     # Never let the developer .env's environment credentials replace the stubs.
-    from modules.whatsapp import connection as connections
+    from modules.whatsapp import connection_service as connections
     connections._configured.meta_credentials_source = "database"
     settings.meta_access_token = "stub-token"
     settings.meta_waba_id = f"waba-{RUN}"

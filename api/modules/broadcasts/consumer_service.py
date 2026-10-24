@@ -13,8 +13,8 @@ from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from modules.broadcasts.model import Broadcast
-from modules.broadcasts.queue import declare_send_queue, publish_broadcast
-from modules.broadcasts.sender import claimable, run_broadcast
+from modules.broadcasts.queue_service import declare_send_queue, publish_broadcast
+from modules.broadcasts.sender_service import claimable, run_broadcast
 from modules.db.session import engine
 from modules.environment_variable_settings import settings
 from modules.templates.model import utcnow
@@ -57,7 +57,7 @@ async def _on_message(message: aio_pika.abc.AbstractIncomingMessage) -> None:
         await message.reject()
         return
     if number:
-        from modules.inbox.sender import send_replies
+        from modules.inbox.sender_service import send_replies
         try:
             await send_replies(str(number))
         except Exception:

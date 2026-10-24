@@ -290,12 +290,12 @@ Each contact contributes only its strongest event to the counts:
 
 | Concern | Source |
 | --- | --- |
-| Imports and audience cleanup | [uploads](../api/modules/uploads/), [file reader](../api/modules/uploads/reader.py) |
+| Imports and audience cleanup | [uploads](../api/modules/uploads/), [file reader](../api/modules/uploads/reader_utility.py) |
 | Create, actions, and reports | [broadcast controller](../api/modules/broadcasts/controller.py), [routes](../api/modules/broadcasts/route.py) |
-| Payloads and dispatch | [payload builder](../api/modules/broadcasts/payload.py), [sender](../api/modules/broadcasts/sender.py) |
-| Queues and due work | [queue](../api/modules/broadcasts/queue.py), [consumer](../api/modules/broadcasts/consumer.py) |
-| Limits and shared sender | [pacing](../api/modules/broadcasts/pacing.py), [allowance](../api/modules/broadcasts/allowance.py), [coordinator](../api/modules/inbox/coordinator.py) |
-| Receipt processing and reports | [webhook worker](../api/modules/webhooks/worker.py), [analytics](../api/modules/analytics/) |
+| Payloads and dispatch | [payload builder](../api/modules/broadcasts/payload_utility.py), [sender](../api/modules/broadcasts/sender_service.py) |
+| Queues and due work | [queue](../api/modules/broadcasts/queue_service.py), [consumer](../api/modules/broadcasts/consumer_service.py) |
+| Limits and shared sender | [pacing](../api/modules/broadcasts/pacing_service.py), [allowance](../api/modules/broadcasts/allowance_service.py), [coordinator](../api/modules/inbox/coordinator_service.py) |
+| Receipt processing and reports | [webhook worker](../api/modules/webhooks/worker_service.py), [analytics](../api/modules/analytics/) |
 
 See [inbox architecture](inbox.md) for sender integration and
 [environment settings](../api/.env.example) for configuration. Run integration

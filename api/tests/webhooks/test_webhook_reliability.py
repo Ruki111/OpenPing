@@ -17,10 +17,10 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.exc import IntegrityError
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from modules.analytics import clickhouse
+from modules.analytics import clickhouse_service as clickhouse
 from modules.db.session import engine
 from modules.environment_variable_settings import settings
-from modules.whatsapp import client as whatsapp
+from modules.whatsapp import client_service as whatsapp
 from tests.broadcasts.test_broadcasts_api import (
     PASSWORD, RUN, USER, VARIABLES, SendStub, cleanup, drain, seed,
     skip_rabbitmq, use_clickhouse, drop_clickhouse, webhook_statuses, drain_webhooks, queue_envelope,
@@ -209,7 +209,7 @@ async def run(report: Path | None = None) -> int:
                 check("retry after lost acknowledgment is idempotent", response.status_code == 200 and await count_receipts(lost_ack_mid) == 1)
 
                 # Batches: what the consumer takes from the queue at once.
-                from modules.webhooks import worker
+                from modules.webhooks import worker_service as worker
 
                 class Delivery:
                     def __init__(self, envelope):

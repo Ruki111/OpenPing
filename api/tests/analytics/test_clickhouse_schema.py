@@ -3,7 +3,7 @@ database. Run: .venv/bin/python -m tests.analytics.test_clickhouse_schema."""
 
 import asyncio
 
-from modules.analytics import clickhouse, reports
+from modules.analytics import clickhouse_service as clickhouse, reports_service as reports
 from modules.environment_variable_settings import settings
 
 ROW = {

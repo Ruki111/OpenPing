@@ -2,8 +2,8 @@ from fastapi import APIRouter, Depends, Request, Response
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from modules.auth import controller
-from modules.auth.cookies import clear_access_token_cookie, set_access_token_cookie
-from modules.auth.schemas import (
+from modules.auth.cookies_utility import clear_access_token_cookie, set_access_token_cookie
+from modules.auth.schema import (
     LoginRequest,
     ResendVerificationRequest,
     SignupRequest,

@@ -13,20 +13,20 @@ from sqlalchemy.orm import aliased
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from modules.analytics import clickhouse, reports
+from modules.analytics import clickhouse_service as clickhouse, reports_service as reports
 from modules.analytics.model import RANKS
-from modules.broadcasts import allowance, pacing
+from modules.broadcasts import allowance_service as allowance, pacing_service as pacing
 from modules.broadcasts.model import Broadcast, OptOut, blocks
-from modules.broadcasts.payload import MissingValue, build_components, phone_digits, render_text
+from modules.broadcasts.payload_utility import MissingValue, build_components, phone_digits, render_text
 from modules.contacts.model import Contact
 from modules.db.session import engine
 from modules.environment_variable_settings import settings
 from modules.inbox.model import Conversation
 from modules.templates.model import Template, utcnow
-from modules.uploads import audience
-from modules.whatsapp import client as whatsapp
-from modules.whatsapp import connection as whatsapp_connection
-from modules.whatsapp.connection import configuration_error
+from modules.uploads import audience_service as audience
+from modules.whatsapp import client_service as whatsapp
+from modules.whatsapp import connection_service as whatsapp_connection
+from modules.whatsapp.connection_service import configuration_error
 
 logger = logging.getLogger(__name__)
 
@@ -530,7 +530,7 @@ async def backfill_sender_numbers(session: AsyncSession) -> None:
 
 
 async def run_broadcast(broadcast_id: int, *, sliced: bool = False) -> bool:
-    from modules.inbox.coordinator import sender_turn
+    from modules.inbox.coordinator_service import sender_turn
     async with AsyncSession(engine) as session:
         broadcast = await session.get(Broadcast, broadcast_id)
         if broadcast is None:
@@ -541,7 +541,7 @@ async def run_broadcast(broadcast_id: int, *, sliced: bool = False) -> bool:
             return False
         if sliced:
             # Waiting inbox replies go before each broadcast slice, but can never stall it.
-            from modules.inbox.sender import drain
+            from modules.inbox.sender_service import drain
             try:
                 await drain(number)
             except Exception:
@@ -597,7 +597,7 @@ async def _run_claimed(session: AsyncSession, broadcast_id: int, *, sliced: bool
             reason="This broadcast is from before uploads and can't be resumed; create a new one.",
         )
         return
-    from modules.whatsapp.connection import get_connection, load_into_settings, uses_environment
+    from modules.whatsapp.connection_service import get_connection, load_into_settings, uses_environment
     current_connection = await get_connection(session)
     if current_connection is not None or uses_environment() or settings.app_env == "production":
         await load_into_settings(session)

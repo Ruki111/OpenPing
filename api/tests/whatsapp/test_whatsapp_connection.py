@@ -9,12 +9,12 @@ from fastapi import FastAPI, HTTPException
 
 from modules.environment_variable_settings.settings import Settings
 from modules.environment_variable_settings import settings
-from modules.whatsapp import connection
-from modules.whatsapp.client import MetaApiError
+from modules.whatsapp import connection_service as connection
+from modules.whatsapp.client_service import MetaApiError
 from modules.whatsapp.model import WhatsAppConnection
 from modules.whatsapp.route import router
 from modules.db.session import get_session
-from modules.user_roles.enums import UserRoleType
+from modules.user_roles.enums_model import UserRoleType
 from modules.broadcasts.route import router as broadcasts_router
 
 
@@ -109,7 +109,7 @@ async def run():
             assert (await client.delete("/whatsapp/connection")).status_code == 409
 
             with patch.object(connection, "validate_credentials", new_callable=AsyncMock) as validate, patch(
-                "modules.whatsapp.client.send_template_message", new_callable=AsyncMock
+                "modules.whatsapp.client_service.send_template_message", new_callable=AsyncMock
             ) as send, patch(
                 "modules.inbox.service.active_scope", new_callable=AsyncMock, return_value=("222", "333", None)
             ):
