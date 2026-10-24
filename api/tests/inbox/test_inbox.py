@@ -461,8 +461,9 @@ async def run():
                 page = (await client.get(f"/inbox/conversations/{cid}/messages")).json()
                 quoted = next(m for m in page["messages"] if m["wamid"] == "wamid.legacy-reply")
                 # A failing reply drain can't stall a broadcast slice.
-                with patch.object(sender, "drain", side_effect=RuntimeError("reply path down")):
-                    check("a reply failure doesn't break the broadcast slice", await legacy_sender.run_broadcast(legacy_id, sliced=True) is False)
+                with patch.object(sender, "drain", side_effect=RuntimeError("reply path down")), \
+                        patch.object(legacy_sender, "_send_chunk", AsyncMock(return_value=("done", 0))):
+                    check("a reply failure doesn't break the broadcast chunk", await legacy_sender.send_chunk(legacy_id, None) == ("done", 0))
                 check("a quoted broadcast shows its name and real sent text", quoted["quote"]["text"] == "Broadcast Private legacy campaign: Diwali sale: 20% off today")
                 real_execute = clickhouse.execute
                 async def broadcast_lookup_down(sql, **kwargs):
@@ -484,15 +485,6 @@ async def run():
                 quoted = next(m for m in page["messages"] if m["wamid"] == "wamid.legacy-reply")
                 check("shared agents cannot see another actor's private campaign metadata", "Private legacy campaign" not in quoted["quote"]["text"] and "Diwali" not in quoted["quote"]["text"])
                 client.cookies.set(settings.jwt_cookie_name, create_access_token(actor))
-                async with AsyncSession(engine, expire_on_commit=False) as session:
-                    current = await session.get(Broadcast, legacy_id)
-                    current.status, current.lease_generation = "SENDING", 5
-                    session.add(current); await session.commit()
-                    session.info["broadcast_generation"] = 4
-                    await legacy_sender._finish(session, legacy_id, status="COMPLETED")
-                    await session.refresh(current)
-                    check("a stale broadcast generation cannot finish another worker's claim", current.status == "SENDING")
-                    current.status = "COMPLETED"; session.add(current); await session.commit()
                 # Expiry keeps message/key tombstones, so replay cannot resurrect content.
                 async with AsyncSession(engine) as session:
                     expiring = (await session.exec(select(MessageKey).where(MessageKey.wamid == "wamid.signed"))).one()

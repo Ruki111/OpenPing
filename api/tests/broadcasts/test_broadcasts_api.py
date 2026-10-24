@@ -253,8 +253,8 @@ async def drain_webhooks():
 
 
 def skip_rabbitmq() -> None:
-    """Creates publish nothing; drain() runs due broadcasts in-process instead.
-    RabbitMQ itself is covered by test_broadcast_consumer.py."""
+    """Creates start no workflow; drain() runs due broadcasts in-process instead.
+    The workflow itself is covered by test_broadcast_workflow.py and test_broadcast_worker.py."""
     from modules.broadcasts import controller
     from modules.whatsapp import connection
     # Fixtures intentionally replace credentials; never reload a developer's .env.
@@ -262,7 +262,9 @@ def skip_rabbitmq() -> None:
     from modules.webhooks import worker
     worker.publish = queue_webhook
 
-    controller.publish_broadcast = AsyncMock(return_value=False)
+    controller.start_broadcast = AsyncMock(return_value=False)
+    controller.resume_broadcast = AsyncMock(return_value=False)
+    controller.signal_broadcast = AsyncMock(return_value=False)
     # No real Meta to ask for the number's limits: the documented default
     # speed and no daily limit (test_broadcast_pacing.py covers both).
     whatsapp.get_sending_limits = AsyncMock(return_value=UNLIMITED)
@@ -311,12 +313,46 @@ async def drop_clickhouse(database: str) -> None:
     await clickhouse.execute(f"DROP DATABASE IF EXISTS {database}")
 
 
+async def run_once(broadcast_id: int) -> None:
+    """BroadcastWorkflow's steps for one broadcast, up to where the workflow would wait (a
+    backoff, a pause) or finish. An error fails it, as the workflow does once retries run out."""
+    from modules.broadcasts import sender
+    from modules.temporal.workflows.broadcast_workflow import (
+        ALLOWANCE_RECHECK, FAILED_REASON, THROTTLE_BACKOFF)
+
+    try:
+        if problem := await sender.prepare(broadcast_id):
+            return await sender.save_status(broadcast_id, "FAILED", problem)
+        decision, budget = await sender.check_allowance(broadcast_id)
+        if decision == "over":
+            return await sender.save_status(broadcast_id, "PAUSED")
+        if decision == "wait":
+            return await sender.save_status(broadcast_id, "WAITING", wait=ALLOWANCE_RECHECK)
+        await sender.save_status(broadcast_id, "SENDING")
+        while True:
+            outcome, counted = await sender.send_chunk(broadcast_id, budget)
+            if budget is not None:
+                budget -= counted
+            if outcome == "done":
+                return await sender.complete(broadcast_id)
+            if outcome in ("account", "paused"):
+                return await sender.save_status(broadcast_id, "PAUSED")
+            if outcome == "cancelled":
+                return await sender.save_status(broadcast_id, "CANCELLED")
+            if outcome == "throttled":
+                return await sender.save_status(broadcast_id, "WAITING", wait=THROTTLE_BACKOFF)
+            if outcome == "busy":
+                await asyncio.sleep(0.05)
+    except Exception:
+        await sender.save_status(broadcast_id, "FAILED", FAILED_REASON)
+        raise
+
+
 async def drain() -> None:
-    """Run every due broadcast to its end: the consumer's work, minus RabbitMQ."""
-    from sqlmodel import select
+    """Run every due broadcast to its end, or to where its workflow would wait."""
+    from sqlmodel import or_, select
 
     from modules.broadcasts.model import Broadcast
-    from modules.broadcasts.sender import claimable, run_broadcast, sender_free
     from modules.db import engine
     from modules.templates.model import utcnow
 
@@ -325,14 +361,18 @@ async def drain() -> None:
             broadcast_id = (
                 await session.exec(
                     select(Broadcast.id)
-                    .where(claimable(utcnow()), sender_free(utcnow()))
+                    .where(or_(Broadcast.status == "SENDING",
+                               Broadcast.status.in_(("QUEUED", "WAITING")) & (Broadcast.run_after <= utcnow())))
                     .order_by(Broadcast.run_after)
                     .limit(1)
                 )
             ).first()
         if broadcast_id is None:
             return
-        await run_broadcast(broadcast_id)
+        try:
+            await run_once(broadcast_id)
+        except Exception as error:
+            print(f"broadcast {broadcast_id} failed: {error!r}")
 
 
 async def broadcast_flow(client, stub, template_id, contact_ids, fail) -> None:
@@ -571,9 +611,8 @@ async def broadcast_flow(client, stub, template_id, contact_ids, fail) -> None:
     if stub.calls or detail["broadcast"]["status"] != "FAILED":
         fail("A campaign was sent through a different WABA")
 
-    # The worker's claim must prevent racing fan-outs; a request-time status check cannot serialize
-    # background tasks.
-    from modules.broadcasts.sender import run_broadcast
+    # Compare-and-set progress must prevent racing fan-outs (a retried step overlapping a hung
+    # one); a request-time status check cannot serialize background tasks.
 
     stub.calls.clear()
     response = await client.post(
@@ -596,7 +635,7 @@ async def broadcast_flow(client, stub, template_id, contact_ids, fail) -> None:
         )
 
     stub.calls.clear()
-    await asyncio.gather(run_broadcast(raced_id), run_broadcast(raced_id))
+    await asyncio.gather(run_once(raced_id), run_once(raced_id))
     if len(stub.calls) != sends_from_create:
         fail(
             f"two concurrent fan-outs sent {len(stub.calls)} messages, "
@@ -665,8 +704,8 @@ async def broadcast_flow(client, stub, template_id, contact_ids, fail) -> None:
     if detail["counts"] != {"SENT": 1, "PENDING": 1}:
         fail(f"a rate-limited recipient should stay PENDING: {detail['counts']}")
     # Waiting to retry by itself, not failed: the status has to say so.
-    if detail["broadcast"]["status"] != "QUEUED":
-        fail(f"a throttled fan-out should back off as QUEUED: {detail['broadcast']['status']!r}")
+    if detail["broadcast"]["status"] != "WAITING":
+        fail(f"a throttled fan-out should back off as WAITING: {detail['broadcast']['status']!r}")
     run_after = datetime.fromisoformat(detail["broadcast"]["run_after"])
     if run_after <= datetime.now(timezone.utc):
         fail(f"a throttled broadcast should retry later, run_after={run_after}")
@@ -776,21 +815,12 @@ async def lifecycle_flow(client, stub, template_id, contact_ids, fail) -> None:
     from modules.db import engine
 
     # --- a dead worker's broadcast is picked up again ----------------------
+    # Temporal retries the step on another worker; nothing in the row blocks it.
     stub.calls.clear()
     stale_id = (await create(client, template_id=template_id))["broadcast"]["id"]
     async with engine.begin() as conn:
         await conn.execute(
-            sql_text("UPDATE broadcasts SET status='SENDING', updated_at=NOW() WHERE id=:id"),
-            {"id": stale_id},
-        )
-    await drain()
-    if stub.calls:
-        fail("a live SENDING broadcast (fresh heartbeat) was taken over")
-    async with engine.begin() as conn:
-        await conn.execute(
-            sql_text(
-                "UPDATE broadcasts SET updated_at=NOW() - INTERVAL '10 minutes' WHERE id=:id"
-            ),
+            sql_text("UPDATE broadcasts SET status='SENDING' WHERE id=:id"),
             {"id": stale_id},
         )
     await drain()
@@ -807,8 +837,7 @@ async def lifecycle_flow(client, stub, template_id, contact_ids, fail) -> None:
         if response.status_code != 200:
             fail(f"pause while sending: {response.status_code} {response.text[:200]}")
 
-    # With a rate limit in the same chunk, so the run ends through the sender's
-    # final write (back to QUEUED) rather than the per-chunk heartbeat.
+    # With a rate limit in the same chunk: the operator's pause must still win over the backoff.
     stub.during_send = pause
     stub.rate_limit_for = {"919000000001"}
     await drain()
@@ -1074,8 +1103,7 @@ async def reminder_flow(client, stub, template_id, fail) -> None:
         await conn.execute(sql_text("UPDATE broadcasts SET run_after = NOW() + INTERVAL '1 hour' WHERE id = :id"),
                            {"id": child_id})
         await conn.execute(sql_text("UPDATE broadcasts SET status = 'SENDING' WHERE id = :id"), {"id": parent_id})
-    async with AsyncSession(engine) as session:
-        await sender._finish(session, parent_id, status="COMPLETED", completed_at=utcnow())
+    await sender.complete(parent_id)
     async with engine.connect() as conn:
         rows = (await conn.execute(sql_text(
             "SELECT run_after > NOW() + INTERVAL '23 hours' FROM broadcasts WHERE reminder_of = :id"),
@@ -1090,19 +1118,23 @@ async def reminder_flow(client, stub, template_id, fail) -> None:
     async with engine.begin() as conn:
         await conn.execute(sql_text("UPDATE broadcasts SET run_after = NOW() WHERE id = :id"), {"id": child_id})
 
-    # ClickHouse down when checking replies: nothing sent, the chunk waits as retries.
+    # ClickHouse down when checking replies: nothing sent, the chunk waits as retries, and the step
+    # raises so Temporal retries it.
     stub.calls.clear()
+    async with engine.begin() as conn:
+        await conn.execute(sql_text("UPDATE broadcasts SET status = 'SENDING' WHERE id = :id"), {"id": child_id})
+    raised = False
     with patch("modules.analytics.reports.states", AsyncMock(side_effect=RuntimeError("down"))):
-        await sender.run_broadcast(child_id)
+        try:
+            await sender.send_chunk(child_id, None)
+        except RuntimeError:
+            raised = True
     async with engine.connect() as conn:
         row = (await conn.execute(sql_text(
-            "SELECT status, sender_hold, jsonb_array_length(retry), in_flight FROM broadcasts WHERE id = :id"),
+            "SELECT jsonb_array_length(retry), in_flight FROM broadcasts WHERE id = :id"),
             {"id": child_id})).one()
-    if stub.calls or tuple(row) != ("QUEUED", True, 2, []):
-        fail(f"a reminder without ClickHouse should send nothing and wait: {tuple(row)} {stub.calls}")
-
-    async with engine.begin() as conn:
-        await conn.execute(sql_text("UPDATE broadcasts SET run_after = NOW() WHERE id = :id"), {"id": child_id})
+    if not raised or stub.calls or tuple(row) != (2, []):
+        fail(f"a reminder without ClickHouse should send nothing and retry: {raised} {tuple(row)} {stub.calls}")
     stub.calls.clear()
     await drain()
     detail = (await client.get(f"/broadcasts/{child_id}")).json()

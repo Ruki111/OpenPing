@@ -143,22 +143,25 @@ async def run() -> int:
                 async def row(bid):
                     async with engine.connect() as conn:
                         return (await conn.execute(text(
-                            "SELECT status, sender_hold, in_flight FROM broadcasts WHERE id = :b"), {"b": bid})).one()
+                            "SELECT status, in_flight FROM broadcasts WHERE id = :b"), {"b": bid})).one()
 
-                # ClickHouse down when a send starts: nothing goes to Meta.
+                # ClickHouse down when a send starts: nothing goes to Meta, and the step raises so
+                # Temporal retries it.
                 calls = len(stub.calls)
                 waiting = await create("ClickHouse down at start")
                 url = settings.clickhouse_url
                 settings.clickhouse_url = "http://openping:openping@127.0.0.1:1/"
                 try:
-                    await drain()
+                    raised = False
+                    try:
+                        await sender.prepare(waiting)
+                    except RuntimeError:
+                        raised = True
                 finally:
                     settings.clickhouse_url = url
-                status_, hold, _ = await row(waiting)
-                check("ClickHouse down: nothing is sent, the broadcast waits holding its number",
-                      len(stub.calls) == calls and status_ == "QUEUED" and hold, (status_, hold))
-                async with engine.begin() as conn:
-                    await conn.execute(text("UPDATE broadcasts SET run_after = now() WHERE id = :b"), {"b": waiting})
+                status_, _ = await row(waiting)
+                check("ClickHouse down: nothing is sent, the step is retried",
+                      raised and len(stub.calls) == calls and status_ == "QUEUED", (raised, status_))
                 await drain()
                 check("ClickHouse back: it sends and reports", len(stub.calls) == calls + 2
                       and (await report(waiting))["counts"] == {"SENT": 2})
@@ -170,7 +173,7 @@ async def run() -> int:
                     clickhouse, "insert", new_callable=AsyncMock, side_effect=httpx.ConnectError("synthetic outage")
                 ):
                     await drain()
-                status_, _, in_flight = await row(lost)
+                status_, in_flight = await row(lost)
                 check("results not recorded: the broadcast stops as FAILED",
                       status_ == "FAILED", status_)
                 check("the chunk stays in flight", sorted(in_flight) == sorted(contact_ids), in_flight)

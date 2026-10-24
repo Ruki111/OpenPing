@@ -6,7 +6,7 @@ The checks keep their existing assertions, fixtures, and database safeguards.
 | Package | Coverage |
 | --- | --- |
 | `analytics/` | Campaign reports, ClickHouse schema, event deduplication, and outages |
-| `broadcasts/` | Payloads, media, pacing, API behavior, queues, crash recovery, and duplicate sends |
+| `broadcasts/` | Payloads, media, pacing, API behavior, the Temporal workflow, crash recovery, and duplicate sends |
 | `contacts/` | Sheet parsing, phone normalization, and shared contact uniqueness |
 | `inbox/` | Inbox integration and authenticated WebSocket updates |
 | `templates/` | Meta payload round trips and template API behavior |
