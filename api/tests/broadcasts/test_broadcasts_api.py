@@ -263,7 +263,7 @@ def skip_rabbitmq() -> None:
     worker.publish = queue_webhook
 
     controller.start_broadcast = AsyncMock(return_value=False)
-    controller.resume_broadcast = AsyncMock(return_value=False)
+    controller.resume_broadcast = AsyncMock(return_value=True)
     controller.signal_broadcast = AsyncMock(return_value=False)
     # No real Meta to ask for the number's limits: the documented default
     # speed and no daily limit (test_broadcast_pacing.py covers both).
@@ -848,6 +848,13 @@ async def lifecycle_flow(client, stub, template_id, contact_ids, fail) -> None:
     # Accepted sends are done; the rate-limited one and any the pause stopped
     # before dispatch (send order varies) must all be resumed.
     accepted = sum(c["to"] not in {"919000000001"} for c in stub.calls)
+    # Temporal unreachable: a paused workflow can't be woken, so Resume says so instead of a
+    # success that never sends.
+    from modules.broadcasts import controller
+    with patch.object(controller, "resume_broadcast", AsyncMock(return_value=False)):
+        response = await client.post(f"/broadcasts/{paused_id}/retry")
+    if response.status_code != 503:
+        fail(f"Resume with Temporal unreachable should be 503, got {response.status_code}")
     response = await client.post(f"/broadcasts/{paused_id}/retry")
     if accepted > 1 or response.json().get("queued") != 2 - accepted:
         fail(f"Resume after pause: {accepted} accepted, {response.text[:200]}")

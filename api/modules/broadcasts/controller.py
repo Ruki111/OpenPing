@@ -805,7 +805,12 @@ async def retry_broadcast(
     broadcast.updated_at = utcnow()
     session.add(broadcast)
     await session.commit()
-    await resume_broadcast(broadcast_id)
+    if not await resume_broadcast(broadcast_id):
+        # A paused workflow only wakes on this signal; the minute sweep can't do it.
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Sending is unavailable right now; press Resume again in a moment",
+        )
 
     message = f"Resuming {remaining} recipients"
     if released:
