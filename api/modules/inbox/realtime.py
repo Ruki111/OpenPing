@@ -32,7 +32,8 @@ class InboxNotifications:
         self.available = False
 
     def subscribe(self, scope):
-        queue = asyncio.Queue(maxsize=1)
+        # Each template event is its own toast; a batch of approvals must not collapse into one.
+        queue = asyncio.Queue(maxsize=32 if scope == TEMPLATES else 1)
         self.listeners.setdefault(scope, set()).add(queue)
         return queue
 
