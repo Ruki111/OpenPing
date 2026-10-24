@@ -114,7 +114,7 @@ flowchart TD
     E -- Yes --> G["Commit QUEUED broadcast<br/>Snapshot WABA and sending number"]
     G --> H["Start workflow broadcast-&lt;id&gt;"]
     H --> I{"run_after<br/>in the future?"}
-    I -- Yes --> J["Durable timer until run_after<br/>(cancel wakes it)"]
+    I -- Yes --> J["Durable timer until run_after<br/>(pause or cancel wakes it)"]
     J --> K
     I -- No --> K["Validate again, check the daily limit, send"]
 ```
@@ -157,6 +157,7 @@ flowchart TD
     C -- "no room today" --> W1["WAITING 1 h, then check again"] --> B
     C -- ok --> S["SENDING: send_chunk"]
     S -- "more" --> S
+    S -- "number busy (inbox reply)" --> Z["wait 1 s"] --> S
     S -- "Meta rate limit" --> W2["WAITING 2 min"] --> B
     S -- "account or template refused" --> P
     S -- "done" --> D["COMPLETED; queue the reminder<br/>and start its workflow"]
@@ -186,6 +187,36 @@ limit is logged and sending continues with fallback pacing.
 
 Pacing is per number inside the worker process, so run one worker process. A
 second one needs a shared limiter or a task queue per number.
+
+### Statuses
+
+`broadcasts.status` is written by the workflow, and by the pause, cancel and
+resume endpoints just before they signal it.
+
+| Status | Meaning | `run_after` |
+| --- | --- | --- |
+| `QUEUED` | Waiting for its start (a schedule, or a reminder's 24 hours) | When it starts |
+| `SENDING` | Sending chunks | — |
+| `WAITING` | Backing off: Meta rate limit (2 min) or no daily allowance left (1 h) | When it tries again |
+| `PAUSED` | Paused by an operator, over Meta's full daily limit, or Meta refused the account or template | — |
+| `COMPLETED` | Every contact processed; delivery may still be arriving | — |
+| `FAILED` | Couldn't send (template, connection, audience), or an outage outlasted the retries | — |
+| `CANCELLED` | Final | — |
+
+### Where the state lives
+
+| Store | Holds |
+| --- | --- |
+| Temporal (its own PostgreSQL, `temporal-postgres`) | The workflow: its timers, where it is in the loop, pause/cancel flags, step retries |
+| `broadcasts.status`, `run_after`, `completed_at` | What the UI shows |
+| `broadcasts.taken_through` | The last contact ID taken from the upload |
+| `broadcasts.in_flight` | The chunk being sent; whatever a crash leaves here becomes UNKNOWN, never resent |
+| `broadcasts.retry` | Contacts to send again first: rate-limited, refused for an account reason, or cut off by shutdown |
+
+`taken_through`, `in_flight` and `retry` change only by compare-and-set, so a
+retried step can never take the same contact twice. Temporal runs a step at
+least once; these columns are what make that safe. The old `lease_generation`,
+`published_at` and `sender_hold` columns are dropped on startup.
 
 ## Decide each send's outcome
 
@@ -273,6 +304,34 @@ flowchart TD
 Pause and cancel are also read from the row at every chunk, so they hold even
 if the signal is lost. These actions need the retained audience. Once it
 expires, upload the file again to create another broadcast.
+
+## Run it locally
+
+| Piece | Where |
+| --- | --- |
+| Temporal server | `temporal` service, `localhost:7233`; started by `docker compose up` |
+| Temporal UI | http://localhost:8233: each `broadcast-<id>` with its steps, timers and retries |
+| Worker | `flow-worker` service (`python -m modules.temporal.workers.flow_worker`): broadcasts and flows |
+
+- The worker has no hot reload: `docker compose restart flow-worker` after
+  changing workflow, activity or sender code.
+- On start it starts a workflow for every `QUEUED`, `SENDING` or `WAITING`
+  broadcast that has none (a no-op for the rest), so one created while Temporal
+  was down still runs. `PAUSED` ones wait for Resume.
+- `docker compose stop flow-worker` hands the chunk in progress back; the next
+  worker continues it.
+- Delivery receipts need Meta to reach the API. Locally, tunnel port 8000
+  (`ngrok http --url=<your-domain> 8000`) and set
+  `https://<your-domain>/webhooks/whatsapp` as the app's webhook URL in Meta.
+
+| Check | Command (from `api/`) |
+| --- | --- |
+| Workflow decisions, no services | `.venv/bin/python -m tests.broadcasts.test_broadcast_workflow` |
+| End to end: Temporal dev server, Postgres, Redis, ClickHouse, stubbed Meta | `DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/openping_tests .venv/bin/python -m tests.broadcasts.test_broadcast_worker` |
+
+Both download a Temporal server binary on first run. The other broadcast
+suites run the same steps as the workflow without Temporal (`run_once` in
+`tests/broadcasts/test_broadcasts_api.py`).
 
 ## Read the dashboard correctly
 
