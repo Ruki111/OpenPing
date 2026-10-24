@@ -110,7 +110,7 @@ services:
         condition: service_completed_successfully
 
   # Runs the Temporal workflows: flows for inbound messages, and every broadcast. Broadcasts send
-  # waiting inbox replies between chunks, so it reaches everything the api does.
+  # waiting inbox replies between chunks, so it reaches the db, ClickHouse, Redis and inbox media.
   # No hot reload: restart it after changing workflow or activity code.
   flow-worker:
     build: ./api
@@ -119,7 +119,6 @@ services:
       - ./api/.env
     environment:
       DATABASE_URL: postgresql+asyncpg://postgres:postgres@db:5432/openping
-      RABBITMQ_URL: amqp://openping:openping@rabbitmq:5672/
       CLICKHOUSE_URL: http://openping:openping@clickhouse:8123/
       REDIS_URL: redis://redis:6379/0
       INBOX_MEDIA_DIR: /private-media
@@ -130,8 +129,6 @@ services:
       - inbox_media:/private-media
     depends_on:
       db:
-        condition: service_healthy
-      rabbitmq:
         condition: service_healthy
       clickhouse:
         condition: service_healthy
