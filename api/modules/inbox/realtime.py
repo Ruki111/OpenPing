@@ -20,8 +20,11 @@ from modules.user_roles.model import Role
 
 logger = logging.getLogger(__name__)
 CHANNEL = "openping_inbox"
-# Template status changes are WABA-wide and carry a toast, so they get their own queue.
-TEMPLATES = ("templates",)
+
+def templates_channel(waba: str) -> tuple[str, str]:
+    """Template changes are WABA-wide and carry a toast, so they get their own queue per WABA."""
+    return ("templates", waba)
+
 AUTH_INTERVAL = 15
 router = APIRouter(prefix="/inbox", tags=["inbox"])
 
@@ -33,7 +36,7 @@ class InboxNotifications:
 
     def subscribe(self, scope):
         # Each template event is its own toast; a batch of approvals must not collapse into one.
-        queue = asyncio.Queue(maxsize=32 if scope == TEMPLATES else 1)
+        queue = asyncio.Queue(maxsize=32 if scope[0] == "templates" else 1)
         self.listeners.setdefault(scope, set()).add(queue)
         return queue
 
@@ -55,9 +58,10 @@ class InboxNotifications:
     def notified(self, connection, pid, channel, payload):
         try:
             message = json.loads(payload)
-            if isinstance(message, dict) and isinstance(message.get("template"), str):
-                self.publish(TEMPLATES, kind="templates.changed", template=message["template"],
-                             status=message.get("status"), field=message.get("field"))
+            if isinstance(message, dict) and isinstance(message.get("waba"), str):
+                self.publish(templates_channel(message["waba"]), kind="templates.changed",
+                             template=message.get("template"), status=message.get("status"),
+                             field=message.get("field"))
                 return
             waba, number = message
             if isinstance(waba, str) and isinstance(number, str):
@@ -148,7 +152,7 @@ async def live(websocket: WebSocket):
     if not notifications.available:
         await websocket.close(code=1013, reason="Live updates temporarily unavailable")
         return
-    channel = TEMPLATES if websocket.query_params.get("events") == "templates" else scope
+    channel = templates_channel(scope[0]) if websocket.query_params.get("events") == "templates" else scope
     queue = notifications.subscribe(channel)
     receive = asyncio.create_task(websocket.receive())
     pending = asyncio.create_task(queue.get())

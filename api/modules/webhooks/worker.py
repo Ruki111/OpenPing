@@ -216,7 +216,7 @@ async def process_batch(envelopes):
                                 await marketing_preference(session, waba, preference.get("wa_id"), preference["value"] == "stop",
                                                            provider_time(preference.get("timestamp"), received_at))
                         elif family in controller.TEMPLATE_FIELDS:
-                            await controller._handle_change(session, family, value, budget)
+                            await controller._handle_change(session, family, value, budget, waba)
                         else:
                             raise ValueError("Unsupported event family")
                     events += rows

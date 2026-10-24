@@ -57,7 +57,7 @@ async def list_contacts(
             for phone, suppressed, marketing_stopped in (
                 await session.exec(
                     select(OptOut.phone, OptOut.suppressed, OptOut.marketing_stopped).where(
-                        OptOut.waba_id == _active_waba_id(),
+                        OptOut.waba_id == await _active_waba_id(session),
                         OptOut.phone.in_(list(phones.values())),
                         or_(OptOut.suppressed, OptOut.marketing_stopped),
                     )
@@ -94,7 +94,7 @@ async def set_opt_out(
             detail="This contact has no usable phone number",
         )
 
-    waba_id = _active_waba_id()
+    waba_id = await _active_waba_id(session)
     # Same lock as a STOP/START webhook, which reads then writes this row.
     await lock(session, "consent", waba_id, phone)
     if opted_out:

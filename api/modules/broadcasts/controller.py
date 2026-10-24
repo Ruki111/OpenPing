@@ -177,7 +177,7 @@ async def list_sendable_templates(request: Request, session: AsyncSession) -> di
             select(Template).where(
                 Template.channel == "whatsapp",
                 Template.status == _SENDABLE_STATUS,
-                _waba_scope(_active_waba_id()),
+                _waba_scope(await _active_waba_id(session)),
             )
         )
     ).all()
@@ -209,7 +209,7 @@ async def preview_broadcast(
     request: Request, body: BroadcastPreview, session: AsyncSession
 ) -> dict:
     """The exact components array one recipient would receive. Sends nothing."""
-    template = await _scoped_template(session, body.template_id, _active_waba_id())
+    template = await _scoped_template(session, body.template_id, await _active_waba_id(session))
 
     contact = None
     if body.contact_id is not None:
@@ -337,7 +337,7 @@ async def create_broadcast(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Idempotency-Key is too long")
     if key and (earlier := await _created_by(session, owner_id, key)):
         return earlier
-    waba_id = _active_waba_id()
+    waba_id = await _active_waba_id(session)
     _require_sending_configured()
 
     selected: list[Contact] = []
@@ -467,7 +467,7 @@ async def create_broadcast(
 
 async def send_test(request: Request, body: BroadcastTest, session: AsyncSession) -> dict:
     """Send the real message to one contact. No broadcast row, no recipients."""
-    waba_id = _active_waba_id()
+    waba_id = await _active_waba_id(session)
     _require_sending_configured()
     template = await _sendable_template(session, body.template_id, waba_id, body.variables)
 

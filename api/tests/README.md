@@ -26,6 +26,7 @@ uv run python -m tests.templates.test_meta_payload
 uv run python -m tests.broadcasts.test_broadcast_payload
 uv run python -m tests.broadcasts.test_broadcast_media
 uv run python -m tests.webhooks.test_webhook_logging
+uv run python -m tests.webhooks.test_template_webhooks
 uv run python -m tests.whatsapp.test_whatsapp_connection
 uv run python -m tests.inbox.test_failure_reason
 ```
