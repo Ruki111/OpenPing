@@ -124,7 +124,8 @@ async def main() -> int:
             paused_at = stub.log.count("chunk")
             await asyncio.sleep(0.5)
             check("pause: no chunk runs while paused", stub.log.count("chunk") == paused_at)
-            check("pause: shown PAUSED", stub.statuses[-1] == "PAUSED")
+            # The API wrote PAUSED; writing it again could land after a quick Resume and undo it.
+            check("pause: the workflow leaves an operator's PAUSED to the API", "PAUSED" not in stub.statuses)
             stub.chunks = ["done"]
             await handle.signal(BroadcastWorkflow.resume)
 
@@ -172,6 +173,17 @@ async def main() -> int:
             await handle.signal(BroadcastWorkflow.cancel)
 
         await run(env, stub, over)
+
+        # 7. Meta refuses the account: the workflow pauses on its own, so it writes PAUSED.
+        stub = Stub(chunks=("account",))
+
+        async def account(env, handle):
+            await asyncio.sleep(0.5)
+            check("account refused: PAUSED written, no more chunks",
+                  stub.statuses == ["SENDING", "PAUSED"] and stub.log.count("chunk") == 1)
+            await handle.signal(BroadcastWorkflow.cancel)
+
+        await run(env, stub, account)
 
     print(f"\n{len(failures)} failed" if failures else "\nall checks passed")
     return 1 if failures else 0

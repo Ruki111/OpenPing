@@ -65,7 +65,6 @@ class BroadcastWorkflow:
         while not self.cancelled:
             self.woken = False
             if self.paused:
-                await self._save("PAUSED")
                 await workflow.wait_condition(lambda: not self.paused or self.cancelled)
                 continue
             # Every (re)start: the template, connection or audience may have changed meanwhile.
@@ -73,7 +72,7 @@ class BroadcastWorkflow:
                 return await self._save("FAILED", problem)
             allowance: Allowance = await self._act(broadcast_check_allowance, self.id)
             if allowance.decision == "over":
-                self.paused = True
+                await self._pause()
                 continue
             if allowance.decision == "wait":
                 await self._save("WAITING", "Waiting for Meta's daily limit", ALLOWANCE_RECHECK)
@@ -93,7 +92,9 @@ class BroadcastWorkflow:
                     budget -= chunk.counted
                 if chunk.outcome == "done":
                     return await self._act(broadcast_complete, self.id)
-                if chunk.outcome in ("account", "paused"):
+                if chunk.outcome == "account":
+                    await self._pause()
+                elif chunk.outcome == "paused":
                     self.paused = True
                 elif chunk.outcome == "cancelled":
                     self.cancelled = True
@@ -103,9 +104,16 @@ class BroadcastWorkflow:
                     break
                 elif chunk.outcome == "busy":
                     await workflow.sleep(BUSY_RETRY)
-                if workflow.info().is_continue_as_new_suggested():
+                # Not while stopping: a fresh run would forget the pause or cancel.
+                if not (self.paused or self.cancelled) and workflow.info().is_continue_as_new_suggested():
                     workflow.continue_as_new(self.id)
         await self._save("CANCELLED")
+
+    async def _pause(self) -> None:
+        """Pause on the workflow's own decision. An operator's pause is already on the row: writing
+        it again could land after their Resume and undo it."""
+        self.paused = True
+        await self._save("PAUSED")
 
     async def _wait(self, seconds: float) -> bool:
         """Sleep, waking early on pause, resume or cancel. True if cancelled."""
