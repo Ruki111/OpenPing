@@ -147,12 +147,6 @@ async def _send_one(run: _Run, target: _Target) -> None:
 
     async with run.semaphore:
         await run.limiter.acquire()
-        async with AsyncSession(engine) as check_session:
-            suppressed = (await check_session.exec(select(OptOut.suppressed).where(OptOut.waba_id == broadcast.waba_id, OptOut.phone == target.phone,
-                blocks(_marketing(run))))).first()
-            if suppressed is not None:
-                target.row = _event(broadcast, contact_id, "SKIPPED", error="Opted out before dispatch" if suppressed else _STOPPED_MARKETING)
-                return
         # From here Meta may have it; before here, nothing left this process.
         run.started.add(contact_id)
         try:
@@ -583,6 +577,8 @@ async def _send_taken(session: AsyncSession, run: _Run, targets: list[_Target], 
     broadcast, broadcast_id = run.broadcast, run.broadcast.id
     # Checked per chunk, not only at create: a scheduled broadcast can sit for days, and a STOP in
     # that time still counts.
+    # ponytail: a STOP landing during the chunk's ~1s of sending is missed; check per send if that
+    # window ever matters.
     opted_out = dict((await session.exec(
         select(OptOut.phone, OptOut.suppressed).where(
             OptOut.waba_id == broadcast.waba_id,

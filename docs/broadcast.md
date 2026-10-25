@@ -239,8 +239,8 @@ flowchart TD
     K -. "Later receipt may resolve it" .-> M
 ```
 
-Opt-outs are checked again at dispatch, so a STOP after scheduling still
-counts. Permanent failures remain failed; a timeout may already have reached
+Opt-outs are checked again for each chunk, about a second before its sends,
+so a STOP after scheduling still counts. Permanent failures remain failed; a timeout may already have reached
 Meta and must not become an automatic duplicate send.
 
 ## Receive delivery updates
