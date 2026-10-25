@@ -317,6 +317,11 @@ expires, upload the file again to create another broadcast.
 
 - The worker has no hot reload: `docker compose restart flow-worker` after
   changing workflow, activity or sender code.
+- Open broadcasts (scheduled, paused, waiting) replay their history on new
+  workflow code. Guard any change to the order of steps with
+  `workflow.patched("<change>")`; the workflow test replays every history in
+  `tests/broadcasts/workflow_histories/` and saves one per new scenario. Never
+  re-record a history to make it pass.
 - Every minute (and on start) it starts a workflow for every `QUEUED`,
   `SENDING` or `WAITING` broadcast that has none (a no-op for the rest), so one
   created or resumed while Temporal was down still runs. `PAUSED` ones wait for

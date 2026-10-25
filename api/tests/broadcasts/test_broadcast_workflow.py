@@ -3,24 +3,27 @@ activities: no database, no Meta. Hours of timers run in milliseconds.
 
     .venv/bin/python -m tests.broadcasts.test_broadcast_workflow
 
-The first run downloads Temporal's test server.
+The first run downloads Temporal's test server. Each scenario's history is saved under
+workflow_histories/ (commit new ones) and every saved history must replay on the current code.
 """
 
 import asyncio
 import sys
 from datetime import timedelta
+from pathlib import Path
 from uuid import uuid4
 
 from temporalio import activity
-from temporalio.client import WorkflowHandle
+from temporalio.client import WorkflowHandle, WorkflowHistory
 from temporalio.exceptions import ApplicationError
 from temporalio.testing import WorkflowEnvironment
-from temporalio.worker import Worker
+from temporalio.worker import Replayer, Worker
 
 from modules.temporal.activities.broadcast import Allowance, Chunk
 from modules.temporal.workflows.broadcast_workflow import BroadcastWorkflow
 
 failures: list[str] = []
+HISTORIES = Path(__file__).parent / "workflow_histories"
 
 
 def check(label: str, ok: bool) -> None:
@@ -77,13 +80,29 @@ async def start(env: WorkflowEnvironment, queue: str) -> WorkflowHandle:
     return await env.client.start_workflow(BroadcastWorkflow.run, 1, id=f"broadcast-{uuid4()}", task_queue=queue)
 
 
-async def run(env: WorkflowEnvironment, stub: Stub, steer=None) -> None:
+async def run(env: WorkflowEnvironment, stub: Stub, name: str, steer=None) -> WorkflowHistory:
     queue = f"test-{uuid4()}"
     async with Worker(env.client, task_queue=queue, workflows=[BroadcastWorkflow], activities=stub.activities()):
         handle = await start(env, queue)
         if steer:
             await steer(env, handle)
         await asyncio.wait_for(handle.result(), timeout=30)
+        history = await handle.fetch_history()
+        saved = HISTORIES / f"{name}.json"
+        if not saved.exists():
+            HISTORIES.mkdir(exist_ok=True)
+            saved.write_text(history.to_json())
+        return history
+
+
+async def replay_saved_histories() -> None:
+    """A broadcast scheduled or paused across a deploy replays its history on the new code. Guard a
+    change to the order of steps with workflow.patched; never re-record a history to make it pass."""
+    replayer = Replayer(workflows=[BroadcastWorkflow])
+    for path in sorted(HISTORIES.glob("*.json")):
+        result = await replayer.replay_workflow(
+            WorkflowHistory.from_json(path.stem, path.read_text()), raise_on_replay_failure=False)
+        check(f"replay: {path.stem} history runs on this code", result.replay_failure is None)
 
 
 def models_registered_for_the_worker() -> bool:
@@ -102,7 +121,7 @@ async def main() -> int:
         # 1. Scheduled: nothing runs before its time, then it sends until done and completes.
         stub = Stub(due=(7200, 0), chunks=("more", "more", "done"))
         before = await env.get_current_time()
-        await run(env, stub)
+        await run(env, stub, "scheduled")
         waited = await env.get_current_time() - before
         check("scheduled: waited for its start time", waited >= timedelta(hours=2))
         check("scheduled: sent every chunk, then completed", stub.log == ["prepare", "chunk", "chunk", "chunk", "complete"])
@@ -110,7 +129,7 @@ async def main() -> int:
 
         # 2. Throttled: WAITING, a 2 minute backoff, then validated and sending again.
         stub = Stub(chunks=("throttled", "done"))
-        await run(env, stub)
+        await run(env, stub, "throttled")
         check("throttled: WAITING, then SENDING again", stub.statuses == ["SENDING", "WAITING", "SENDING"])
         check("throttled: re-validated after the backoff", stub.log.count("prepare") == 2)
 
@@ -129,7 +148,7 @@ async def main() -> int:
             stub.chunks = ["done"]
             await handle.signal(BroadcastWorkflow.resume)
 
-        await run(env, stub, pause_then_resume)
+        await run(env, stub, "pause_then_resume", pause_then_resume)
         check("resume: finished after resuming", stub.log[-1] == "complete" and stub.statuses[-1] == "SENDING")
 
         # 3b. Pause and Resume inside one chunk: the Resume endpoint left the row QUEUED, so the
@@ -141,7 +160,7 @@ async def main() -> int:
             await handle.signal(BroadcastWorkflow.pause)
             await handle.signal(BroadcastWorkflow.resume)
 
-        await run(env, stub, pause_and_resume)
+        await run(env, stub, "pause_and_resume", pause_and_resume)
         check("pause+resume in one chunk: validated again and SENDING written again",
               stub.statuses == ["SENDING", "SENDING"] and stub.log.count("prepare") == 2 and stub.log[-1] == "complete")
 
@@ -152,17 +171,17 @@ async def main() -> int:
             await asyncio.sleep(0.3)
             await handle.signal(BroadcastWorkflow.cancel)
 
-        await run(env, stub, cancel)
+        await run(env, stub, "cancel_scheduled", cancel)
         check("cancel while scheduled: CANCELLED, nothing sent", stub.statuses == ["CANCELLED"] and not stub.log)
 
         # 5. An outage that outlasts the retries: FAILED, for Resume.
         stub = Stub(broken=True)
-        await run(env, stub)
+        await run(env, stub, "outage")
         check("outage: FAILED after the retries run out", stub.statuses == ["SENDING", "FAILED"])
 
         # 6. Daily limit: "wait" rechecks after an hour; "over" pauses.
         stub = Stub(allowance=("wait", "ok"))
-        await run(env, stub)
+        await run(env, stub, "allowance_wait")
         check("allowance wait: WAITING, rechecked, then sent", stub.statuses == ["WAITING", "SENDING"]
               and stub.log == ["prepare", "prepare", "chunk", "complete"])
         stub = Stub(allowance=("over",))
@@ -172,7 +191,7 @@ async def main() -> int:
             check("allowance over: PAUSED, nothing sent", stub.statuses == ["PAUSED"] and "chunk" not in stub.log)
             await handle.signal(BroadcastWorkflow.cancel)
 
-        await run(env, stub, over)
+        await run(env, stub, "allowance_over", over)
 
         # 7. Meta refuses the account: the workflow pauses on its own, so it writes PAUSED.
         stub = Stub(chunks=("account",))
@@ -183,8 +202,9 @@ async def main() -> int:
                   stub.statuses == ["SENDING", "PAUSED"] and stub.log.count("chunk") == 1)
             await handle.signal(BroadcastWorkflow.cancel)
 
-        await run(env, stub, account)
+        await run(env, stub, "account", account)
 
+    await replay_saved_histories()
     print(f"\n{len(failures)} failed" if failures else "\nall checks passed")
     return 1 if failures else 0
 
