@@ -71,14 +71,14 @@ async def publish_replies(phone_number_id: str) -> bool:
         return False
 
 
-async def start_broadcast(broadcast_id: int) -> bool:
-    """Start the broadcast's workflow; a no-op while it runs. Never raises: the worker starts every
-    unfinished broadcast when it starts, so one that missed this still runs."""
+async def start_broadcast(broadcast_id: int, *, resume: bool = False) -> bool:
+    """Start the broadcast's workflow; a no-op while it runs, unless resume wakes it. Never raises:
+    the worker's sweep starts every unfinished broadcast, so one that missed this still runs."""
     try:
         client = await get_client()
         await client.start_workflow(
             "BroadcastWorkflow", broadcast_id, id=f"broadcast-{broadcast_id}", task_queue=FLOW_TASK_QUEUE,
-            id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+            id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING, start_signal="resume" if resume else None,
         )
         return True
     except Exception:
@@ -94,20 +94,6 @@ async def signal_broadcast(broadcast_id: int, signal: str) -> bool:
         return True
     except Exception:
         logger.warning("Could not signal %s to broadcast %s", signal, broadcast_id, exc_info=True)
-        return False
-
-
-async def resume_broadcast(broadcast_id: int) -> bool:
-    """Wake a paused or waiting broadcast, or start a fresh run of a finished one."""
-    try:
-        client = await get_client()
-        await client.start_workflow(
-            "BroadcastWorkflow", broadcast_id, id=f"broadcast-{broadcast_id}", task_queue=FLOW_TASK_QUEUE,
-            start_signal="resume",
-        )
-        return True
-    except Exception:
-        logger.exception("Could not resume broadcast %s", broadcast_id)
         return False
 
 

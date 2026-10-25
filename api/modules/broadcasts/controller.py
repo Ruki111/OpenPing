@@ -22,7 +22,7 @@ from modules.broadcasts.payload import (
     required_variables,
     unsupported_reason,
 )
-from modules.broadcasts.queue import resume_broadcast, signal_broadcast, start_broadcast
+from modules.broadcasts.queue import signal_broadcast, start_broadcast
 from modules.broadcasts.schemas import BroadcastCreate, BroadcastPreview, BroadcastTest
 from modules.contacts.model import Contact
 from modules.environment_variable_settings import settings
@@ -805,7 +805,7 @@ async def retry_broadcast(
     broadcast.updated_at = utcnow()
     session.add(broadcast)
     await session.commit()
-    if not await resume_broadcast(broadcast_id):
+    if not await start_broadcast(broadcast_id, resume=True):
         # A paused workflow only wakes on this signal; the minute sweep can't do it.
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
