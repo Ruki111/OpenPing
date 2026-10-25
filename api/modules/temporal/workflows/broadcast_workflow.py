@@ -25,6 +25,8 @@ with workflow.unsafe.imports_passed_through():
 THROTTLE_BACKOFF = 120
 ALLOWANCE_RECHECK = 3600
 BUSY_RETRY = 1
+# Behind another broadcast the number can be held for hours; an inbox reply holds it for a moment.
+BUSY_MAX = 30
 # Roughly 10 minutes of backoff before an outage (ClickHouse, Redis, Postgres) fails the broadcast.
 RETRY = RetryPolicy(maximum_interval=timedelta(minutes=1), maximum_attempts=15)
 FAILED_REASON = "The send stopped part way through. Nobody was messaged twice — press Resume to continue."
@@ -79,7 +81,7 @@ class BroadcastWorkflow:
                 await self._wait(ALLOWANCE_RECHECK)
                 continue
 
-            budget = allowance.budget
+            budget, busy = allowance.budget, 0
             await self._save("SENDING")
             # A resume (even one that lands with a pause inside the same chunk) goes back through
             # validation, which also writes SENDING over the QUEUED the resume endpoint set.
@@ -90,6 +92,7 @@ class BroadcastWorkflow:
                 )
                 if budget is not None:
                     budget -= chunk.counted
+                busy = min(busy + 1, 6) if chunk.outcome == "busy" else 0  # 2 ** 5 already passes BUSY_MAX
                 if chunk.outcome == "done":
                     return await self._act(broadcast_complete, self.id)
                 if chunk.outcome == "account":
@@ -104,7 +107,10 @@ class BroadcastWorkflow:
                     await self._wait(THROTTLE_BACKOFF)
                     break
                 elif chunk.outcome == "busy":
-                    await workflow.sleep(BUSY_RETRY)
+                    # Not _wait: it would clear woken and drop a Resume that arrived during the chunk.
+                    with suppress(asyncio.TimeoutError):
+                        await workflow.wait_condition(lambda: self.paused or self.cancelled or self.woken,
+                                                      timeout=min(BUSY_RETRY * 2 ** (busy - 1), BUSY_MAX))
                 # Not while stopping: a fresh run would forget the pause or cancel.
                 if not (self.paused or self.cancelled) and workflow.info().is_continue_as_new_suggested():
                     workflow.continue_as_new(self.id)

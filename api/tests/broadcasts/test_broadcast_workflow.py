@@ -179,6 +179,13 @@ async def main() -> int:
             resumed = False
         check("resume before a stale paused result: still resumes", resumed)
 
+        # 3d. Number busy: the wait doubles up to BUSY_MAX, so a long hold isn't polled every second.
+        stub = Stub(chunks=("busy",) * 7 + ("done",))
+        history = await run(env, stub, "busy_backoff")
+        waits = [e.timer_started_event_attributes.start_to_fire_timeout.seconds
+                 for e in history.events if e.HasField("timer_started_event_attributes")]
+        check("busy: backs off 1, 2, 4, 8, 16, 30, 30 seconds", waits == [1, 2, 4, 8, 16, 30, 30] and stub.log[-1] == "complete")
+
         # 4. Cancel while scheduled: ends at once, nothing sent.
         stub = Stub(due=(86400,))
 

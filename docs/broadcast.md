@@ -157,7 +157,7 @@ flowchart TD
     C -- "no room today" --> W1["WAITING 1 h, then check again"] --> B
     C -- ok --> S["SENDING: send_chunk"]
     S -- "more" --> S
-    S -- "number busy (inbox reply)" --> Z["wait 1 s"] --> S
+    S -- "number busy" --> Z["wait 1 s, doubling to 30 s"] --> S
     S -- "Meta rate limit" --> W2["WAITING 2 min"] --> B
     S -- "account or template refused" --> P
     S -- "done" --> D["COMPLETED; queue the reminder<br/>and start its workflow"]
@@ -170,7 +170,7 @@ previous attempt left in flight, takes the next contacts with a
 compare-and-set (retries first), sends them, and records the results. Different
 numbers send in parallel. Broadcasts on one number never send at the same moment: the
 one holding the turn takes it again straight after each chunk, so in practice the others
-wait (checking every second) until it finishes, then go one at a time.
+wait (checking after 1 s, doubling to every 30 s) until it finishes, then go one at a time.
 
 | Limit | Behavior |
 | --- | --- |
