@@ -12,7 +12,6 @@ engine = create_async_engine(settings.database_url, echo=False)
 
 # create_all omits new columns on existing tables; apply idempotent additive migrations here.
 _COLUMN_ADDITIONS = (
-    "ALTER TABLE broadcasts ADD COLUMN IF NOT EXISTS lease_generation INTEGER NOT NULL DEFAULT 0",
     # Webhooks aren't recorded any more.
     "DROP TABLE IF EXISTS webhook_receipts",
     # Broadcasts record their own routes as they send; old history isn't indexed.
@@ -105,14 +104,13 @@ _COLUMN_ADDITIONS = (
     # Partial: a contact with no digits at all isn't a number to dedupe.
     "CREATE UNIQUE INDEX IF NOT EXISTS uq_contacts_phone_digits ON contacts (phone_digits) WHERE phone_digits <> ''",
     "CREATE INDEX IF NOT EXISTS ix_templates_meta_template_id ON templates (meta_template_id)",
-    # The worker polls for due broadcasts by these two.
     "ALTER TABLE broadcasts ADD COLUMN IF NOT EXISTS run_after TIMESTAMPTZ NOT NULL DEFAULT NOW()",
     "CREATE INDEX IF NOT EXISTS ix_broadcasts_status_run_after ON broadcasts (status, run_after)",
-    # Per-number sending: the claim checks for another SENDING broadcast on
-    # the same number, and the scheduler tracks what RabbitMQ already holds.
     "ALTER TABLE broadcasts ADD COLUMN IF NOT EXISTS phone_number_id VARCHAR",
-    "ALTER TABLE broadcasts ADD COLUMN IF NOT EXISTS published_at TIMESTAMPTZ",
-    "ALTER TABLE broadcasts ADD COLUMN IF NOT EXISTS sender_hold BOOLEAN NOT NULL DEFAULT FALSE",
+    # Broadcasts run as Temporal workflows: no claims, leases, holds or republishing.
+    "ALTER TABLE broadcasts DROP COLUMN IF EXISTS lease_generation",
+    "ALTER TABLE broadcasts DROP COLUMN IF EXISTS published_at",
+    "ALTER TABLE broadcasts DROP COLUMN IF EXISTS sender_hold",
     "ALTER TABLE broadcasts ADD COLUMN IF NOT EXISTS on_limit VARCHAR NOT NULL DEFAULT 'wait'",
     "CREATE INDEX IF NOT EXISTS ix_broadcasts_phone_number_id_status ON broadcasts (phone_number_id, status)",
     # Message history moved to ClickHouse only: the outbox that copied it
@@ -181,8 +179,9 @@ _COLUMN_ADDITIONS = (
 )
 
 
-async def init_db() -> None:
-    # Import models so they register with SQLModel.metadata before create_all.
+def load_models() -> None:
+    """Register every table with SQLModel.metadata. Needed before create_all, and in any process
+    that inserts rows, so foreign keys to tables it never imports (users) resolve."""
     from modules.aws_credentials import model as aws_credentials_model  # noqa: F401
     from modules.broadcasts import model as broadcasts_model  # noqa: F401
     from modules.contacts import model as contacts_model  # noqa: F401
@@ -195,6 +194,9 @@ async def init_db() -> None:
 
     from modules.inbox import model as inbox_model  # noqa: F401
 
+
+async def init_db() -> None:
+    load_models()
     async with engine.begin() as conn:
         # Serialize create_all across processes; its existence check races.
         await conn.execute(text("SELECT pg_advisory_xact_lock(711946205)"))

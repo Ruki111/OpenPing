@@ -10,7 +10,6 @@ export type Broadcast = {
   language: string;
   status: string;
   total: number;
-  sender_hold: boolean;
   run_after: string;
   created_at: string;
 };
@@ -47,6 +46,7 @@ export const RECIPIENT_STATUS_STYLES: Record<string, string> = {
 
 export const BROADCAST_STATUS_STYLES: Record<string, string> = {
   QUEUED: "border-[var(--op-warn-line)] bg-[var(--op-warn-bg)] text-[var(--op-warn)]",
+  WAITING: "border-[var(--op-warn-line)] bg-[var(--op-warn-bg)] text-[var(--op-warn)]",
   SENDING: "border-[var(--op-peach-line)] bg-[var(--op-peach-2)] text-[var(--op-rust)]",
   COMPLETED: "border-[var(--op-ok-line)] bg-[var(--op-ok-bg)] text-[var(--op-ok)]",
   FAILED: "border-[var(--op-bad-line)] bg-[var(--op-bad-bg)] text-[var(--op-bad)]",
@@ -54,15 +54,9 @@ export const BROADCAST_STATUS_STYLES: Record<string, string> = {
   CANCELLED: "border-transparent bg-[var(--op-chip)] text-[var(--op-muted)]",
 };
 
-// QUEUED includes due jobs, future schedules, and backoffs (sender_hold set).
-export function broadcastStatusLabel(b: {
-  status: string;
-  run_after: string;
-  sender_hold: boolean;
-}): string {
-  if (b.status === "QUEUED" && new Date(b.run_after) > new Date()) {
-    return b.sender_hold ? "WAITING" : "SCHEDULED";
-  }
+// A future QUEUED is a schedule; WAITING is a backoff, retried at run_after.
+export function broadcastStatusLabel(b: { status: string; run_after: string }): string {
+  if (b.status === "QUEUED" && new Date(b.run_after) > new Date()) return "SCHEDULED";
   if (b.status === "COMPLETED") return "SEND FINISHED";
   return b.status;
 }

@@ -172,7 +172,7 @@ function Overview() {
           {(rows ?? []).slice(0, 5).map((b) => {
             const sent = ["SENT", "DELIVERED", "READ"].reduce((n, k) => n + (b.counts[k] ?? 0), 0)
             const failed = b.counts.FAILED ?? 0
-            const tile = failed && !sent ? "bg-[var(--op-bad-bg)] text-[var(--op-bad)]" : b.status === "QUEUED" || b.status === "SENDING" ? "bg-[var(--op-warn-bg)] text-[var(--op-warn)]" : "bg-[var(--op-peach)] text-[#C2410C]"
+            const tile = failed && !sent ? "bg-[var(--op-bad-bg)] text-[var(--op-bad)]" : b.status === "QUEUED" || b.status === "SENDING" || b.status === "WAITING" ? "bg-[var(--op-warn-bg)] text-[var(--op-warn)]" : "bg-[var(--op-peach)] text-[#C2410C]"
             return (
               <Link key={b.id} to="/dashboard/broadcasts/$id" params={{ id: String(b.id) }} className="-mx-2 flex items-center gap-3 rounded-2xl px-2 py-[7px] text-[var(--op-ink)] no-underline hover:bg-[var(--op-panel)]">
                 <span className={`flex size-[30px] flex-none items-center justify-center rounded-[10px] ${tile}`}>

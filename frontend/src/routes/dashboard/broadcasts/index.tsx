@@ -23,12 +23,12 @@ type Row = Broadcast & { counts: Counts; delivery_outcome?: string };
 const LIMIT = 200;
 // Poll while broadcasts are active; stop when none are in flight.
 const POLL_MS = 4000;
-const IN_FLIGHT = new Set(["QUEUED", "SENDING"]);
+const IN_FLIGHT = new Set(["QUEUED", "SENDING", "WAITING"]);
 
 const VIEWS = {
   all: { label: "All", match: () => true },
   scheduled: { label: "Scheduled", match: (b: Row) => b.status === "QUEUED" && new Date(b.run_after) > new Date() },
-  sending: { label: "Sending", match: (b: Row) => b.status === "SENDING" || (b.status === "QUEUED" && new Date(b.run_after) <= new Date()) },
+  sending: { label: "Sending", match: (b: Row) => b.status === "SENDING" || b.status === "WAITING" || (b.status === "QUEUED" && new Date(b.run_after) <= new Date()) },
   finished: { label: "Finished", match: (b: Row) => b.status === "COMPLETED" && !b.counts.FAILED },
   attention: { label: "Needs attention", match: (b: Row) => b.status === "FAILED" || b.status === "PAUSED" || !!b.counts.FAILED || !!b.counts.IN_FLIGHT },
 } as const;

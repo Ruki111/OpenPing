@@ -1,0 +1,131 @@
+"""One workflow per broadcast: it owns the schedule, the send loop, backoffs, pause/resume/cancel and
+completion. Postgres only mirrors its status for the UI and keeps per-contact progress, which makes a
+retried chunk safe."""
+
+import asyncio
+from contextlib import suppress
+from datetime import timedelta
+
+from temporalio import workflow
+from temporalio.common import RetryPolicy
+from temporalio.exceptions import ActivityError
+
+with workflow.unsafe.imports_passed_through():
+    from modules.temporal.activities.broadcast import (
+        Allowance,
+        Chunk,
+        broadcast_check_allowance,
+        broadcast_complete,
+        broadcast_due_in,
+        broadcast_prepare,
+        broadcast_save_status,
+        broadcast_send_chunk,
+    )
+
+THROTTLE_BACKOFF = 120
+ALLOWANCE_RECHECK = 3600
+BUSY_RETRY = 1
+# Roughly 10 minutes of backoff before an outage (ClickHouse, Redis, Postgres) fails the broadcast.
+RETRY = RetryPolicy(maximum_interval=timedelta(minutes=1), maximum_attempts=15)
+FAILED_REASON = "The send stopped part way through. Nobody was messaged twice — press Resume to continue."
+
+
+@workflow.defn
+class BroadcastWorkflow:
+    def __init__(self) -> None:
+        self.paused = self.cancelled = self.woken = False
+
+    @workflow.signal
+    def pause(self) -> None:
+        self.paused = True
+
+    @workflow.signal
+    def resume(self) -> None:
+        self.paused, self.woken = False, True
+
+    @workflow.signal
+    def cancel(self) -> None:
+        self.cancelled = True
+
+    @workflow.run
+    async def run(self, broadcast_id: int) -> None:
+        self.id = broadcast_id
+        try:
+            await self._run()
+        except ActivityError as error:
+            workflow.logger.error("Broadcast %s failed: %s", broadcast_id, error.cause or error)
+            await self._save("FAILED", FAILED_REASON)
+
+    async def _run(self) -> None:
+        # Re-read after each timer: a reminder's start can be pushed back while it waits.
+        while (due := await self._act(broadcast_due_in, self.id)) > 0 and not self.paused:
+            if await self._wait(due):
+                return await self._save("CANCELLED")
+
+        while not self.cancelled:
+            self.woken = False
+            if self.paused:
+                await workflow.wait_condition(lambda: not self.paused or self.cancelled)
+                continue
+            # Every (re)start: the template, connection or audience may have changed meanwhile.
+            if problem := await self._act(broadcast_prepare, self.id):
+                return await self._save("FAILED", problem)
+            allowance: Allowance = await self._act(broadcast_check_allowance, self.id)
+            if allowance.decision == "over":
+                await self._pause()
+                continue
+            if allowance.decision == "wait":
+                await self._save("WAITING", "Waiting for Meta's daily limit", ALLOWANCE_RECHECK)
+                await self._wait(ALLOWANCE_RECHECK)
+                continue
+
+            budget = allowance.budget
+            await self._save("SENDING")
+            # A resume (even one that lands with a pause inside the same chunk) goes back through
+            # validation, which also writes SENDING over the QUEUED the resume endpoint set.
+            while not (self.paused or self.cancelled or self.woken):
+                chunk: Chunk = await self._act(
+                    broadcast_send_chunk, self.id, budget,
+                    start_to_close_timeout=timedelta(minutes=10), heartbeat_timeout=timedelta(seconds=30),
+                )
+                if budget is not None:
+                    budget -= chunk.counted
+                if chunk.outcome == "done":
+                    return await self._act(broadcast_complete, self.id)
+                if chunk.outcome == "account":
+                    await self._pause()
+                elif chunk.outcome == "paused":
+                    self.paused = True
+                elif chunk.outcome == "cancelled":
+                    self.cancelled = True
+                elif chunk.outcome == "throttled":
+                    await self._save("WAITING", "Meta rate-limited the send", THROTTLE_BACKOFF)
+                    await self._wait(THROTTLE_BACKOFF)
+                    break
+                elif chunk.outcome == "busy":
+                    await workflow.sleep(BUSY_RETRY)
+                # Not while stopping: a fresh run would forget the pause or cancel.
+                if not (self.paused or self.cancelled) and workflow.info().is_continue_as_new_suggested():
+                    workflow.continue_as_new(self.id)
+        await self._save("CANCELLED")
+
+    async def _pause(self) -> None:
+        """Pause on the workflow's own decision. An operator's pause is already on the row: writing
+        it again could land after their Resume and undo it."""
+        self.paused = True
+        await self._save("PAUSED")
+
+    async def _wait(self, seconds: float) -> bool:
+        """Sleep, waking early on pause, resume or cancel. True if cancelled."""
+        self.woken = False
+        with suppress(asyncio.TimeoutError):
+            await workflow.wait_condition(lambda: self.cancelled or self.paused or self.woken, timeout=seconds)
+        return self.cancelled
+
+    async def _save(self, status: str, reason: str | None = None, wait: float | None = None) -> None:
+        await self._act(broadcast_save_status, self.id, status, reason, wait)
+
+    async def _act(self, activity, *args, start_to_close_timeout=timedelta(minutes=1), **options):
+        return await workflow.execute_activity(
+            activity, args=args, start_to_close_timeout=start_to_close_timeout, retry_policy=RETRY, **options
+        )

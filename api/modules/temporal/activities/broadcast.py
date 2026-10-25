@@ -1,0 +1,73 @@
+"""The broadcast workflow's side effects. Thin wrappers: the sending logic lives in broadcasts/sender.py."""
+
+import asyncio
+from dataclasses import dataclass
+
+from temporalio import activity
+
+from modules.broadcasts import sender
+from modules.db.session import load_models
+
+# These steps insert broadcast rows (reminders) in the worker process, which imports no other
+# models: their foreign keys (users) need every table registered.
+load_models()
+
+
+@dataclass
+class Allowance:
+    decision: str  # "ok" | "wait" | "over"
+    budget: int | None = None  # contacts that may still be sent; None: no cap
+
+
+@dataclass
+class Chunk:
+    outcome: str  # "more" | "done" | "busy" | "throttled" | "account" | "paused" | "cancelled"
+    counted: int = 0  # sends Meta may count against the daily limit
+
+
+@activity.defn
+async def broadcast_due_in(broadcast_id: int) -> float:
+    return await sender.due_in(broadcast_id)
+
+
+@activity.defn
+async def broadcast_prepare(broadcast_id: int) -> str | None:
+    return await sender.prepare(broadcast_id)
+
+
+@activity.defn
+async def broadcast_check_allowance(broadcast_id: int) -> Allowance:
+    return Allowance(*await sender.check_allowance(broadcast_id))
+
+
+async def _beat() -> None:
+    while True:
+        activity.heartbeat()
+        await asyncio.sleep(10)
+
+
+@activity.defn
+async def broadcast_send_chunk(broadcast_id: int, budget: int | None) -> Chunk:
+    # Heartbeats let Temporal notice a dead worker in seconds and deliver cancellation on shutdown.
+    beat = asyncio.create_task(_beat())
+    try:
+        return Chunk(*await sender.send_chunk(broadcast_id, budget))
+    finally:
+        beat.cancel()
+
+
+@activity.defn
+async def broadcast_save_status(broadcast_id: int, status: str, reason: str | None = None,
+                                wait: float | None = None) -> None:
+    await sender.save_status(broadcast_id, status, reason, wait)
+
+
+@activity.defn
+async def broadcast_complete(broadcast_id: int) -> None:
+    from modules.broadcasts.queue import start_broadcast
+    if reminder_id := await sender.complete(broadcast_id):
+        await start_broadcast(reminder_id)
+
+
+ACTIVITIES = [broadcast_due_in, broadcast_prepare, broadcast_check_allowance, broadcast_send_chunk,
+              broadcast_save_status, broadcast_complete]

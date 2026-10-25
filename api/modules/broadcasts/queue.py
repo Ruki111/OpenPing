@@ -1,17 +1,14 @@
-"""Durable single-active-consumer queue per sending number. Jobs carry IDs; PostgreSQL progress
-makes duplicate delivery safe. See docs/Messaging/queue-decision.md."""
+"""Durable single-active-consumer queue per sending number for inbox-reply jobs, and the calls that
+start and steer broadcast workflows."""
 
 import json
 import logging
 
 import aio_pika
-from sqlalchemy import or_, update
-from sqlmodel.ext.asyncio.session import AsyncSession
+from temporalio.common import WorkflowIDConflictPolicy
 
-from modules.broadcasts.model import Broadcast
-from modules.db.session import engine
 from modules.environment_variable_settings import settings
-from modules.templates.model import utcnow
+from modules.temporal.client import FLOW_TASK_QUEUE, get_client
 
 logger = logging.getLogger(__name__)
 
@@ -74,40 +71,43 @@ async def publish_replies(phone_number_id: str) -> bool:
         return False
 
 
-async def publish_broadcast(broadcast_id: int, phone_number_id: str | None) -> bool:
-    """Publish only after commit; never raise on broker failure, since the scheduler republishes
-    unconfirmed jobs."""
-    if not phone_number_id:
-        logger.warning("Broadcast %s not published: no sending number", broadcast_id)
-        return False
-    # Capture publish time before a consumer can requeue; later run_after values must remain
-    # eligible for republishing.
-    published_at = utcnow()
+async def start_broadcast(broadcast_id: int) -> bool:
+    """Start the broadcast's workflow; a no-op while it runs. Never raises: the worker starts every
+    unfinished broadcast when it starts, so one that missed this still runs."""
     try:
-        channel = await get_channel()
-        await declare_send_queue(channel, phone_number_id)
-        await channel.default_exchange.publish(
-            aio_pika.Message(
-                json.dumps({"broadcast_id": broadcast_id}).encode(),
-                content_type="application/json",
-                delivery_mode=aio_pika.DeliveryMode.PERSISTENT,
-                message_id=f"broadcast-{broadcast_id}",
-            ),
-            routing_key=queue_name(phone_number_id),
+        client = await get_client()
+        await client.start_workflow(
+            "BroadcastWorkflow", broadcast_id, id=f"broadcast-{broadcast_id}", task_queue=FLOW_TASK_QUEUE,
+            id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
         )
-        async with AsyncSession(engine) as session:
-            await session.execute(
-                update(Broadcast)
-                .where(
-                    Broadcast.id == broadcast_id,
-                    or_(Broadcast.published_at.is_(None), Broadcast.published_at < published_at),
-                )
-                .values(published_at=published_at)
-            )
-            await session.commit()
         return True
     except Exception:
-        logger.exception("Could not publish broadcast %s to RabbitMQ", broadcast_id)
+        logger.exception("Could not start the workflow for broadcast %s", broadcast_id)
+        return False
+
+
+async def signal_broadcast(broadcast_id: int, signal: str) -> bool:
+    """Send pause/cancel to a running broadcast. False if it has no running workflow."""
+    try:
+        client = await get_client()
+        await client.get_workflow_handle(f"broadcast-{broadcast_id}").signal(signal)
+        return True
+    except Exception:
+        logger.warning("Could not signal %s to broadcast %s", signal, broadcast_id, exc_info=True)
+        return False
+
+
+async def resume_broadcast(broadcast_id: int) -> bool:
+    """Wake a paused or waiting broadcast, or start a fresh run of a finished one."""
+    try:
+        client = await get_client()
+        await client.start_workflow(
+            "BroadcastWorkflow", broadcast_id, id=f"broadcast-{broadcast_id}", task_queue=FLOW_TASK_QUEUE,
+            start_signal="resume",
+        )
+        return True
+    except Exception:
+        logger.exception("Could not resume broadcast %s", broadcast_id)
         return False
 
 

@@ -16,7 +16,7 @@ from modules.environment_variable_settings import settings
 from modules.templates.model import utcnow
 from modules.whatsapp import client as whatsapp
 from tests.broadcasts.test_broadcasts_api import (
-    PASSWORD, RUN, USER, VARIABLES, SendStub, cleanup, drain, drop_clickhouse, seed,
+    PASSWORD, RUN, USER, VARIABLES, SendStub, cleanup, drain, drop_clickhouse, run_once, seed,
     skip_rabbitmq, use_clickhouse,
 )
 
@@ -151,7 +151,7 @@ async def run() -> int:
                     await drain()
                     detail = (await client.get(f"/broadcasts/{waiting}")).json()
                     check("and it waits instead of sending, checking again later",
-                          len(stub.calls) == calls and detail["broadcast"]["status"] == "QUEUED"
+                          len(stub.calls) == calls and detail["broadcast"]["status"] == "WAITING"
                           and datetime.fromisoformat(detail["broadcast"]["run_after"]) > datetime.now(timezone.utc),
                           detail["broadcast"])
                     # Each recheck while there's still no room: waits again, sends nothing.
@@ -161,7 +161,7 @@ async def run() -> int:
                         await drain()
                     detail = (await client.get(f"/broadcasts/{waiting}")).json()
                     check("rechecked three times without room: still waiting, nothing sent",
-                          len(stub.calls) == calls and detail["broadcast"]["status"] == "QUEUED", detail["broadcast"])
+                          len(stub.calls) == calls and detail["broadcast"]["status"] == "WAITING", detail["broadcast"])
                 with await answer("TIER_UNLIMITED"):
                     async with engine.begin() as conn:
                         await conn.execute(text("UPDATE broadcasts SET run_after = now() WHERE id = :b"), {"b": waiting})
@@ -239,7 +239,7 @@ async def run() -> int:
                 with patch.object(sender, "_FLUSH", 10), patch.object(
                     whatsapp, "send_template_message", side_effect=stall_after
                 ), patch.object(sender, "_hand_back", AsyncMock()):  # a SIGKILL doesn't hand back
-                    worker = asyncio.create_task(sender.run_broadcast(bid))
+                    worker = asyncio.create_task(run_once(bid))
                     for _ in range(100):
                         await asyncio.sleep(0.05)
                         if len(stub.calls) - sent_before >= 25:
@@ -252,7 +252,6 @@ async def run() -> int:
                       recorded_before_death >= 20, recorded_before_death)
                 async with engine.begin() as conn:
                     in_flight = (await conn.execute(text("SELECT in_flight FROM broadcasts WHERE id = :b"), {"b": bid})).scalar_one()
-                    await conn.execute(text("UPDATE broadcasts SET updated_at = now() - interval '10 minutes' WHERE id = :b"), {"b": bid})
                 check("the dead worker left its chunk in flight", len(in_flight) == N, len(in_flight))
                 calls = len(stub.calls)
                 await drain()

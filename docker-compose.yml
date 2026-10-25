@@ -26,10 +26,6 @@ services:
       # container needs its own user.
       RABBITMQ_DEFAULT_USER: openping
       RABBITMQ_DEFAULT_PASS: openping
-      # One send job is a whole campaign and stays unacked while it sends,
-      # which outlasts the default 30-minute consumer timeout. See
-      # docs/Messaging/queue-decision.md.
-      RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS: "-rabbit consumer_timeout undefined"
     ports:
       - "5672:5672"
       - "15672:15672"
@@ -113,7 +109,8 @@ services:
       temporal-namespace:
         condition: service_completed_successfully
 
-  # Runs the Temporal flow workflows the API starts for inbound messages.
+  # Runs the Temporal workflows: flows for inbound messages, and every broadcast. Broadcasts send
+  # waiting inbox replies between chunks, so it reaches the db, ClickHouse, Redis and inbox media.
   # No hot reload: restart it after changing workflow or activity code.
   flow-worker:
     build: ./api
@@ -121,11 +118,22 @@ services:
     env_file:
       - ./api/.env
     environment:
+      DATABASE_URL: postgresql+asyncpg://postgres:postgres@db:5432/openping
+      CLICKHOUSE_URL: http://openping:openping@clickhouse:8123/
+      REDIS_URL: redis://redis:6379/0
+      INBOX_MEDIA_DIR: /private-media
       TEMPORAL_ADDRESS: temporal:7233
     volumes:
       - ./api:/app
       - /app/.venv
+      - inbox_media:/private-media
     depends_on:
+      db:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
       temporal-namespace:
         condition: service_completed_successfully
 

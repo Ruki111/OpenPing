@@ -250,11 +250,11 @@ There are no file bytes in this row. A cleanup index covers state/time. An outgo
 | `whatsapp_connections` | Deployment-wide WABA, business phone-number ID, credentials and connecting actor |
 | `templates` | Approval, language, name and components used to prepare/recheck template replies |
 | `opt_outs` | One consent row per WABA + phone. Only `suppressed` rows block; `keyword_at` (the latest STOP/START's provider time) stops a delayed older keyword overriding a newer one. A keyword START cannot clear a manual suppression |
-| `broadcasts` | Owner/WABA/number verification for quotes and statuses; slice progress and lease generation |
+| `broadcasts` | Owner/WABA/number verification for quotes and statuses; chunk progress |
 | `users`, `roles` | Authentication, sending actor and operator permission |
 | `uploads` (and the upload's list in Redis) | Existing broadcast audience path; inbox does not create a new campaign recipient table |
 
-The inbox adds `broadcasts.lease_generation` for stale-worker fencing. Existing broadcast content/history is not copied into `inbox_content` automatically.
+Existing broadcast content/history is not copied into `inbox_content` automatically.
 
 ## 5. ClickHouse: content, events, raw history and usage
 
@@ -628,8 +628,8 @@ Configured rate/concurrency caps can lower these. Capability results are cached 
 ```mermaid
 flowchart LR
     A[Claim shared number turn] --> W{Caller path}
-    W -->|Broadcast| B[Send waiting inbox replies from Redis]
-    B --> C[Run bounded broadcast slice]
+    W -->|Broadcast chunk| B[Send waiting inbox replies from Redis]
+    B --> C[Run bounded broadcast chunk]
     C --> P[Persist campaign progress]
     P --> D[Release number turn]
     W -->|Inbox reply job| I[Send waiting inbox replies from Redis]
@@ -638,11 +638,11 @@ flowchart LR
     T --> D
 ```
 
-The broadcast consumer runs in sliced mode. A normal slice is bounded by `min(BROADCAST_CHUNK_SIZE, max(1, int(rate × INBOX_BROADCAST_SLICE_SECONDS)))` messages (chunk size default 500). At the default one-second target and standard budget that is 72 messages. Before a campaign slice it sends the number's waiting inbox replies when replies are enabled.
+Each broadcast workflow step (`send_chunk`) is one slice. A normal slice is bounded by `min(BROADCAST_CHUNK_SIZE, max(1, int(rate × INBOX_BROADCAST_SLICE_SECONDS)))` messages (chunk size default 500). At the default one-second target and standard budget that is 72 messages. Before a campaign slice it sends the number's waiting inbox replies when replies are enabled.
 
 This is a **message-count bound**, not a guaranteed one-second wall-clock latency. Provider latency, database work and retry batches can stretch the turn; existing retry batches can include up to 500 entries. The retained smoke test is evidence for one workload, not a universal interactive latency guarantee.
 
-Between normal slices, a campaign remains queued with its persisted run time/progress and sender hold, rather than allowing another campaign to overtake it. Chat can still be serviced between turns. Claims increment a lease generation; campaign progress uses generation comparisons, heartbeats run every 15 seconds with a 60-second lease, and `_send_one` checks ownership/suppression again after pacing before its provider call.
+Between slices the number's turn is released, so chat is serviced between them; a second campaign on the same number waits (checking every second) until the first finishes. Progress uses compare-and-set updates, the step heartbeats to Temporal (a dead worker's step is retried after 30 seconds), and `_send_one` checks suppression again after pacing before its provider call. See [broadcasts](broadcast.md).
 
 Template tests use the same number turn and pacing and return a busy response if unavailable. They retain their synchronous API; they are not queued inbox replies. Existing broadcast recovery/history are preserved rather than rewritten into chat messages.
 
@@ -874,7 +874,7 @@ browser connection, heartbeat, visibility, and reconnect behavior.
 
 ### 18.1 Processes and loops
 
-API lifespan starts four top-level background tasks: broadcast consumer (which also sends inbox replies), contact-import consumer, webhook consumer and inbox scheduler. The inbox scheduler creates these child loops per API process:
+API lifespan starts four top-level background tasks: send-queue consumer (inbox reply jobs), contact-import consumer, webhook consumer and inbox scheduler. Broadcasts run in the Temporal worker (`flow-worker`). The inbox scheduler creates these child loops per API process:
 
 | Loop | Work |
 | --- | --- |
@@ -1001,7 +1001,7 @@ Settings are loaded by the application process; environment-file edits need a pr
 
 The normal startup sequence is:
 
-1. Register SQLModel tables and run PostgreSQL initialization under the existing boot advisory lock. Missing inbox tables are created; existing tables receive additive changes, including broadcast lease-generation coordination.
+1. Register SQLModel tables and run PostgreSQL initialization under the existing boot advisory lock. Missing inbox tables are created; existing tables receive additive changes.
 2. Initialize existing and inbox ClickHouse tables without deleting broadcast history. Failure is logged and does not fail the whole API startup.
 3. Load/validate the selected WhatsApp connection and perform existing sender-number backfill.
 4. Start broadcast, import, inbox and webhook tasks.

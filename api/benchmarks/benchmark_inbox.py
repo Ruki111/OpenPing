@@ -19,7 +19,6 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from modules.analytics import clickhouse
 from modules.auth.security import create_access_token
 from modules.broadcasts import controller, sender as broadcast_sender, queue as broadcast_queue
-from modules.broadcasts.model import Broadcast
 from modules.contacts.model import Contact
 from modules.db.session import engine, init_db
 from modules.environment_variable_settings import settings
@@ -109,7 +108,7 @@ async def run(count, report):
              patch.object(whatsapp, "send_template_message", side_effect=broadcast_send), \
              patch.object(whatsapp, "send_message", side_effect=chat_send), \
              patch.object(whatsapp, "get_sending_limits", new_callable=AsyncMock, return_value=UNLIMITED), \
-             patch.object(controller, "publish_broadcast", new_callable=AsyncMock, return_value=False), \
+             patch.object(controller, "start_broadcast", new_callable=AsyncMock, return_value=False), \
              patch.object(broadcast_queue, "publish_replies", new_callable=AsyncMock, return_value=True):
             backlog = await accept_and_drain()
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://load") as client:
@@ -123,14 +122,15 @@ async def run(count, report):
                 start = time.perf_counter()
                 completed = asyncio.Event()
                 async def campaign():
+                    # BroadcastWorkflow's send loop, inline.
+                    await broadcast_sender.save_status(bid, "SENDING")
                     while not completed.is_set():
-                        await broadcast_sender.run_broadcast(bid, sliced=True)
-                        async with AsyncSession(engine) as session:
-                            row = await session.get(Broadcast, bid)
-                            if row.status == "COMPLETED":
-                                completed.set()
-                            elif row.status not in {"SENDING", "QUEUED"}:
-                                raise AssertionError(f"Campaign failed: {row.status}")
+                        outcome, _ = await broadcast_sender.send_chunk(bid, None)
+                        if outcome == "done":
+                            await broadcast_sender.complete(bid)
+                            completed.set()
+                        elif outcome not in {"more", "busy"}:
+                            raise AssertionError(f"Campaign stopped: {outcome}")
                         await asyncio.sleep(.05)
                 async def chats():
                     while not completed.is_set():
