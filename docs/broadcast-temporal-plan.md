@@ -263,4 +263,4 @@ ALTER TABLE broadcasts DROP COLUMN IF EXISTS sender_hold;
 | A periodic sweep for broadcasts whose start failed | A Temporal outage at create time actually happens |
 | A separate task queue and worker for broadcasts | Broadcasts starve flows |
 | Moving inbox replies or webhooks off RabbitMQ | There is a reason to |
-| Taking `access_token` out of `FlowWorkflowInput` (it shows in Temporal history) | Separate fix for flows, before launch |
+| Taking `access_token` out of `FlowWorkflowInput` (it shows in Temporal history) | Done: the send activity reads the token when it runs (`tests.flows.test_flow_workflow`) |

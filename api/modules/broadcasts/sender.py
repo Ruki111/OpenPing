@@ -25,7 +25,7 @@ from modules.templates.model import Template, utcnow
 from modules.uploads import audience
 from modules.whatsapp import client as whatsapp
 from modules.whatsapp import connection as whatsapp_connection
-from modules.whatsapp.connection import configuration_error
+from modules.whatsapp.connection import configuration_error, reload_into_settings
 
 logger = logging.getLogger(__name__)
 
@@ -427,13 +427,6 @@ async def _hand_back(broadcast: Broadcast, targets: list[_Target], ids: list[int
 _TERMINAL = ("COMPLETED", "FAILED", "CANCELLED")
 
 
-async def _load_connection(session: AsyncSession) -> None:
-    """The worker is a separate process: read the current WhatsApp connection on every step."""
-    from modules.whatsapp.connection import get_connection, load_into_settings, uses_environment
-    if await get_connection(session) is not None or uses_environment() or settings.app_env == "production":
-        await load_into_settings(session)
-
-
 async def due_in(broadcast_id: int) -> float:
     """Seconds until the broadcast may start (its schedule, or a reminder's delay); 0 if due."""
     async with AsyncSession(engine) as session:
@@ -452,7 +445,7 @@ async def prepare(broadcast_id: int) -> str | None:
         template = await session.get(Template, broadcast.template_id)
         if broadcast.upload_id is None:
             return "This broadcast is from before uploads and can't be resumed; create a new one."
-        await _load_connection(session)
+        await reload_into_settings(session)
     if template is None:
         return "The template was deleted before the broadcast started"
     if template.status != "APPROVED":
@@ -489,7 +482,7 @@ async def check_allowance(broadcast_id: int) -> tuple[str, int | None]:
     has room; ("over", None) if the broadcast exceeds Meta's full daily limit."""
     async with AsyncSession(engine) as session:
         broadcast = await session.get(Broadcast, broadcast_id)
-        await _load_connection(session)
+        await reload_into_settings(session)
     number = broadcast.phone_number_id or settings.meta_phone_number_id
     remaining = len(broadcast.retry) + await audience.count_after(broadcast.upload_id, broadcast.taken_through)
     room = await allowance.check(number, remaining)
@@ -528,7 +521,7 @@ async def send_chunk(broadcast_id: int, budget: int | None) -> tuple[str, int]:
         # Retain loaded rows across per-step commits; expired attributes would trigger async lazy
         # loads and MissingGreenlet.
         async with AsyncSession(engine, expire_on_commit=False) as session:
-            await _load_connection(session)
+            await reload_into_settings(session)
             return await _send_chunk(session, broadcast_id, number, budget)
 
 

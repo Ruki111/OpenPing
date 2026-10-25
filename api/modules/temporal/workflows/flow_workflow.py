@@ -29,8 +29,7 @@ class FlowWorkflowInput:
     contact_phone: str
     message: str
     source: str
-    access_token: str
-    phone_number_id: str
+    phone_number_id: str  # no access token: workflow inputs are stored in Temporal in plain text
 
 
 @workflow.defn
@@ -66,7 +65,6 @@ class FlowWorkflow:
             await workflow.execute_activity(
                 send_template_message,
                 SendTemplateMessageInput(
-                    access_token=data.access_token,
                     phone_number_id=data.phone_number_id,
                     to=data.contact_phone,
                     **props,

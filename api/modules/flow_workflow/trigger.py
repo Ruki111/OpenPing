@@ -41,6 +41,7 @@ async def start_flows(session: AsyncSession, messages: list[dict]) -> None:
         return
     _, phone_number_id, connection = await active_scope(session)
     access_token = connection.access_token if connection and not uses_environment() else settings.meta_access_token
+    # Only checked here: the send activity reads the token itself.
     if not (access_token and phone_number_id):
         return
 
@@ -59,7 +60,6 @@ async def start_flows(session: AsyncSession, messages: list[dict]) -> None:
                         contact_phone=str(message["from"]),
                         message=text,
                         source=source,
-                        access_token=access_token,
                         phone_number_id=phone_number_id,
                     ),
                     # One run per flow per wamid, so a webhook redelivery is a no-op.

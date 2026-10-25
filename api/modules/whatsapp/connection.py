@@ -102,6 +102,13 @@ async def load_into_settings(
     return connection
 
 
+async def reload_into_settings(session: AsyncSession) -> None:
+    """For a worker process: pick up a connection saved or changed in the api since it started.
+    Keeps the worker's startup credentials while nothing is connected in development."""
+    if await get_connection(session) is not None or uses_environment() or settings.app_env == "production":
+        await load_into_settings(session)
+
+
 async def validate_credentials(
     *, access_token: str, waba_id: str, phone_number_id: str, app_secret: str | None = None
 ) -> dict:
