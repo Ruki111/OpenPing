@@ -42,6 +42,8 @@ class Broadcast(SQLModel, table=True):
     # Written by the broadcast's workflow, for the UI: QUEUED, SENDING, WAITING (backing off),
     # PAUSED, COMPLETED, FAILED or CANCELLED. Separate from recipient delivery.
     status: str = Field(default="QUEUED", index=True)
+    # Why it is FAILED, PAUSED or WAITING, for the user; any status written without one clears it.
+    status_reason: Optional[str] = None
     # When it starts (a schedule or a reminder's delay), or when a WAITING broadcast retries.
     run_after: datetime = Field(
         default_factory=utcnow, sa_column=Column(DateTime(timezone=True), nullable=False)

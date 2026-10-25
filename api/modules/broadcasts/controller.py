@@ -712,7 +712,7 @@ async def _set_status(
     owner_id = current_user_id(request)
     broadcast = await _owned_broadcast(session, broadcast_id, owner_id)
 
-    values = {"status": new_status, "updated_at": utcnow()}
+    values = {"status": new_status, "status_reason": None, "updated_at": utcnow()}
     if new_status == "CANCELLED":
         values["completed_at"] = utcnow()
     result = await session.execute(
@@ -800,7 +800,7 @@ async def retry_broadcast(
         await session.rollback()
         return {"message": "Every recipient has already been sent to", "queued": 0}
 
-    broadcast.status = "QUEUED"
+    broadcast.status, broadcast.status_reason = "QUEUED", None
     broadcast.run_after = utcnow()
     broadcast.updated_at = utcnow()
     session.add(broadcast)

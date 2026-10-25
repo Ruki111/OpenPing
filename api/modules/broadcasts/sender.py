@@ -637,12 +637,12 @@ async def _stopped(session: AsyncSession, broadcast: Broadcast) -> str | None:
 
 
 async def save_status(broadcast_id: int, status: str, reason: str | None = None, wait: float | None = None) -> None:
-    """The workflow's status, for the UI. wait: seconds until a WAITING broadcast retries. The reason
-    goes to the log, not the row. A cancelled broadcast stays cancelled, and an in-progress status
-    never replaces a pause: Resume sets QUEUED before it wakes the workflow."""
+    """The workflow's status and why, for the UI. wait: seconds until a WAITING broadcast retries. A
+    cancelled broadcast stays cancelled, and an in-progress status never replaces a pause: Resume
+    sets QUEUED before it wakes the workflow."""
     if reason:
         logger.warning("Broadcast %s -> %s: %s", broadcast_id, status, reason)
-    values = {"status": status, "updated_at": utcnow()}
+    values = {"status": status, "status_reason": reason, "updated_at": utcnow()}
     if wait is not None:
         values["run_after"] = utcnow() + timedelta(seconds=wait)
     if status in _TERMINAL:

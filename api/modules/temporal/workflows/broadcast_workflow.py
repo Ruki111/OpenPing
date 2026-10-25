@@ -30,6 +30,10 @@ BUSY_MAX = 30
 # Roughly 10 minutes of backoff before an outage (ClickHouse, Redis, Postgres) fails the broadcast.
 RETRY = RetryPolicy(maximum_interval=timedelta(minutes=1), maximum_attempts=15)
 FAILED_REASON = "The send stopped part way through. Nobody was messaged twice — press Resume to continue."
+OVER_LIMIT_REASON = ("More recipients than Meta's daily limit for this number allows. Split the list or wait "
+                     "for a higher limit, then press Resume.")
+ACCOUNT_REASON = ("Meta refused the send: the account or the template has a problem (for example, the "
+                  "template was paused). Fix it in Meta, then press Resume.")
 
 
 @workflow.defn
@@ -74,7 +78,7 @@ class BroadcastWorkflow:
                 return await self._save("FAILED", problem)
             allowance: Allowance = await self._act(broadcast_check_allowance, self.id)
             if allowance.decision == "over":
-                await self._pause()
+                await self._pause(OVER_LIMIT_REASON)
                 continue
             if allowance.decision == "wait":
                 await self._save("WAITING", "Waiting for Meta's daily limit", ALLOWANCE_RECHECK)
@@ -96,7 +100,7 @@ class BroadcastWorkflow:
                 if chunk.outcome == "done":
                     return await self._act(broadcast_complete, self.id)
                 if chunk.outcome == "account":
-                    await self._pause()
+                    await self._pause(ACCOUNT_REASON)
                 elif chunk.outcome == "paused" and not self.woken:
                     # Woken: a Resume arrived after the chunk read PAUSED from the row.
                     self.paused = True
@@ -116,11 +120,11 @@ class BroadcastWorkflow:
                     workflow.continue_as_new(self.id)
         await self._save("CANCELLED")
 
-    async def _pause(self) -> None:
+    async def _pause(self, reason: str) -> None:
         """Pause on the workflow's own decision. An operator's pause is already on the row: writing
         it again could land after their Resume and undo it."""
         self.paused = True
-        await self._save("PAUSED")
+        await self._save("PAUSED", reason)
 
     async def _wait(self, seconds: float) -> bool:
         """Sleep, waking early on pause, resume or cancel. True if cancelled."""
