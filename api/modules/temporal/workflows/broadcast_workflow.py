@@ -94,7 +94,8 @@ class BroadcastWorkflow:
                     return await self._act(broadcast_complete, self.id)
                 if chunk.outcome == "account":
                     await self._pause()
-                elif chunk.outcome == "paused":
+                elif chunk.outcome == "paused" and not self.woken:
+                    # Woken: a Resume arrived after the chunk read PAUSED from the row.
                     self.paused = True
                 elif chunk.outcome == "cancelled":
                     self.cancelled = True

@@ -14,7 +14,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from temporalio import activity
-from temporalio.client import WorkflowHandle, WorkflowHistory
+from temporalio.client import WorkflowFailureError, WorkflowHandle, WorkflowHistory
 from temporalio.exceptions import ApplicationError
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Replayer, Worker
@@ -163,6 +163,21 @@ async def main() -> int:
         await run(env, stub, "pause_and_resume", pause_and_resume)
         check("pause+resume in one chunk: validated again and SENDING written again",
               stub.statuses == ["SENDING", "SENDING"] and stub.log.count("prepare") == 2 and stub.log[-1] == "complete")
+
+        # 3c. The chunk read PAUSED, but Resume landed before its result: the newer Resume wins.
+        stub = Stub(chunks=("paused", "done"), chunk_seconds=1.0)
+
+        async def resume_before_result(env, handle):
+            await asyncio.sleep(0.3)
+            await handle.signal(BroadcastWorkflow.pause)
+            await handle.signal(BroadcastWorkflow.resume)
+
+        try:
+            await run(env, stub, "resume_before_paused_result", resume_before_result)
+            resumed = stub.log[-1] == "complete"
+        except (asyncio.TimeoutError, WorkflowFailureError):  # stuck paused: time skips to its timeout
+            resumed = False
+        check("resume before a stale paused result: still resumes", resumed)
 
         # 4. Cancel while scheduled: ends at once, nothing sent.
         stub = Stub(due=(86400,))
