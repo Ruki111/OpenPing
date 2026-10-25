@@ -157,7 +157,7 @@ flowchart TD
     C -- "no room today" --> W1["WAITING 1 h, then check again"] --> B
     C -- ok --> S["SENDING: send_chunk"]
     S -- "more" --> S
-    S -- "number busy (inbox reply)" --> Z["wait 1 s"] --> S
+    S -- "number busy" --> Z["wait 1 s, doubling to 30 s"] --> S
     S -- "Meta rate limit" --> W2["WAITING 2 min"] --> B
     S -- "account or template refused" --> P
     S -- "done" --> D["COMPLETED; queue the reminder<br/>and start its workflow"]
@@ -170,7 +170,7 @@ previous attempt left in flight, takes the next contacts with a
 compare-and-set (retries first), sends them, and records the results. Different
 numbers send in parallel. Broadcasts on one number never send at the same moment: the
 one holding the turn takes it again straight after each chunk, so in practice the others
-wait (checking every second) until it finishes, then go one at a time.
+wait (checking after 1 s, doubling to every 30 s) until it finishes, then go one at a time.
 
 | Limit | Behavior |
 | --- | --- |
@@ -239,8 +239,8 @@ flowchart TD
     K -. "Later receipt may resolve it" .-> M
 ```
 
-Opt-outs are checked again at dispatch, so a STOP after scheduling still
-counts. Permanent failures remain failed; a timeout may already have reached
+Opt-outs are checked again for each chunk, about a second before its sends,
+so a STOP after scheduling still counts. Permanent failures remain failed; a timeout may already have reached
 Meta and must not become an automatic duplicate send.
 
 ## Receive delivery updates
@@ -317,6 +317,11 @@ expires, upload the file again to create another broadcast.
 
 - The worker has no hot reload: `docker compose restart flow-worker` after
   changing workflow, activity or sender code.
+- Open broadcasts (scheduled, paused, waiting) replay their history on new
+  workflow code. Guard any change to the order of steps with
+  `workflow.patched("<change>")`; the workflow test replays every history in
+  `tests/broadcasts/workflow_histories/` and saves one per new scenario. Never
+  re-record a history to make it pass.
 - Every minute (and on start) it starts a workflow for every `QUEUED`,
   `SENDING` or `WAITING` broadcast that has none (a no-op for the rest), so one
   created or resumed while Temporal was down still runs. `PAUSED` ones wait for

@@ -262,8 +262,8 @@ def skip_rabbitmq() -> None:
     from modules.webhooks import worker
     worker.publish = queue_webhook
 
-    controller.start_broadcast = AsyncMock(return_value=False)
-    controller.resume_broadcast = AsyncMock(return_value=True)
+    # Create starts nothing; Resume reports the workflow woken.
+    controller.start_broadcast = AsyncMock(side_effect=lambda broadcast_id, resume=False: resume)
     controller.signal_broadcast = AsyncMock(return_value=False)
     # No real Meta to ask for the number's limits: the documented default
     # speed and no daily limit (test_broadcast_pacing.py covers both).
@@ -318,14 +318,14 @@ async def run_once(broadcast_id: int) -> None:
     backoff, a pause) or finish. An error fails it, as the workflow does once retries run out."""
     from modules.broadcasts import sender
     from modules.temporal.workflows.broadcast_workflow import (
-        ALLOWANCE_RECHECK, FAILED_REASON, THROTTLE_BACKOFF)
+        ACCOUNT_REASON, ALLOWANCE_RECHECK, FAILED_REASON, OVER_LIMIT_REASON, THROTTLE_BACKOFF)
 
     try:
         if problem := await sender.prepare(broadcast_id):
             return await sender.save_status(broadcast_id, "FAILED", problem)
         decision, budget = await sender.check_allowance(broadcast_id)
         if decision == "over":
-            return await sender.save_status(broadcast_id, "PAUSED")
+            return await sender.save_status(broadcast_id, "PAUSED", OVER_LIMIT_REASON)
         if decision == "wait":
             return await sender.save_status(broadcast_id, "WAITING", wait=ALLOWANCE_RECHECK)
         await sender.save_status(broadcast_id, "SENDING")
@@ -335,7 +335,9 @@ async def run_once(broadcast_id: int) -> None:
                 budget -= counted
             if outcome == "done":
                 return await sender.complete(broadcast_id)
-            if outcome in ("account", "paused"):
+            if outcome == "account":
+                return await sender.save_status(broadcast_id, "PAUSED", ACCOUNT_REASON)
+            if outcome == "paused":
                 return await sender.save_status(broadcast_id, "PAUSED")
             if outcome == "cancelled":
                 return await sender.save_status(broadcast_id, "CANCELLED")
@@ -851,7 +853,7 @@ async def lifecycle_flow(client, stub, template_id, contact_ids, fail) -> None:
     # Temporal unreachable: a paused workflow can't be woken, so Resume says so instead of a
     # success that never sends.
     from modules.broadcasts import controller
-    with patch.object(controller, "resume_broadcast", AsyncMock(return_value=False)):
+    with patch.object(controller, "start_broadcast", AsyncMock(return_value=False)):
         response = await client.post(f"/broadcasts/{paused_id}/retry")
     if response.status_code != 503:
         fail(f"Resume with Temporal unreachable should be 503, got {response.status_code}")
@@ -912,6 +914,8 @@ async def lifecycle_flow(client, stub, template_id, contact_ids, fail) -> None:
     detail = (await client.get(f"/broadcasts/{lapsed_id}")).json()
     if stub.calls or detail["broadcast"]["status"] != "FAILED":
         fail(f"a template paused before the run still sent: {detail['broadcast']}")
+    if detail["broadcast"]["status_reason"] != "The template is paused at Meta, so nothing was sent":
+        fail(f"a FAILED broadcast doesn't say why: {detail['broadcast']['status_reason']!r}")
 
     # --- cancel is final ----------------------------------------------------
     stub.calls.clear()

@@ -147,12 +147,6 @@ async def _send_one(run: _Run, target: _Target) -> None:
 
     async with run.semaphore:
         await run.limiter.acquire()
-        async with AsyncSession(engine) as check_session:
-            suppressed = (await check_session.exec(select(OptOut.suppressed).where(OptOut.waba_id == broadcast.waba_id, OptOut.phone == target.phone,
-                blocks(_marketing(run))))).first()
-            if suppressed is not None:
-                target.row = _event(broadcast, contact_id, "SKIPPED", error="Opted out before dispatch" if suppressed else _STOPPED_MARKETING)
-                return
         # From here Meta may have it; before here, nothing left this process.
         run.started.add(contact_id)
         try:
@@ -583,6 +577,8 @@ async def _send_taken(session: AsyncSession, run: _Run, targets: list[_Target], 
     broadcast, broadcast_id = run.broadcast, run.broadcast.id
     # Checked per chunk, not only at create: a scheduled broadcast can sit for days, and a STOP in
     # that time still counts.
+    # ponytail: a STOP landing during the chunk's ~1s of sending is missed; check per send if that
+    # window ever matters.
     opted_out = dict((await session.exec(
         select(OptOut.phone, OptOut.suppressed).where(
             OptOut.waba_id == broadcast.waba_id,
@@ -637,12 +633,12 @@ async def _stopped(session: AsyncSession, broadcast: Broadcast) -> str | None:
 
 
 async def save_status(broadcast_id: int, status: str, reason: str | None = None, wait: float | None = None) -> None:
-    """The workflow's status, for the UI. wait: seconds until a WAITING broadcast retries. The reason
-    goes to the log, not the row. A cancelled broadcast stays cancelled, and an in-progress status
-    never replaces a pause: Resume sets QUEUED before it wakes the workflow."""
+    """The workflow's status and why, for the UI. wait: seconds until a WAITING broadcast retries. A
+    cancelled broadcast stays cancelled, and an in-progress status never replaces a pause: Resume
+    sets QUEUED before it wakes the workflow."""
     if reason:
         logger.warning("Broadcast %s -> %s: %s", broadcast_id, status, reason)
-    values = {"status": status, "updated_at": utcnow()}
+    values = {"status": status, "status_reason": reason, "updated_at": utcnow()}
     if wait is not None:
         values["run_after"] = utcnow() + timedelta(seconds=wait)
     if status in _TERMINAL:

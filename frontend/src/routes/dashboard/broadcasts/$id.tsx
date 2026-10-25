@@ -189,6 +189,9 @@ function BroadcastPage() {
                 "Loading…"
               )}
             </div>
+            {broadcast?.status_reason && (
+              <p className={`m-0 mt-1.5 text-[14px] ${broadcast.status === "FAILED" ? "text-[var(--op-bad)]" : "text-[var(--op-warn)]"}`}>{broadcast.status_reason}</p>
+            )}
             {broadcast?.reminder_template_id && <p className="m-0 mt-1 text-[13px] text-[var(--op-muted)]">Reminds anyone who hasn't replied 24 hours after it finishes.</p>}
             {broadcast?.reminder_of && (
               <p className="m-0 mt-1 text-[13px] text-[var(--op-muted)]">

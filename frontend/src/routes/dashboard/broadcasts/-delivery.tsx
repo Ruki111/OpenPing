@@ -9,6 +9,8 @@ export type Broadcast = {
   category: string;
   language: string;
   status: string;
+  // Why it is FAILED, PAUSED or WAITING; null otherwise.
+  status_reason: string | null;
   total: number;
   run_after: string;
   created_at: string;

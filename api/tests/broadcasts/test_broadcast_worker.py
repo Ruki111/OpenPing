@@ -295,7 +295,7 @@ async def test_schedule_backoff_pause(user_id, template_id, stub) -> None:
         check("rate limit: backs off as WAITING", await wait_for([limited], "WAITING", 20))
         check("rate limit: retry is minutes away", (await state(limited))[0].run_after > utcnow() + timedelta(minutes=1))
         await sql("UPDATE broadcasts SET status = 'QUEUED', run_after = now() WHERE id = :b", b=limited)
-        await queue.resume_broadcast(limited)
+        await queue.start_broadcast(limited, resume=True)
         check("rate limit: Resume finishes it", await wait_for([limited], seconds=20))
         check("rate limit: the throttled contact is sent once, later",
               stub.ok.count(f"5{RUN_N}20002") == 1 and sent_once(stub, f"5{RUN_N}2", 5))
@@ -312,7 +312,7 @@ async def test_schedule_backoff_pause(user_id, template_id, stub) -> None:
         check("pause: stays PAUSED and stops sending", (await state(paused))[0].status == "PAUSED"
               and sum(p.startswith(f"5{RUN_N}3") for p in stub.ok) == sent_while_paused < RECIPIENTS)
         await sql("UPDATE broadcasts SET status = 'QUEUED', run_after = now() WHERE id = :b", b=paused)
-        await queue.resume_broadcast(paused)
+        await queue.start_broadcast(paused, resume=True)
         check("resume: finishes", await wait_for([paused], seconds=30))
         check("resume: every recipient sent exactly once", sent_once(stub, f"5{RUN_N}3"))
 
