@@ -20,11 +20,14 @@ sent: list[tuple] = []
 refuse: set[str] = set()
 # What each send could fill its {{variables}} from, by the step's text.
 filled: dict[str, dict] = {}
+# Wait registrations, sends and clears, in the order the run made them.
+calls: list[str] = []
 
 
 @activity.defn(name="send_session_message")
 async def fake_session(data: SendSessionMessageInput) -> str:
-    if data.properties.get("text") in refuse:
+    calls.append("send")
+    if data.properties.get("text") in refuse or data.properties.get("body") in refuse:
         raise ApplicationError("(#131026) Message undeliverable", type="Refused", non_retryable=True)
     sent.append((data.node_type, data.properties.get("text"), data.reply_to, data.contact_name))
     filled[data.properties.get("text")] = data.variables
@@ -38,12 +41,14 @@ waiting_at: dict[str, str] = {}
 
 @activity.defn(name="register_wait")
 async def fake_register_wait(data: RegisterWaitInput) -> None:
+    calls.append("register")
     waiting_at[data.workflow_id] = data.node_id
     waits.setdefault(data.workflow_id, asyncio.Event()).set()
 
 
 @activity.defn(name="clear_wait")
 async def fake_clear_wait(workflow_id: str) -> None:
+    calls.append("clear")
     waiting_at.pop(workflow_id, None)
     waits.pop(workflow_id, None)
 
@@ -130,6 +135,7 @@ async def waiting(env):
 
     async def answer(message):
         sent.clear()
+        calls.clear()
         wid = str(uuid.uuid4())
         handle = await env.client.start_workflow(
             FlowWorkflow.run,
@@ -144,6 +150,18 @@ async def waiting(env):
 
     tap = {"id": "w2", "type": "interactive", "timestamp": "1800000000", "reply_type": "button_reply", "reply_id": "no"}
     assert await answer(tap) == [("template", "said_no")]
+    # The wait is registered before the question goes out, so even an instant reply finds the run.
+    assert calls == ["register", "send", "clear"]
+    # A question WhatsApp refuses takes its error path and leaves no wait behind.
+    refuse.add("Offers?")
+    calls.clear()
+    await env.client.execute_workflow(
+        FlowWorkflow.run,
+        FlowWorkflowInput(graph=g, contact_phone="919800000000", message="hi", source="text",
+                          phone_number_id="1", message_id="wamid.in", received_at=None, contact_name="Asha"),
+        id=str(uuid.uuid4()), task_queue="test")
+    refuse.clear()
+    assert calls == ["register", "send", "clear"]
     assert await answer({"id": "w3", "type": "text", "reply_type": None, "reply_id": None}) == [("template", "other")]
     WAIT_TIMEOUTS["30m"] = 2  # shared with the workflow (passed through its sandbox)
     assert await answer(None) == [("template", "no_reply")]

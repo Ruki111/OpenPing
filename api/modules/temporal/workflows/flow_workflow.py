@@ -130,24 +130,32 @@ class FlowWorkflow:
             return True
         return workflow.now() - self._last_inbound < SESSION_WINDOW
 
-    async def _await_reply(self, node: dict, data: FlowWorkflowInput) -> str:
-        """Waits for the contact to answer a step; returns the port for their reply, or "timeout"."""
-        props = node["properties"]
-        workflow_id = workflow.info().workflow_id
-        timeout = WAIT_TIMEOUTS[props["reply_timeout"]]
+    async def _start_waiting(self, node: dict, data: FlowWorkflowInput) -> None:
+        """Registers the wait before the question is sent, so the webhook already hands this run a
+        reply however soon it comes."""
+        timeout = WAIT_TIMEOUTS[node["properties"]["reply_timeout"]]
         # Waiting before the row exists, so a reply that races the activity isn't dropped.
         self._waiting, self._reply = True, None
         await workflow.execute_activity(
             register_wait,
-            RegisterWaitInput(workflow_id, data.phone_number_id, data.contact_phone, node["id"], timeout),
+            RegisterWaitInput(workflow.info().workflow_id, data.phone_number_id, data.contact_phone, node["id"], timeout),
             **ACTIVITY_OPTIONS,
         )
+
+    async def _stop_waiting(self) -> None:
+        self._waiting = False
+        await workflow.execute_activity(clear_wait, workflow.info().workflow_id, **ACTIVITY_OPTIONS)
+
+    async def _await_reply(self, node: dict, data: FlowWorkflowInput) -> str:
+        """Waits for the contact to answer a step; returns the port for their reply, or "timeout"."""
+        props = node["properties"]
+        workflow_id = workflow.info().workflow_id
         try:
-            await workflow.wait_condition(lambda: self._reply is not None, timeout=timedelta(seconds=timeout))
+            await workflow.wait_condition(lambda: self._reply is not None,
+                                          timeout=timedelta(seconds=WAIT_TIMEOUTS[props["reply_timeout"]]))
         except asyncio.TimeoutError:
             pass
-        self._waiting = False
-        await workflow.execute_activity(clear_wait, workflow_id, **ACTIVITY_OPTIONS)
+        await self._stop_waiting()
         reply = self._reply
         if name := props.get("save_as"):
             # A step that runs again (a loop) replaces its last answer, or clears it on no reply.
@@ -167,21 +175,29 @@ class FlowWorkflow:
         props = node["properties"]
         try:
             if self._window_open(data):
-                await workflow.execute_activity(
-                    send_session_message,
-                    SendSessionMessageInput(
-                        phone_number_id=data.phone_number_id,
-                        to=data.contact_phone,
-                        node_type=node["type"],
-                        properties=props,
-                        contact_name=data.contact_name,
-                        reply_to=data.message_id if props.get("reply_to_trigger") else None,
-                        flow_token=workflow.info().workflow_id,
-                        variables={"trigger.text": data.message, **{f"vars.{k}": v for k, v in self._saved.items()}},
-                    ),
-                    **SESSION_SEND_OPTIONS,
-                )
-                if props.get("wait_for_reply"):
+                waits = props.get("wait_for_reply")
+                if waits:
+                    await self._start_waiting(node, data)
+                try:
+                    await workflow.execute_activity(
+                        send_session_message,
+                        SendSessionMessageInput(
+                            phone_number_id=data.phone_number_id,
+                            to=data.contact_phone,
+                            node_type=node["type"],
+                            properties=props,
+                            contact_name=data.contact_name,
+                            reply_to=data.message_id if props.get("reply_to_trigger") else None,
+                            flow_token=workflow.info().workflow_id,
+                            variables={"trigger.text": data.message, **{f"vars.{k}": v for k, v in self._saved.items()}},
+                        ),
+                        **SESSION_SEND_OPTIONS,
+                    )
+                except ActivityError:
+                    if waits:
+                        await self._stop_waiting()
+                    raise
+                if waits:
                     return await self._await_reply(node, data)
                 return "out"
             fallback = props.get("if_window_closed", "error")
