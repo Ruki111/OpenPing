@@ -14,6 +14,7 @@ from modules.broadcasts.route import router as broadcasts_router
 from modules.contacts.route import router as contacts_router
 from modules.flow_workflow.route import router as flows_router
 from modules.db import init_db
+from modules.discord_bot import bot as discord_bot
 from modules.db.session import engine
 from sqlmodel.ext.asyncio.session import AsyncSession
 from modules.whatsapp.connection import load_into_settings as load_whatsapp_connection
@@ -49,8 +50,9 @@ async def lifespan(app: FastAPI):
     webhooks = asyncio.create_task(webhook_worker.run_forever())
     live = asyncio.create_task(notifications.run())
     imports = asyncio.create_task(upload_importer.run_forever())
+    discord = asyncio.create_task(discord_bot.run_forever())
     yield
-    for task in (worker, inbox, webhooks, live, imports):
+    for task in (worker, inbox, webhooks, live, imports, discord):
         task.cancel()
         with suppress(asyncio.CancelledError):
             await task
