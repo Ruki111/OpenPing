@@ -36,7 +36,7 @@ import {
 } from "./-flow"
 import { label } from "./-inspector"
 import { MediaFields, Segmented, ToggleRow, field, hint, optional, required } from "./-message-panel"
-import { VariablePicker, Variables, insertAtCursor, suggestAnswerName } from "./-variables"
+import { VariablePicker, Variables, insertAtCursor, suggestAnswerName, touch } from "./-variables"
 
 type Set = (patch: Record<string, unknown>) => void
 type Props = { node: FlowNode; media: Map<number, Media>; onMedia: (files: Media[]) => void; set: Set }
@@ -94,6 +94,7 @@ function Text({ name, value, max, onChange, req, help, placeholder, mono, area, 
   const props = {
     ref,
     value,
+    onFocus: touch,
     maxLength: max,
     placeholder,
     onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => onChange(e.target.value),

@@ -96,7 +96,8 @@ export function variableScope(graph: Graph, node: FlowNode | null, catalog: Cata
     let parts = ANSWER_PARTS[n.type]
     if (n.type === "send_flow") parts = [...parts, ...(n.properties as FlowProps).reply_fields.map((f): [string, string] => [f, f.replace(/_/g, " ")])]
     const items = parts.map(([part, label]) => ({ token: part ? `vars.${name}.${part}` : `vars.${name}`, label }))
-    const said = (p.text ?? p.body ?? "").trim()
+    // Its text as it reads, variables by name: Hi ‹First name›, ...
+    const said = (p.text ?? p.body ?? "").replace(TOKEN, (_, t: string) => `‹${VARIABLES.find(([v]) => v === t)?.[1] ?? t.replace(/^vars\./, "")}›`).trim()
     const step = `${catalog[n.type]?.label ?? n.type}${said ? ` · “${clip(said)}”` : ""}`
     const same = answers.find((a) => a.name === name)
     // Two steps saving the same name (e.g. asking again) are one answer: the latest reply.
@@ -196,10 +197,19 @@ export function VariablePicker({ value, onInsert }: { value: string; onInsert: (
   )
 }
 
+/** Where an insert goes: the cursor once the field has been clicked into (see touch), else the end. */
+export function selection(el: HTMLInputElement | HTMLTextAreaElement | null, value: string): [number, number] {
+  return el?.dataset.touched ? [el.selectionStart ?? value.length, el.selectionEnd ?? value.length] : [value.length, value.length]
+}
+
+/** onFocus for a field that takes inserts, so they go at its cursor from then on. */
+export const touch = (e: React.FocusEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+  e.currentTarget.dataset.touched = "1"
+}
+
 /** Puts text at the cursor of a field, keeping it under max; returns the new value, or null if it won't fit. */
 export function insertAtCursor(el: HTMLInputElement | HTMLTextAreaElement | null, value: string, text: string, max: number): string | null {
-  const start = el?.selectionStart ?? value.length
-  const end = el?.selectionEnd ?? value.length
+  const [start, end] = selection(el, value)
   const next = value.slice(0, start) + text + value.slice(end)
   if (next.length > max) return null
   requestAnimationFrame(() => {

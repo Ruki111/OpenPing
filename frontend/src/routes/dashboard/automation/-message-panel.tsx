@@ -31,7 +31,7 @@ import {
 } from "./-flow"
 import { Heading, Switch, TemplateFields, label } from "./-inspector"
 import { InteractiveFields } from "./-interactive-panel"
-import { VariablePicker, insertAtCursor } from "./-variables"
+import { VariablePicker, insertAtCursor, selection, touch } from "./-variables"
 
 type Props = {
   node: FlowNode
@@ -228,7 +228,7 @@ function TextFields({ props, set }: { props: TextProps; set: (p: Record<string, 
   const ref = useRef<HTMLTextAreaElement>(null)
   const apply = (f: Format | { insert: string }) => {
     const el = ref.current
-    const [start, end] = el ? [el.selectionStart, el.selectionEnd] : [props.text.length, props.text.length]
+    const [start, end] = selection(el, props.text)
     const [next, s0, s1] = edit(props.text, start, end, f)
     if (next.length > TEXT_MAX) return
     set({ text: next })
@@ -270,6 +270,7 @@ function TextFields({ props, set }: { props: TextProps; set: (p: Record<string, 
           value={props.text}
           maxLength={TEXT_MAX}
           onChange={(e) => set({ text: e.target.value })}
+          onFocus={touch}
           placeholder="Hi {{contact.first_name|there}}, thanks for writing to us!"
           className="block w-full resize-y border-0 bg-transparent px-3 pt-2 pb-3 text-[13px] leading-normal text-[var(--op-ink)] outline-none"
         />
@@ -472,6 +473,7 @@ export function MediaFields({ kind, props, media, onMedia, set, fileOnly, linkOn
           </div>
           <textarea
             ref={captionRef}
+            onFocus={touch}
             id="op-caption"
             rows={3}
             value={props.caption ?? ""}
