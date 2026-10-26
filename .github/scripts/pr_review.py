@@ -4,6 +4,7 @@ Run by .github/workflows/claude-review.yml on the self-hosted runner:
 
     python3 .github/scripts/pr_review.py review   # asks Claude Code, writes the result file
     python3 .github/scripts/pr_review.py report   # posts the result file to Discord
+    python3 .github/scripts/pr_review.py gate     # fails unless Claude approved
 
 Standard library only: the runner needs python3 and a signed-in `claude`, nothing else.
 """
@@ -76,8 +77,8 @@ of the concrete failure: what input or state, and what goes wrong.
 Severity: high breaks production, loses data or opens a security hole; medium is a real bug in a
 less common path; low is worth fixing but not blocking.
 
-Verdict: REQUEST_CHANGES if any finding is high, COMMENT if all findings are medium or low,
-APPROVE if there are none. Summary: two to four sentences on what the PR does and how ready it is.
+Verdict: REQUEST_CHANGES if any finding is high, COMMENT if any is medium, APPROVE if every finding
+is low or there are none. Anything but APPROVE fails the PR's check. Summary: two to four sentences on what the PR does and how ready it is.
 """
 
 VERDICTS = {
@@ -221,6 +222,17 @@ def report() -> int:
     return 0
 
 
+def gate() -> int:
+    """Fail the check unless Claude approved, so the PR stays red until its findings are fixed."""
+    result = json.loads(RESULT.read_text()) if RESULT.exists() else {"ok": False}
+    verdict = result["review"]["verdict"] if result.get("ok") else None
+    if verdict == "APPROVE":
+        print("Claude approved this PR.")
+        return 0
+    print(f"::error::Claude has not approved this PR ({verdict or 'no review'}). Fix its findings and push again.")
+    return 1
+
+
 def describe(label: str, data: dict) -> str:
     """Verdict, summary and as many findings as fit in an embed; the attachment has them all."""
     summary = data["summary"]
@@ -268,7 +280,7 @@ def send(token: str, channel: str, payload: dict, files: list[tuple[str, bytes]]
 
 
 if __name__ == "__main__":
-    commands = {"review": review, "report": report}
+    commands = {"review": review, "report": report, "gate": gate}
     if len(sys.argv) != 2 or sys.argv[1] not in commands:
         raise SystemExit(f"usage: {sys.argv[0]} {{{'|'.join(commands)}}}")
     sys.exit(commands[sys.argv[1]]())

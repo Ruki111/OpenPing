@@ -2,6 +2,7 @@ name: Claude review
 
 on:
   pull_request:
+    # synchronize: every new commit pushed to the PR branch gets a fresh review.
     types: [opened, synchronize, reopened, ready_for_review]
 
 # A new push replaces the review still running for the previous one.
@@ -43,3 +44,7 @@ jobs:
           DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
           DISCORD_REPORT_CHANNEL_ID: ${{ vars.DISCORD_REPORT_CHANNEL_ID }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+      # Runs after the report so Discord hears about every review, approved or not.
+      - name: Require Claude's approval
+        run: python3 .github/scripts/pr_review.py gate
