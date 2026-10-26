@@ -1,8 +1,10 @@
 name: Claude review
 
 on:
-  pull_request:
-    # synchronize: every new commit pushed to the PR branch gets a fresh review.
+  # pull_request_target runs this file and the reviewer script from the base branch, not from the
+  # PR, so a PR cannot change how it is reviewed or gated. The PR's code is only read, never run.
+  pull_request_target:
+    # synchronize: every new commit pushed to the PR branch.
     types: [opened, synchronize, reopened, ready_for_review]
 
 # A new push replaces the review still running for the previous one.
@@ -15,31 +17,39 @@ permissions:
 
 jobs:
   review:
-    # The runner is a maintainer's machine. What keeps forks off it is the repository setting: it is
-    # private and does not run workflows from fork pull requests. A fork's PR would run its own copy
-    # of this file, so this check is only a backstop; keep that setting off. Anyone who can push a
-    # branch can already run a workflow on this runner, so the PR's copy of the script is trusted as
-    # far as its author is.
+    # The runner is a maintainer's machine, so only branches of this repository run here. This file
+    # comes from the base branch, so a fork's PR cannot remove this check. Anyone who can push a
+    # branch can still run their own workflows on this runner; that trust is in who has push access.
     if: ${{ !github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: [self-hosted, openping-review]
-    timeout-minutes: 30
+    # A push can need two Claude runs: re-checking open findings, then the next full review.
+    timeout-minutes: 55
     steps:
-      - uses: actions/checkout@v4
+      - name: Check out the reviewer from the base branch
+        uses: actions/checkout@v4
+        with:
+          path: reviewer
+          persist-credentials: false
+
+      - name: Check out the PR to review
+        uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha }}
+          path: pr
           fetch-depth: 0
           # Claude reads this checkout; keep the job's GitHub token out of .git/config.
           persist-credentials: false
 
       - name: Review with Claude Code
         id: review
-        run: python3 .github/scripts/pr_review.py review
+        working-directory: pr
+        run: python3 ../reviewer/.github/scripts/pr_review.py review
         env:
           CLAUDE_REVIEW_MODEL: ${{ vars.CLAUDE_REVIEW_MODEL }}
 
       - name: Post the review to Discord
         if: ${{ !cancelled() }}
-        run: python3 .github/scripts/pr_review.py report
+        run: python3 reviewer/.github/scripts/pr_review.py report
         env:
           DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
           DISCORD_REPORT_CHANNEL_ID: ${{ vars.DISCORD_REPORT_CHANNEL_ID }}
@@ -47,4 +57,4 @@ jobs:
 
       # Runs after the report so Discord hears about every review, approved or not.
       - name: Require Claude's approval
-        run: python3 .github/scripts/pr_review.py gate
+        run: python3 reviewer/.github/scripts/pr_review.py gate
