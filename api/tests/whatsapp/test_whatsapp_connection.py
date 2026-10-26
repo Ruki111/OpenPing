@@ -1,6 +1,8 @@
 """Credential-source regression checks. No database or provider calls."""
 
 import asyncio
+import hashlib
+import hmac
 from unittest.mock import AsyncMock, patch
 from types import SimpleNamespace
 
@@ -71,6 +73,30 @@ async def run():
             assert connection.configuration_error() is None
             _require_sending_configured()
 
+    # The real validate_credentials, with only the Graph call faked: the proof Meta checks, and
+    # Meta's proof rejection turned into a clear mismatch.
+    with patch.object(connection.whatsapp, "_request", new_callable=AsyncMock, return_value={"data": [{"id": "555"}]}) as graph:
+        number = await connection.validate_credentials(
+            access_token="token", waba_id="444", phone_number_id="555", app_secret="secret"
+        )
+        assert number == {"id": "555"}
+        proof = graph.await_args.kwargs["params"]["appsecret_proof"]
+        assert proof == hmac.new(b"secret", b"token", hashlib.sha256).hexdigest()
+        graph.side_effect = MetaApiError(400, {"error": {"code": 100, "message": "Invalid appsecret_proof provided in the API argument"}})
+        try:
+            await connection.validate_credentials(access_token="token", waba_id="444", phone_number_id="555", app_secret="other")
+        except connection.AppSecretMismatch as error:
+            assert error.message == "The app secret doesn't match this access token's Meta app."
+        else:
+            raise AssertionError("A rejected appsecret_proof was not reported as a mismatch")
+        graph.side_effect = MetaApiError(400, {"error": {"code": 190, "message": "Token expired"}})
+        try:
+            await connection.validate_credentials(access_token="token", waba_id="444", phone_number_id="555", app_secret="secret")
+        except MetaApiError as error:
+            assert not isinstance(error, connection.AppSecretMismatch) and error.message == "Token expired"
+        else:
+            raise AssertionError("Other Meta errors must pass through")
+
     with patch.object(connection, "_configured", config(meta_access_token="partial")):
         assert await connection.load_into_settings(None) is None
         assert "META_WABA_ID" in connection.configuration_error()
@@ -104,6 +130,7 @@ async def run():
         with patch.object(connection, "_configured", environment):
             response = await client.get("/whatsapp/connection")
             assert response.json()["source"] == "environment"
+            assert response.json()["can_manage"] is True
             assert response.json()["phone_number_id"] == "333"
             assert (await client.put("/whatsapp/connection", json=body)).status_code == 409
             assert (await client.delete("/whatsapp/connection")).status_code == 409
@@ -153,6 +180,18 @@ async def run():
             with patch.object(connection, "get_connection", new_callable=AsyncMock, return_value=None):
                 response = await client.put("/whatsapp/connection", json=dict(body, app_secret=""))
                 assert response.status_code == 422, response.text
+
+            # A proof mismatch names the saved secret when the user left the field blank.
+            validate.side_effect = connection.AppSecretMismatch(
+                400, {"error": {"code": 100, "message": "The app secret doesn't match this access token's Meta app."}}
+            )
+            with patch.object(connection, "get_connection", new_callable=AsyncMock, return_value=stored):
+                response = await client.put("/whatsapp/connection", json=dict(body, app_secret=""))
+                assert response.status_code == 400, response.text
+                assert "saved app secret" in response.json()["detail"]
+            response = await client.put("/whatsapp/connection", json=body)
+            assert response.status_code == 400, response.text
+            assert response.json()["detail"] == "The app secret doesn't match this access token's Meta app."
     print("WhatsApp credential sources: all checks passed (offline)")
 
 

@@ -20,6 +20,7 @@ type Connection = {
   webhook_verify_token?: string
   configuration_error?: string | null
   sending_ready?: boolean
+  can_manage?: boolean
 }
 type Allowance = { known: boolean; unlimited: boolean; limit: number | null; used: number }
 
@@ -154,8 +155,15 @@ function Settings() {
   const [busy, setBusy] = useState(false)
   const [editing, setEditing] = useState(false)
 
+  // Resolves false when the connection could not be read, so a caller can say so.
   const loadConnection = () =>
-    fetch(`${API}/whatsapp/connection`, { credentials: "include" }).then((r) => (r.ok ? r.json() : null)).then(setConn).catch(() => {})
+    fetch(`${API}/whatsapp/connection`, { credentials: "include" })
+      .then(async (r) => {
+        if (!r.ok) return false
+        setConn(await r.json())
+        return true
+      })
+      .catch(() => false)
 
   useEffect(() => {
     loadConnection()
@@ -272,7 +280,7 @@ function Settings() {
             ) : (
               <>
                 <CardHead title="WhatsApp connection" sub="The number OpenPing sends from, and where Meta posts updates.">
-                  {conn.source !== "environment" && !editing && (
+                  {conn.source !== "environment" && conn.can_manage && !editing && (
                     <span className="flex gap-2">
                       {conn.connected ? (
                         <button type="button" onClick={() => setEditing(true)} className={`${btn} bg-[#C2410C] text-white`}>Edit</button>
@@ -294,7 +302,7 @@ function Settings() {
                     conn={conn}
                     onDone={(saved) => {
                       setEditing(false)
-                      if (saved) loadConnection()
+                      if (saved) loadConnection().then((ok) => ok || toast.error("Saved, but the new details didn't load. Refresh the page to see them."))
                     }}
                   />
                 )}

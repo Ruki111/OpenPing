@@ -109,6 +109,10 @@ async def reload_into_settings(session: AsyncSession) -> None:
         await load_into_settings(session)
 
 
+class AppSecretMismatch(whatsapp.MetaApiError):
+    """Meta rejected the appsecret_proof: the app secret is from another Meta app than the token."""
+
+
 async def validate_credentials(
     *, access_token: str, waba_id: str, phone_number_id: str, app_secret: str | None = None
 ) -> dict:
@@ -125,7 +129,7 @@ async def validate_credentials(
         )
     except whatsapp.MetaApiError as error:
         if "appsecret_proof" in error.message:
-            raise whatsapp.MetaApiError(400, {"error": {"code": error.code, "message": (
+            raise AppSecretMismatch(400, {"error": {"code": error.code, "message": (
                 "The app secret doesn't match this access token's Meta app.")}}) from error
         raise
     for number in numbers.get("data") or []:
