@@ -25,7 +25,7 @@ export default defineConfig({
   server: {
     port: 3000,
     // Allow the tunnel/tailnet hostnames used to reach the dev server.
-    allowedHosts: ["openping.siddhantota.in", "hq", "hq.tail39f1bf.ts.net"],
+    allowedHosts: ["openping.siddhantota.in", "hq", "hq.tail39f1bf.ts.net", ".trycloudflare.com"],
     // Bind-mounted source in Docker doesn't deliver inotify events.
     watch: process.env.CHOKIDAR_USEPOLLING === "true" ? { usePolling: true } : undefined,
     proxy,
