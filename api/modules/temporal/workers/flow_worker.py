@@ -11,6 +11,8 @@ from modules.broadcasts.model import Broadcast
 from modules.broadcasts.queue import start_broadcast
 from modules.db.session import engine
 from modules.temporal.activities.broadcast import ACTIVITIES as BROADCAST_ACTIVITIES
+from modules.temporal.activities.flow_waits import clear_wait, register_wait
+from modules.temporal.activities.send_session_message import send_session_message
 from modules.temporal.activities.send_template_message import send_template_message
 from modules.temporal.activities.trigger_nodes.keyword_trigger import keyword_trigger
 from modules.temporal.client import FLOW_TASK_QUEUE, get_client
@@ -58,7 +60,8 @@ async def main() -> None:
         await get_client(),
         task_queue=FLOW_TASK_QUEUE,
         workflows=[FlowWorkflow, BroadcastWorkflow],
-        activities=[send_template_message, keyword_trigger, *BROADCAST_ACTIVITIES],
+        activities=[send_template_message, send_session_message, keyword_trigger, register_wait, clear_wait,
+                    *BROADCAST_ACTIVITIES],
     )
     stop = asyncio.Event()
     for sig in (signal.SIGTERM, signal.SIGINT):

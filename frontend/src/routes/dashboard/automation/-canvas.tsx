@@ -4,14 +4,34 @@ import { useCallback, useEffect, useRef, useState } from "react"
 
 import {
   ICONS,
+  MEDIA_NODES,
   NODE_W,
+  formatSize,
+  nodeWidth,
+  portLabel,
+  portsOf,
   newId,
+  tileStyle,
   type Catalog,
+  type ContactsProps,
+  type CtaUrlProps,
+  type FlowProps,
+  type ListProps,
+  type MediaCarouselProps,
+  type ProductCarouselProps,
+  type ProductListProps,
+  type ProductProps,
+  type WaitingProps,
   type FlowNode,
   type Graph,
   type KeywordProps,
+  type LocationProps,
+  type Media,
+  type MediaProps,
+  type SessionProps,
   type Template,
   type TemplateProps,
+  type TextProps,
 } from "./-flow"
 
 export const DRAG_TYPE = "application/x-openping-step"
@@ -29,6 +49,7 @@ type Props = {
   catalog: Catalog
   templates: Template[]
   problems: Map<string, string>
+  media: Map<number, Media>
   selection: Selection
   onSelect: (selection: Selection) => void
   onChange: (graph: Graph) => void
@@ -42,7 +63,32 @@ const curve = (x1: number, y1: number, x2: number, y2: number) => {
   return `M${x1} ${y1} C${x1} ${y1 + dy} ${x2} ${y2 - dy} ${x2} ${y2}`
 }
 
-export function Canvas({ graph, catalog, templates, problems, selection, onSelect, onChange, onDropStep }: Props) {
+const PORT_HINTS: Record<string, string> = {
+  error: "Where to go if it couldn't be sent. Leave empty to end the flow there",
+  other: "Where to go if they reply with something else",
+  timeout: "Where to go if they don't reply in time",
+}
+
+type PortTone = { dot: string; bg: string; fg: string; line: string; edge: string; dash?: string }
+const TONES: Record<"answer" | "good" | "grey" | "wait" | "bad", PortTone> = {
+  answer: { dot: "#E2560F", bg: "var(--op-peach-2)", fg: "var(--op-rust)", line: "var(--op-peach-line)", edge: "#C9B6A8" },
+  good: { dot: "#22A04B", bg: "var(--op-ok-bg)", fg: "var(--op-ok)", line: "var(--op-ok-line)", edge: "#9FCFAE" },
+  grey: { dot: "#AEAEB2", bg: "var(--op-chip)", fg: "var(--op-ink-3)", line: "var(--op-line-4)", edge: "#C7C7CC" },
+  wait: { dot: "#E0A100", bg: "var(--op-warn-bg)", fg: "var(--op-warn)", line: "var(--op-warn-line)", edge: "#E2B293", dash: "6 5" },
+  bad: { dot: "#D93636", bg: "var(--op-bad-bg)", fg: "var(--op-bad)", line: "var(--op-bad-line)", edge: "#E8A9A9", dash: "6 5" },
+}
+
+/** Colours for steps with more than one way out: answers orange, shared/submitted green,
+ *  other replies grey, no reply amber, not sent red. */
+function portTone(port: string): PortTone {
+  if (port === "shared" || port === "submitted") return TONES.good
+  if (port === "other") return TONES.grey
+  if (port === "timeout") return TONES.wait
+  if (port === "error") return TONES.bad
+  return TONES.answer
+}
+
+export function Canvas({ graph, catalog, templates, problems, media, selection, onSelect, onChange, onDropStep }: Props) {
   const vp = useRef<HTMLElement>(null)
   const els = useRef(new Map<string, HTMLDivElement>())
   const observer = useRef<ResizeObserver | null>(null)
@@ -74,11 +120,12 @@ export function Canvas({ graph, catalog, templates, problems, selection, onSelec
   }, [])
 
   const h = (id: string) => heights[id] ?? FALLBACK_H
-  const outsOf = (n: FlowNode) => catalog[n.type]?.outputs ?? ["out"]
+  const outsOf = (n: FlowNode) => portsOf(n, catalog)
+  const w = (n: FlowNode) => nodeWidth(n, catalog)
   const portAt = (n: FlowNode, port: string) => {
     const outs = outsOf(n)
     const i = Math.max(0, outs.indexOf(port))
-    return { x: n.position.x + (NODE_W * (i + 1)) / (outs.length + 1), y: n.position.y + h(n.id) }
+    return { x: n.position.x + (w(n) * (i + 1)) / (outs.length + 1), y: n.position.y + h(n.id) }
   }
 
   const toWorld = (cx: number, cy: number) => {
@@ -92,12 +139,12 @@ export function Canvas({ graph, catalog, templates, problems, selection, onSelec
     const xs = graph.nodes.map((n) => n.position.x)
     const ys = graph.nodes.map((n) => n.position.y)
     const x0 = Math.min(...xs), y0 = Math.min(...ys)
-    const x1 = Math.max(...xs) + NODE_W
+    const x1 = Math.max(...graph.nodes.map((n) => n.position.x + nodeWidth(n, catalog)))
     const y1 = Math.max(...graph.nodes.map((n) => n.position.y + (heights[n.id] ?? FALLBACK_H)))
     const pad = 80
     const k = clamp(Math.min((el.clientWidth - pad * 2) / (x1 - x0), (el.clientHeight - pad * 2) / (y1 - y0)), 0.3, 1)
     setView({ k, x: (el.clientWidth - (x1 - x0) * k) / 2 - x0 * k, y: Math.max(pad, (el.clientHeight - (y1 - y0) * k) / 2) - y0 * k })
-  }, [graph.nodes, heights])
+  }, [graph.nodes, heights, catalog])
 
   // Fit once, after the first measure.
   const fitted = useRef(false)
@@ -179,7 +226,7 @@ export function Canvas({ graph, catalog, templates, problems, selection, onSelec
         (n) =>
           n.id !== drag.from &&
           catalog[n.type]?.kind !== "trigger" &&
-          p.x >= n.position.x - 12 && p.x <= n.position.x + NODE_W + 12 &&
+          p.x >= n.position.x - 12 && p.x <= n.position.x + w(n) + 12 &&
           p.y >= n.position.y - 20 && p.y <= n.position.y + h(n.id) + 8,
       )
       if (target) {
@@ -238,8 +285,9 @@ export function Canvas({ graph, catalog, templates, problems, selection, onSelec
     const a = byId.get(x.source), b = byId.get(x.target)
     if (!a || !b) return []
     const p = portAt(a, x.source_port)
-    const q = { x: b.position.x + NODE_W / 2, y: b.position.y }
-    return [{ ...x, p, q, d: curve(p.x, p.y, q.x, q.y) }]
+    const q = { x: b.position.x + w(b) / 2, y: b.position.y }
+    const labelled = outsOf(a).length > 1
+    return [{ ...x, p, q, d: curve(p.x, p.y, q.x, q.y), port: labelled ? portTone(x.source_port) : undefined }]
   })
   const selEdge = edges.find((x) => x.id === selection.edge)
   const linkFrom = drag?.kind === "link" ? byId.get(drag.from) : undefined
@@ -285,8 +333,8 @@ export function Canvas({ graph, catalog, templates, problems, selection, onSelec
                   onSelect({ node: null, edge: x.id })
                 }}
               />
-              <path d={x.d} fill="none" stroke={on ? "#E2560F" : "#C9B6A8"} strokeWidth={on ? 2.5 : 2} strokeLinecap="round" />
-              <circle cx={x.q.x} cy={x.q.y} r={4} fill={on ? "#E2560F" : "#C9B6A8"} />
+              <path d={x.d} fill="none" stroke={on ? "#E2560F" : (x.port?.edge ?? "#C9B6A8")} strokeWidth={on ? 2.5 : 2} strokeDasharray={x.port?.dash} strokeLinecap="round" />
+              <circle cx={x.q.x} cy={x.q.y} r={4} fill={on ? "#E2560F" : (x.port?.edge ?? "#C9B6A8")} />
             </svg>
           )
         })}
@@ -315,6 +363,7 @@ export function Canvas({ graph, catalog, templates, problems, selection, onSelec
         {graph.nodes.map((n) => {
           const on = selection.node === n.id && !selection.edge
           const trigger = catalog[n.type]?.kind === "trigger"
+          const session = catalog[n.type]?.window === "session"
           return (
             <div
               key={n.id}
@@ -330,9 +379,9 @@ export function Canvas({ graph, catalog, templates, problems, selection, onSelec
               }}
               onPointerDown={(e) => onNodeDown(e, n)}
               className="absolute flex cursor-grab flex-col gap-[9px] rounded-[20px] p-3.5"
-              style={{ left: n.position.x, top: n.position.y, width: NODE_W, zIndex: on ? 4 : 2, ...nodeTone(trigger, on) }}
+              style={{ left: n.position.x, top: n.position.y, width: w(n), zIndex: on ? 4 : 2, ...nodeTone(trigger, session, on) }}
             >
-              <NodeBody node={n} trigger={trigger} catalog={catalog} templates={templates} problem={problems.get(n.id)} />
+              <NodeBody node={n} trigger={trigger} catalog={catalog} templates={templates} media={media} problem={problems.get(n.id)} />
 
               {!trigger && (
                 <span
@@ -340,18 +389,31 @@ export function Canvas({ graph, catalog, templates, problems, selection, onSelec
                   style={{ boxShadow: `inset 0 0 0 2px ${incoming.has(n.id) ? "#C9B6A8" : "#E2560F"}, 0 1px 2px rgba(0,0,0,0.1)` }}
                 />
               )}
-              {outsOf(n).map((port, i, all) => (
-                <button
-                  key={port}
-                  type="button"
-                  data-nodrag="1"
-                  onPointerDown={(e) => onPortDown(e, n, port)}
-                  aria-label={`Connect from ${catalog[n.type]?.label ?? n.type}`}
-                  title="Drag to another step to connect"
-                  className="absolute bottom-[-9px] -ml-[9px] size-[18px] cursor-crosshair touch-none rounded-full border-[3px] border-white bg-[#E2560F] p-0 shadow-[0_1px_4px_rgba(20,20,20,0.25)]"
-                  style={{ left: `${(100 * (i + 1)) / (all.length + 1)}%` }}
-                />
-              ))}
+              {outsOf(n).map((port, i, all) => {
+                const labelled = all.length > 1 ? { ...portTone(port), label: portLabel(n, port) } : undefined
+                const left = `${(100 * (i + 1)) / (all.length + 1)}%`
+                return (
+                  <span key={port}>
+                    <button
+                      type="button"
+                      data-nodrag="1"
+                      onPointerDown={(e) => onPortDown(e, n, port)}
+                      aria-label={`Connect from ${catalog[n.type]?.label ?? n.type}${labelled ? ` (${labelled.label})` : ""}`}
+                      title={PORT_HINTS[port] ?? "Drag to another step to connect"}
+                      className="absolute bottom-[-9px] -ml-[9px] size-[18px] cursor-crosshair touch-none rounded-full border-[3px] border-white p-0 shadow-[0_1px_4px_rgba(20,20,20,0.25)]"
+                      style={{ left, background: labelled?.dot ?? "#E2560F" }}
+                    />
+                    {labelled && (
+                      <span
+                        className="pointer-events-none absolute top-[calc(100%+13px)] -translate-x-1/2 rounded-full px-2 py-px text-[11px] font-semibold whitespace-nowrap"
+                        style={{ left, background: labelled.bg, color: labelled.fg, boxShadow: `inset 0 0 0 1px ${labelled.line}` }}
+                      >
+                        {labelled.label}
+                      </span>
+                    )}
+                  </span>
+                )
+              })}
               {on && !trigger && (
                 <button
                   type="button"
@@ -370,6 +432,7 @@ export function Canvas({ graph, catalog, templates, problems, selection, onSelec
       </div>
 
       <div data-nodrag="1" className="absolute top-3 left-3 z-[8] flex cursor-default items-center gap-3 rounded-full bg-[var(--op-card)]/95 px-3.5 py-[7px] text-xs text-[var(--op-ink-2)] shadow-[0_0_0_1px_rgba(20,20,20,0.05),0_4px_14px_rgba(20,20,20,0.06)]">
+        <span className="flex items-center gap-1.5"><span className="size-2.5 rounded-full bg-[var(--op-peach)] shadow-[inset_0_0_0_1.5px_#E2560F]" />Message · within 24h of their last message</span>
         <span className="flex items-center gap-1.5"><span className="size-2.5 rounded-[3px] bg-[#7C2D12]" />Template · sendable anytime</span>
       </div>
       {dropping && (
@@ -393,7 +456,7 @@ export function Canvas({ graph, catalog, templates, problems, selection, onSelec
 
 const RING = "0 0 0 3px var(--op-sand), 0 0 0 5px #E2560F, "
 
-function nodeTone(trigger: boolean, on: boolean): React.CSSProperties {
+function nodeTone(trigger: boolean, session: boolean, on: boolean): React.CSSProperties {
   if (trigger) {
     return {
       background:
@@ -405,8 +468,104 @@ function nodeTone(trigger: boolean, on: boolean): React.CSSProperties {
   return {
     background: "var(--op-card)",
     color: "var(--op-ink)",
-    boxShadow: (on ? RING : "") + "inset 0 0 0 1.5px #7C2D12, 0 10px 24px rgba(0,0,0,0.05)",
+    boxShadow: (on ? RING : "") + `inset 0 0 0 1.5px ${session ? "var(--op-peach-line)" : "#7C2D12"}, 0 10px 24px rgba(0,0,0,0.05)`,
   }
+}
+
+const FALLBACK_NOTE: Record<string, (p: SessionProps) => string> = {
+  skip: () => "After 24h: skipped",
+  template: (p) => `After 24h: sends ${p.fallback_template.template_name || "a template"}`,
+}
+
+/** Kicker, title and summary lines for a session message card. */
+function messageSummary(node: FlowNode, catalog: Catalog, media: Map<number, Media>) {
+  const label = catalog[node.type]?.label ?? node.type
+  const kicker = `Send · ${label}`
+  let title = label
+  let bubble = ""
+  const meta: string[] = []
+  if (node.type === "send_text") {
+    const p = node.properties as TextProps
+    title = "Text message"
+    bubble = p.text.length > 150 ? `${p.text.slice(0, 150)}…` : p.text
+    if (p.preview_url) meta.push("Link preview")
+  } else if (MEDIA_NODES[node.type]) {
+    const p = node.properties as MediaProps
+    const file = p.media_id ? media.get(p.media_id) : undefined
+    if (p.source === "url") {
+      try {
+        title = p.url ? new URL(p.url).pathname.split("/").pop() || new URL(p.url).host : "Add a link"
+      } catch {
+        title = "Add a link"
+      }
+      meta.push("From a link")
+    } else {
+      title = file?.filename ?? (p.media_id ? "Uploaded file" : "Choose a file")
+      if (file) meta.push(node.type === "send_sticker" ? `${file.animated ? "Animated" : "Static"} · ${formatSize(file.size)}` : formatSize(file.size))
+    }
+    if (p.voice) meta.push("Voice message")
+    if (p.caption) bubble = p.caption.length > 120 ? `${p.caption.slice(0, 120)}…` : p.caption
+  } else if (node.type === "send_location") {
+    const p = node.properties as LocationProps
+    title = p.name || (p.latitude && p.longitude ? `${p.latitude}, ${p.longitude}` : "Add a location")
+    if (p.address) meta.push(p.address)
+  } else if (node.type === "send_contacts") {
+    const p = node.properties as ContactsProps
+    const names = p.contacts.map((c) => c.name.trim()).filter(Boolean)
+    title = names.length ? names.join(", ") : "Add a contact"
+    if (p.contacts.length > 1) meta.push(`${p.contacts.length} contacts`)
+  } else {
+    ;({ title, bubble } = interactiveSummary(node, label, meta))
+  }
+  const s = node.properties as SessionProps
+  if (s.reply_to_trigger) meta.push("Quotes their message")
+  const note = FALLBACK_NOTE[s.if_window_closed]?.(s)
+  if (note) meta.push(note)
+  return { kicker, title, bubble, meta: meta.join(" · ") }
+}
+
+const WAITS: Record<string, string> = { "30m": "30 min", "1h": "1 hour", "4h": "4 hours", "23h": "23 hours" }
+const clip = (text: string, max = 150) => (text.length > max ? `${text.slice(0, max)}…` : text)
+
+/** Title and bubble for an interactive step; adds its details to meta. */
+function interactiveSummary(node: FlowNode, label: string, meta: string[]): { title: string; bubble: string } {
+  const p = node.properties as Record<string, unknown> & { body?: string }
+  let title = label
+  if (node.type === "send_list") {
+    const l = node.properties as ListProps
+    meta.push(`Menu “${l.button || "…"}” · ${l.rows.length} of 10 rows`)
+  } else if (node.type === "send_cta_url") {
+    const c = node.properties as CtaUrlProps
+    let host = ""
+    try {
+      host = new URL(c.url.replace(/\{\{[^}]*\}\}/g, "x")).host
+    } catch {
+      host = ""
+    }
+    meta.push(`Button “${c.label || "…"}”${host ? ` → ${host}` : ""}`)
+  } else if (node.type === "send_flow") {
+    const f = node.properties as FlowProps
+    title = f.flow_name || (f.flow_id ? "WhatsApp Flow" : "Choose a Flow")
+    meta.push(`Button “${f.cta || "…"}”${f.mode === "draft" ? " · Draft version" : ""}`)
+  } else if (node.type === "send_media_carousel") {
+    const m = node.properties as MediaCarouselProps
+    meta.push(`${m.cards.length} cards · ${m.button_type === "url" ? "link buttons" : "quick replies"}`)
+  } else if (node.type === "send_product") {
+    title = (node.properties as ProductProps).product?.name || "Choose a product"
+  } else if (node.type === "send_product_list") {
+    const l = node.properties as ProductListProps
+    const total = l.sections.reduce((a, x) => a + x.products.length, 0)
+    meta.push(`${total} of 30 products in ${l.sections.length} ${l.sections.length === 1 ? "section" : "sections"}`)
+  } else if (node.type === "send_catalog") {
+    meta.push("Opens your catalog in the chat")
+  } else if (node.type === "send_product_carousel") {
+    meta.push(`${(node.properties as ProductCarouselProps).products.length} product cards`)
+  } else if (node.type === "send_address_request") {
+    meta.push("Delivery address form · India")
+  }
+  const w = node.properties as Partial<WaitingProps>
+  if (w.wait_for_reply) meta.push(`Waits ${WAITS[w.reply_timeout ?? "30m"]} for a reply`)
+  return { title, bubble: clip(p.body ?? "") }
 }
 
 const MODE_TITLE: Record<string, string> = {
@@ -417,14 +576,15 @@ const MODE_TITLE: Record<string, string> = {
 }
 const MODE_LABEL: Record<string, string> = { exact: "Exact", contains: "Contains", starts: "Starts with", regex: "Regex" }
 
-function NodeBody({ node, trigger, catalog, templates, problem }: {
+function NodeBody({ node, trigger, catalog, templates, media, problem }: {
   node: FlowNode
   trigger: boolean
   catalog: Catalog
   templates: Template[]
+  media: Map<number, Media>
   problem?: string
 }) {
-  let kicker: string, title: string, meta = ""
+  let kicker: string, title: string, meta = "", bubble = ""
   let chips: string[] = []
   let tags: { label: string; ok: boolean }[] = []
 
@@ -444,25 +604,31 @@ function NodeBody({ node, trigger, catalog, templates, problem }: {
         ? [{ label: t.status === "APPROVED" ? "Approved" : t.status.toLowerCase().replace("_", " "), ok: t.status === "APPROVED" }, { label: t.language, ok: true }]
         : [{ label: "Not found", ok: false }]
     }
+  } else if (catalog[node.type]?.window === "session") {
+    ;({ kicker, title, bubble, meta } = messageSummary(node, catalog, media))
   } else {
     kicker = "Step"
     title = catalog[node.type]?.label ?? node.type
   }
+  const tile = tileStyle(catalog[node.type])
 
   return (
     <>
       <div className="flex min-w-0 items-center gap-2.5">
         <span
           className="flex size-8 flex-none items-center justify-center"
-          style={trigger ? { background: "rgba(255,255,255,0.18)", borderRadius: 16 } : { background: "#7C2D12", borderRadius: 9 }}
+          style={trigger ? { background: "rgba(255,255,255,0.18)", borderRadius: 16 } : { background: tile.background, borderRadius: tile.radius === 15 ? 16 : 9 }}
         >
-          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={ICONS[node.type] ?? ICONS.send_template_message} /></svg>
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={trigger ? "#FFFFFF" : tile.ink} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={ICONS[node.type] ?? ICONS.send_template_message} /></svg>
         </span>
         <span className="flex min-w-0 flex-1 flex-col">
-          <span className="text-xs font-semibold whitespace-nowrap" style={{ color: trigger ? "#FFE6D5" : "#9A3412" }}>{kicker}</span>
+          <span className="text-xs font-semibold whitespace-nowrap" style={{ color: trigger ? "#FFE6D5" : "var(--op-rust)" }}>{kicker}</span>
           <span className="truncate text-sm font-semibold">{title}</span>
         </span>
       </div>
+      {bubble && (
+        <div className="line-clamp-3 rounded-[14px_14px_14px_4px] bg-[var(--op-chip)] px-[11px] py-2 text-xs leading-[1.45] whitespace-pre-line">{bubble}</div>
+      )}
       {chips.length > 0 && (
         <div className="flex flex-wrap gap-[5px]">
           {chips.map((c, i) => (

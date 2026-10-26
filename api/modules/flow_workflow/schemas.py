@@ -33,7 +33,7 @@ class FlowGraph(SQLModel):
 
     @model_validator(mode="after")
     def check_graph(self) -> "FlowGraph":
-        specs = {}
+        specs, ports = {}, {}
         for node in self.nodes:
             if node.id in specs:
                 raise ValueError(f"duplicate node id {node.id!r}")
@@ -42,6 +42,7 @@ class FlowGraph(SQLModel):
                 raise ValueError(f"unknown node type {node.type!r}")
             node.properties = spec.properties.model_validate(node.properties).model_dump()
             specs[node.id] = spec
+            ports[node.id] = spec.ports(node.properties)
 
         if sum(spec.kind == "trigger" for spec in specs.values()) != 1:
             raise ValueError("a flow needs exactly one trigger node")
@@ -50,7 +51,7 @@ class FlowGraph(SQLModel):
         for edge in self.edges:
             if edge.source not in specs or edge.target not in specs:
                 raise ValueError(f"edge {edge.id!r} points to a missing node")
-            if edge.source_port not in specs[edge.source].outputs:
+            if edge.source_port not in ports[edge.source]:
                 raise ValueError(f"edge {edge.id!r} uses unknown port {edge.source_port!r}")
             if specs[edge.target].kind == "trigger":
                 raise ValueError("nothing can connect into the trigger")
@@ -65,10 +66,11 @@ class FlowGraph(SQLModel):
         for node in self.nodes:
             spec = NODE_CATALOG[node.type]
             for message in spec.properties.model_validate(node.properties).problems():
-                out.append({"node_id": node.id, "message": f"{spec.label}: {message}"})
+                # "text" is for the step's own card; "message" names the step for lists.
+                out.append({"node_id": node.id, "message": f"{spec.label}: {message}", "text": message[:1].upper() + message[1:]})
         trigger = next(n for n in self.nodes if NODE_CATALOG[n.type].kind == "trigger")
         if not any(edge.source == trigger.id for edge in self.edges):
-            out.append({"node_id": trigger.id, "message": "Connect the trigger to a step"})
+            out.append({"node_id": trigger.id, "message": "Connect the trigger to a step", "text": "Connect the trigger to a step"})
         return out
 
 

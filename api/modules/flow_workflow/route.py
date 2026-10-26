@@ -1,9 +1,9 @@
-from fastapi import APIRouter, Depends, Request, status
+from fastapi import APIRouter, Depends, File, Query, Request, UploadFile, status
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from modules.db.session import get_session
-from modules.flow_workflow import controller
-from modules.flow_workflow.schemas import FlowWorkflowCreate, FlowWorkflowUpdate
+from modules.flow_workflow import controller, media, meta_lookup
+from modules.flow_workflow.schemas import FlowGraph, FlowWorkflowCreate, FlowWorkflowUpdate
 
 router = APIRouter(prefix="/flows", tags=["flows"])
 
@@ -24,6 +24,50 @@ async def create_flow(
 @router.get("/node-catalog")
 async def node_catalog():
     return controller.node_catalog()
+
+
+@router.get("/meta/whatsapp-flows")
+async def whatsapp_flows(session: AsyncSession = Depends(get_session)):
+    return await meta_lookup.whatsapp_flows(session)
+
+
+@router.get("/meta/catalogs")
+async def catalogs(session: AsyncSession = Depends(get_session)):
+    return await meta_lookup.catalogs(session)
+
+
+@router.get("/meta/catalogs/{catalog_id}/products")
+async def catalog_products(catalog_id: str, q: str = Query(default="", max_length=100), session: AsyncSession = Depends(get_session)):
+    return await meta_lookup.products(session, catalog_id, q)
+
+
+# Problems for a graph being edited, so the builder shows them as you go.
+@router.post("/check")
+async def check_graph(request: Request, body: FlowGraph, session: AsyncSession = Depends(get_session)):
+    return await controller.check(request, body, session)
+
+
+@router.get("/media")
+async def list_media(
+    request: Request, kind: media.MediaKind = Query(), session: AsyncSession = Depends(get_session)
+):
+    return await media.library(request, kind, session)
+
+
+# Size is bounded before parsing by InboxUploadGuard.
+@router.post("/media", status_code=status.HTTP_201_CREATED)
+async def upload_media(
+    request: Request,
+    kind: media.MediaKind = Query(),
+    file: UploadFile = File(),
+    session: AsyncSession = Depends(get_session),
+):
+    return await media.upload(request, kind, file, session)
+
+
+@router.get("/media/{media_id}/file")
+async def media_file(request: Request, media_id: int, session: AsyncSession = Depends(get_session)):
+    return await media.file(request, media_id, session)
 
 
 @router.get("/{flow_id}")

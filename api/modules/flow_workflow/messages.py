@@ -1,0 +1,277 @@
+"""Turns a message step's saved properties into the Cloud API message object for one contact,
+and sorts the contact's reply to a waiting step into the port the run follows. Pure, so the
+activity stays thin and this is testable offline.
+
+A library file comes back as {MEDIA_REF: <flow media id>} where Meta wants {"id": ...}; the
+activity uploads the file and swaps in the Meta media ID. Links are left as they are."""
+
+import re
+from dataclasses import dataclass
+from urllib.parse import quote
+
+from modules.flow_workflow.node_catalog import MEDIA_NODES, VARIABLE, NODE_CATALOG
+
+MEDIA_REF = "__flow_media_id__"
+
+
+@dataclass
+class ContactInfo:
+    phone: str
+    name: str = ""
+
+    def value(self, variable: str) -> str:
+        # A contact WhatsApp gave no name is stored under its number; that isn't a name.
+        name = "" if re.sub(r"\D", "", self.name) == self.phone else self.name.strip()
+        return {
+            "contact.name": name,
+            "contact.first_name": name.split()[0] if name else "",
+            "contact.phone": f"+{self.phone}" if self.phone else "",
+        }.get(variable, "")
+
+
+def render(text: str, contact: ContactInfo, *, url: bool = False) -> str:
+    """Fills {{variables}}. In a link the values are URL-encoded, so a name can't break it."""
+    def fill(m):
+        value = contact.value(m.group(1)) or (m.group(2) or "").strip()
+        return quote(value, safe="") if url else value
+    return VARIABLE.sub(fill, text).strip()
+
+
+def _first_last(name: str) -> dict:
+    # Meta wants formatted_name plus at least one name part.
+    first, _, last = name.strip().partition(" ")
+    return {"formatted_name": name.strip(), "first_name": first, **({"last_name": last.strip()} if last.strip() else {})}
+
+
+def _contact_card(card: dict) -> dict:
+    out: dict = {"name": _first_last(card["name"])}
+    phones = []
+    for p in card.get("phones", []):
+        digits = re.sub(r"\D", "", p["phone"])
+        if digits:
+            phones.append({"phone": f"+{digits}", "type": p["type"], **({"wa_id": digits} if p["on_whatsapp"] else {})})
+    if phones:
+        out["phones"] = phones
+    emails = [{"email": e["email"].strip(), "type": e["type"]} for e in card.get("emails", []) if e["email"].strip()]
+    if emails:
+        out["emails"] = emails
+    org = {k: card[k].strip() for k in ("company", "title") if card.get(k, "").strip()}
+    if org:
+        out["org"] = org
+    if card.get("website", "").strip():
+        out["urls"] = [{"url": card["website"].strip(), "type": "WORK"}]
+    addresses = [{k: v.strip() for k, v in a.items() if v.strip()} for a in card.get("addresses", [])]
+    addresses = [a for a in addresses if set(a) - {"type"}]
+    if addresses:
+        out["addresses"] = addresses
+    if card.get("birthday"):
+        out["birthday"] = card["birthday"]
+    return out
+
+
+def build_message(node_type: str, props: dict, contact: ContactInfo, *, flow_token: str = "") -> tuple[str, dict]:
+    """(type, object) for the messages endpoint, e.g. ("text", {"body": ..., "preview_url": ...}).
+    flow_token identifies the run in a WhatsApp Flow's reply."""
+    props = NODE_CATALOG[node_type].properties.model_validate(props).model_dump()
+    if node_type in INTERACTIVE:
+        return "interactive", INTERACTIVE[node_type](props, contact, flow_token)
+    if node_type == "send_text":
+        return "text", {"body": render(props["text"], contact), "preview_url": props["preview_url"]}
+    if node_type in MEDIA_NODES:
+        kind = MEDIA_NODES[node_type]
+        media: dict = {"link": props["url"].strip()} if props["source"] == "url" else {MEDIA_REF: props["media_id"]}
+        caption = render(props.get("caption", ""), contact)
+        if caption:
+            media["caption"] = caption
+        if props.get("filename", "").strip():
+            media["filename"] = props["filename"].strip()
+        if props.get("voice"):
+            media["voice"] = True
+        return kind, media
+    if node_type == "send_location":
+        location = {"latitude": props["latitude"].strip(), "longitude": props["longitude"].strip()}
+        for key in ("name", "address"):
+            if props[key].strip():
+                location[key] = props[key].strip()
+        return "location", location
+    if node_type == "send_contacts":
+        return "contacts", [_contact_card(c) for c in props["contacts"]]
+    raise ValueError(f"{node_type!r} is not a message step")
+
+
+# ---- Interactive messages ----
+
+def _text(value: str, contact: ContactInfo) -> dict | None:
+    value = render(value, contact)
+    return {"text": value} if value else None
+
+
+def _frame(kind: str, props: dict, contact: ContactInfo, action: dict, *, header: dict | None = None) -> dict:
+    """An interactive object: type, optional header, body, optional footer and the action."""
+    out: dict = {"type": kind}
+    if header:
+        out["header"] = header
+    if body := _text(props.get("body", ""), contact):
+        out["body"] = body
+    if footer := _text(props.get("footer", ""), contact):
+        out["footer"] = footer
+    out["action"] = action
+    return out
+
+
+def _text_header(text: str, contact: ContactInfo) -> dict | None:
+    text = render(text, contact)
+    return {"type": "text", "text": text} if text else None
+
+
+def _header(h: dict, contact: ContactInfo) -> dict | None:
+    if h["type"] == "none":
+        return None
+    if h["type"] == "text":
+        return _text_header(h["text"], contact)
+    media = {"link": h["url"].strip()} if h["source"] == "url" else {MEDIA_REF: h["media_id"]}
+    return {"type": h["type"], h["type"]: media}
+
+
+def _buttons(p: dict, contact: ContactInfo, _token: str) -> dict:
+    buttons = [{"type": "reply", "reply": {"id": b["id"].strip(), "title": b["title"].strip()}} for b in p["buttons"]]
+    return _frame("button", p, contact, {"buttons": buttons}, header=_header(p["header"], contact))
+
+
+def _list(p: dict, contact: ContactInfo, _token: str) -> dict:
+    # Rows sharing a section name are grouped under it, in the order the sections first appear.
+    sections: dict[str, list] = {}
+    for r in p["rows"]:
+        row = {"id": r["id"].strip(), "title": r["title"].strip()}
+        if r["description"].strip():
+            row["description"] = r["description"].strip()
+        sections.setdefault(r["section"].strip(), []).append(row)
+    # A section title is required; a single unnamed section takes the menu button's text.
+    action = {"button": p["button"].strip(),
+              "sections": [{"title": title or p["button"].strip(), "rows": rows} for title, rows in sections.items()]}
+    return _frame("list", p, contact, action, header=_text_header(p["header_text"], contact))
+
+
+def _cta_url(p: dict, contact: ContactInfo, _token: str) -> dict:
+    action = {"name": "cta_url", "parameters": {"display_text": p["label"].strip(), "url": render(p["url"], contact, url=True)}}
+    return _frame("cta_url", p, contact, action, header=_header(p["header"], contact))
+
+
+def _location_request(p: dict, contact: ContactInfo, _token: str) -> dict:
+    return _frame("location_request_message", p, contact, {"name": "send_location"})
+
+
+def _flow(p: dict, contact: ContactInfo, token: str) -> dict:
+    params: dict = {"flow_message_version": "3", "flow_token": token or "unused", "flow_id": p["flow_id"],
+                    "flow_cta": p["cta"].strip(), "mode": p["mode"], "flow_action": "navigate"}
+    if p["screen"].strip():
+        payload: dict = {"screen": p["screen"].strip()}
+        data = {f["field"].strip(): render(f["value"], contact) for f in p["prefill"] if f["field"].strip()}
+        if data:
+            payload["data"] = data
+        params["flow_action_payload"] = payload
+    return _frame("flow", p, contact, {"name": "flow", "parameters": params}, header=_text_header(p["header_text"], contact))
+
+
+def _media_carousel(p: dict, contact: ContactInfo, _token: str) -> dict:
+    cards = []
+    for i, c in enumerate(p["cards"]):
+        if p["button_type"] == "url":
+            action = {"name": "cta_url", "parameters": {"display_text": c["button_label"].strip(), "url": render(c["url"], contact, url=True)}}
+        else:
+            action = {"buttons": [{"type": "quick_reply", "quick_reply": {"id": c["reply_id"].strip(), "title": c["button_label"].strip()}}]}
+        # Meta's examples type every media card "cta_url", quick replies included.
+        card: dict = {"card_index": i, "type": "cta_url", "header": {"type": c["media_type"], c["media_type"]: {"link": c["media_url"].strip()}}}
+        if c["text"].strip():
+            card["body"] = {"text": render(c["text"], contact)}
+        card["action"] = action
+        cards.append(card)
+    return {"type": "carousel", "body": {"text": render(p["body"], contact)}, "action": {"cards": cards}}
+
+
+def _product(p: dict, contact: ContactInfo, _token: str) -> dict:
+    action = {"catalog_id": p["catalog_id"], "product_retailer_id": p["product"]["retailer_id"]}
+    return _frame("product", p, contact, action)
+
+
+def _product_list(p: dict, contact: ContactInfo, _token: str) -> dict:
+    sections = [{"title": s["title"].strip(), "product_items": [{"product_retailer_id": x["retailer_id"]} for x in s["products"]]}
+                for s in p["sections"]]
+    return _frame("product_list", p, contact, {"catalog_id": p["catalog_id"], "sections": sections},
+                  header=_text_header(p["header_text"], contact))
+
+
+def _catalog(p: dict, contact: ContactInfo, _token: str) -> dict:
+    action: dict = {"name": "catalog_message"}
+    if p["thumbnail"]:
+        action["parameters"] = {"thumbnail_product_retailer_id": p["thumbnail"]["retailer_id"]}
+    return _frame("catalog_message", p, contact, action)
+
+
+def _product_carousel(p: dict, contact: ContactInfo, _token: str) -> dict:
+    cards = [{"card_index": i, "type": "product", "action": {"product_retailer_id": x["retailer_id"], "catalog_id": p["catalog_id"]}}
+             for i, x in enumerate(p["products"])]
+    return {"type": "carousel", "body": {"text": render(p["body"], contact)}, "action": {"cards": cards}}
+
+
+def _address_request(p: dict, contact: ContactInfo, _token: str) -> dict:
+    params: dict = {"country": "IN"}
+    values = {}
+    if p["prefill_name"] and contact.value("contact.name"):
+        values["name"] = contact.value("contact.name")
+    if p["prefill_phone"] and contact.phone:
+        values["phone_number"] = contact.phone
+    if values:
+        params["values"] = values
+    return _frame("address_message", p, contact, {"name": "address_message", "parameters": params},
+                  header=_text_header(p["header_text"], contact))
+
+
+INTERACTIVE = {
+    "send_buttons": _buttons, "send_list": _list, "send_cta_url": _cta_url,
+    "send_location_request": _location_request, "send_flow": _flow, "send_media_carousel": _media_carousel,
+    "send_product": _product, "send_product_list": _product_list, "send_catalog": _catalog,
+    "send_product_carousel": _product_carousel, "send_address_request": _address_request,
+}
+
+
+# ---- Replies to waiting steps ----
+
+def reply_of(message: dict) -> dict:
+    """The parts of an inbound webhook message a waiting step looks at."""
+    kind = message.get("type")
+    interactive = message.get("interactive") or {}
+    out = {"id": message.get("id"), "type": kind, "timestamp": message.get("timestamp"),
+           "reply_type": interactive.get("type") if kind == "interactive" else None, "reply_id": None, "flow_token": None}
+    if kind == "interactive":
+        for key in ("button_reply", "list_reply"):
+            if key in interactive:
+                out["reply_id"] = (interactive[key] or {}).get("id")
+        if "nfm_reply" in interactive:
+            nfm = interactive["nfm_reply"] or {}
+            out["reply_id"] = nfm.get("name")  # "flow" or "address_message"
+            try:
+                import json
+                out["flow_token"] = (json.loads(nfm.get("response_json") or "{}") or {}).get("flow_token")
+            except (ValueError, AttributeError):
+                pass
+    return out
+
+
+def classify_reply(node_type: str, props: dict, reply: dict, *, flow_token: str = "") -> str:
+    """The port a waiting step follows for the contact's reply; "other" if it isn't an answer."""
+    props = NODE_CATALOG[node_type].properties.model_validate(props).model_dump()
+    rtype, rid = reply.get("reply_type"), reply.get("reply_id")
+    if node_type == "send_buttons" and rtype == "button_reply":
+        return next((b["key"] for b in props["buttons"] if b["id"].strip() == rid), "other")
+    if node_type == "send_list" and rtype == "list_reply":
+        return next((r["key"] for r in props["rows"] if r["id"].strip() == rid), "other")
+    if node_type == "send_location_request" and reply.get("type") == "location":
+        return "shared"
+    if node_type == "send_flow" and rtype == "nfm_reply" and rid == "flow":
+        # A submission from another Flow message (another run's token) isn't this step's answer.
+        token = reply.get("flow_token")
+        return "submitted" if not token or token in ("unused", flow_token) else "other"
+    if node_type == "send_address_request" and rtype == "nfm_reply" and rid == "address_message":
+        return "submitted"
+    return "other"

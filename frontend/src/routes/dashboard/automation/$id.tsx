@@ -1,9 +1,24 @@
 import { createFileRoute, Link } from "@tanstack/react-router"
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useState } from "react"
 import { toast } from "sonner"
 
 import { Canvas, DRAG_TYPE, type Selection } from "./-canvas"
-import { ICONS, api, localProblems, newId, type Catalog, type Flow, type Graph, type Template } from "./-flow"
+import {
+  ICONS,
+  MEDIA_NODES,
+  api,
+  checkGraph,
+  newId,
+  portsOf,
+  tileStyle,
+  type Catalog,
+  type CatalogEntry,
+  type Flow,
+  type Graph,
+  type Media,
+  type MediaProps,
+  type Template,
+} from "./-flow"
 import { Inspector, Switch } from "./-inspector"
 
 export const Route = createFileRoute("/dashboard/automation/$id")({ component: FlowBuilder })
@@ -21,6 +36,14 @@ function FlowBuilder() {
   const [busy, setBusy] = useState(false)
   const [loadError, setLoadError] = useState("")
   const [selection, setSelection] = useState<Selection>({ node: null, edge: null })
+  // Flow media library files seen so far, by id: cards and checks show their names and types.
+  const [media, setMedia] = useState<Map<number, Media>>(new Map())
+  const rememberMedia = (files: Media[]) =>
+    setMedia((prev) => {
+      const next = new Map(prev)
+      for (const f of files) next.set(f.id, f)
+      return next
+    })
 
   useEffect(() => {
     let cancelled = false
@@ -37,6 +60,12 @@ function FlowBuilder() {
         setName(f.name)
         setCatalog(c)
         setTemplates(t.templates)
+        const kinds = new Set(
+          f.graph.nodes.filter((n) => MEDIA_NODES[n.type] && (n.properties as MediaProps).media_id).map((n) => MEDIA_NODES[n.type]),
+        )
+        for (const kind of kinds) {
+          api<Media[]>(`/flows/media?kind=${kind}`).then((files) => !cancelled && rememberMedia(files)).catch(() => {})
+        }
       })
       .catch((e) => !cancelled && setLoadError(e instanceof Error ? e.message : "Could not load the flow"))
     return () => {
@@ -52,7 +81,20 @@ function FlowBuilder() {
     return () => window.removeEventListener("beforeunload", warn)
   }, [dirty])
 
-  const problems = useMemo(() => localProblems(graph, catalog), [graph, catalog])
+  // What still blocks going live, checked by the API as you edit (debounced). Media is a
+  // dependency so a newly uploaded file's checks rerun.
+  const [problems, setProblems] = useState<Map<string, string>>(new Map())
+  useEffect(() => {
+    if (!graph.nodes.length) return
+    let cancelled = false
+    const timer = setTimeout(() => {
+      checkGraph(graph).then((found) => !cancelled && setProblems(found))
+    }, 350)
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [graph, media])
   const node = graph.nodes.find((n) => n.id === selection.node) ?? null
 
   const edit = (next: Graph) => {
@@ -64,7 +106,8 @@ function FlowBuilder() {
     const entry = catalog[type]
     if (!entry || entry.kind === "trigger") return
     const lowest = graph.nodes.reduce((a, n) => (n.position.y > a.position.y ? n : a), graph.nodes[0])
-    const position = at ?? { x: lowest?.position.x ?? 0, y: (lowest?.position.y ?? 0) + 200 }
+    // Far enough below the lowest card to clear its port labels.
+    const position = at ?? { x: lowest?.position.x ?? 0, y: (lowest?.position.y ?? 0) + 260 }
     const step = { id: newId("step"), type, position, properties: structuredClone(entry.defaults) }
     edit({ ...graph, nodes: [...graph.nodes, step] })
     setSelection({ node: step.id, edge: null })
@@ -109,8 +152,7 @@ function FlowBuilder() {
 
   const live = flow.status === "live"
   const steps = graph.nodes.filter((n) => catalog[n.type]?.kind !== "trigger").length
-  const actions = Object.entries(catalog).filter(([, c]) => c.kind === "action")
-  const triggers = Object.entries(catalog).filter(([, c]) => c.kind === "trigger")
+  const group = (g: CatalogEntry["group"]) => Object.entries(catalog).filter(([, c]) => c.group === g)
 
   return (
     <div className="flex flex-1 flex-col gap-3 p-3">
@@ -188,17 +230,41 @@ function FlowBuilder() {
       <div className="flex h-[calc(100dvh-190px)] min-h-[560px] gap-3 rounded-3xl">
         <aside aria-label="Steps library" className="flex w-[220px] flex-none flex-col gap-0.5 overflow-y-auto rounded-[22px] border border-[var(--op-line)] bg-[var(--op-card)] px-2.5 py-3.5">
           <div className="op-display px-2 pt-0.5 pb-2.5 text-base font-semibold tracking-[-0.02em]">Steps</div>
-          <PaletteGroup title="Triggers">
-            {triggers.map(([type, c]) => (
-              <PaletteItem key={type} type={type} label={c.label} tag="In use" hint="A flow has exactly one trigger" disabled />
+          <PaletteGroup title="Triggers" count={group("triggers").length}>
+            {group("triggers").map(([type, c]) => (
+              <PaletteItem key={type} type={type} entry={c} tag="In use" hint="A flow has exactly one trigger" disabled />
             ))}
           </PaletteGroup>
-          <PaletteGroup title="Templates">
-            {actions.map(([type, c]) => (
-              <PaletteItem key={type} type={type} label={c.label} hint="Drag onto the canvas, or click to add" onAdd={() => addStep(type)} />
+          <PaletteGroup title="Messages" count={group("messages").length}>
+            {group("messages").map(([type, c]) => (
+              <PaletteItem
+                key={type}
+                type={type}
+                entry={c}
+                tag={c.tag}
+                hint={`${MESSAGE_HINTS[type] ?? c.label}. Sends only within 24 hours of the contact's last message. Drag onto the canvas, or click to add`}
+                onAdd={() => addStep(type)}
+              />
             ))}
           </PaletteGroup>
-          <p className="m-0 px-2 pt-3 text-xs leading-relaxed text-[var(--op-muted)]">Text, lists, buttons, delays and hand-over are coming next.</p>
+          <PaletteGroup title="Interactive" count={group("interactive").length}>
+            {group("interactive").map(([type, c]) => (
+              <PaletteItem
+                key={type}
+                type={type}
+                entry={c}
+                tag={c.tag}
+                hint={`${MESSAGE_HINTS[type] ?? c.label}. ${TAG_HINTS[c.tag] ?? ""} Drag onto the canvas, or click to add`}
+                onAdd={() => addStep(type)}
+              />
+            ))}
+          </PaletteGroup>
+          <PaletteGroup title="Templates" count={group("templates").length}>
+            {group("templates").map(([type, c]) => (
+              <PaletteItem key={type} type={type} entry={c} hint="Sendable anytime. Drag onto the canvas, or click to add" onAdd={() => addStep(type)} />
+            ))}
+          </PaletteGroup>
+          <p className="m-0 px-2 pt-3 text-xs leading-relaxed text-[var(--op-muted)]">Delays, conditions and hand-over are coming next.</p>
         </aside>
 
         <Canvas
@@ -206,6 +272,7 @@ function FlowBuilder() {
           catalog={catalog}
           templates={templates}
           problems={problems}
+          media={media}
           selection={selection}
           onSelect={setSelection}
           onChange={edit}
@@ -217,7 +284,18 @@ function FlowBuilder() {
           catalog={catalog}
           templates={templates}
           problems={problems}
-          onChange={(properties) => node && edit({ ...graph, nodes: graph.nodes.map((n) => (n.id === node.id ? { ...n, properties } : n)) })}
+          media={media}
+          onMedia={rememberMedia}
+          onChange={(properties) => {
+            if (!node) return
+            const changed = { ...node, properties }
+            // A removed button or row, or waiting switched off, takes its connections with it.
+            const ports = new Set(portsOf(changed, catalog))
+            edit({
+              nodes: graph.nodes.map((n) => (n.id === node.id ? changed : n)),
+              edges: graph.edges.filter((e) => e.source !== node.id || ports.has(e.source_port)),
+            })
+          }}
           onDelete={() => {
             if (!node) return
             edit({ nodes: graph.nodes.filter((n) => n.id !== node.id), edges: graph.edges.filter((e) => e.source !== node.id && e.target !== node.id) })
@@ -229,24 +307,62 @@ function FlowBuilder() {
   )
 }
 
-function PaletteGroup({ title, children }: { title: string; children: React.ReactNode }) {
+const MESSAGE_HINTS: Record<string, string> = {
+  send_text: "Up to 4,096 characters, with formatting and a link preview",
+  send_image: "JPEG or PNG, up to 5 MB, with a caption",
+  send_video: "MP4 or 3GP, up to 16 MB, with a caption",
+  send_audio: "An audio file or voice message, up to 16 MB",
+  send_document: "PDF, Office or TXT, up to 100 MB",
+  send_sticker: "A 512 × 512 WebP sticker",
+  send_location: "A map pin with a name and address",
+  send_contacts: "One or more contact cards",
+  send_buttons: "Up to 3 tappable buttons",
+  send_list: "A menu of up to 10 options",
+  send_cta_url: "One button that opens a link",
+  send_location_request: "Ask the customer to share their location",
+  send_flow: "A multi-screen form inside WhatsApp",
+  send_media_carousel: "2 to 10 swipeable image or video cards",
+  send_product: "One product from your catalog",
+  send_product_list: "Up to 30 products in sections",
+  send_catalog: "Opens your whole catalog in the chat",
+  send_product_carousel: "2 to 10 swipeable product cards",
+  send_address_request: "A delivery address form",
+}
+
+const TAG_HINTS: Record<string, string> = {
+  "24h": "Sends only within 24 hours of the contact's last message.",
+  Catalog: "Needs a Meta catalog connected to this WhatsApp account. Sends within 24 hours of the contact's last message.",
+  India: "Only for businesses in India messaging Indian numbers. Sends within 24 hours of the contact's last message.",
+}
+
+function PaletteGroup({ title, count, children }: { title: string; count: number; children: React.ReactNode }) {
+  const [open, setOpen] = useState(true)
   return (
     <>
-      <div className="mt-1 flex min-h-8 items-center px-2 text-[13px] font-semibold text-[var(--op-ink-2)]">{title}</div>
-      {children}
+      <button
+        type="button"
+        onClick={() => setOpen(!open)}
+        aria-expanded={open}
+        className="mt-1 flex min-h-8 cursor-pointer items-center gap-1.5 border-0 bg-transparent px-2 text-left text-[13px] font-semibold text-[var(--op-ink-2)]"
+      >
+        <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--op-muted)" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" className="transition-transform" style={{ transform: open ? "rotate(90deg)" : "none" }}><path d="m9 6 6 6-6 6" /></svg>
+        <span className="flex-1">{title}</span>
+        <span className="font-medium">{count}</span>
+      </button>
+      {open && children}
     </>
   )
 }
 
-function PaletteItem({ type, label, tag, hint, disabled, onAdd }: {
+function PaletteItem({ type, entry, tag, hint, disabled, onAdd }: {
   type: string
-  label: string
+  entry: CatalogEntry
   tag?: string
   hint: string
   disabled?: boolean
   onAdd?: () => void
 }) {
-  const trigger = type === "keyword_trigger"
+  const tile = tileStyle(entry)
   return (
     <button
       type="button"
@@ -260,11 +376,15 @@ function PaletteItem({ type, label, tag, hint, disabled, onAdd }: {
       title={hint}
       className="flex min-h-10 cursor-grab items-center gap-2.5 rounded-xl border-0 bg-transparent px-2 text-left text-[13px] font-medium text-[var(--op-ink)] hover:bg-[var(--op-chip)] disabled:cursor-default disabled:hover:bg-transparent"
     >
-      <span className="flex size-[30px] flex-none items-center justify-center" style={{ borderRadius: trigger ? 15 : 9, background: trigger ? "#C2410C" : "#7C2D12" }}>
-        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d={ICONS[type] ?? ICONS.send_template_message} /></svg>
+      <span className="flex size-[30px] flex-none items-center justify-center" style={{ borderRadius: tile.radius, background: tile.background }}>
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={tile.ink} strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d={ICONS[type] ?? ICONS.send_template_message} /></svg>
       </span>
-      <span className="flex-1">{label}</span>
-      {tag && <span className="rounded-[5px] bg-[var(--op-chip)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--op-muted)]">{tag}</span>}
+      <span className="flex-1">{entry.label}</span>
+      {tag === "24h" ? (
+        <span className="rounded-[5px] bg-[var(--op-peach-2)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--op-rust)]">24h</span>
+      ) : (
+        tag && <span className="rounded-[5px] bg-[var(--op-chip)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--op-muted)]">{tag}</span>
+      )}
     </button>
   )
 }

@@ -85,6 +85,7 @@ services:
       CLICKHOUSE_URL: http://openping:openping@clickhouse:8123/
       REDIS_URL: redis://redis:6379/0
       INBOX_MEDIA_DIR: /private-media
+      FLOW_MEDIA_DIR: /flow-media
       TEMPORAL_ADDRESS: temporal:7233
     ports:
       - "8000:8000"
@@ -97,6 +98,7 @@ services:
       - ./api:/app
       - /app/.venv
       - inbox_media:/private-media
+      - flow_media:/flow-media
     depends_on:
       db:
         condition: service_healthy
@@ -123,10 +125,13 @@ services:
       REDIS_URL: redis://redis:6379/0
       INBOX_MEDIA_DIR: /private-media
       TEMPORAL_ADDRESS: temporal:7233
+      # Message steps read their files from here.
+      FLOW_MEDIA_DIR: /flow-media
     volumes:
       - ./api:/app
       - /app/.venv
       - inbox_media:/private-media
+      - flow_media:/flow-media
     depends_on:
       db:
         condition: service_healthy
@@ -171,3 +176,4 @@ volumes:
   clickhouse_data:
   redis_data:
   inbox_media:
+  flow_media:

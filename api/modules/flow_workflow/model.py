@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import Column, DateTime
+from sqlalchemy import Column, DateTime, Index
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
 
@@ -22,5 +22,22 @@ class FlowWorkflow(SQLModel, table=True):
         default_factory=utcnow, sa_column=Column(DateTime(timezone=True), nullable=False)
     )
     updated_at: datetime = Field(
+        default_factory=utcnow, sa_column=Column(DateTime(timezone=True), nullable=False)
+    )
+
+
+class FlowWait(SQLModel, table=True):
+    """A run waiting for a contact's reply. The webhook worker hands that contact's next message to
+    the newest unexpired wait instead of starting flows. The run adds and removes its own row."""
+
+    __tablename__ = "flow_waits"
+    __table_args__ = (Index("ix_flow_waits_contact", "phone_number_id", "contact_phone", "expires_at"),)
+
+    workflow_id: str = Field(primary_key=True)
+    phone_number_id: str
+    contact_phone: str
+    node_id: str
+    expires_at: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False))
+    created_at: datetime = Field(
         default_factory=utcnow, sa_column=Column(DateTime(timezone=True), nullable=False)
     )

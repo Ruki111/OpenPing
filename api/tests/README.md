@@ -7,8 +7,8 @@ The checks keep their existing assertions, fixtures, and database safeguards.
 | --- | --- |
 | `analytics/` | Campaign reports, ClickHouse schema, event deduplication, and outages |
 | `broadcasts/` | Payloads, media, pacing, API behavior, the Temporal workflow, crash recovery, and duplicate sends |
-| `flows/` | Flow workflows keep the WhatsApp token out of Temporal history |
 | `contacts/` | Sheet parsing, phone normalization, and shared contact uniqueness |
+| `flows/` | Message step settings, Cloud API payloads, how a flow run follows them, and keeping the WhatsApp token out of Temporal history |
 | `inbox/` | Inbox integration and authenticated WebSocket updates |
 | `templates/` | Meta payload round trips and template API behavior |
 | `uploads/` | Batch imports, audience retention, expiry, and recovery |
@@ -30,7 +30,10 @@ uv run python -m tests.webhooks.test_webhook_logging
 uv run python -m tests.webhooks.test_template_webhooks
 uv run python -m tests.whatsapp.test_whatsapp_connection
 uv run python -m tests.inbox.test_failure_reason
+uv run python -m tests.flows.test_flow_messages
 uv run python -m tests.flows.test_flow_workflow
+# Downloads Temporal's dev server on first run.
+uv run python -m tests.flows.test_flow_steps
 ```
 
 Use `-m tests.<feature>.<test_name>` rather than executing a nested file path;
