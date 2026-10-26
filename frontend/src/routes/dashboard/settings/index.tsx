@@ -184,7 +184,7 @@ function Settings() {
       if (!res.ok) toast.error(formatError(data.detail, "Could not disconnect"))
       else {
         toast.success("WhatsApp disconnected")
-        setConn({ connected: false, source: conn?.source })
+        setConn({ connected: false, source: conn?.source, can_manage: conn?.can_manage })
       }
     } catch {
       toast.error("Could not reach the server")
