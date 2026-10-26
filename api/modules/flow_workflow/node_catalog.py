@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 NodeKind = Literal["trigger", "action"]
 NodeGroup = Literal["triggers", "messages", "interactive", "templates"]
@@ -22,7 +22,11 @@ MediaKind = Literal["image", "video", "audio", "document", "sticker"]
 # Text and captions may use {{contact.first_name}} or {{contact.first_name|there}}, where the part
 # after the | is sent when the contact has no value. Names are lower-case, so {{1}} stays literal.
 VARIABLE = re.compile(r"\{\{\s*([a-z_][a-z0-9_.]*)\s*(?:\|([^{}]*))?\}\}")
-VARIABLES = ("contact.first_name", "contact.name", "contact.phone")
+# trigger.text is the message that started the run.
+VARIABLES = ("contact.first_name", "contact.name", "contact.phone", "trigger.text")
+# An answer a waiting step saved: {{vars.size}}, or one of its parts, e.g. {{vars.size.id}}.
+SAVED_VARIABLE = re.compile(r"vars\.([a-z][a-z0-9_]*)(?:\.[a-z0-9_]+)?")
+SAVE_AS = re.compile(r"[a-z][a-z0-9_]*")
 TEXT_MAX = 4096
 CAPTION_MAX = 1024
 
@@ -57,8 +61,21 @@ class SendTemplateMessageProperties(BaseModel):
 
 
 def _unknown_variables(text: str) -> list[str]:
+    # Whether a step saves vars.* is a question for the whole graph (schemas.FlowGraph.problems).
     return [f"{{{{{name}}}}} isn't a variable you can use" for name in
-            dict.fromkeys(m.group(1) for m in VARIABLE.finditer(text)) if name not in VARIABLES]
+            dict.fromkeys(m.group(1) for m in VARIABLE.finditer(text))
+            if name not in VARIABLES and not SAVED_VARIABLE.fullmatch(name)]
+
+
+def saved_names_used(value) -> set[str]:
+    """The saved answers ({{vars.<name>}}) a step's settings refer to, anywhere in them."""
+    if isinstance(value, str):
+        return {m.group(1) for v in VARIABLE.finditer(value) if (m := SAVED_VARIABLE.fullmatch(v.group(1)))}
+    if isinstance(value, dict):
+        value = value.values()
+    elif not isinstance(value, list):
+        return set()
+    return set().union(*(saved_names_used(v) for v in value))
 
 
 class SessionMessageProperties(BaseModel):
@@ -224,6 +241,7 @@ FOOTER_MAX = 60
 # late for anything but a template, since the 24-hour window started with their last message.
 WAIT_TIMEOUTS = {"30m": 30 * 60, "1h": 60 * 60, "4h": 4 * 60 * 60, "23h": 23 * 60 * 60}
 WaitTimeout = Literal["30m", "1h", "4h", "23h"]
+SAVE_AS_MAX = 32
 HTTPS = re.compile(r"https://[^\s/]+\.[^\s/]+(/\S*)?")
 
 
@@ -266,12 +284,37 @@ class WaitingProperties(SessionMessageProperties):
 
     wait_for_reply: bool = True
     reply_timeout: WaitTimeout = "30m"
+    # Keeps the reply for later steps as {{vars.<save_as>}}, for the rest of the run.
+    save_as: str = Field(default="", max_length=SAVE_AS_MAX)
 
     def reply_ports(self) -> list[str]:
         return []
 
     def ports(self) -> tuple[str, ...]:
         return (*self.reply_ports(), "other", "timeout", "error") if self.wait_for_reply else ("out", "error")
+
+    def problems(self) -> list[str]:
+        out = super().problems()
+        if self.wait_for_reply and self.save_as and not SAVE_AS.fullmatch(self.save_as):
+            out.append("an answer's name starts with a lower-case letter and has only lower-case letters, digits and _")
+        return out
+
+
+class SendQuestionProperties(WaitingProperties):
+    """A text message whose answer is whatever the contact sends next. It always waits."""
+
+    text: str = Field(default="", max_length=TEXT_MAX)
+
+    @model_validator(mode="after")
+    def _always_waits(self) -> "SendQuestionProperties":
+        self.wait_for_reply = True
+        return self
+
+    def ports(self) -> tuple[str, ...]:
+        return ("answered", "timeout", "error")
+
+    def content_problems(self) -> list[str]:
+        return _unknown_variables(self.text) if self.text.strip() else ["write the question"]
 
 
 class ReplyButton(BaseModel):
@@ -388,6 +431,9 @@ class SendFlowProperties(WaitingProperties):
     header_text: str = Field(default="", max_length=HEADER_TEXT_MAX)
     body: str = Field(default="", max_length=1024)
     footer: str = Field(default="", max_length=FOOTER_MAX)
+    # The fields the Flow sends back, as later steps' messages pick them ({{vars.<save_as>.<field>}}).
+    # OpenPing can't read them from the Flow, so the builder lists them; every field is saved anyway.
+    reply_fields: list[str] = Field(default=[], max_length=30)
 
     def reply_ports(self) -> list[str]:
         return ["submitted"]
@@ -405,6 +451,8 @@ class SendFlowProperties(WaitingProperties):
             out.append("name the screen to prefill")
         for p in filled:
             out += _unknown_variables(p.value)
+        if any(not re.fullmatch(r"[a-z0-9_]+", f) for f in self.reply_fields):
+            out.append("reply field names are the Flow's, in lower case (letters, digits, _)")
         return out
 
 
@@ -567,6 +615,7 @@ NODE_CATALOG: dict[str, CatalogNode] = {
     "send_sticker": CatalogNode("action", "Sticker", SendStickerProperties, **_SESSION),
     "send_location": CatalogNode("action", "Location", SendLocationProperties, **_SESSION),
     "send_contacts": CatalogNode("action", "Contact card", SendContactsProperties, **_SESSION),
+    "send_question": CatalogNode("action", "Question", SendQuestionProperties, **_INTERACTIVE),
     "send_buttons": CatalogNode("action", "Reply buttons", SendButtonsProperties, **_INTERACTIVE),
     "send_list": CatalogNode("action", "List message", SendListProperties, **_INTERACTIVE),
     "send_cta_url": CatalogNode("action", "CTA URL button", SendCtaUrlProperties, **_INTERACTIVE),

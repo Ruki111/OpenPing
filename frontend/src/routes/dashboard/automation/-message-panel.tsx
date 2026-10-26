@@ -12,7 +12,6 @@ import {
   MEDIA_NODES,
   MEDIA_SPECS,
   TEXT_MAX,
-  VARIABLES,
   api,
   contactProblem,
   formatSize,
@@ -32,6 +31,7 @@ import {
 } from "./-flow"
 import { Heading, Switch, TemplateFields, label } from "./-inspector"
 import { InteractiveFields } from "./-interactive-panel"
+import { VariablePicker, insertAtCursor } from "./-variables"
 
 type Props = {
   node: FlowNode
@@ -274,29 +274,10 @@ function TextFields({ props, set }: { props: TextProps; set: (p: Record<string, 
           className="block w-full resize-y border-0 bg-transparent px-3 pt-2 pb-3 text-[13px] leading-normal text-[var(--op-ink)] outline-none"
         />
       </div>
-      <VariableChips onInsert={(v) => apply({ insert: v })} />
+      <VariablePicker value={props.text} onInsert={(v) => apply({ insert: v })} />
       <div className={hint}>
         WhatsApp formatting: *bold*, _italic_, ~strike~, ```mono```, `code`, lists and &gt; quotes. A variable with no value sends the text after its |, e.g. {"{{contact.first_name|there}}"}.
       </div>
-    </div>
-  )
-}
-
-export function VariableChips({ onInsert }: { onInsert: (text: string) => void }) {
-  return (
-    <div className="flex flex-wrap items-center gap-1.5">
-      <span className="text-[11px] text-[var(--op-muted)]">Insert</span>
-      {VARIABLES.map(([v, name]) => (
-        <button
-          key={v}
-          type="button"
-          onClick={() => onInsert(`{{${v}}}`)}
-          title={`{{${v}}}`}
-          className="min-h-8 cursor-pointer rounded-full border-0 bg-[var(--op-peach)] px-2.5 text-[11px] font-semibold text-[var(--op-rust-2)]"
-        >
-          {name}
-        </button>
-      ))}
     </div>
   )
 }
@@ -324,6 +305,7 @@ export function MediaFields({ kind, props, media, onMedia, set, fileOnly, linkOn
   const [error, setError] = useState("")
   const [over, setOver] = useState(false)
   const input = useRef<HTMLInputElement>(null)
+  const captionRef = useRef<HTMLTextAreaElement>(null)
   const file = props.source === "file" && props.media_id ? media.get(props.media_id) : undefined
 
   useEffect(() => {
@@ -489,6 +471,7 @@ export function MediaFields({ kind, props, media, onMedia, set, fileOnly, linkOn
             <span className="text-[11px] text-[var(--op-muted)] tabular-nums">{(props.caption ?? "").length.toLocaleString("en-US")} / {CAPTION_MAX.toLocaleString("en-US")}</span>
           </div>
           <textarea
+            ref={captionRef}
             id="op-caption"
             rows={3}
             value={props.caption ?? ""}
@@ -497,7 +480,13 @@ export function MediaFields({ kind, props, media, onMedia, set, fileOnly, linkOn
             placeholder="Add a caption. Formatting and variables work here too."
             className={`${field} resize-y py-2.5 leading-normal`}
           />
-          <VariableChips onInsert={(v) => set({ caption: `${props.caption ?? ""}${v}`.slice(0, CAPTION_MAX) })} />
+          <VariablePicker
+            value={props.caption ?? ""}
+            onInsert={(v) => {
+              const caption = insertAtCursor(captionRef.current, props.caption ?? "", v, CAPTION_MAX)
+              if (caption !== null) set({ caption })
+            }}
+          />
         </div>
       ) : (
         <div className="rounded-xl bg-[var(--op-chip)] px-[11px] py-[9px] text-xs leading-[1.45] text-[var(--op-ink-2)]">

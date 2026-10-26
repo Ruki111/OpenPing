@@ -5,7 +5,7 @@ Errors decide what Temporal does next: if the request never reached Meta (no con
 it is not retried, so a contact never gets the same message twice, and the flow takes the
 step's error path."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import httpx
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -31,6 +31,8 @@ class SendSessionMessageInput:
     reply_to: str | None = None
     # Comes back in a WhatsApp Flow's reply, so the reply finds its run.
     flow_token: str = ""
+    # {{trigger.text}} and saved answers ({{vars.<name>}}), by full variable name.
+    variables: dict[str, str] = field(default_factory=dict)
 
 
 class _Refused(Exception):
@@ -97,8 +99,8 @@ def _media_slot(content) -> dict | None:
 @activity.defn
 async def send_session_message(data: SendSessionMessageInput) -> str:
     """Returns the sent message's WhatsApp ID."""
-    kind, content = build_message(data.node_type, data.properties, ContactInfo(phone=data.to, name=data.contact_name),
-                                  flow_token=data.flow_token)
+    contact = ContactInfo(phone=data.to, name=data.contact_name, variables=data.variables)
+    kind, content = build_message(data.node_type, data.properties, contact, flow_token=data.flow_token)
     if kind == "text" and not content["body"]:
         raise ApplicationError("The message is empty once its variables are filled in", type="Empty", non_retryable=True)
     if kind == "interactive" and "body" not in content and content["type"] not in ("product", "product_list"):

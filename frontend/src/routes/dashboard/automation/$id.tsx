@@ -20,6 +20,7 @@ import {
   type Template,
 } from "./-flow"
 import { Inspector, Switch } from "./-inspector"
+import { Variables, variableScope } from "./-variables"
 
 export const Route = createFileRoute("/dashboard/automation/$id")({ component: FlowBuilder })
 
@@ -279,29 +280,31 @@ function FlowBuilder() {
           onDropStep={addStep}
         />
 
-        <Inspector
-          node={node}
-          catalog={catalog}
-          templates={templates}
-          problems={problems}
-          media={media}
-          onMedia={rememberMedia}
-          onChange={(properties) => {
-            if (!node) return
-            const changed = { ...node, properties }
-            // A removed button or row, or waiting switched off, takes its connections with it.
-            const ports = new Set(portsOf(changed, catalog))
-            edit({
-              nodes: graph.nodes.map((n) => (n.id === node.id ? changed : n)),
-              edges: graph.edges.filter((e) => e.source !== node.id || ports.has(e.source_port)),
-            })
-          }}
-          onDelete={() => {
-            if (!node) return
-            edit({ nodes: graph.nodes.filter((n) => n.id !== node.id), edges: graph.edges.filter((e) => e.source !== node.id && e.target !== node.id) })
-            setSelection({ node: null, edge: null })
-          }}
-        />
+        <Variables.Provider value={variableScope(graph, node, catalog)}>
+          <Inspector
+            node={node}
+            catalog={catalog}
+            templates={templates}
+            problems={problems}
+            media={media}
+            onMedia={rememberMedia}
+            onChange={(properties) => {
+              if (!node) return
+              const changed = { ...node, properties }
+              // A removed button or row, or waiting switched off, takes its connections with it.
+              const ports = new Set(portsOf(changed, catalog))
+              edit({
+                nodes: graph.nodes.map((n) => (n.id === node.id ? changed : n)),
+                edges: graph.edges.filter((e) => e.source !== node.id || ports.has(e.source_port)),
+              })
+            }}
+            onDelete={() => {
+              if (!node) return
+              edit({ nodes: graph.nodes.filter((n) => n.id !== node.id), edges: graph.edges.filter((e) => e.source !== node.id && e.target !== node.id) })
+              setSelection({ node: null, edge: null })
+            }}
+          />
+        </Variables.Provider>
       </div>
     </div>
   )
@@ -316,6 +319,7 @@ const MESSAGE_HINTS: Record<string, string> = {
   send_sticker: "A 512 × 512 WebP sticker",
   send_location: "A map pin with a name and address",
   send_contacts: "One or more contact cards",
+  send_question: "Ask anything and wait for their reply",
   send_buttons: "Up to 3 tappable buttons",
   send_list: "A menu of up to 10 options",
   send_cta_url: "One button that opens a link",

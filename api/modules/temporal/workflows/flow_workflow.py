@@ -7,7 +7,7 @@ from temporalio.common import RetryPolicy
 from temporalio.exceptions import ActivityError
 
 with workflow.unsafe.imports_passed_through():
-    from modules.flow_workflow.messages import classify_reply
+    from modules.flow_workflow.messages import classify_reply, saved_answer
     from modules.flow_workflow.node_catalog import NODE_CATALOG, WAIT_TIMEOUTS
     from modules.temporal.activities.flow_waits import RegisterWaitInput, clear_wait, register_wait
     from modules.temporal.activities.send_session_message import (
@@ -54,12 +54,19 @@ class FlowWorkflow:
         self._reply: dict | None = None
         # When the contact last wrote to us: the 24-hour window runs from here.
         self._last_inbound: datetime | None = None
+        # Answers steps saved (save_as) for later steps' {{vars.<name>}}: "size", "size.id", ...
+        self._saved: dict[str, str] = {}
 
     @workflow.signal
     def reply(self, message: dict) -> None:
         """The contact's next message, from the webhook worker (messages.reply_of)."""
         if self._waiting and self._reply is None:
             self._reply = message
+
+    @workflow.query
+    def variables(self) -> dict[str, str]:
+        """The answers this run has saved so far, e.g. {"size": "Large", "size.id": "large"}."""
+        return dict(self._saved)
 
     @workflow.run
     async def run(self, data: FlowWorkflowInput) -> None:
@@ -133,6 +140,11 @@ class FlowWorkflow:
         self._waiting = False
         await workflow.execute_activity(clear_wait, workflow_id, **ACTIVITY_OPTIONS)
         reply = self._reply
+        if name := props.get("save_as"):
+            # A step that runs again (a loop) replaces its last answer, or clears it on no reply.
+            self._saved = {k: v for k, v in self._saved.items() if k != name and not k.startswith(f"{name}.")}
+            if reply is not None:
+                self._saved.update({f"{name}.{part}" if part else name: value for part, value in saved_answer(reply).items()})
         if reply is None:
             return "timeout"
         try:
@@ -156,6 +168,7 @@ class FlowWorkflow:
                         contact_name=data.contact_name,
                         reply_to=data.message_id if props.get("reply_to_trigger") else None,
                         flow_token=workflow.info().workflow_id,
+                        variables={"trigger.text": data.message, **{f"vars.{k}": v for k, v in self._saved.items()}},
                     ),
                     **ACTIVITY_OPTIONS,
                 )

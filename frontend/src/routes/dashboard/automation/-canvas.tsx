@@ -21,6 +21,7 @@ import {
   type ProductCarouselProps,
   type ProductListProps,
   type ProductProps,
+  type QuestionProps,
   type WaitingProps,
   type FlowNode,
   type Graph,
@@ -565,6 +566,8 @@ function interactiveSummary(node: FlowNode, label: string, meta: string[]): { ti
   }
   const w = node.properties as Partial<WaitingProps>
   if (w.wait_for_reply) meta.push(`Waits ${WAITS[w.reply_timeout ?? "30m"]} for a reply`)
+  if (w.wait_for_reply && w.save_as) meta.push(`Saves it as {{vars.${w.save_as}}}`)
+  if (node.type === "send_question") return { title: "Question", bubble: clip((node.properties as QuestionProps).text) }
   return { title, bubble: clip(p.body ?? "") }
 }
 

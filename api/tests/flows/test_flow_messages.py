@@ -1,7 +1,8 @@
 """Offline: message steps' settings, problems and Cloud API payloads.
 uv run python -m tests.flows.test_flow_messages"""
 from modules.flow_workflow.media import webp_info
-from modules.flow_workflow.messages import MEDIA_REF, ContactInfo, build_message, classify_reply, render, reply_of
+from modules.flow_workflow.messages import (MEDIA_REF, ContactInfo, build_message, classify_reply, render, reply_of,
+                                           saved_answer)
 from modules.flow_workflow.node_catalog import NODE_CATALOG
 from modules.flow_workflow.schemas import FlowGraph
 from modules.temporal.activities.send_session_message import SendSessionMessageInput, _graph
@@ -21,8 +22,15 @@ def variables():
     assert render("Hi {{contact.first_name}}", nameless) == "Hi"
     # {{1}} isn't one of ours and stays as typed.
     assert render("Code {{1}}", priya) == "Code {{1}}"
-    assert problems("send_text", text="Hi {{vars.plan}}") == ["{{vars.plan}} isn't a variable you can use"]
+    assert problems("send_text", text="Hi {{contact.plan}}") == ["{{contact.plan}} isn't a variable you can use"]
     assert problems("send_text", text="Hi {{contact.first_name|there}}") == []
+    # Saved answers are checked against the whole flow (saved_answers below).
+    assert problems("send_text", text="{{vars.plan}} {{vars.plan.id}} {{trigger.text}}") == []
+    assert problems("send_text", text="{{vars.a.b.c}}") == ["{{vars.a.b.c}} isn't a variable you can use"]
+    # What the run knows so far fills in after the contact's own details.
+    run = ContactInfo(phone="919820000000", variables={"trigger.text": "hi there", "vars.size": "Large", "vars.size.id": "large"})
+    assert render("You said “{{trigger.text}}”: {{vars.size}} ({{vars.size.id}})", run) == "You said “hi there”: Large (large)"
+    assert render("{{vars.colour|any colour}}", run) == "any colour"
 
 
 def text():
@@ -119,6 +127,62 @@ def webp():
         raise AssertionError("PNG accepted as a sticker")
     except ValueError:
         pass
+
+
+def node(node_id, node_type, **props):
+    return {"id": node_id, "type": node_type, "position": {"x": 0, "y": 0}, "properties": props}
+
+
+def saved_answers():
+    trigger = node("t", "keyword_trigger", keywords=["hi"])
+    ask = node("q", "send_question", text="Your name?", save_as="name")
+    thanks = node("a", "send_text", text="Thanks {{vars.name}}, size {{vars.size.id|M}}")
+    g = FlowGraph.model_validate({"nodes": [trigger, ask, thanks], "edges": [
+        {"id": "1", "source": "t", "target": "q"}, {"id": "2", "source": "q", "source_port": "answered", "target": "a"}]})
+    assert g.saved_answers() == {"name"}
+    assert [p["text"] for p in g.problems()] == ["No step saves an answer as “size”, so {{vars.size}} would always be empty"]
+    # A step that doesn't wait saves nothing.
+    buttons = node("b", "send_buttons", body="Size?", wait_for_reply=False, save_as="size")
+    g = FlowGraph.model_validate({"nodes": [trigger, ask, thanks, buttons], "edges": [{"id": "1", "source": "t", "target": "q"}]})
+    assert g.saved_answers() == {"name"}
+    assert problems("send_question", text="Name?", save_as="Name") == [
+        "an answer's name starts with a lower-case letter and has only lower-case letters, digits and _"]
+
+    # The question always waits, and any reply is its answer.
+    assert ports("send_question", wait_for_reply=False) == ("answered", "timeout", "error")
+    assert problems("send_question") == ["write the question"]
+    assert build_message("send_question", {"text": "Hi {{contact.first_name}}, your name?"}, ContactInfo("91", "Asha K")) == (
+        "text", {"body": "Hi Asha, your name?", "preview_url": False})
+    photo = reply_of({"type": "image", "image": {"id": "m", "caption": "this one"}})
+    assert classify_reply("send_question", {}, photo) == "answered"
+
+    # What a reply saves: the answer itself under "", then its parts.
+    typed = reply_of({"type": "text", "text": {"body": "Asha"}})
+    assert saved_answer(typed) == {"": "Asha"}
+    assert saved_answer(photo) == {"": "this one"}
+    tap = reply_of({"type": "interactive", "interactive": {"type": "button_reply", "button_reply": {"id": "large", "title": "Large"}}})
+    assert saved_answer(tap) == {"": "Large", "id": "large"}
+    row = reply_of({"type": "interactive", "interactive": {"type": "list_reply", "list_reply": {
+        "id": "agent", "title": "Agent", "description": "Talk to a person"}}})
+    assert saved_answer(row) == {"": "Agent", "id": "agent", "description": "Talk to a person"}
+    quick = reply_of({"type": "button", "button": {"text": "Stop offers", "payload": "stop"}})
+    assert saved_answer(quick) == {"": "Stop offers", "id": "stop"}
+    pin = reply_of({"type": "location", "location": {"latitude": 19.07, "longitude": 72.87}})
+    assert saved_answer(pin) == {"": "19.07, 72.87", "latitude": "19.07", "longitude": "72.87"}
+    place = reply_of({"type": "location", "location": {"latitude": 1, "longitude": 2, "name": "Office", "address": "MG Road"}})
+    assert saved_answer(place)[""] == "Office, MG Road"
+    form = reply_of({"type": "interactive", "interactive": {"type": "nfm_reply", "nfm_reply": {"name": "flow", "response_json":
+        '{"flow_token": "run-1", "Full Name": "Asha", "agree": true, "topics": ["a", "b"]}'}}})
+    assert form["flow_token"] == "run-1"
+    assert saved_answer(form) == {"": "full_name: Asha, agree: yes, topics: a, b", "full_name": "Asha", "agree": "yes", "topics": "a, b"}
+    flow = {"flow_id": "1", "cta": "Open", "body": "x"}
+    assert problems("send_flow", **flow, reply_fields=["full_name", "Email"]) == [
+        "reply field names are the Flow's, in lower case (letters, digits, _)"]
+    address = reply_of({"type": "interactive", "interactive": {"type": "nfm_reply", "nfm_reply": {"name": "address_message", "response_json":
+        '{"values": {"name": "Asha", "house_number": "12", "address": "MG Road", "city": "Pune", "in_pin_code": "411001"}}'}}})
+    assert saved_answer(address)[""] == "12, MG Road, Pune, 411001"
+    assert saved_answer(address)["city"] == "Pune"
+    assert reply_of({"type": "interactive", "interactive": {"type": "nfm_reply", "nfm_reply": {"name": "flow", "response_json": "nope"}}})["fields"] == {}
 
 
 def ports(node_type, **props):
@@ -250,6 +314,7 @@ def run():
     lists()
     others()
     upload_form()
+    saved_answers()
     print("ok")
 
 

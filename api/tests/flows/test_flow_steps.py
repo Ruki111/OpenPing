@@ -18,6 +18,8 @@ from modules.temporal.workflows.flow_workflow import FlowWorkflow, FlowWorkflowI
 
 sent: list[tuple] = []
 refuse: set[str] = set()
+# What each send could fill its {{variables}} from, by the step's text.
+filled: dict[str, dict] = {}
 
 
 @activity.defn(name="send_session_message")
@@ -25,19 +27,24 @@ async def fake_session(data: SendSessionMessageInput) -> str:
     if data.properties.get("text") in refuse:
         raise ApplicationError("(#131026) Message undeliverable", type="Refused", non_retryable=True)
     sent.append((data.node_type, data.properties.get("text"), data.reply_to, data.contact_name))
+    filled[data.properties.get("text")] = data.variables
     return "wamid.out"
 
 
 waits: dict[str, asyncio.Event] = {}
+# The step each run is waiting at.
+waiting_at: dict[str, str] = {}
 
 
 @activity.defn(name="register_wait")
 async def fake_register_wait(data: RegisterWaitInput) -> None:
+    waiting_at[data.workflow_id] = data.node_id
     waits.setdefault(data.workflow_id, asyncio.Event()).set()
 
 
 @activity.defn(name="clear_wait")
 async def fake_clear_wait(workflow_id: str) -> None:
+    waiting_at.pop(workflow_id, None)
     waits.pop(workflow_id, None)
 
 
@@ -109,6 +116,7 @@ async def main():
             # Runs started before the window was tracked behave as if it is open.
             assert await run_flow(env, closed("error"), None) == [("send_text", "Hello", None, "Asha"), ("template", "next")]
             await waiting(env)
+            await saving(env)
     print("ok")
 
 
@@ -139,6 +147,55 @@ async def waiting(env):
     assert await answer({"id": "w3", "type": "text", "reply_type": None, "reply_id": None}) == [("template", "other")]
     WAIT_TIMEOUTS["30m"] = 2  # shared with the workflow (passed through its sandbox)
     assert await answer(None) == [("template", "no_reply")]
+
+
+
+async def saving(env):
+    """Answers saved with save_as reach later steps as {{vars.<name>}}, and the run can be asked for them."""
+    WAIT_TIMEOUTS["30m"] = 60
+    ask = {"id": "q", "type": "send_question", "position": {"x": 0, "y": 0},
+           "properties": {"text": "Your name?", "save_as": "name"}}
+    size = {"id": "s", "type": "send_buttons", "position": {"x": 0, "y": 0}, "properties": {
+        "body": "Size?", "save_as": "size", "buttons": [{"key": "k1", "title": "Large", "id": "large"}]}}
+    g = flow(ask, size, text_node("d", "Done {{vars.name}}"), template_node("z", "no_reply"),
+             edges=[("t", "out", "q"), ("q", "answered", "s"), ("q", "timeout", "z"), ("s", "k1", "d"), ("s", "other", "d")])
+
+    async def start():
+        wid = str(uuid.uuid4())
+        handle = await env.client.start_workflow(
+            FlowWorkflow.run,
+            FlowWorkflowInput(graph=g, contact_phone="919800000000", message="hi there", source="text",
+                              phone_number_id="1", message_id="wamid.in", received_at=None, contact_name="Asha"),
+            id=wid, task_queue="test")
+        return wid, handle
+
+    async def at(wid, node_id):
+        async def reached():
+            while waiting_at.get(wid) != node_id:
+                await asyncio.sleep(0.05)
+        await asyncio.wait_for(reached(), 20)
+
+    sent.clear()
+    filled.clear()
+    wid, handle = await start()
+    await at(wid, "q")
+    assert filled["Your name?"] == {"trigger.text": "hi there"}
+    await handle.signal(FlowWorkflow.reply, {"id": "w1", "type": "text", "timestamp": "1800000000", "text": "Asha K", "fields": {}})
+    await at(wid, "s")
+    assert await handle.query(FlowWorkflow.variables) == {"name": "Asha K"}
+    await handle.signal(FlowWorkflow.reply, {"id": "w2", "type": "interactive", "timestamp": "1800000001",
+                                             "reply_type": "button_reply", "reply_id": "large", "text": "Large", "fields": {"id": "large"}})
+    await handle.result()
+    assert filled["Done {{vars.name}}"] == {"trigger.text": "hi there", "vars.name": "Asha K", "vars.size": "Large",
+                                             "vars.size.id": "large"}
+
+    # No reply: nothing is saved under that name.
+    WAIT_TIMEOUTS["30m"] = 2
+    sent.clear()
+    wid, handle = await start()
+    await handle.result()
+    assert [x for x in sent if x[0] == "template"] == [("template", "no_reply")]
+    assert await handle.query(FlowWorkflow.variables) == {}
 
 
 if __name__ == "__main__":

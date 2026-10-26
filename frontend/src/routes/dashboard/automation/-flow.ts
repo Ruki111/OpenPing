@@ -78,7 +78,9 @@ export type ContactsProps = SessionProps & { contacts: ContactCard[] }
 
 // ---- Interactive steps (API: node_catalog.py) ----
 export type WaitTimeout = "30m" | "1h" | "4h" | "23h"
-export type WaitingProps = SessionProps & { wait_for_reply: boolean; reply_timeout: WaitTimeout }
+/** save_as keeps the reply for later steps as {{vars.<save_as>}}. */
+export type WaitingProps = SessionProps & { wait_for_reply: boolean; reply_timeout: WaitTimeout; save_as: string }
+export type QuestionProps = WaitingProps & { text: string }
 export type HeaderType = "none" | "text" | "image" | "video" | "document"
 export type InteractiveHeader = { type: HeaderType; text: string; source: "file" | "url"; media_id: number | null; url: string }
 export type ReplyButton = { key: string; title: string; id: string }
@@ -98,6 +100,8 @@ export type FlowProps = WaitingProps & {
   header_text: string
   body: string
   footer: string
+  /** Fields the Flow sends back, listed so later steps can pick them. */
+  reply_fields: string[]
 }
 export type CarouselCard = { key: string; media_type: "image" | "video"; media_url: string; text: string; button_label: string; url: string; reply_id: string }
 export type MediaCarouselProps = SessionProps & { body: string; button_type: "url" | "reply"; cards: CarouselCard[] }
@@ -121,6 +125,8 @@ export function portsOf(n: FlowNode, catalog: Catalog): string[] {
   if (!entry) return ["out"]
   if (!entry.waits) return entry.outputs
   const p = n.properties as WaitingProps
+  // A question always waits, and any reply answers it.
+  if (n.type === "send_question") return ["answered", "timeout", "error"]
   if (!p.wait_for_reply) return ["out", "error"]
   const answers =
     n.type === "send_buttons" ? (n.properties as ButtonsProps).buttons.map((b) => b.key)
@@ -132,7 +138,7 @@ export function portsOf(n: FlowNode, catalog: Catalog): string[] {
 
 /** What a port is called on the canvas. */
 export function portLabel(n: FlowNode, port: string): string {
-  const fixed: Record<string, string> = { out: "Sent", error: "Not sent", other: "Other reply", timeout: "No reply", shared: "Shared", submitted: "Submitted" }
+  const fixed: Record<string, string> = { out: "Sent", error: "Not sent", other: "Other reply", timeout: "No reply", shared: "Shared", submitted: "Submitted", answered: "Answered" }
   if (fixed[port]) return fixed[port]
   if (n.type === "send_buttons") {
     const bs = (n.properties as ButtonsProps).buttons
@@ -193,7 +199,9 @@ export const VARIABLES: [string, string][] = [
   ["contact.first_name", "First name"],
   ["contact.name", "Full name"],
   ["contact.phone", "Phone"],
+  ["trigger.text", "Their message"],
 ]
+export const SAVE_AS_MAX = 32
 export const TEXT_MAX = 4096
 export const CAPTION_MAX = 1024
 
@@ -225,6 +233,7 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const ICONS: Record<string, string> = {
   keyword_trigger: "M13 3 5 13.5h6l-1 7.5 8-10.5h-6z",
+  send_question: "M12 3.5a8.5 8.5 0 1 1-4.3 15.8L3.5 20.5l1.2-4.2A8.5 8.5 0 0 1 12 3.5zM9.8 9.6a2.3 2.3 0 1 1 3.2 2.1c-.6.3-1 .8-1 1.4v.4M12 16.3h.01",
   send_buttons:
     "M6 4.5h12a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-2a2 2 0 0 1 2-2zM6 13.5h3a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-2a2 2 0 0 1 2-2zM15 13.5h3a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2h-3a2 2 0 0 1-2-2v-2a2 2 0 0 1 2-2z",
   send_list: "M8.5 6.5h11M8.5 12h11M8.5 17.5h11M4.5 6.5h.01M4.5 12h.01M4.5 17.5h.01",

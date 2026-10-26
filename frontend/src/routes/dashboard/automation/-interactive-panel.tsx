@@ -1,9 +1,11 @@
 // Settings for interactive steps. Fields and limits are the WhatsApp Cloud API's for each type
 // (the API checks them again in node_catalog.py). Steps that wait for a reply get a port per
 // expected answer, plus "Other reply" and "No reply".
-import { useEffect, useState } from "react"
+import { useContext, useEffect, useRef, useState } from "react"
 
 import {
+  SAVE_AS_MAX,
+  TEXT_MAX,
   api,
   newId,
   type AddressRequestProps,
@@ -26,13 +28,15 @@ import {
   type ProductCarouselProps,
   type ProductListProps,
   type ProductProps,
+  type QuestionProps,
   type ReplyButton,
   type WaitingProps,
   type WaitTimeout,
   type WhatsAppFlow,
 } from "./-flow"
 import { label } from "./-inspector"
-import { MediaFields, Segmented, ToggleRow, VariableChips, field, hint, optional, required } from "./-message-panel"
+import { MediaFields, Segmented, ToggleRow, field, hint, optional, required } from "./-message-panel"
+import { VariablePicker, Variables, insertAtCursor, suggestAnswerName } from "./-variables"
 
 type Set = (patch: Record<string, unknown>) => void
 type Props = { node: FlowNode; media: Map<number, Media>; onMedia: (files: Media[]) => void; set: Set }
@@ -40,6 +44,8 @@ type Props = { node: FlowNode; media: Map<number, Media>; onMedia: (files: Media
 export function InteractiveFields({ node, media, onMedia, set }: Props) {
   const p = node.properties
   switch (node.type) {
+    case "send_question":
+      return <QuestionFields props={p as QuestionProps} set={set} />
     case "send_buttons":
       return <ButtonsFields props={p as ButtonsProps} media={media} onMedia={onMedia} set={set} />
     case "send_list":
@@ -84,7 +90,9 @@ function Text({ name, value, max, onChange, req, help, placeholder, mono, area, 
   rows?: number
   chips?: boolean
 }) {
+  const ref = useRef<HTMLInputElement & HTMLTextAreaElement>(null)
   const props = {
+    ref,
     value,
     maxLength: max,
     placeholder,
@@ -101,7 +109,15 @@ function Text({ name, value, max, onChange, req, help, placeholder, mono, area, 
       ) : (
         <input {...props} type="text" className={`${field} ${mono ? "font-mono text-xs" : ""}`} />
       )}
-      {chips && <VariableChips onInsert={(v) => onChange(`${value}${v}`.slice(0, max))} />}
+      {chips && (
+        <VariablePicker
+          value={value}
+          onInsert={(v) => {
+            const next = insertAtCursor(ref.current, value, v, max)
+            if (next !== null) onChange(next)
+          }}
+        />
+      )}
       {help && <span className={hint}>{help}</span>}
     </label>
   )
@@ -167,26 +183,68 @@ const slug = (s: string) => s.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").r
 
 const TIMEOUTS: [WaitTimeout, string][] = [["30m", "30 min"], ["1h", "1 hour"], ["4h", "4 hours"], ["23h", "23 hours"]]
 
-function Reply({ props, set, paths }: { props: WaitingProps; set: Set; paths: string }) {
+/** An answer's name: lower-case letters, digits and _, starting with a letter (SAVE_AS in the API). */
+const answerName = (s: string) => s.toLowerCase().replace(/[^a-z0-9_]+/g, "_").replace(/^[^a-z]+/, "").slice(0, SAVE_AS_MAX)
+
+/** type: the step's, to suggest an answer name. always: the step can't be sent without waiting (a
+ *  question). saves: what {{vars.<name>}} holds. */
+function Reply({ type, props, set, paths, saves, always, children }: {
+  type: string
+  props: WaitingProps
+  set: Set
+  paths?: string
+  saves: string
+  always?: boolean
+  children?: React.ReactNode
+}) {
+  const { saved } = useContext(Variables)
   return (
     <>
       <Section title="Reply" />
-      <div className="flex flex-col rounded-[14px] shadow-[inset_0_0_0_1px_var(--op-line)] [&>button:first-child]:border-t-0">
-        <ToggleRow
-          on={props.wait_for_reply}
-          label="Wait for the reply here"
-          hint={`${paths} Off: the flow moves on right after sending.`}
-          onFlip={(on) => set({ wait_for_reply: on })}
-        />
-      </div>
-      {props.wait_for_reply && (
-        <div className="flex flex-col gap-1.5">
-          <span className={label}>No reply after</span>
-          <Segmented name="No reply after" value={props.reply_timeout} onPick={(v) => set({ reply_timeout: v })} options={TIMEOUTS} />
-          <span className={hint}>
-            Their next message is the answer, even if it matches another flow’s keyword. At most 23 hours: after that only a template could reach them.
-          </span>
+      {!always && (
+        <div className="flex flex-col rounded-[14px] shadow-[inset_0_0_0_1px_var(--op-line)] [&>button:first-child]:border-t-0">
+          <ToggleRow
+            on={props.wait_for_reply}
+            label="Wait for the reply here"
+            hint={`${paths} Off: the flow moves on right after sending.`}
+            onFlip={(on) => set({ wait_for_reply: on })}
+          />
         </div>
+      )}
+      {props.wait_for_reply && (
+        <>
+          <div className="flex flex-col gap-1.5">
+            <span className={label}>No reply after</span>
+            <Segmented name="No reply after" value={props.reply_timeout} onPick={(v) => set({ reply_timeout: v })} options={TIMEOUTS} />
+            <span className={hint}>
+              Their next message is the answer, even if it matches another flow’s keyword. At most 23 hours: after that only a template could reach them.
+            </span>
+          </div>
+          <div className="flex flex-col rounded-[14px] shadow-[inset_0_0_0_1px_var(--op-line)] [&>button:first-child]:border-t-0">
+            <ToggleRow
+              on={!!props.save_as}
+              label="Save the answer"
+              hint={`Later steps can put it in their messages from “Insert variable”: ${saves}`}
+              onFlip={(on) => set({ save_as: on ? suggestAnswerName(type, saved) : "" })}
+            />
+          </div>
+          {props.save_as && (
+            <label className="flex flex-col gap-1.5">
+              <span className={label}>Answer name</span>
+              <input
+                type="text"
+                value={props.save_as}
+                maxLength={SAVE_AS_MAX}
+                onChange={(e) => set({ save_as: answerName(e.target.value) || props.save_as })}
+                className={`${field} font-mono text-xs`}
+              />
+              <span className={hint}>
+                How “Insert variable” lists it. It lasts for the rest of this run; with no reply it stays empty. Steps saving the same name keep the latest reply.
+              </span>
+            </label>
+          )}
+          {props.save_as && children}
+        </>
       )}
     </>
   )
@@ -213,7 +271,7 @@ function Header({ header, set, media, onMedia, linkOnly }: {
           options={(Object.keys(HEADER_NAMES) as HeaderType[]).map((t) => [t, HEADER_NAMES[t]])}
         />
       </div>
-      {header.type === "text" && <Text name="Header text" value={header.text} max={60} onChange={(text) => put({ text })} req />}
+      {header.type === "text" && <Text name="Header text" value={header.text} max={60} onChange={(text) => put({ text })} req chips />}
       {header.type !== "none" && header.type !== "text" && (
         <MediaFields
           key={header.type}
@@ -235,7 +293,7 @@ function BodyFooter({ props, set, max = 1024, bodyRequired = true }: { props: { 
   return (
     <>
       <Text name="Message" value={props.body} max={max} onChange={(body) => set({ body })} req={bodyRequired} area chips />
-      {props.footer !== undefined && <Text name="Footer" value={props.footer} max={60} onChange={(footer) => set({ footer })} placeholder="Optional" />}
+      {props.footer !== undefined && <Text name="Footer" value={props.footer} max={60} onChange={(footer) => set({ footer })} placeholder="Optional" chips />}
     </>
   )
 }
@@ -272,7 +330,13 @@ function ButtonsFields({ props, media, onMedia, set }: { props: ButtonsProps; me
           </>
         )}
       />
-      <Reply props={props} set={set} paths="Adds a path for each button, plus “Other reply” and “No reply”." />
+      <Reply
+        type="send_buttons"
+        props={props}
+        set={set}
+        paths="Adds a path for each button, plus “Other reply” and “No reply”."
+        saves="the button they tapped (or what they typed instead) and its reply ID."
+      />
     </>
   )
 }
@@ -281,7 +345,7 @@ function ListFields({ props, set }: { props: ListProps; set: Set }) {
   const sections = new Set(props.rows.map((r) => r.section.trim()))
   return (
     <>
-      <Text name="Header" value={props.header_text} max={60} onChange={(header_text) => set({ header_text })} placeholder="Optional" />
+      <Text name="Header" value={props.header_text} max={60} onChange={(header_text) => set({ header_text })} placeholder="Optional" chips />
       <BodyFooter props={props} set={set} max={4096} />
       <Text name="Menu button" value={props.button} max={20} onChange={(button) => set({ button })} req help="Customers tap this to open the list." />
       <Section title="Rows" />
@@ -304,7 +368,13 @@ function ListFields({ props, set }: { props: ListProps; set: Set }) {
           </>
         )}
       />
-      <Reply props={props} set={set} paths="Adds a path for each row, plus “Other reply” and “No reply”." />
+      <Reply
+        type="send_list"
+        props={props}
+        set={set}
+        paths="Adds a path for each row, plus “Other reply” and “No reply”."
+        saves="the row they picked (or what they typed instead), its row ID and description."
+      />
     </>
   )
 }
@@ -335,8 +405,66 @@ function LocationRequestFields({ props, set }: { props: LocationRequestProps; se
     <>
       <BodyFooter props={props} set={set} />
       <Note>WhatsApp adds a fixed “Send location” button. Customers may include a place name and address with the pin.</Note>
-      <Reply props={props} set={set} paths="Adds “Shared”, “Other reply” and “No reply” paths." />
+      <Reply
+        type="send_location_request"
+        props={props}
+        set={set}
+        paths="Adds “Shared”, “Other reply” and “No reply” paths."
+        saves="the place, its coordinates, name and address."
+      />
     </>
+  )
+}
+
+function QuestionFields({ props, set }: { props: QuestionProps; set: Set }) {
+  return (
+    <>
+      <Text name="Question" value={props.text} max={TEXT_MAX} onChange={(text) => set({ text })} req area chips placeholder="What’s your name?" />
+      <Note>Whatever they send next is the answer: text, or a photo, video or document with its caption.</Note>
+      <Reply type="send_question" props={props} set={set} saves="what they wrote, or their file’s caption." always />
+    </>
+  )
+}
+
+/** Names of the fields a Flow sends back, so later steps can pick them; OpenPing can't read them from the Flow. */
+function ReplyFields({ fields, onChange }: { fields: string[]; onChange: (fields: string[]) => void }) {
+  const [draft, setDraft] = useState("")
+  const add = () => {
+    const name = draft.trim().toLowerCase().replace(/[^a-z0-9_]+/g, "_").replace(/^_|_$/g, "")
+    if (name && !fields.includes(name) && fields.length < 30) onChange([...fields, name])
+    setDraft("")
+  }
+  return (
+    <div className="flex flex-col gap-1.5">
+      <span className={label}>Fields it sends back {optional}</span>
+      {fields.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {fields.map((f) => (
+            <span key={f} className="flex items-center gap-1 rounded-full bg-[var(--op-chip)] py-1 pr-1 pl-2.5 font-mono text-[11px] text-[var(--op-ink-2)]">
+              {f}
+              <button type="button" aria-label={`Remove ${f}`} onClick={() => onChange(fields.filter((x) => x !== f))} className="cursor-pointer border-0 bg-transparent px-1 text-[var(--op-muted-2)]">×</button>
+            </span>
+          ))}
+        </div>
+      )}
+      <div className="flex gap-1.5">
+        <input
+          type="text"
+          value={draft}
+          placeholder="e.g. email"
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault()
+              add()
+            }
+          }}
+          className={`${field} flex-1 font-mono text-xs`}
+        />
+        <button type="button" onClick={add} className="min-h-10 cursor-pointer rounded-xl border-0 bg-[var(--op-peach)] px-3 text-[12px] font-semibold text-[var(--op-rust-2)]">Add</button>
+      </div>
+      <span className={hint}>The names in the payload of the Flow’s last screen. Listed fields show up in “Insert variable”; every field is saved either way.</span>
+    </div>
   )
 }
 
@@ -393,10 +521,13 @@ function FlowFields({ props, set }: { props: FlowProps; set: Set }) {
       <div className="flex flex-col gap-2">
         <span className={label}>Prefill the first screen {optional}</span>
         {props.prefill.map((pf, i) => (
-          <div key={i} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_auto] items-center gap-1.5">
-            <input aria-label="Data field" value={pf.field} placeholder="field" onChange={(e) => set({ prefill: props.prefill.map((x, j) => (j === i ? { ...x, field: e.target.value } : x)) })} className={`${field} font-mono text-xs`} />
-            <input aria-label="Value" value={pf.value} placeholder="{{contact.first_name}}" onChange={(e) => set({ prefill: props.prefill.map((x, j) => (j === i ? { ...x, value: e.target.value } : x)) })} className={field} />
-            <button type="button" aria-label="Remove" onClick={() => set({ prefill: props.prefill.filter((_, j) => j !== i) })} className="cursor-pointer border-0 bg-transparent p-1 text-[var(--op-muted-2)]">×</button>
+          <div key={i} className="flex flex-col gap-1.5">
+            <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_auto] items-center gap-1.5">
+              <input aria-label="Data field" value={pf.field} placeholder="field" onChange={(e) => set({ prefill: props.prefill.map((x, j) => (j === i ? { ...x, field: e.target.value } : x)) })} className={`${field} font-mono text-xs`} />
+              <input aria-label="Value" value={pf.value} placeholder="Value" onChange={(e) => set({ prefill: props.prefill.map((x, j) => (j === i ? { ...x, value: e.target.value } : x)) })} className={field} />
+              <button type="button" aria-label="Remove" onClick={() => set({ prefill: props.prefill.filter((_, j) => j !== i) })} className="cursor-pointer border-0 bg-transparent p-1 text-[var(--op-muted-2)]">×</button>
+            </div>
+            <VariablePicker value={pf.value} onInsert={(v) => set({ prefill: props.prefill.map((x, j) => (j === i ? { ...x, value: `${x.value}${v}`.slice(0, 500) } : x)) })} />
           </div>
         ))}
         {props.prefill.length < 20 && (
@@ -404,12 +535,20 @@ function FlowFields({ props, set }: { props: FlowProps; set: Set }) {
             + Field
           </button>
         )}
-        <span className={hint}>Field names must match the data the screen declares in its Flow JSON. Values can use variables.</span>
+        <span className={hint}>Field names must match the data the screen declares in its Flow JSON. Values can be variables.</span>
       </div>
       <Section title="Message" />
-      <Text name="Header" value={props.header_text} max={60} onChange={(header_text) => set({ header_text })} placeholder="Optional" />
+      <Text name="Header" value={props.header_text} max={60} onChange={(header_text) => set({ header_text })} placeholder="Optional" chips />
       <BodyFooter props={props} set={set} />
-      <Reply props={props} set={set} paths="Adds “Submitted”, “Other reply” and “No reply” paths." />
+      <Reply
+        type="send_flow"
+        props={props}
+        set={set}
+        paths="Adds “Submitted”, “Other reply” and “No reply” paths."
+        saves="every field the Flow sends back."
+      >
+        <ReplyFields fields={props.reply_fields} onChange={(reply_fields) => set({ reply_fields })} />
+      </Reply>
     </>
   )
 }
@@ -553,7 +692,7 @@ function ProductListFields({ props, set }: { props: ProductListProps; set: Set }
   return (
     <>
       <CatalogSelect value={props.catalog_id} onChange={(catalog_id) => set({ catalog_id, sections: props.sections.map((s) => ({ ...s, products: [] })) })} />
-      <Text name="Header" value={props.header_text} max={60} req onChange={(header_text) => set({ header_text })} />
+      <Text name="Header" value={props.header_text} max={60} req onChange={(header_text) => set({ header_text })} chips />
       <BodyFooter props={props} set={set} />
       <Section title="Products" />
       <Items
@@ -609,14 +748,20 @@ function AddressFields({ props, set }: { props: AddressRequestProps; set: Set })
         India only: for businesses in India messaging Indian (+91) numbers. WhatsApp versions that can’t show the form report it as failed after sending, so the run
         waits until “No reply”.
       </Note>
-      <Text name="Header" value={props.header_text} max={60} onChange={(header_text) => set({ header_text })} placeholder="Optional" />
+      <Text name="Header" value={props.header_text} max={60} onChange={(header_text) => set({ header_text })} placeholder="Optional" chips />
       <BodyFooter props={props} set={set} />
       <Section title="Form" />
       <div className="flex flex-col rounded-[14px] shadow-[inset_0_0_0_1px_var(--op-line)] [&>button:first-child]:border-t-0">
         <ToggleRow on={props.prefill_name} label="Prefill their name" hint="From the contact’s name, when OpenPing has one." onFlip={(on) => set({ prefill_name: on })} />
         <ToggleRow on={props.prefill_phone} label="Prefill their phone number" hint="The number they’re messaging from." onFlip={(on) => set({ prefill_phone: on })} />
       </div>
-      <Reply props={props} set={set} paths="Adds “Submitted”, “Other reply” and “No reply” paths." />
+      <Reply
+        type="send_address_request"
+        props={props}
+        set={set}
+        paths="Adds “Submitted”, “Other reply” and “No reply” paths."
+        saves="the full address and each part, like city and PIN code."
+      />
     </>
   )
 }

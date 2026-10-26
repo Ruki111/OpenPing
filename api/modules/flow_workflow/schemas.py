@@ -3,7 +3,7 @@ from typing import Literal, Optional
 from pydantic import model_validator
 from sqlmodel import Field, SQLModel
 
-from modules.flow_workflow.node_catalog import NODE_CATALOG
+from modules.flow_workflow.node_catalog import NODE_CATALOG, saved_names_used
 
 FlowStatus = Literal["draft", "live"]
 
@@ -68,10 +68,22 @@ class FlowGraph(SQLModel):
             for message in spec.properties.model_validate(node.properties).problems():
                 # "text" is for the step's own card; "message" names the step for lists.
                 out.append({"node_id": node.id, "message": f"{spec.label}: {message}", "text": message[:1].upper() + message[1:]})
+        saved = self.saved_answers()
+        for node in self.nodes:
+            for name in sorted(saved_names_used(node.properties) - saved):
+                message = f"no step saves an answer as “{name}”, so {{{{vars.{name}}}}} would always be empty"
+                out.append({"node_id": node.id, "message": f"{NODE_CATALOG[node.type].label}: {message}",
+                            "text": message[:1].upper() + message[1:]})
         trigger = next(n for n in self.nodes if NODE_CATALOG[n.type].kind == "trigger")
         if not any(edge.source == trigger.id for edge in self.edges):
             out.append({"node_id": trigger.id, "message": "Connect the trigger to a step", "text": "Connect the trigger to a step"})
         return out
+
+
+    def saved_answers(self) -> set[str]:
+        """Names steps in this flow save their answers under ({{vars.<name>}})."""
+        return {n.properties["save_as"] for n in self.nodes
+                if n.properties.get("wait_for_reply") and n.properties.get("save_as")}
 
 
 class FlowWorkflowCreate(SQLModel):

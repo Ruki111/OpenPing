@@ -5,8 +5,9 @@ activity stays thin and this is testable offline.
 A library file comes back as {MEDIA_REF: <flow media id>} where Meta wants {"id": ...}; the
 activity uploads the file and swaps in the Meta media ID. Links are left as they are."""
 
+import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from urllib.parse import quote
 
 from modules.flow_workflow.node_catalog import MEDIA_NODES, VARIABLE, NODE_CATALOG
@@ -16,8 +17,12 @@ MEDIA_REF = "__flow_media_id__"
 
 @dataclass
 class ContactInfo:
+    """Who a message goes to, and what the run knows so far: {{trigger.text}} and the answers
+    steps saved ({{vars.<name>}}), keyed by their full variable names."""
+
     phone: str
     name: str = ""
+    variables: dict[str, str] = field(default_factory=dict)
 
     def value(self, variable: str) -> str:
         # A contact WhatsApp gave no name is stored under its number; that isn't a name.
@@ -26,7 +31,7 @@ class ContactInfo:
             "contact.name": name,
             "contact.first_name": name.split()[0] if name else "",
             "contact.phone": f"+{self.phone}" if self.phone else "",
-        }.get(variable, "")
+        }.get(variable) or self.variables.get(variable, "")
 
 
 def render(text: str, contact: ContactInfo, *, url: bool = False) -> str:
@@ -77,6 +82,8 @@ def build_message(node_type: str, props: dict, contact: ContactInfo, *, flow_tok
         return "interactive", INTERACTIVE[node_type](props, contact, flow_token)
     if node_type == "send_text":
         return "text", {"body": render(props["text"], contact), "preview_url": props["preview_url"]}
+    if node_type == "send_question":
+        return "text", {"body": render(props["text"], contact), "preview_url": False}
     if node_type in MEDIA_NODES:
         kind = MEDIA_NODES[node_type]
         media: dict = {"link": props["url"].strip()} if props["source"] == "url" else {MEDIA_REF: props["media_id"]}
@@ -238,30 +245,83 @@ INTERACTIVE = {
 # ---- Replies to waiting steps ----
 
 def reply_of(message: dict) -> dict:
-    """The parts of an inbound webhook message a waiting step looks at."""
+    """The parts of an inbound webhook message a waiting step looks at, and what it can save:
+    text is what they wrote, tapped or captioned; fields are a form's or a pin's details."""
     kind = message.get("type")
     interactive = message.get("interactive") or {}
     out = {"id": message.get("id"), "type": kind, "timestamp": message.get("timestamp"),
-           "reply_type": interactive.get("type") if kind == "interactive" else None, "reply_id": None, "flow_token": None}
-    if kind == "interactive":
+           "reply_type": interactive.get("type") if kind == "interactive" else None, "reply_id": None, "flow_token": None,
+           "text": "", "fields": {}}
+    if kind == "text":
+        out["text"] = (message.get("text") or {}).get("body") or ""
+    elif kind == "button":  # a template's quick reply
+        button = message.get("button") or {}
+        out["text"], out["fields"] = button.get("text") or "", {"id": button.get("payload") or ""}
+    elif kind == "location":
+        loc = message.get("location") or {}
+        out["fields"] = {k: str(loc[k]) for k in ("latitude", "longitude", "name", "address") if loc.get(k) not in (None, "")}
+        named = ", ".join(str(loc[k]).strip() for k in ("name", "address") if str(loc.get(k) or "").strip())
+        out["text"] = named or ", ".join(out["fields"][k] for k in ("latitude", "longitude") if k in out["fields"])
+    elif kind in ("image", "video", "document"):
+        out["text"] = (message.get(kind) or {}).get("caption") or ""
+    elif kind == "interactive":
         for key in ("button_reply", "list_reply"):
             if key in interactive:
-                out["reply_id"] = (interactive[key] or {}).get("id")
+                reply = interactive[key] or {}
+                out["reply_id"], out["text"] = reply.get("id"), reply.get("title") or ""
+                out["fields"] = {"id": reply.get("id") or "", **({"description": reply["description"]} if reply.get("description") else {})}
         if "nfm_reply" in interactive:
             nfm = interactive["nfm_reply"] or {}
             out["reply_id"] = nfm.get("name")  # "flow" or "address_message"
             try:
-                import json
-                out["flow_token"] = (json.loads(nfm.get("response_json") or "{}") or {}).get("flow_token")
-            except (ValueError, AttributeError):
-                pass
+                response = json.loads(nfm.get("response_json") or "{}") or {}
+            except ValueError:
+                response = {}
+            if isinstance(response, dict):
+                out["flow_token"] = response.get("flow_token")
+                if out["reply_id"] == "address_message":
+                    values = response.get("values") if isinstance(response.get("values"), dict) else {}
+                    out["fields"] = _fields(values)
+                    out["text"] = ", ".join(out["fields"][k] for k in ADDRESS_LINE if out["fields"].get(k, "").strip())
+                else:
+                    out["fields"] = _fields({k: v for k, v in response.items() if k != "flow_token"})
+                    out["text"] = ", ".join(f"{k}: {v}" for k, v in out["fields"].items())
     return out
+
+
+# An address reply's parts, in the order they read as one line.
+ADDRESS_LINE = ("house_number", "floor_number", "tower_number", "building_name", "address", "landmark_area",
+                "city", "state", "in_pin_code")
+
+
+def _fields(values: dict) -> dict[str, str]:
+    """A form's answers as text, under names a {{variable}} can use (lower-case, digits and _)."""
+    out = {}
+    for key, value in values.items():
+        name = re.sub(r"[^a-z0-9_]+", "_", str(key).lower()).strip("_")
+        if not name or value is None:
+            continue
+        if isinstance(value, bool):
+            value = "yes" if value else "no"
+        elif isinstance(value, list):
+            value = ", ".join(str(v) for v in value)
+        elif isinstance(value, dict):
+            value = json.dumps(value, ensure_ascii=False)
+        out[name] = str(value)
+    return out
+
+
+def saved_answer(reply: dict) -> dict[str, str]:
+    """What a step's save_as keeps from a reply: "" for the answer itself, then its parts."""
+    return {"": reply.get("text") or "", **(reply.get("fields") or {})}
 
 
 def classify_reply(node_type: str, props: dict, reply: dict, *, flow_token: str = "") -> str:
     """The port a waiting step follows for the contact's reply; "other" if it isn't an answer."""
     props = NODE_CATALOG[node_type].properties.model_validate(props).model_dump()
     rtype, rid = reply.get("reply_type"), reply.get("reply_id")
+    if node_type == "send_question":
+        return "answered"
     if node_type == "send_buttons" and rtype == "button_reply":
         return next((b["key"] for b in props["buttons"] if b["id"].strip() == rid), "other")
     if node_type == "send_list" and rtype == "list_reply":
