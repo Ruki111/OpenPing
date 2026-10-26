@@ -15,7 +15,9 @@ permissions:
 jobs:
   review:
     # The runner is a maintainer's machine, so only branches of this repository run here: a fork's
-    # PR would run its own copy of this workflow on that machine.
+    # PR would run its own copy of this workflow on that machine. Anyone who can push a branch can
+    # already run a workflow on this runner, so the PR's copy of the script is trusted as far as
+    # its author is.
     if: ${{ !github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: [self-hosted, openping-review]
     timeout-minutes: 30
@@ -24,6 +26,8 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
+          # Claude reads this checkout; keep the job's GitHub token out of .git/config.
+          persist-credentials: false
 
       - name: Review with Claude Code
         id: review
