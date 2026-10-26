@@ -232,7 +232,9 @@ def run_round(pr: dict, state: dict) -> dict:
         summary = output["structured_output"]["summary"]
 
     open_now = [f for f in findings if f["status"] == "open"]
-    ci_changed = any(path.startswith(".github/") for path in git("diff", "--name-only", f"{base}...{head}").splitlines())
+    # --no-renames lists both sides of a move, so moving a workflow out of .github/ counts too.
+    changed = git("diff", "--name-only", "--no-renames", f"{base}...{head}").splitlines()
+    ci_changed = any(path.startswith(".github/") for path in changed)
     return {
         "ok": True,
         "review": {
