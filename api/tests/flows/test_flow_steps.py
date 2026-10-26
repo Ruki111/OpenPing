@@ -147,6 +147,8 @@ async def waiting(env):
     assert await answer({"id": "w3", "type": "text", "reply_type": None, "reply_id": None}) == [("template", "other")]
     WAIT_TIMEOUTS["30m"] = 2  # shared with the workflow (passed through its sandbox)
     assert await answer(None) == [("template", "no_reply")]
+    # The message that started the run, redelivered, isn't its answer.
+    assert await answer({"id": "wamid.in", "type": "text", "reply_type": None, "reply_id": None}) == [("template", "no_reply")]
 
 
 

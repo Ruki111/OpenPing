@@ -301,6 +301,79 @@ def upload_form():
     assert sent["data"] == form
 
 
+def wait_routing():
+    """The webhook hands a reply to the waiting run its Flow names, else the newest; a run that has
+    ended loses its row, but a Temporal outage doesn't remove anyone's wait."""
+    import asyncio
+    import json
+
+    from temporalio.service import RPCError, RPCStatusCode
+
+    from modules.flow_workflow import trigger
+
+    class Wait:
+        def __init__(self, workflow_id):
+            self.workflow_id = workflow_id
+
+    class Rows:
+        def __init__(self, rows):
+            self.rows = rows
+
+        def all(self):
+            return list(self.rows)
+
+        def first(self):
+            return self.rows[0] if self.rows else None
+
+    class Session:
+        def __init__(self, *ids):
+            self.rows, self.deleted = [Wait(i) for i in ids], []  # newest first, as queried
+
+        async def exec(self, query):
+            return Rows(self.rows)
+
+        async def delete(self, wait):
+            self.deleted.append(wait.workflow_id)
+
+        async def commit(self):
+            pass
+
+    class Client:
+        def __init__(self, **errors):
+            self.errors, self.signalled = errors, []
+
+        def get_workflow_handle(self, workflow_id):
+            client = self
+
+            class Handle:
+                async def signal(self, signal, reply):
+                    if workflow_id in client.errors:
+                        raise RPCError("signal failed", client.errors[workflow_id], b"")
+                    client.signalled.append(workflow_id)
+            return Handle()
+
+    def answer(session, client, message):
+        return asyncio.run(trigger._answer_wait(session, client, "1", message))
+
+    text = {"id": "w1", "from": "919800000000", "type": "text", "text": {"body": "hi"}}
+    submit = {"id": "w2", "from": "919800000000", "type": "interactive", "interactive": {
+        "type": "nfm_reply", "nfm_reply": {"name": "flow", "response_json": json.dumps({"flow_token": "older"})}}}
+    client = Client()
+    assert answer(Session("newest", "older"), client, text) and client.signalled == ["newest"]
+    client = Client()
+    assert answer(Session("newest", "older"), client, submit) and client.signalled == ["older"]
+    session, client = Session("newest", "older"), Client(newest=RPCStatusCode.NOT_FOUND)
+    assert answer(session, client, text) and client.signalled == ["older"] and session.deleted == ["newest"]
+    assert not answer(Session(), Client(), text)
+    session = Session("newest")
+    try:
+        answer(session, Client(newest=RPCStatusCode.UNAVAILABLE), text)
+        raise AssertionError("a Temporal outage should not be swallowed")
+    except RPCError:
+        pass
+    assert session.deleted == []
+
+
 def run():
     variables()
     text()
@@ -315,6 +388,7 @@ def run():
     others()
     upload_form()
     saved_answers()
+    wait_routing()
     print("ok")
 
 

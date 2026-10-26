@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 from temporalio.common import WorkflowIDReusePolicy
-from temporalio.service import RPCError
+from temporalio.service import RPCError, RPCStatusCode
 from temporalio.exceptions import WorkflowAlreadyStartedError
 
 from modules.contacts.model import Contact
@@ -49,23 +49,27 @@ def _sent_at(message: dict) -> str | None:
 
 
 async def _answer_wait(session: AsyncSession, client, phone_number_id: str, message: dict) -> bool:
-    """Hands the message to the newest run waiting on this contact. False if none is."""
-    wait = (await session.exec(
+    """Hands the message to the run waiting on this contact: the run whose WhatsApp Flow it submits,
+    else the newest. False if none is."""
+    reply = reply_of(message)
+    waits = (await session.exec(
         select(FlowWait)
         .where(FlowWait.phone_number_id == phone_number_id, FlowWait.contact_phone == str(message["from"]),
                FlowWait.expires_at > utcnow())
         .order_by(FlowWait.created_at.desc())
-    )).first()
-    if wait is None:
-        return False
-    try:
-        await client.get_workflow_handle(wait.workflow_id).signal(FlowRun.reply, reply_of(message))
-        return True
-    except RPCError:
-        # The run has ended without clearing its row (e.g. it was terminated).
-        await session.delete(wait)
-        await session.commit()
-        return False
+    )).all()
+    # A Flow's submission carries its run's workflow ID as the flow token.
+    for wait in sorted(waits, key=lambda w: w.workflow_id != reply["flow_token"]):
+        try:
+            await client.get_workflow_handle(wait.workflow_id).signal(FlowRun.reply, reply)
+            return True
+        except RPCError as error:
+            if error.status != RPCStatusCode.NOT_FOUND:
+                raise
+            # The run has ended without clearing its row (e.g. it was terminated).
+            await session.delete(wait)
+            await session.commit()
+    return False
 
 
 async def start_flows(session: AsyncSession, messages: list[dict]) -> None:

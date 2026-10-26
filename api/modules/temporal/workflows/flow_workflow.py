@@ -31,6 +31,9 @@ ACTIVITY_OPTIONS = {
     "start_to_close_timeout": timedelta(seconds=30),
     "retry_policy": RetryPolicy(maximum_attempts=3),
 }
+# A session send may upload a file and send twice, each request allowed 60s: a shorter limit would
+# retry an upload that is still going, and could repeat a message already sent.
+SESSION_SEND_OPTIONS = {**ACTIVITY_OPTIONS, "start_to_close_timeout": timedelta(minutes=5)}
 
 
 @dataclass
@@ -56,12 +59,16 @@ class FlowWorkflow:
         self._last_inbound: datetime | None = None
         # Answers steps saved (save_as) for later steps' {{vars.<name>}}: "size", "size.id", ...
         self._saved: dict[str, str] = {}
+        # Messages this run has already taken: a redelivered one is never a step's answer.
+        self._taken: set[str] = set()
 
     @workflow.signal
     def reply(self, message: dict) -> None:
         """The contact's next message, from the webhook worker (messages.reply_of)."""
-        if self._waiting and self._reply is None:
+        if self._waiting and self._reply is None and message.get("id") not in self._taken:
             self._reply = message
+            if message.get("id"):
+                self._taken.add(message["id"])
 
     @workflow.query
     def variables(self) -> dict[str, str]:
@@ -70,6 +77,8 @@ class FlowWorkflow:
 
     @workflow.run
     async def run(self, data: FlowWorkflowInput) -> None:
+        if data.message_id:
+            self._taken.add(data.message_id)
         if data.received_at:
             self._last_inbound = datetime.fromisoformat(data.received_at)
         # Settings added to a step type after a flow was saved take their defaults.
@@ -170,7 +179,7 @@ class FlowWorkflow:
                         flow_token=workflow.info().workflow_id,
                         variables={"trigger.text": data.message, **{f"vars.{k}": v for k, v in self._saved.items()}},
                     ),
-                    **ACTIVITY_OPTIONS,
+                    **SESSION_SEND_OPTIONS,
                 )
                 if props.get("wait_for_reply"):
                     return await self._await_reply(node, data)
