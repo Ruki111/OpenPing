@@ -6,16 +6,28 @@ from starlette.responses import JSONResponse
 from modules.inbox.media import LIMITS
 
 
+def _limits(path):
+    if path == "/inbox/media":
+        return LIMITS
+    if path == "/flows/media":
+        from modules.flow_workflow.media import LIMITS as FLOW_LIMITS
+        return FLOW_LIMITS
+    return None
+
+
 class InboxUploadGuard:
+    """Covers inbox attachments and flow step files."""
+
     def __init__(self, app):
         self.app = app
         self.active = 0
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] != "http" or scope.get("path") != "/inbox/media" or scope.get("method") != "POST":
+        limits = _limits(scope.get("path")) if scope["type"] == "http" and scope.get("method") == "POST" else None
+        if limits is None:
             return await self.app(scope, receive, send)
         kind = parse_qs(scope.get("query_string", b"").decode("ascii", errors="replace")).get("kind", [""])[0]
-        maximum = LIMITS.get(kind, max(LIMITS.values())) + 65536  # multipart headers
+        maximum = limits.get(kind, max(limits.values())) + 65536  # multipart headers
         headers = dict(scope.get("headers", []))
         try:
             too_large = int(headers.get(b"content-length", b"0")) > maximum

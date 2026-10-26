@@ -3,6 +3,8 @@ import { useState } from "react"
 
 import { TemplatePreview } from "@/components/template-preview"
 
+import { MessagePanel } from "./-message-panel"
+
 import {
   ICONS,
   bodyComponents,
@@ -12,6 +14,7 @@ import {
   type Catalog,
   type FlowNode,
   type KeywordProps,
+  type Media,
   type MatchMode,
   type Source,
   type Template,
@@ -23,14 +26,16 @@ type Props = {
   catalog: Catalog
   templates: Template[]
   problems: Map<string, string>
+  media: Map<number, Media>
+  onMedia: (files: Media[]) => void
   onChange: (properties: Record<string, unknown>) => void
   onDelete: () => void
 }
 
-const label = "text-xs font-semibold text-[var(--op-ink-2)]"
+export const label = "text-xs font-semibold text-[var(--op-ink-2)]"
 const well = "rounded-2xl bg-[var(--op-field)] shadow-[inset_0_1px_2px_rgba(20,20,20,0.06)]"
 
-export function Inspector({ node, catalog, templates, problems, onChange, onDelete }: Props) {
+export function Inspector({ node, catalog, templates, problems, media, onMedia, onChange, onDelete }: Props) {
   return (
     <aside aria-label="Inspector" className="flex w-[340px] flex-none flex-col overflow-hidden rounded-[22px] border border-[var(--op-line)] bg-[var(--op-card)]">
       <div className="flex flex-1 flex-col gap-[18px] overflow-y-auto px-4 pt-4 pb-5">
@@ -41,20 +46,42 @@ export function Inspector({ node, catalog, templates, problems, onChange, onDele
         {node?.type === "send_template_message" && (
           <TemplatePanel props={node.properties as TemplateProps} templates={templates} onChange={onChange} onDelete={onDelete} />
         )}
+        {node && catalog[node.type]?.window === "session" && (
+          <MessagePanel
+            key={node.id}
+            node={node}
+            entry={catalog[node.type]}
+            templates={templates}
+            media={media}
+            onMedia={onMedia}
+            problem={problems.get(node.id)}
+            onChange={onChange}
+            onDelete={onDelete}
+          />
+        )}
         {node && !catalog[node.type] && <p className="m-0 text-sm text-[var(--op-muted)]">This step type is no longer available.</p>}
       </div>
     </aside>
   )
 }
 
-function Heading({ kicker, title, icon, hero, onDelete }: { kicker: string; title: string; icon: string; hero?: boolean; onDelete?: () => void }) {
+export function Heading({ kicker, title, icon, hero, session, onDelete }: {
+  kicker: string
+  title: string
+  icon: string
+  hero?: boolean
+  session?: boolean
+  onDelete?: () => void
+}) {
+  const tile = hero
+    ? { borderRadius: 20, background: "linear-gradient(150deg, #C8470B, #7C2D12)" }
+    : session
+      ? { borderRadius: 20, background: "var(--op-peach)" }
+      : { borderRadius: 12, background: "#7C2D12" }
   return (
     <div className="flex items-center gap-3">
-      <span
-        className="flex size-10 flex-none items-center justify-center"
-        style={hero ? { borderRadius: 20, background: "linear-gradient(150deg, #C8470B, #7C2D12)" } : { borderRadius: 12, background: "#7C2D12" }}
-      >
-        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={icon} /></svg>
+      <span className="flex size-10 flex-none items-center justify-center" style={tile}>
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={session ? "var(--op-rust)" : "#FFFFFF"} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={icon} /></svg>
       </span>
       <div className="min-w-0 flex-1">
         <div className="text-xs text-[var(--op-muted)]">{kicker}</div>
@@ -256,6 +283,21 @@ function TemplatePanel({ props, templates, onChange, onDelete }: {
   onChange: (p: TemplateProps) => void
   onDelete: () => void
 }) {
+  return (
+    <>
+      <Heading kicker="Template" title="Template message" icon={ICONS.send_template_message} onDelete={onDelete} />
+      <TemplateFields id="flow-template" props={props} templates={templates} onChange={onChange} />
+    </>
+  )
+}
+
+/** Approved-template picker with its preview and body variables. Also a message step's fallback. */
+export function TemplateFields({ id, props, templates, onChange }: {
+  id: string
+  props: TemplateProps
+  templates: Template[]
+  onChange: (p: TemplateProps) => void
+}) {
   const key = (t: { name: string; language: string }) => `${t.name}|${t.language}`
   const selected = templates.find((t) => t.name === props.template_name && t.language === props.language_code)
   const body = selected?.components?.body?.text ?? ""
@@ -276,12 +318,10 @@ function TemplatePanel({ props, templates, onChange, onDelete }: {
 
   return (
     <>
-      <Heading kicker="Template" title="Template message" icon={ICONS.send_template_message} onDelete={onDelete} />
-
       <div className="flex flex-col gap-2">
-        <label htmlFor="flow-template" className={label}>Template</label>
+        <label htmlFor={id} className={label}>Template</label>
         <select
-          id="flow-template"
+          id={id}
           value={selected ? key(selected) : ""}
           onChange={(e) => pick(e.target.value)}
           className="min-h-10 cursor-pointer rounded-xl border-0 bg-[var(--op-field)] px-3 text-sm text-[var(--op-ink)] shadow-[inset_0_1px_2px_rgba(20,20,20,0.06)] outline-none"

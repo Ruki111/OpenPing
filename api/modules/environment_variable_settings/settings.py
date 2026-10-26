@@ -62,6 +62,9 @@ class Settings(BaseSettings):
     # a bare 10-digit number; see contacts/parser.py normalize_phone.
     default_country_code: str = "91"
     inbox_media_dir: str = "data/inbox-media"
+    # Files for flow message steps. Kept apart from inbox attachments, whose cleanup removes
+    # files no reply uses. The API and the flow worker must both see this directory.
+    flow_media_dir: str = "data/flow-media"
     inbox_contact_actor_id: int | None = None
     inbox_replies_enabled: bool = False
     inbox_media_enabled: bool = False
