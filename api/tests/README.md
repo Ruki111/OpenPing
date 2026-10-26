@@ -8,6 +8,7 @@ The checks keep their existing assertions, fixtures, and database safeguards.
 | `analytics/` | Campaign reports, ClickHouse schema, event deduplication, and outages |
 | `broadcasts/` | Payloads, media, pacing, API behavior, the Temporal workflow, crash recovery, and duplicate sends |
 | `contacts/` | Sheet parsing, phone normalization, and shared contact uniqueness |
+| `discord/` | Bot startup, reconnects, a rejected token, shutdown, and `/ping` registration |
 | `flows/` | Message step settings, Cloud API payloads, how a flow run follows them, and keeping the WhatsApp token out of Temporal history |
 | `inbox/` | Inbox integration and authenticated WebSocket updates |
 | `templates/` | Meta payload round trips and template API behavior |
@@ -23,6 +24,7 @@ From the repository root:
 cd api
 uv sync --frozen
 uv run python -m tests.contacts.test_contacts_parser
+uv run python -m tests.discord.test_discord_bot
 uv run python -m tests.templates.test_meta_payload
 uv run python -m tests.broadcasts.test_broadcast_payload
 uv run python -m tests.broadcasts.test_broadcast_media
