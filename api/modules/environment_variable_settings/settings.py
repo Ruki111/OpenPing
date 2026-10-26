@@ -1,7 +1,7 @@
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import PositiveInt, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import PositiveInt, field_validator, model_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 _DEFAULT_JWT_SECRET = "change-me"
 
@@ -80,6 +80,19 @@ class Settings(BaseSettings):
     broadcast_chunk_size: PositiveInt = 500
     # Webhooks the worker takes from RabbitMQ at once (its prefetch).
     webhook_batch_size: PositiveInt = 500
+
+    # Discord bot, run inside the API. Off while the token is empty.
+    discord_token: str = ""
+    # Comma-separated server IDs where slash commands register instantly. Empty registers
+    # them globally, which can take up to an hour to show.
+    discord_guild_ids: Annotated[list[int], NoDecode] = []
+
+    @field_validator("discord_guild_ids", mode="before")
+    @classmethod
+    def split_discord_guild_ids(cls, value):
+        if isinstance(value, str):
+            return [int(part) for part in value.split(",") if part.strip()]
+        return value
 
     @model_validator(mode="after")
     def validate_cookie_settings(self) -> "Settings":

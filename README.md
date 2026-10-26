@@ -94,6 +94,24 @@ Sync templates from the connected WABA before selecting one for a broadcast.
 A template needs Meta approval before sending. `SENT` means provider
 acceptance; delivery and read confirmation arrive through webhooks.
 
+## Connect Discord
+
+The API also runs a Discord bot built on [Pycord](https://docs.pycord.dev). It
+stays off until `DISCORD_TOKEN` is set.
+
+1. In the [Discord Developer Portal](https://discord.com/developers/applications),
+   create an application. Under **Bot**, reset the token and set it as
+   `DISCORD_TOKEN` in `api/.env`.
+2. Under **OAuth2 → URL Generator**, select the `bot` and `applications.commands`
+   scopes and the **Send Messages** permission, then open the generated URL to
+   add the bot to a server.
+3. For development, set `DISCORD_GUILD_IDS` to the test server's ID so slash
+   commands appear immediately. Global registration can take up to an hour.
+4. Recreate the API, then run `/ping` in the server.
+
+Run one API process per bot token: each process opens its own Discord
+connection.
+
 ## Configuration
 
 The full development template is [api/.env.example](api/.env.example).
@@ -109,6 +127,7 @@ The full development template is [api/.env.example](api/.env.example).
 | `INBOX_REPLIES_ENABLED` | Enable outbound inbox replies; defaults to `false` |
 | `INBOX_MEDIA_ENABLED` | Enable inbox media; defaults to `false` |
 | `EMAIL_VERIFICATION_REQUIRED` | Override email verification; requires SMTP when enabled |
+| `DISCORD_TOKEN` | Turn on the Discord bot; empty keeps it off |
 
 Compose supplies container-network URLs for PostgreSQL, RabbitMQ, ClickHouse,
 and Redis. The localhost URLs in the example environment file are for
