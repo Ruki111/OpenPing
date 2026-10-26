@@ -32,7 +32,6 @@ TOOLS = "Read,Grep,Glob"
 SCHEMA = {
     "type": "object",
     "properties": {
-        "verdict": {"type": "string", "enum": ["APPROVE", "COMMENT", "REQUEST_CHANGES"]},
         "summary": {"type": "string"},
         "findings": {
             "type": "array",
@@ -49,7 +48,7 @@ SCHEMA = {
             },
         },
     },
-    "required": ["verdict", "summary", "findings"],
+    "required": ["summary", "findings"],
 }
 
 PROMPT = """\
@@ -77,8 +76,8 @@ of the concrete failure: what input or state, and what goes wrong.
 Severity: high breaks production, loses data or opens a security hole; medium is a real bug in a
 less common path; low is worth fixing but not blocking.
 
-Verdict: REQUEST_CHANGES if any finding is high, COMMENT if any is medium, APPROVE if every finding
-is low or there are none. Anything but APPROVE fails the PR's check. Summary: two to four sentences on what the PR does and how ready it is.
+Any high or medium finding fails the PR's check; low ones don't. Summary: two to four sentences on
+what the PR does and how ready it is.
 """
 
 VERDICTS = {
@@ -95,7 +94,8 @@ def pull_request() -> dict:
 
 
 def git(*args: str) -> str:
-    return subprocess.run(["git", *args], check=True, capture_output=True, text=True).stdout
+    # A PR may change text files that are not UTF-8; a replaced byte is fine for a review.
+    return subprocess.run(["git", *args], check=True, capture_output=True, encoding="utf-8", errors="replace").stdout
 
 
 def review() -> int:
@@ -138,9 +138,11 @@ def review() -> int:
     if output.get("is_error") or not output.get("structured_output"):
         return fail(str(output.get("result") or output.get("subtype") or "Claude Code returned no review."))
 
+    review = output["structured_output"]
+    review["verdict"] = verdict(review["findings"])
     result = {
         "ok": True,
-        "review": output["structured_output"],
+        "review": review,
         "models": list(output.get("modelUsage") or {}),
         "duration_ms": output.get("duration_ms"),
         "turns": output.get("num_turns"),
@@ -152,6 +154,16 @@ def review() -> int:
         with open(summary_path, "a") as summary:
             summary.write(markdown)
     return 0
+
+
+def verdict(findings: list[dict]) -> str:
+    """Set from the findings, not by Claude, so the gate cannot pass a PR with a medium or high finding."""
+    severities = {finding["severity"] for finding in findings}
+    if "high" in severities:
+        return "REQUEST_CHANGES"
+    if "medium" in severities:
+        return "COMMENT"
+    return "APPROVE"
 
 
 def fail(message: str) -> int:
@@ -225,11 +237,11 @@ def report() -> int:
 def gate() -> int:
     """Fail the check unless Claude approved, so the PR stays red until its findings are fixed."""
     result = json.loads(RESULT.read_text()) if RESULT.exists() else {"ok": False}
-    verdict = result["review"]["verdict"] if result.get("ok") else None
-    if verdict == "APPROVE":
+    decided = result["review"]["verdict"] if result.get("ok") else None
+    if decided == "APPROVE":
         print("Claude approved this PR.")
         return 0
-    print(f"::error::Claude has not approved this PR ({verdict or 'no review'}). Fix its findings and push again.")
+    print(f"::error::Claude has not approved this PR ({decided or 'no review'}). Fix its findings and push again.")
     return 1
 
 
