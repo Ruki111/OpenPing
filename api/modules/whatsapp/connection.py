@@ -7,7 +7,6 @@ import logging
 import secrets
 from datetime import datetime
 
-from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from modules.environment_variable_settings import settings
@@ -15,6 +14,7 @@ from modules.environment_variable_settings.settings import Settings
 from modules.templates.model import utcnow
 from modules.whatsapp import client as whatsapp
 from modules.whatsapp.model import WhatsAppConnection
+from modules.whatsapp.repository import WhatsAppConnectionRepository
 
 logger = logging.getLogger(__name__)
 # Pristine env config: settings.meta_* is mutated by the mirror, so it can't pick the source.
@@ -66,7 +66,7 @@ def apply_to_settings(connection: WhatsAppConnection | None) -> None:
 
 
 async def get_connection(session: AsyncSession) -> WhatsAppConnection | None:
-    return (await session.exec(select(WhatsAppConnection))).first()
+    return await WhatsAppConnectionRepository(session).get()
 
 
 async def load_into_settings(
@@ -165,7 +165,8 @@ async def save_connection(
     webhook_verify_token: str | None,
     phone: dict,
 ) -> WhatsAppConnection:
-    connection = await get_connection(session)
+    repo = WhatsAppConnectionRepository(session)
+    connection = await repo.get()
     if connection is None:
         connection = WhatsAppConnection(
             waba_id=waba_id,
@@ -191,18 +192,16 @@ async def save_connection(
     connection.connected_by = user_id
     connection.updated_at = utcnow()
 
-    session.add(connection)
-    await session.commit()
-    await session.refresh(connection)
+    connection = await repo.save(connection)
     apply_to_settings(connection)
     return connection
 
 
 async def delete_connection(session: AsyncSession) -> None:
-    connection = await get_connection(session)
+    repo = WhatsAppConnectionRepository(session)
+    connection = await repo.get()
     if connection is not None:
-        await session.delete(connection)
-        await session.commit()
+        await repo.delete(connection)
     apply_to_settings(None)
 
 
