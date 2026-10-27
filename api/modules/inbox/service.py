@@ -16,8 +16,7 @@ from modules.inbox import storage
 from modules.inbox.model import Conversation, MediaAsset, MessageKey
 from modules.inbox.repository import InboxRepository
 from modules.templates.model import utcnow
-# active_scope is re-exported: flows import it from here.
-from modules.whatsapp.connection import active_scope, get_connection, uses_environment  # noqa: F401
+from modules.whatsapp.connection import active_scope, get_connection, uses_environment
 
 
 async def inbox_session():

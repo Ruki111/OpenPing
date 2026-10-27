@@ -21,13 +21,15 @@ from modules.whatsapp.connection import load_into_settings as load_whatsapp_conn
 from modules.environment_variable_settings import settings
 from modules.middlewares import AuthenticationMiddleware
 from modules.middlewares.access_logging import RedactQuerySecrets
+from modules.middlewares.upload_guard import UploadGuard
 from modules.templates.route import router as templates_router
 from modules.uploads import importer as upload_importer
 from modules.uploads.route import router as uploads_router
 from modules.webhooks.route import router as webhooks_router
 from modules.whatsapp.route import router as whatsapp_router
 
-from modules.inbox.upload_guard import InboxUploadGuard
+from modules.flow_workflow.media import LIMITS as FLOW_LIMITS
+from modules.inbox.media import LIMITS as INBOX_LIMITS
 from modules.inbox.route import media_router as inbox_media_router, router as inbox_router
 from modules.inbox import worker as inbox_worker
 from modules.inbox.realtime import notifications, router as inbox_live_router
@@ -59,7 +61,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(lifespan=lifespan)
-app.add_middleware(InboxUploadGuard)
+app.add_middleware(UploadGuard, limits={"/inbox/media": INBOX_LIMITS, "/flows/media": FLOW_LIMITS})
 app.add_middleware(AuthenticationMiddleware)
 
 cors_origins = settings.resolved_cors_origins

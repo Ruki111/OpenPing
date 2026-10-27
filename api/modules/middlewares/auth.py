@@ -1,7 +1,6 @@
 from fastapi import Request
 from fastapi.responses import JSONResponse
 from jwt import InvalidTokenError
-from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.responses import Response
@@ -9,8 +8,7 @@ from starlette.responses import Response
 from modules.auth.security import decode_access_token
 from modules.db.session import engine
 from modules.environment_variable_settings import settings
-from modules.user.model import User
-from modules.user_roles.model import Role
+from modules.user.repository import UserRepository
 
 _PUBLIC_PATHS = {
     "/health",
@@ -48,15 +46,7 @@ class AuthenticationMiddleware(BaseHTTPMiddleware):
             )
 
         async with AsyncSession(engine) as session:
-            # One round trip, not two: this runs before every authenticated
-            # request, so it is the floor on the whole API's latency.
-            row = (
-                await session.exec(
-                    select(User, Role)
-                    .join(Role, User.role_id == Role.id)
-                    .where(User.id == user_id)
-                )
-            ).first()
+            row = await UserRepository(session).with_role(user_id)
 
         if row is None:
             # Either the user was deleted or their role was, and the caller
