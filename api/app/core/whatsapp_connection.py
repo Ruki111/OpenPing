@@ -1,8 +1,6 @@
 """Resolve env or DB credentials without mixing; mirror per process into settings.meta_*,
 refreshed by connection GET."""
 
-import hashlib
-import hmac
 import logging
 import secrets
 from datetime import datetime
@@ -118,14 +116,11 @@ async def validate_credentials(
 ) -> dict:
     """Verify token access and number ownership; return the number's Graph record or raise
     MetaApiError."""
-    params = {"fields": "id,display_phone_number,verified_name", "limit": 100}
-    if app_secret:
-        # Meta rejects a wrong proof, so a secret from another app fails here instead of
-        # silently failing every webhook signature later.
-        params["appsecret_proof"] = hmac.new(app_secret.encode(), access_token.encode(), hashlib.sha256).hexdigest()
+    # The secret signs the call: Meta rejects a wrong proof, so a secret from another app fails
+    # here instead of silently failing every webhook signature later.
     try:
-        numbers = await whatsapp._request(
-            "GET", f"{waba_id}/phone_numbers", access_token=access_token, params=params
+        numbers = await whatsapp.connect(access_token, app_secret=app_secret or None).list_phone_numbers(
+            waba_id=waba_id, fields="id,display_phone_number,verified_name", limit=100
         )
     except whatsapp.MetaApiError as error:
         if "appsecret_proof" in error.message:
@@ -149,9 +144,7 @@ async def validate_credentials(
 
 async def subscribe_waba(*, access_token: str, waba_id: str) -> None:
     """Turn on webhook delivery for the token's app on this WABA."""
-    await whatsapp._request(
-        "POST", f"{waba_id}/subscribed_apps", access_token=access_token
-    )
+    await whatsapp.connect(access_token).subscribe_app_to_waba(waba_id=waba_id)
 
 
 async def save_connection(

@@ -1,8 +1,8 @@
 """Sends one message step (text, media, location or contact cards) to the contact.
 
-Errors decide what Temporal does next: if the request never reached Meta (no connection, 429,
-5xx) it is retried; if Meta refused it (4xx), or it may have arrived but no answer came back,
-it is not retried, so a contact never gets the same message twice, and the flow takes the
+Errors decide what Temporal does next: if the SDK marks the request retryable (never reached
+Meta, 429, 5xx, a transient Meta code) it is retried; if Meta refused it, or it may have arrived
+but no answer came back, it is not retried, so a contact never gets the same message twice, and the flow takes the
 step's error path."""
 
 from dataclasses import dataclass, field
@@ -12,7 +12,9 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
+from app.core import whatsapp_client as whatsapp
 from app.core.settings import settings
+from app.core.whatsapp_client import WhatsApp
 from app.utils.flow_media import FlowObjects, needs_upload
 from app.models.flows import FlowMedia
 from app.repositories.flows import FlowRepository
@@ -37,43 +39,16 @@ class SendSessionMessageInput:
     variables: dict[str, str] = field(default_factory=dict)
 
 
-class _Refused(Exception):
-    def __init__(self, status: int, error: dict):
-        self.status, self.code = status, error.get("code")
-        self.message = error.get("error_user_msg") or error.get("message") or f"WhatsApp refused the request ({status})"
-        super().__init__(self.message)
-
-
-# Positional-only, so a form upload's `data=` reaches httpx instead of clashing with `data`.
-async def _graph(client: httpx.AsyncClient, data: SendSessionMessageInput, path: str, /, **kwargs) -> dict:
-    url = f"https://graph.facebook.com/{settings.meta_graph_version}/{data.phone_number_id}/{path}"
-    try:
-        resp = await client.post(url, headers={"Authorization": f"Bearer {settings.meta_access_token}"}, **kwargs)
-    except (httpx.ConnectError, httpx.ConnectTimeout):
-        raise  # never reached Meta: retry
-    except httpx.HTTPError as error:
-        raise ApplicationError(f"No answer from WhatsApp ({type(error).__name__}); the message may or may not "
-                               "have been sent", type="Unknown", non_retryable=True) from error
-    body = resp.json() if resp.headers.get("content-type", "").startswith(("application/json", "text/javascript")) else {}
-    if resp.status_code == 429 or resp.status_code >= 500:
-        resp.raise_for_status()  # retry
-    if resp.is_error or "error" in body:
-        raise _Refused(resp.status_code, body.get("error") or {})
-    return body
-
-
-async def _upload(client: httpx.AsyncClient, data: SendSessionMessageInput, media: FlowMedia) -> str:
+async def _upload(meta: WhatsApp, data: SendSessionMessageInput, media: FlowMedia) -> str:
     path = FlowObjects().path(media.object_key)
     if not path.is_file():
         raise ApplicationError(f"The file {media.filename} is no longer stored", type="MissingFile", non_retryable=True)
     with path.open("rb") as f:
-        body = await _graph(client, data, "media", data={"messaging_product": "whatsapp", "type": media.mime},
-                            files={"file": (media.filename, f, media.mime)})
-    if not body.get("id"):
-        raise _Refused(200, {"message": "WhatsApp returned no media ID for the upload"})
+        media_id = await meta.upload_message_media(file_name=media.filename, file_type=media.mime, content=f,
+                                                   phone_number_id=data.phone_number_id)
     async with AsyncSession(_engine(), expire_on_commit=False) as session:
-        await FlowRepository(session).record_meta_upload(media.id, str(body["id"]), data.phone_number_id, utcnow())
-    return str(body["id"])
+        await FlowRepository(session).record_meta_upload(media.id, media_id, data.phone_number_id, utcnow())
+    return media_id
 
 
 def _engine():
@@ -114,25 +89,28 @@ async def send_session_message(data: SendSessionMessageInput) -> str:
 
     async with AsyncSession(_engine()) as session:
         await reload_into_settings(session)
-    async with httpx.AsyncClient(timeout=httpx.Timeout(60.0, connect=10.0)) as client:
-        try:
-            fresh = media is not None and needs_upload(media, data.phone_number_id)
-            for attempt in range(2):
-                if media is not None:
-                    slot["id"] = await _upload(client, data, media) if fresh else media.meta_media_id
-                payload = {"messaging_product": "whatsapp", "recipient_type": "individual", "to": data.to, "type": kind, kind: content}
-                if data.reply_to:
-                    payload["context"] = {"message_id": data.reply_to}
-                try:
-                    body = await _graph(client, data, "messages", json=payload)
-                    break
-                except _Refused:
-                    # A reused media ID may have been deleted on Meta's side: upload once more.
-                    if media is None or fresh or attempt:
-                        raise
-                    fresh = True
-        except _Refused as error:
-            raise ApplicationError(error.message, {"status": error.status, "code": error.code},
-                                   type="Refused", non_retryable=True) from error
+    meta = whatsapp.connect(settings.meta_access_token, timeout=httpx.Timeout(60.0, connect=10.0))
+    try:
+        fresh = media is not None and needs_upload(media, data.phone_number_id)
+        for attempt in range(2):
+            if media is not None:
+                slot["id"] = await _upload(meta, data, media) if fresh else media.meta_media_id
+            try:
+                body = await meta.send(data.to, kind, content, reply_to=data.reply_to,
+                                       phone_number_id=data.phone_number_id)
+                break
+            except whatsapp.MetaApiError as error:
+                # A reused media ID may have been deleted on Meta's side: upload once more.
+                if error.retryable or error.maybe_sent or media is None or fresh or attempt:
+                    raise
+                fresh = True
+    except whatsapp.MetaApiError as error:
+        if error.retryable:
+            raise  # never reached Meta, or Meta asked to retry
+        if error.maybe_sent:
+            raise ApplicationError("No answer from WhatsApp; the message may or may not have been sent",
+                                   type="Unknown", non_retryable=True) from error
+        raise ApplicationError(error.message, {"status": error.status_code, "code": error.code},
+                               type="Refused", non_retryable=True) from error
     messages = body.get("messages") or [{}]
     return str(messages[0].get("id", ""))

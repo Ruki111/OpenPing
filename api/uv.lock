@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.12"
 
 [[package]]
@@ -233,6 +233,7 @@ dependencies = [
     { name = "bcrypt" },
     { name = "fastapi" },
     { name = "httpx" },
+    { name = "openping-whatsapp" },
     { name = "openpyxl" },
     { name = "py-cord" },
     { name = "pydantic-settings" },
@@ -252,6 +253,7 @@ requires-dist = [
     { name = "bcrypt", specifier = ">=5.0.0" },
     { name = "fastapi", specifier = ">=0.138.0" },
     { name = "httpx", specifier = ">=0.28.0" },
+    { name = "openping-whatsapp", specifier = ">=0.2.0" },
     { name = "openpyxl", specifier = ">=3.1.5" },
     { name = "py-cord", specifier = ">=2.8.1" },
     { name = "pydantic-settings", specifier = ">=2.0.0" },
@@ -772,6 +774,18 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/35/d5/cd1ffb202b76ebc1b33c1332a3416e55a39929006982adc2b1eb069aaa9b/nexus_rpc-1.4.0.tar.gz", hash = "sha256:3b8b373d4865671789cc43623e3dc0bcbf192562e40e13727e17f1c149050fba", size = 82367, upload-time = "2026-02-25T22:01:34.053Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/11/52/6327a5f4fda01207205038a106a99848a41c83e933cd23ea2cab3d2ebc6c/nexus_rpc-1.4.0-py3-none-any.whl", hash = "sha256:14c953d3519113f8ccec533a9efdb6b10c28afef75d11cdd6d422640c40b3a49", size = 29645, upload-time = "2026-02-25T22:01:33.122Z" },
+]
+
+[[package]]
+name = "openping-whatsapp"
+version = "0.2.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "httpx" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/2e/29/8865e9c091dae403cbdb685849628c44db492106aa60c483b753c5b64322/openping_whatsapp-0.2.0.tar.gz", hash = "sha256:a5fd569b664f961607706214d77623cc2d51ee9c8ff2101d6618850b9e4b720c", size = 24306, upload-time = "2026-10-27T16:25:22.153Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/41/bc/2cb8f7b489e9f22f41f085724ba4b5e1731e23880f57ec6b6a03fc69cb87/openping_whatsapp-0.2.0-py3-none-any.whl", hash = "sha256:01c5256581c7148b837ef5041713f0357a0413950cb58e3a963460eb9ecc5032", size = 25855, upload-time = "2026-10-27T16:25:21.221Z" },
 ]
 
 [[package]]

@@ -107,7 +107,7 @@ async def run(count, report):
             await asyncio.gather(*(consume_one() for _ in range(4)))
         return backlog
     try:
-        with patch.object(whatsapp, "_request", new_callable=AsyncMock, side_effect=AssertionError("Real Meta calls blocked")), \
+        with patch.object(whatsapp.WhatsApp, "request", new_callable=AsyncMock, side_effect=AssertionError("Real Meta calls blocked")), \
              patch.object(whatsapp, "send_template_message", side_effect=broadcast_send), \
              patch.object(whatsapp, "send_message", side_effect=chat_send), \
              patch.object(whatsapp, "get_sending_limits", new_callable=AsyncMock, return_value=UNLIMITED), \

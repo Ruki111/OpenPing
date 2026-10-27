@@ -47,7 +47,7 @@ async def main() -> int:
     queue = f"test-{uuid4()}"
     with patch.object(activity_module, "reload_into_settings", connected), \
             patch.object(session_module, "reload_into_settings", connected), \
-            patch("httpx.AsyncClient.post", post):
+            patch("httpx.AsyncClient.request", post):
         async with await WorkflowEnvironment.start_time_skipping() as env:
             async with Worker(env.client, task_queue=queue, workflows=[FlowWorkflow],
                               activities=[keyword_trigger, send_template_message, send_session_message]):

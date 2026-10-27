@@ -57,7 +57,7 @@ async def run():
 
     try:
         # Any accidentally unmocked Graph operation fails locally.
-        with patch.object(whatsapp, "_request", new_callable=AsyncMock, side_effect=AssertionError("Unexpected provider request")), patch.object(
+        with patch.object(whatsapp.WhatsApp, "request", new_callable=AsyncMock, side_effect=AssertionError("Unexpected provider request")), patch.object(
             whatsapp, "send_template_message", side_effect=stub.send
         ):
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://tests") as client:

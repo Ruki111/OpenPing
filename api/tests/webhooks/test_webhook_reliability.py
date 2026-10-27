@@ -108,7 +108,7 @@ async def run(report: Path | None = None) -> int:
         return response.json()
 
     try:
-        with patch.object(whatsapp, "_request", new_callable=AsyncMock,
+        with patch.object(whatsapp.WhatsApp, "request", new_callable=AsyncMock,
                           side_effect=AssertionError("Unexpected real provider request")), patch.object(
             whatsapp, "send_template_message", side_effect=stub.send
         ):

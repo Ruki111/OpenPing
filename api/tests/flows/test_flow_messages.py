@@ -13,7 +13,7 @@ from app.utils.flow_messages import (
 )
 from app.utils.node_catalog import NODE_CATALOG
 from app.schemas.flows import FlowGraph
-from app.temporal.activities.send_session_message import SendSessionMessageInput, _graph
+from app.temporal.activities.send_session_message import SendSessionMessageInput
 
 
 def problems(node_type, **props):
@@ -291,22 +291,33 @@ def others():
     assert classify_reply("send_address_request", {}, filled) == "submitted"
 
 
-def upload_form():
-    """A media upload's form fields go to httpx as `data=`, alongside the step's own `data`."""
+def send_errors():
+    """Only what never reached Meta is retried; a refusal or a lost answer takes the error path."""
     import asyncio
-    import httpx
+    from unittest.mock import AsyncMock, patch
 
-    sent = {}
+    from temporalio.exceptions import ApplicationError
 
-    class Client:
-        async def post(self, url, **kwargs):
-            sent.update(kwargs)
-            return httpx.Response(200, json={"id": "m1"})
+    from app.core.whatsapp_client import MetaApiError, WhatsApp
+    from app.temporal.activities import send_session_message as activity
 
-    step = SendSessionMessageInput(phone_number_id="1", to="2", node_type="send_sticker", properties={})
-    form = {"messaging_product": "whatsapp", "type": "image/webp"}
-    assert asyncio.run(_graph(Client(), step, "media", data=form, files={})) == {"id": "m1"}
-    assert sent["data"] == form
+    step = SendSessionMessageInput(phone_number_id="1", to="2", node_type="send_text", properties={"text": "hi"})
+    cases = {"retried": MetaApiError(502, {}, retryable=True),
+             "Unknown": MetaApiError(504, {}, retryable=False, maybe_sent=True),
+             "Refused": MetaApiError(400, {"error": {"code": 131026}})}
+    with patch.object(activity, "reload_into_settings", AsyncMock()):
+        with patch.object(WhatsApp, "send", AsyncMock(return_value={"messages": [{"id": "wamid.1"}]})):
+            assert asyncio.run(activity.send_session_message(step)) == "wamid.1"
+        for expected, error in cases.items():
+            with patch.object(WhatsApp, "send", AsyncMock(side_effect=error)):
+                try:
+                    asyncio.run(activity.send_session_message(step))
+                except ApplicationError as raised:
+                    assert raised.type == expected and raised.non_retryable, expected
+                except MetaApiError:
+                    assert expected == "retried"
+                else:
+                    raise AssertionError(expected)
 
 
 def wait_routing():
@@ -519,7 +530,7 @@ def run():
     buttons()
     lists()
     others()
-    upload_form()
+    send_errors()
     saved_answers()
     wait_routing()
     print("ok")

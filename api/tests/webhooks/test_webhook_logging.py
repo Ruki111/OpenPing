@@ -13,7 +13,7 @@ def record(path):
 
 
 redact = RedactQuerySecrets()
-for name in ("hub.verify_token", "hub%2Everify_token", "access_token", "token"):
+for name in ("hub.verify_token", "hub%2Everify_token", "hub_verify_token", "access_token", "token"):
     item = record(f"/webhooks/whatsapp?{name}=private-value&hub.challenge=123&hub.mode=subscribe")
     assert redact.filter(item)
     message = item.getMessage()

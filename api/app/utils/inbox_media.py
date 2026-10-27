@@ -7,9 +7,7 @@ import os
 from pathlib import Path
 import re
 import tempfile
-from urllib.parse import urlsplit
 
-import httpx
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.core.whatsapp_connection import active_scope
@@ -141,36 +139,26 @@ async def retrieve(asset):
     if (asset.waba_id, asset.phone_number_id) != (waba, number):
         raise ValueError("Original media sender is disconnected")
     token = connection.access_token if connection and not uses_environment() else settings.meta_access_token
-    metadata = await whatsapp._request("GET", asset.provider_id, params={"phone_number_id": asset.phone_number_id}, access_token=token)
+    meta = whatsapp.connect(token)
+    metadata = await meta.get_media(asset.provider_id, phone_number_id=asset.phone_number_id)
     mime = str(metadata.get("mime_type", asset.mime)).split(";", 1)[0].lower()
     if asset.kind not in LIMITS or mime not in MIMES[asset.kind]:
         raise ValueError("Unsupported inbound attachment type")
     if metadata.get("file_size") and int(metadata["file_size"]) > LIMITS[asset.kind]:
         raise ValueError("Inbound attachment exceeds size limit")
-    url = str(metadata.get("url", ""))
-    parsed = urlsplit(url)
-    allowed = (".facebook.com", ".fbsbx.com", ".whatsapp.net")
-    if parsed.scheme != "https" or not parsed.hostname or not parsed.hostname.endswith(allowed) or parsed.port not in {None, 443} or parsed.username:
-        raise ValueError("Untrusted provider media URL")
     objects = LocalObjects()
     fd, temporary = tempfile.mkstemp(dir=objects.root)
     digest, size = hashlib.sha256(), 0
     try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(60, connect=10), follow_redirects=False) as client:
-            async with client.stream("GET", url, headers={"Authorization": f"Bearer {token}"}) as response:
-                response.raise_for_status()
-                if response.is_redirect:
-                    raise ValueError("Media redirects are not followed")
-                with os.fdopen(fd, "wb") as output:
-                    fd = None
-                    async for chunk in response.aiter_bytes(65536):
-                        size += len(chunk)
-                        if size > LIMITS[asset.kind]:
-                            raise ValueError("Inbound attachment exceeds size limit")
-                        digest.update(chunk)
-                        output.write(chunk)
-                    output.flush()
-                    os.fsync(output.fileno())
+        # The SDK only sends the token to Meta's HTTPS media hosts and stops past the size limit.
+        with os.fdopen(fd, "wb") as output:
+            fd = None
+            async for chunk in meta.iter_media(str(metadata.get("url", "")), max_bytes=LIMITS[asset.kind]):
+                size += len(chunk)
+                digest.update(chunk)
+                output.write(chunk)
+            output.flush()
+            os.fsync(output.fileno())
         for expected in (asset.checksum, metadata.get("sha256")):
             if expected and not checksum_matches(str(expected), digest.digest()):
                 raise ValueError("Attachment checksum mismatch")
@@ -191,8 +179,5 @@ async def provider_upload(asset, *, client=None, access_token=None):
     if not path.is_file():
         raise ValueError("Private attachment is unavailable")
     with path.open("rb") as file:
-        result = await whatsapp._request("POST", f"{asset.phone_number_id}/media", client=client,
-            data={"messaging_product": "whatsapp", "type": asset.mime}, files={"file": (asset.filename, file, asset.mime)}, access_token=access_token)
-    if not result.get("id"):
-        raise ValueError("Provider upload returned no media identifier")
-    return str(result["id"])
+        return await whatsapp.connect(access_token, client=client).upload_message_media(
+            file_name=asset.filename, file_type=asset.mime, content=file, phone_number_id=asset.phone_number_id)

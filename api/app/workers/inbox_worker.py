@@ -47,7 +47,7 @@ async def download_due():
     except asyncio.CancelledError:
         raise
     except Exception as error:
-        permanent = isinstance(error, ValueError) or (isinstance(error, whatsapp.MetaApiError) and error.status_code in {400, 404, 410})
+        permanent = isinstance(error, ValueError) or (isinstance(error, whatsapp.MetaApiError) and not error.retryable)
         retry = not permanent and asset.attempts < 10
         logger.warning("Download of asset %s failed (%s), retry=%s", asset.id, type(error).__name__, retry)
         values = {"due_at": utcnow() + timedelta(seconds=min(300, 2 ** asset.attempts))} if retry else {"state": "FAILED"}
