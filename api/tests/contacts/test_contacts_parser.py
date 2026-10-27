@@ -3,7 +3,7 @@ tests.contacts.test_contacts_parser."""
 
 import sys
 
-from modules.contacts.parser import check_headers, read_rows
+from app.utils.contact_parser import check_headers, read_rows
 
 ROWS = [
     ["Name", "Country Code", "Phone Number", "Instagram", "Facebook"],

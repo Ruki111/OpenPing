@@ -4,7 +4,7 @@ Run: python -m tests.broadcasts.test_broadcast_payload."""
 import sys
 from types import SimpleNamespace
 
-from modules.messages.payload import (
+from app.utils.message_payload import (
     MissingValue,
     build_components,
     missing_variables,
@@ -12,7 +12,7 @@ from modules.messages.payload import (
     required_variables,
     unsupported_reason,
 )
-from modules.contacts.model import phone_digits
+from app.models.contacts import phone_digits
 
 
 def contact(name="Ada Lovelace", country="91", number="9876543210", **extra):

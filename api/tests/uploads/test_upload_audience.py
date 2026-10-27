@@ -7,9 +7,10 @@ from unittest.mock import patch
 import httpx
 from sqlalchemy import text
 
-from modules.environment_variable_settings import settings
-from modules.uploads import audience, importer
-from modules.whatsapp import client as whatsapp
+from app.core.settings import settings
+from app.core import audience
+from app.workers import upload_importer as importer
+from app.core import whatsapp_client as whatsapp
 from tests.broadcasts.test_broadcasts_api import (
     PASSWORD, RUN, USER, VARIABLES, SendStub, cleanup, drain, drop_clickhouse, seed, skip_rabbitmq,
     use_clickhouse,
@@ -22,9 +23,9 @@ async def run() -> int:
     settings.meta_access_token = "stub-token"
     settings.meta_waba_id = f"waba-{RUN}"
     settings.meta_phone_number_id = f"pnid-{RUN}"
-    import main
+    from app import main
     skip_rabbitmq()
-    from modules.db import engine, init_db
+    from app.core.db import engine, init_db
 
     await init_db()
     await use_clickhouse("openping_tests_audience")

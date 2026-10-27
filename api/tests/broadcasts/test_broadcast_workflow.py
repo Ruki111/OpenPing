@@ -19,8 +19,8 @@ from temporalio.exceptions import ApplicationError
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Replayer, Worker
 
-from modules.temporal.activities.broadcast import Allowance, Chunk
-from modules.temporal.workflows.broadcast_workflow import BroadcastWorkflow
+from app.temporal.activities.broadcast import Allowance, Chunk
+from app.temporal.workflows.broadcast_workflow import BroadcastWorkflow
 
 failures: list[str] = []
 HISTORIES = Path(__file__).parent / "workflow_histories"
@@ -109,7 +109,7 @@ def models_registered_for_the_worker() -> bool:
     """A fresh process that imports only the broadcast steps, as the worker does, must know every
     table a broadcast row points at, or inserting a reminder fails."""
     import subprocess
-    code = ("import modules.temporal.activities.broadcast; from sqlmodel import SQLModel; "
+    code = ("import app.temporal.activities.broadcast; from sqlmodel import SQLModel; "
             "t = SQLModel.metadata.tables['broadcasts']; "
             "assert all(fk.column.table.name in SQLModel.metadata.tables for fk in t.foreign_keys)")
     return subprocess.run([sys.executable, "-c", code], capture_output=True).returncode == 0

@@ -5,8 +5,8 @@ import asyncio
 import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from modules.inbox.realtime import InboxNotifications, templates_channel
-from modules.webhooks import service
+from app.workers.inbox_realtime import InboxNotifications, templates_channel
+from app.services import webhooks as service
 
 REMOTE = {"id": "900", "name": "made_in_manager", "language": "en_US", "category": "UTILITY",
           "status": "APPROVED", "components": [{"type": "BODY", "text": "Hi"}]}

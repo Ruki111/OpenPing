@@ -2,7 +2,7 @@
 
 import logging
 
-from modules.middlewares.access_logging import RedactQuerySecrets
+from app.middlewares.access_logging import RedactQuerySecrets
 
 
 def record(path):

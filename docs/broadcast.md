@@ -145,7 +145,7 @@ Paused, failed or cancelled broadcasts queue none until they complete.
 ## Run the broadcast
 
 Each broadcast is one workflow, `broadcast-<id>`
-([workflow](../api/modules/temporal/workflows/broadcast_workflow.py)). It is the
+([workflow](../api/app/temporal/workflows/broadcast_workflow.py)). It is the
 only writer of `broadcasts.status`, which the UI reads.
 
 ```mermaid
@@ -164,7 +164,7 @@ flowchart TD
     P -- "Resume" --> B
 ```
 
-`send_chunk` ([sender](../api/modules/broadcasts/sender.py)) takes the number's
+`send_chunk` ([sender](../api/app/workers/broadcast_sender.py)) takes the number's
 shared PostgreSQL sender turn, sends waiting inbox replies, recovers anything a
 previous attempt left in flight, takes the next contacts with a
 compare-and-set (retries first), sends them, and records the results. Different
@@ -313,7 +313,7 @@ expires, upload the file again to create another broadcast.
 | --- | --- |
 | Temporal server | `temporal` service, `localhost:7233`; started by `docker compose up` |
 | Temporal UI | http://localhost:8233: each `broadcast-<id>` with its steps, timers and retries |
-| Worker | `flow-worker` service (`python -m modules.temporal.workers.flow_worker`): broadcasts and flows |
+| Worker | `flow-worker` service (`python -m app.temporal.workers.flow_worker`): broadcasts and flows |
 
 - The worker has no hot reload: `docker compose restart flow-worker` after
   changing workflow, activity or sender code.
@@ -362,13 +362,13 @@ Each contact contributes only its strongest event to the counts:
 
 | Concern | Source |
 | --- | --- |
-| Imports and audience cleanup | [uploads](../api/modules/uploads/), [file reader](../api/modules/uploads/reader.py) |
-| Create, actions, and reports | [broadcast controller](../api/modules/broadcasts/controller.py), [routes](../api/modules/broadcasts/route.py) |
-| Payloads and dispatch | [payload builder](../api/modules/broadcasts/payload.py), [sender](../api/modules/broadcasts/sender.py) |
-| Lifecycle | [workflow](../api/modules/temporal/workflows/broadcast_workflow.py), [activities](../api/modules/temporal/activities/broadcast.py), [worker](../api/modules/temporal/workers/flow_worker.py), [start/signal](../api/modules/broadcasts/queue.py) |
-| Inbox-reply jobs | [consumer](../api/modules/broadcasts/consumer.py) |
+| Imports and audience cleanup | [uploads](../api/modules/uploads/), [file reader](../api/app/utils/upload_reader.py) |
+| Create, actions, and reports | [broadcast controller](../api/app/controllers/broadcasts.py), [routes](../api/app/routers/broadcasts.py) |
+| Payloads and dispatch | [payload builder](../api/modules/broadcasts/payload.py), [sender](../api/app/workers/broadcast_sender.py) |
+| Lifecycle | [workflow](../api/app/temporal/workflows/broadcast_workflow.py), [activities](../api/app/temporal/activities/broadcast.py), [worker](../api/app/temporal/workers/flow_worker.py), [start/signal](../api/app/temporal/broadcasts.py) |
+| Inbox-reply jobs | [consumer](../api/app/workers/broadcast_consumer.py) |
 | Limits and shared sender | [pacing](../api/modules/broadcasts/pacing.py), [allowance](../api/modules/broadcasts/allowance.py), [coordinator](../api/modules/inbox/coordinator.py) |
-| Receipt processing and reports | [webhook worker](../api/modules/webhooks/worker.py), [analytics](../api/modules/analytics/) |
+| Receipt processing and reports | [webhook worker](../api/app/workers/webhook_worker.py), [analytics](../api/modules/analytics/) |
 
 See [inbox architecture](inbox.md) for sender integration and
 [environment settings](../api/.env.example) for configuration. Run integration

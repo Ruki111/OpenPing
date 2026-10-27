@@ -9,14 +9,14 @@ from temporalio.exceptions import ApplicationError
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
-from modules.flow_workflow.messages import quick_reply_payload
-from modules.flow_workflow.node_catalog import WAIT_TIMEOUTS
-from modules.temporal.activities.flow_waits import RegisterWaitInput
-from modules.temporal.activities.one_time_code import one_time_code
-from modules.temporal.activities.send_session_message import SendSessionMessageInput
-from modules.temporal.activities.send_template_message import SendTemplateMessageInput
-from modules.temporal.activities.trigger_nodes.keyword_trigger import keyword_trigger
-from modules.temporal.workflows.flow_workflow import FlowWorkflow, FlowWorkflowInput
+from app.utils.flow_messages import quick_reply_payload
+from app.utils.node_catalog import WAIT_TIMEOUTS
+from app.temporal.activities.flow_waits import RegisterWaitInput
+from app.temporal.activities.one_time_code import one_time_code
+from app.temporal.activities.send_session_message import SendSessionMessageInput
+from app.temporal.activities.send_template_message import SendTemplateMessageInput
+from app.temporal.activities.trigger_nodes.keyword_trigger import keyword_trigger
+from app.temporal.workflows.flow_workflow import FlowWorkflow, FlowWorkflowInput
 
 sent: list[tuple] = []
 refuse: set[str] = set()

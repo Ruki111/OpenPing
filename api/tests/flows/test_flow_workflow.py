@@ -10,13 +10,13 @@ from uuid import uuid4
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
-from modules.environment_variable_settings import settings
-from modules.temporal.activities import send_session_message as session_module
-from modules.temporal.activities import send_template_message as activity_module
-from modules.temporal.activities.send_session_message import send_session_message
-from modules.temporal.activities.send_template_message import send_template_message
-from modules.temporal.activities.trigger_nodes.keyword_trigger import keyword_trigger
-from modules.temporal.workflows.flow_workflow import FlowWorkflow, FlowWorkflowInput
+from app.core.settings import settings
+from app.temporal.activities import send_session_message as session_module
+from app.temporal.activities import send_template_message as activity_module
+from app.temporal.activities.send_session_message import send_session_message
+from app.temporal.activities.send_template_message import send_template_message
+from app.temporal.activities.trigger_nodes.keyword_trigger import keyword_trigger
+from app.temporal.workflows.flow_workflow import FlowWorkflow, FlowWorkflowInput
 
 TOKEN = f"EAAG-secret-{uuid4()}"
 GRAPH = {

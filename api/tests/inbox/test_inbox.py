@@ -23,17 +23,19 @@ from sqlalchemy.engine import make_url
 from sqlmodel import SQLModel, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from modules.analytics import clickhouse
-from modules.auth.security import create_access_token
-from modules.messages import queue as send_queue
-from modules.db.session import engine, init_db
-from modules.environment_variable_settings import settings
-from modules.inbox import pending, sender, storage, worker as jobs
-from modules.inbox.model import Conversation, MediaAsset, MessageKey
-from modules.templates.model import utcnow
-from modules.webhooks import worker as ingress
-from modules.whatsapp import client as whatsapp
-from modules.whatsapp.model import WhatsAppConnection
+from app.core import clickhouse
+from app.core.security import create_access_token
+from app.core import queue as send_queue
+from app.core.db import engine, init_db
+from app.core.settings import settings
+from app.core import inbox_pending as pending
+from app.workers import inbox_sender as sender, inbox_worker as jobs
+from app.repositories import inbox_storage as storage
+from app.models.inbox import Conversation, MediaAsset, MessageKey
+from app.models.templates import utcnow
+from app.workers import webhook_worker as ingress
+from app.core import whatsapp_client as whatsapp
+from app.models.whatsapp import WhatsAppConnection
 from tests.broadcasts.test_broadcasts_api import seed, UNLIMITED, use_clickhouse, drop_clickhouse
 
 
@@ -41,14 +43,14 @@ async def run():
     database = make_url(settings.database_url).database or ""
     if database != "openping_tests_inbox":
         raise RuntimeError("Use the isolated openping_tests_inbox database")
-    import main
+    from app import main
     settings.jwt_secret_key = "inbox-tests-secret-with-at-least-32-bytes"
     settings.meta_access_token = "inbox-test-token"
     settings.meta_app_secret = "inbox-test-secret"
     settings.meta_waba_id = "inbox-waba"
     settings.meta_phone_number_id = "inbox-number"
     settings.meta_use_mm_lite = False
-    from modules.whatsapp import connection as connections
+    from app.core import whatsapp_connection as connections
     connections._configured.meta_credentials_source = "database"  # seeded connection row, never the developer .env
     settings.email_verification_required = False
     settings.inbox_replies_enabled = True
@@ -60,7 +62,7 @@ async def run():
         tables = ", ".join(f'"{t.name}"' for t in SQLModel.metadata.sorted_tables)
         await conn.execute(text(f"TRUNCATE {tables} RESTART IDENTITY CASCADE"))
     await use_clickhouse("openping_tests_inbox")
-    from modules.uploads.audience import _redis
+    from app.core.audience import _redis
     for leftover in await _redis().keys("openping_tests_inbox:inbox:*"):
         await _redis().delete(leftover)
     actor, template_id, contacts = await seed()
@@ -164,7 +166,7 @@ async def run():
                 response = await client.get(f"/inbox/conversations/{cid}/messages")
                 check("signed inbound fixture appears once with original content", response.status_code == 200 and len(response.json()["messages"]) == 1 and response.json()["messages"][0]["content"]["text"] == "Hello")
                 async with AsyncSession(engine) as session:
-                    from modules.contacts.model import Contact
+                    from app.models.contacts import Contact
                     contact = await session.get(Contact, contacts[0])
                     check("existing contact name is preserved", contact.name == "Ada Lovelace")
                 rendered = response.json()["through_seq"]
@@ -188,7 +190,7 @@ async def run():
                 async with AsyncSession(engine) as session:
                     c = (await session.exec(select(Conversation).where(Conversation.phone == future_phone))).one()
                     check("future provider time does not open a reply window", c.last_inbound_at is None)
-                    from modules.contacts.model import Contact
+                    from app.models.contacts import Contact
                     contact = await session.get(Contact, c.contact_id)
                     check("new contact is created with connection actor provenance", contact.created_by == actor and contact.phone_digits == future_phone)
                     contact_id = contact.id
@@ -220,7 +222,7 @@ async def run():
                 looped = response.json()["message_id"]
                 check("a sent reply shows QUEUED, waits in Redis and publishes a job", response.json()["state"] == "QUEUED" and await state(looped) == "QUEUED"
                       and await pending.waiting(settings.meta_phone_number_id) == 1 and publish_job.await_args.args == (settings.meta_phone_number_id,))
-                from modules.broadcasts import consumer
+                from app.workers import broadcast_consumer as consumer
                 class Job:
                     body = json.dumps({"inbox_replies": settings.meta_phone_number_id}).encode()
                     async def ack(self): pass
@@ -345,7 +347,7 @@ async def run():
                 original_client = httpx.AsyncClient
                 transport = httpx.MockTransport(lambda request: httpx.Response(200, content=pdf))
                 with patch.object(whatsapp, "_request", new_callable=AsyncMock, return_value={"url": "https://lookaside.fbsbx.com/private", "mime_type": "application/pdf", "file_size": len(pdf), "sha256": pdf_hash}), \
-                     patch("modules.inbox.media.httpx.AsyncClient", side_effect=lambda **kwargs: original_client(transport=transport, **kwargs)):
+                     patch("app.utils.inbox_media.httpx.AsyncClient", side_effect=lambda **kwargs: original_client(transport=transport, **kwargs)):
                     await jobs.download_due()
                 response = await client.get(f"/inbox/media/{incoming_aid}")
                 check("incoming attachment streams to the durable private volume", response.status_code == 200 and response.content == pdf)
@@ -354,7 +356,7 @@ async def run():
                 bad_media = message("wamid.bad-media", type="document", document={"id": "provider-bad-hash", "mime_type": "application/pdf", "sha256": "0" * 64})
                 await process(payload(bad_media))
                 with patch.object(whatsapp, "_request", new_callable=AsyncMock, return_value={"url": "https://lookaside.fbsbx.com/private", "mime_type": "application/pdf", "file_size": len(pdf)}), \
-                     patch("modules.inbox.media.httpx.AsyncClient", side_effect=lambda **kwargs: original_client(transport=transport, **kwargs)):
+                     patch("app.utils.inbox_media.httpx.AsyncClient", side_effect=lambda **kwargs: original_client(transport=transport, **kwargs)):
                     await jobs.download_due()
                 async with AsyncSession(engine) as session:
                     bad_key = (await session.exec(select(MessageKey).where(MessageKey.wamid == "wamid.bad-media"))).one()
@@ -401,7 +403,7 @@ async def run():
                 check("reordered START cannot clear newer suppression", response.status_code == 409)
                 await process(payload(message(body="START", timestamp=now)))
                 await process(payload(message(body="STOP", timestamp=now - 30)))
-                from modules.contacts.model import OptOut
+                from app.models.contacts import OptOut
                 async with AsyncSession(engine) as session:
                     consent = (await session.exec(select(OptOut).where(OptOut.phone == "919876543210"))).one()
                 check("a delayed older STOP cannot override the newer START", not consent.suppressed)
@@ -412,7 +414,7 @@ async def run():
                             "metadata": {"phone_number_id": settings.meta_phone_number_id},
                             "user_preferences": [{"wa_id": "919876543210", "category": "marketing_messages",
                                                   "value": value, "timestamp": timestamp}]}}]}]}
-                from modules.templates.model import Template
+                from app.models.templates import Template
                 marketing = {"type": "template", "template_id": template_id}
                 await process(preference("stop", now - 5))
                 response = await client.post(f"/inbox/conversations/{cid}/messages", json=marketing)
@@ -446,8 +448,8 @@ async def run():
                     count = (await session.exec(select(MessageKey).where(MessageKey.wamid == "wamid.signed"))).all()
                     check("a duplicate webhook creates no duplicate inbound or automatic send", len(count) == 1 and len(send_calls) == before)
                 # A reply quoting a broadcast shows the text that broadcast actually sent.
-                from modules.broadcasts.model import Broadcast
-                from modules.broadcasts import sender as legacy_sender
+                from app.models.broadcasts import Broadcast
+                from app.workers import broadcast_sender as legacy_sender
                 async with AsyncSession(engine, expire_on_commit=False) as session:
                     legacy = Broadcast(owner_id=actor, waba_id=settings.meta_waba_id, phone_number_id=settings.meta_phone_number_id,
                         name="Private legacy campaign", template_id=template_id, template_name="legacy", language="en", category="UTILITY", status="COMPLETED")
@@ -474,7 +476,7 @@ async def run():
                     response = await client.get(f"/inbox/conversations/{cid}/messages")
                 quoted = next(m for m in response.json()["messages"] if m["wamid"] == "wamid.legacy-reply") if response.status_code == 200 else None
                 check("a failed broadcast lookup keeps the thread loading", quoted is not None and "unavailable" in quoted["quote"]["text"])
-                from modules.user.model import User
+                from app.models.users import User
                 async with AsyncSession(engine, expire_on_commit=False) as session:
                     original = await session.get(User, actor)
                     other = User(**{**original.model_dump(exclude={"id"}), "email": "other-inbox-agent@tests.local"})

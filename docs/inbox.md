@@ -168,7 +168,7 @@ A list preview is fetched from ClickHouse in a bounded batch and truncated to 20
 
 ## 4. PostgreSQL: every inbox table
 
-Source: [inbox/model.py](../api/modules/inbox/model.py). There are **13 `inbox_*` tables**, alongside the existing contact, connection, template, broadcast, user and role tables.
+Source: [inbox/model.py](../api/app/models/inbox.py). There are **13 `inbox_*` tables**, alongside the existing contact, connection, template, broadcast, user and role tables.
 
 UUID-like identifiers are stored as strings by the current models. Some IDs are random UUID4 values; others use deterministic UUID5 generation. Not every logical reference below is a database foreign key.
 
@@ -258,7 +258,7 @@ Existing broadcast content/history is not copied into `inbox_content` automatica
 
 ## 5. ClickHouse: content, events, raw history and usage
 
-Source: [inbox/storage.py](../api/modules/inbox/storage.py), using [analytics/clickhouse.py](../api/modules/analytics/clickhouse.py).
+Source: [inbox/storage.py](../api/app/repositories/inbox_storage.py), using [analytics/clickhouse.py](../api/app/core/clickhouse.py).
 
 Four new tables complement existing broadcast `message_events`.
 
@@ -967,7 +967,7 @@ Secrets are not intentionally included in broker envelopes or public media URLs.
 
 ### 21.1 Configuration reference
 
-See [the API environment example](../api/.env.example) and [settings](../api/modules/environment_variable_settings/settings.py). Relevant configuration is:
+See [the API environment example](../api/.env.example) and [settings](../api/app/core/settings.py). Relevant configuration is:
 
 | Setting | Default/example | Purpose |
 | --- | --- | --- |
@@ -1164,29 +1164,29 @@ Fixed during this pass: a broadcast paused mid-chunk recorded contacts stopped b
 
 | Responsibility | Source |
 | --- | --- |
-| Operational records, indexes and uniqueness | [inbox/model.py](../api/modules/inbox/model.py) |
-| Scope, identity, contact association, projection and revision helpers | [inbox/service.py](../api/modules/inbox/service.py) |
-| ClickHouse inbox content/event/archive access | [inbox/storage.py](../api/modules/inbox/storage.py) |
-| ClickHouse schema including existing broadcasts | [analytics/clickhouse.py](../api/modules/analytics/clickhouse.py) |
-| Staging, dispatch, callback correlation | [inbox/sender.py](../api/modules/inbox/sender.py) |
-| Redis waiting list for replies | [inbox/pending.py](../api/modules/inbox/pending.py) |
+| Operational records, indexes and uniqueness | [inbox/model.py](../api/app/models/inbox.py) |
+| Scope, identity, contact association, projection and revision helpers | [inbox/service.py](../api/app/services/inbox.py) |
+| ClickHouse inbox content/event/archive access | [inbox/storage.py](../api/app/repositories/inbox_storage.py) |
+| ClickHouse schema including existing broadcasts | [analytics/clickhouse.py](../api/app/core/clickhouse.py) |
+| Staging, dispatch, callback correlation | [inbox/sender.py](../api/app/workers/inbox_sender.py) |
+| Redis waiting list for replies | [inbox/pending.py](../api/app/core/inbox_pending.py) |
 | Shared sender turn | [inbox/coordinator.py](../api/modules/inbox/coordinator.py) |
-| Media downloads, read acknowledgements, reply-job nudges and cleanup | [inbox/worker.py](../api/modules/inbox/worker.py) |
-| Private file storage, upload/download, media validation/retrieval | [inbox/media.py](../api/modules/inbox/media.py) |
+| Media downloads, read acknowledgements, reply-job nudges and cleanup | [inbox/worker.py](../api/app/workers/inbox_worker.py) |
+| Private file storage, upload/download, media validation/retrieval | [inbox/media.py](../api/app/utils/inbox_media.py) |
 | Multipart parsing admission and byte bounds | [inbox/upload_guard.py](../api/modules/inbox/upload_guard.py) |
-| Inbox API and history hydration | [inbox/route.py](../api/modules/inbox/route.py) |
-| WebSocket delivery across workers | [inbox/realtime.py](../api/modules/inbox/realtime.py), [browser connection](../frontend/src/lib/inbox-live.ts) |
-| Signed webhook intake and publication | [webhooks/controller.py](../api/modules/webhooks/controller.py) |
-| Idempotent per-element receiver | [webhooks/worker.py](../api/modules/webhooks/worker.py) |
-| Provider HTTP client and Graph payloads | [whatsapp/client.py](../api/modules/whatsapp/client.py) |
-| Connection resolution and environment mode | [whatsapp/connection.py](../api/modules/whatsapp/connection.py) |
-| Broadcast slice scheduling/claim generations | [broadcasts/consumer.py](../api/modules/broadcasts/consumer.py) |
-| Broadcast sender integration/fencing | [broadcasts/sender.py](../api/modules/broadcasts/sender.py) |
+| Inbox API and history hydration | [inbox/route.py](../api/app/routers/inbox.py) |
+| WebSocket delivery across workers | [inbox/realtime.py](../api/app/workers/inbox_realtime.py), [browser connection](../frontend/src/lib/inbox-live.ts) |
+| Signed webhook intake and publication | [webhooks/controller.py](../api/app/controllers/webhooks.py) |
+| Idempotent per-element receiver | [webhooks/worker.py](../api/app/workers/webhook_worker.py) |
+| Provider HTTP client and Graph payloads | [whatsapp/client.py](../api/app/core/whatsapp_client.py) |
+| Connection resolution and environment mode | [whatsapp/connection.py](../api/app/core/whatsapp_connection.py) |
+| Broadcast slice scheduling/claim generations | [broadcasts/consumer.py](../api/app/workers/broadcast_consumer.py) |
+| Broadcast sender integration/fencing | [broadcasts/sender.py](../api/app/workers/broadcast_sender.py) |
 | Capability defaults and headroom | [broadcasts/pacing.py](../api/modules/broadcasts/pacing.py) |
 | Shared local audience accounting | [broadcasts/allowance.py](../api/modules/broadcasts/allowance.py) |
-| PostgreSQL startup schema lifecycle | [db/session.py](../api/modules/db/session.py) |
-| API startup/background tasks/router wiring | [main.py](../api/main.py) |
-| Settings and rollout gates | [settings.py](../api/modules/environment_variable_settings/settings.py), [.env.example](../api/.env.example) |
+| PostgreSQL startup schema lifecycle | [db/session.py](../api/app/core/db.py) |
+| API startup/background tasks/router wiring | [main.py](../api/app/main.py) |
+| Settings and rollout gates | [settings.py](../api/app/core/settings.py), [.env.example](../api/.env.example) |
 | Main inbox UI, local response types and request helper | [inbox/index.tsx](../frontend/src/routes/dashboard/inbox/index.tsx) |
 | Operator receipt UI | [inbox/events.tsx](../frontend/src/routes/dashboard/inbox/events.tsx) |
 | Shared browser API base URL | [api.ts](../frontend/src/lib/api.ts) |

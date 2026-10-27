@@ -9,15 +9,15 @@ from types import SimpleNamespace
 import httpx
 from fastapi import FastAPI, HTTPException
 
-from modules.environment_variable_settings.settings import Settings
-from modules.environment_variable_settings import settings
-from modules.whatsapp import connection
-from modules.whatsapp.client import MetaApiError
-from modules.whatsapp.model import WhatsAppConnection
-from modules.whatsapp.route import router
-from modules.db.session import get_session
-from modules.user_roles.enums import UserRoleType
-from modules.broadcasts.route import router as broadcasts_router
+from app.core.settings import Settings
+from app.core.settings import settings
+from app.core import whatsapp_connection as connection
+from app.core.whatsapp_client import MetaApiError
+from app.models.whatsapp import WhatsAppConnection
+from app.routers.whatsapp import router
+from app.core.db import get_session
+from app.models.role_enums import UserRoleType
+from app.routers.broadcasts import router as broadcasts_router
 
 
 def config(**values) -> Settings:
@@ -60,7 +60,7 @@ async def run():
             validate.side_effect = MetaApiError(400, {"error": {"code": 100, "message": "Wrong WABA"}})
             await connection.load_into_settings(None, validate_environment=True)
             assert connection.configuration_error() == "Wrong WABA"
-            from modules.broadcasts.service import _require_sending_configured
+            from app.services.broadcasts import _require_sending_configured
             try:
                 _require_sending_configured()
             except HTTPException as error:
@@ -136,9 +136,9 @@ async def run():
             assert (await client.delete("/whatsapp/connection")).status_code == 409
 
             with patch.object(connection, "validate_credentials", new_callable=AsyncMock) as validate, patch(
-                "modules.whatsapp.client.send_template_message", new_callable=AsyncMock
+                "app.core.whatsapp_client.send_template_message", new_callable=AsyncMock
             ) as send, patch(
-                "modules.whatsapp.connection.active_scope", new_callable=AsyncMock, return_value=("222", "333", None)
+                "app.core.whatsapp_connection.active_scope", new_callable=AsyncMock, return_value=("222", "333", None)
             ):
                 validate.side_effect = MetaApiError(400, {"error": {"code": 100, "message": "Wrong WABA"}})
                 await connection.load_into_settings(None, validate_environment=True)

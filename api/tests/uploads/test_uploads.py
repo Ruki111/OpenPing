@@ -8,8 +8,9 @@ from unittest.mock import AsyncMock, patch
 import httpx
 from sqlalchemy import text
 
-from modules.environment_variable_settings import settings
-from modules.uploads import audience, reader
+from app.core.settings import settings
+from app.core import audience
+from app.utils import upload_reader as reader
 from tests.broadcasts.test_broadcasts_api import (
     PASSWORD, RUN, USER, cleanup, csv_bytes, drop_audiences, post_file, seed, send_sheet, skip_rabbitmq,
 )
@@ -36,12 +37,12 @@ MAPPING = {"name": "Full Name", "phone_number": "Mobile"}
 async def run() -> int:
     if not settings.database_url.rsplit("/", 1)[-1].startswith("openping_tests"):
         raise RuntimeError("Set DATABASE_URL to the isolated openping_tests database")
-    import main
-    from modules.uploads import importer
+    from app import main
+    from app.workers import upload_importer as importer
 
     real_publish = importer.publish
     skip_rabbitmq()
-    from modules.db import engine, init_db
+    from app.core.db import engine, init_db
 
     failures = []
 
@@ -221,7 +222,7 @@ async def run() -> int:
                     await asyncio.gather(worker, return_exceptions=True)
                     channel = await importer.get_channel()
                     await channel.queue_delete(importer.QUEUE)
-                    from modules.messages import queue as send_queue
+                    from app.core import queue as send_queue
 
                     await send_queue.close()
 

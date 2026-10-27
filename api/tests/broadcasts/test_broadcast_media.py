@@ -7,10 +7,10 @@ from unittest.mock import AsyncMock, patch
 import httpx
 from fastapi import FastAPI
 
-from modules.broadcasts.route import router
-from modules.environment_variable_settings import settings
-from modules.user_roles.enums import UserRoleType
-from modules.whatsapp import client as whatsapp
+from app.routers.broadcasts import router
+from app.core.settings import settings
+from app.models.role_enums import UserRoleType
+from app.core import whatsapp_client as whatsapp
 
 
 async def run():
@@ -53,7 +53,7 @@ async def run():
         )
         return await call_next(request)
 
-    with patch("modules.broadcasts.service.configuration_error", return_value=None), patch.object(
+    with patch("app.services.broadcasts.configuration_error", return_value=None), patch.object(
         whatsapp, "upload_message_media", new_callable=AsyncMock, return_value="1234567"
     ) as upload:
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://tests") as client:
