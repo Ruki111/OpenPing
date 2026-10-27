@@ -1,10 +1,10 @@
 from dataclasses import dataclass, field
 
-import httpx
 from sqlmodel.ext.asyncio.session import AsyncSession
 from temporalio import activity
 
 from app.core.db import engine
+from app.core import whatsapp_client as whatsapp
 from app.core.settings import settings
 from app.core.whatsapp_connection import reload_into_settings
 
@@ -17,6 +17,7 @@ class SendTemplateMessageInput:
     template_name: str
     language_code: str
     components: list[dict] = field(default_factory=list)
+    # Unused: the connected Graph version applies. Kept so older runs' stored inputs still load.
     graph_version: str = "v21.0"
 
 
@@ -24,20 +25,6 @@ class SendTemplateMessageInput:
 async def send_template_message(data: SendTemplateMessageInput) -> dict:
     async with AsyncSession(engine) as session:
         await reload_into_settings(session)
-    async with httpx.AsyncClient(timeout=15.0) as client:
-        resp = await client.post(
-            f"https://graph.facebook.com/{data.graph_version}/{data.phone_number_id}/messages",
-            headers={"Authorization": f"Bearer {settings.meta_access_token}"},
-            json={
-                "messaging_product": "whatsapp",
-                "to": data.to,
-                "type": "template",
-                "template": {
-                    "name": data.template_name,
-                    "language": {"code": data.language_code},
-                    "components": data.components,
-                },
-            },
-        )
-    resp.raise_for_status()
-    return resp.json()
+    return await whatsapp.connect(settings.meta_access_token, timeout=15.0).send_template_message(
+        to=data.to, name=data.template_name, language=data.language_code,
+        components=data.components, phone_number_id=data.phone_number_id)
