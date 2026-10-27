@@ -33,7 +33,8 @@ from modules.contacts.model import Contact
 from modules.environment_variable_settings import settings
 from modules.templates.model import Template, utcnow
 from modules.user.model import User
-from modules.user_roles.service import get_or_create_admin_role
+from modules.user_roles.repository import RoleRepository
+from modules.user_roles.service import RoleService
 from modules.whatsapp import client as whatsapp
 
 RUN = uuid4().hex[:8]
@@ -1175,7 +1176,7 @@ async def seed() -> tuple[int, int, list[int]]:
         await conn.execute(sql_text("DELETE FROM contacts WHERE phone_digits = ANY(:d)"), {"d": digits})
 
     async with AsyncSession(engine) as session:
-        role = await get_or_create_admin_role(session)
+        role = await RoleService(RoleRepository(session)).get_or_create_admin_role()
         assert role.id is not None
         user = User(**USER, password=hash_password(PASSWORD), role_id=role.id)
         session.add(user)

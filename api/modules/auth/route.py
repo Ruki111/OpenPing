@@ -1,5 +1,4 @@
 from fastapi import APIRouter, Depends, Request, Response
-from sqlmodel.ext.asyncio.session import AsyncSession
 
 from modules.auth import controller
 from modules.auth.cookies import clear_access_token_cookie, set_access_token_cookie
@@ -9,23 +8,23 @@ from modules.auth.schemas import (
     SignupRequest,
     VerifyEmailRequest,
 )
-from modules.db.session import get_session
+from modules.auth.service import AuthService, get_auth_service
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 
 @router.post("/admin-signup")
-async def admin_signup(request: SignupRequest, session: AsyncSession = Depends(get_session)):
-    return await controller.admin_signup(request, session)
+async def admin_signup(request: SignupRequest, service: AuthService = Depends(get_auth_service)):
+    return await controller.admin_signup(request, service)
 
 
 @router.post("/login")
 async def login(
     request: LoginRequest,
     response: Response,
-    session: AsyncSession = Depends(get_session),
+    service: AuthService = Depends(get_auth_service),
 ):
-    user, access_token = await controller.login(request, session)
+    user, access_token = await controller.login(request, service)
     set_access_token_cookie(response, access_token)
     return {"message": "Login successful", "user": user}
 
@@ -34,9 +33,9 @@ async def login(
 async def verify_email(
     request: VerifyEmailRequest,
     response: Response,
-    session: AsyncSession = Depends(get_session),
+    service: AuthService = Depends(get_auth_service),
 ):
-    user, access_token = await controller.verify_email(request, session)
+    user, access_token = await controller.verify_email(request, service)
     set_access_token_cookie(response, access_token)
     return {"message": "Email verified", "user": user}
 
@@ -44,9 +43,9 @@ async def verify_email(
 @router.post("/resend-verification")
 async def resend_verification(
     request: ResendVerificationRequest,
-    session: AsyncSession = Depends(get_session),
+    service: AuthService = Depends(get_auth_service),
 ):
-    return await controller.resend_verification(request, session)
+    return await controller.resend_verification(request, service)
 
 
 @router.post("/logout")

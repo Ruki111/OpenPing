@@ -46,7 +46,8 @@ from modules.uploads.model import Upload
 from modules.environment_variable_settings import settings
 from modules.templates.model import Template, utcnow
 from modules.user.model import User
-from modules.user_roles.service import get_or_create_admin_role
+from modules.user_roles.repository import RoleRepository
+from modules.user_roles.service import RoleService
 from modules.whatsapp import client as whatsapp
 from modules.whatsapp import connection as whatsapp_connection
 
@@ -130,7 +131,7 @@ async def seed() -> tuple[int, int]:
     from modules.db.session import engine
 
     async with AsyncSession(engine) as session:
-        role = await get_or_create_admin_role(session)
+        role = await RoleService(RoleRepository(session)).get_or_create_admin_role()
         user = User(
             first_name="Consumer", last_name="Tester",
             phone={"country_code": "+91", "number": "9999999999"},
