@@ -9,6 +9,7 @@ from temporalio.exceptions import ApplicationError
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
+from modules.flow_workflow.messages import quick_reply_payload
 from modules.flow_workflow.node_catalog import WAIT_TIMEOUTS
 from modules.temporal.activities.flow_waits import RegisterWaitInput
 from modules.temporal.activities.one_time_code import one_time_code
@@ -195,6 +196,10 @@ async def saving(env):
             id=wid, task_queue="test")
         return wid, handle
 
+    async def until(ready):
+        while not ready():
+            await asyncio.sleep(0.05)
+
     async def at(wid, node_id):
         async def reached():
             while waiting_at.get(wid) != node_id:
@@ -205,6 +210,8 @@ async def saving(env):
     filled.clear()
     wid, handle = await start()
     await at(wid, "q")
+    # The wait is registered just before the question goes out: wait for the send too.
+    await asyncio.wait_for(until(lambda: "Your name?" in filled), 20)
     assert filled["Your name?"] == {"trigger.text": "hi there"}
     await handle.signal(FlowWorkflow.reply, {"id": "w1", "type": "text", "timestamp": "1800000000", "text": "Asha K", "fields": {}})
     await at(wid, "s")
@@ -244,16 +251,20 @@ async def templates(env):
                               phone_number_id="1", message_id="wamid.in", received_at=None, contact_name="Asha"),
             id=wid, task_queue="test")
         await asyncio.wait_for(waits.setdefault(wid, asyncio.Event()).wait(), 20)
-        await handle.signal(FlowWorkflow.reply, message)
+        await handle.signal(FlowWorkflow.reply, message(wid) if callable(message) else message)
         await handle.result()
         return sent[1:]
 
     g = flow(offer, template_node("a", "trial"), template_node("b", "sales"), template_node("o", "other"), template_node("x", "not_sent"),
              edges=[("t", "out", "q"), ("q", "qr0", "a"), ("q", "qr1", "b"), ("q", "other", "o"), ("q", "error", "x")])
-    tap = {"id": "w1", "type": "button", "timestamp": "1800000000", "text": "Talk to sales", "fields": {"id": "qr1"}}
-    assert await answer(g, tap) == [("template", "sales")]
-    # A tap that carries only the button's text still finds it.
-    assert await answer(g, {**tap, "id": "w2", "text": "Start trial", "fields": {"id": "Start trial"}}) == [("template", "trial")]
+    def tap(port, sender="q"):
+        # The payload this step's message carried (the run and the step that sent it).
+        return lambda wid: {"id": f"w-{port}-{sender}", "type": "button", "timestamp": "1800000000", "text": "Talk to sales",
+                            "fields": {"id": quick_reply_payload(f"{wid}:{sender}", port)}}
+    assert await answer(g, tap("qr1")) == [("template", "sales")]
+    assert await answer(g, tap("qr0")) == [("template", "trial")]
+    # The same button on a message another step sent isn't this step's answer.
+    assert await answer(g, tap("qr1", sender="elsewhere")) == [("template", "other")]
     assert await answer(g, {"id": "w3", "type": "text", "text": "how much?", "fields": {}}) == [("template", "other")]
     refuse.add("plan_details")
     assert await run_flow(env, g, 0) == [("template", "not_sent")]

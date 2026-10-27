@@ -581,8 +581,9 @@ COUPON_MAX = 15
 class TemplateValue(BaseModel):
     """What fills one {{token}} of the template's text. It may use the flow's variables."""
 
-    token: str = Field(max_length=60)
-    value: str = Field(default="", max_length=1024)
+    token: str
+    # No length limit: steps saved before this kept values of any length, and must still load.
+    value: str = ""
 
 
 class TemplateMedia(BaseModel):

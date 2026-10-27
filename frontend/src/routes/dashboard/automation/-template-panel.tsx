@@ -245,7 +245,7 @@ export function TemplateFields({ id, props, templates, fits = fitsFallback, none
       )}
 
       {selected && (["CATALOG", "MPM", "SPM"].includes(props.template_type) || props.cards[0]?.format === "product") && (
-        <ProductFields props={props} set={set} />
+        <ProductFields props={props} stored={c.carousel ?? []} set={set} />
       )}
     </>
   )
@@ -411,7 +411,7 @@ function MediaCards({ cards, stored, onChange }: { cards: TemplateCard[]; stored
   )
 }
 
-function ProductFields({ props, set }: { props: TemplateProps; set: (p: Partial<TemplateProps>) => void }) {
+function ProductFields({ props, stored, set }: { props: TemplateProps; stored: StoredCard[]; set: (p: Partial<TemplateProps>) => void }) {
   const type = props.template_type
   const one = (p: CatalogProduct | null) => (p ? [p] : [])
   const total = props.sections.reduce((a, s) => a + s.products.length, 0)
@@ -469,6 +469,19 @@ function ProductFields({ props, set }: { props: TemplateProps; set: (p: Partial<
           onChange={(ps) => set({ cards: props.cards.map((c, i) => ({ ...c, product: ps[i] ?? null })) })}
         />
       )}
+      {carousel &&
+        props.cards.map((card, i) =>
+          card.buttons.some((b) => b.type !== "quick_reply") ? (
+            <div key={i} className="flex flex-col gap-2 rounded-2xl p-3 shadow-[inset_0_0_0_1px_var(--op-line)]">
+              <span className="text-xs font-semibold text-[var(--op-ink-2)]">Card {i + 1}{card.product ? ` · ${card.product.name || card.product.retailer_id}` : ""}</span>
+              <ButtonValues
+                buttons={card.buttons}
+                stored={stored[i]?.buttons ?? []}
+                onChange={(buttons) => set({ cards: props.cards.map((c, j) => (j === i ? { ...c, buttons } : c)) })}
+              />
+            </div>
+          ) : null,
+        )}
       <Note>
         {type === "CATALOG"
           ? "Opens your catalog in the chat. Without a cover product it shows the catalog’s first item."

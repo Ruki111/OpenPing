@@ -5,6 +5,7 @@ activity stays thin and this is testable offline.
 A library file comes back as {MEDIA_REF: <flow media id>} where Meta wants {"id": ...}; the
 activity uploads the file and swaps in the Meta media ID. Links are left as they are."""
 
+import hashlib
 import json
 import re
 import time
@@ -81,7 +82,7 @@ def build_message(node_type: str, props: dict, contact: ContactInfo, *, flow_tok
     flow_token identifies the run in a WhatsApp Flow's reply."""
     props = NODE_CATALOG[node_type].properties.model_validate(props).model_dump()
     if NODE_CATALOG[node_type].group == "templates":
-        return "template", template_message(props, contact)
+        return "template", template_message(props, contact, flow_token)
     if node_type in INTERACTIVE:
         return "interactive", INTERACTIVE[node_type](props, contact, flow_token)
     if node_type == "send_text":
@@ -258,12 +259,18 @@ def _product_ref(product: dict, catalog_id: str) -> dict:
     return {"product_retailer_id": product["retailer_id"], "catalog_id": catalog_id}
 
 
-def _template_buttons(buttons: list[dict], contact: ContactInfo) -> list[dict]:
+def quick_reply_payload(token: str, port: str) -> str:
+    """What a template's quick reply sends back when tapped: the port, tagged with the step that sent
+    it (token), so a tap on an older message from another step or flow isn't taken as this one's."""
+    return f"{hashlib.sha256(token.encode()).hexdigest()[:16]}:{port}"
+
+
+def _template_buttons(buttons: list[dict], contact: ContactInfo, token: str) -> list[dict]:
     out = []
     for b in buttons:
         if b["type"] == "quick_reply":
             # Comes back as the tap's payload, which picks the step's port (classify_reply).
-            param = {"type": "payload", "payload": f"qr{b['index']}"}
+            param = {"type": "payload", "payload": quick_reply_payload(token, f"qr{b['index']}")}
         elif b["type"] == "url":
             param = {"type": "text", "text": render(b["value"], contact, url=True)}
         else:
@@ -288,7 +295,7 @@ def _template_header(p: dict, contact: ContactInfo) -> dict | None:
     return None
 
 
-def _card(card: dict, i: int, catalog_id: str, contact: ContactInfo) -> dict:
+def _card(card: dict, i: int, catalog_id: str, contact: ContactInfo, token: str) -> dict:
     if card["format"] == "product":
         header = {"type": "product", "product": _product_ref(card["product"], catalog_id)}
     else:
@@ -296,7 +303,7 @@ def _card(card: dict, i: int, catalog_id: str, contact: ContactInfo) -> dict:
     components = [{"type": "header", "parameters": [header]}]
     if card["body"]:
         components.append({"type": "body", "parameters": _params(card["body"], contact)})
-    return {"card_index": i, "components": components + _template_buttons(card["buttons"], contact)}
+    return {"card_index": i, "components": components + _template_buttons(card["buttons"], contact, token)}
 
 
 def _offer_ends(p: dict) -> int:
@@ -306,7 +313,7 @@ def _offer_ends(p: dict) -> int:
     return int((time.time() + OFFER_ENDS[p["offer_ends"]]) * 1000)
 
 
-def template_message(p: dict, contact: ContactInfo) -> dict:
+def template_message(p: dict, contact: ContactInfo, token: str = "") -> dict:
     """The template object for the messages endpoint: name, language and the send-time components
     for the template's type. A step saved with a code (one-time passwords) sends it as the body and
     as the copy or autofill button, which is how Meta wants authentication templates sent."""
@@ -323,7 +330,7 @@ def template_message(p: dict, contact: ContactInfo) -> dict:
     if p["offer_ends"]:
         components.append({"type": "limited_time_offer", "parameters": [
             {"type": "limited_time_offer", "limited_time_offer": {"expiration_time_ms": _offer_ends(p)}}]})
-    components += _template_buttons(p["buttons"], contact)
+    components += _template_buttons(p["buttons"], contact, token)
     if p["template_type"] in ("CATALOG", "MPM"):
         action: dict = {}
         thumbnail = p["thumbnail"] or next((x for s in p["sections"] for x in s["products"]), None)
@@ -337,7 +344,7 @@ def template_message(p: dict, contact: ContactInfo) -> dict:
             components.append({"type": "button", "sub_type": "CATALOG" if p["template_type"] == "CATALOG" else "mpm", "index": "0",
                                "parameters": [{"type": "action", "action": action}]})
     if p["cards"]:
-        components.append({"type": "carousel", "cards": [_card(c, i, p["catalog_id"], contact) for i, c in enumerate(p["cards"])]})
+        components.append({"type": "carousel", "cards": [_card(c, i, p["catalog_id"], contact, token) for i, c in enumerate(p["cards"])]})
     return {"name": p["template_name"], "language": {"code": p["language_code"]}, "components": components}
 
 
@@ -439,13 +446,8 @@ def classify_reply(node_type: str, props: dict, reply: dict, *, flow_token: str 
     if node_type == "send_template_call_permission" and rtype == "call_permission_reply":
         return {"accept": "allowed", "reject": "declined"}.get(rid, "other")
     if NODE_CATALOG[node_type].group == "templates" and reply.get("type") == "button":
-        # A quick reply's payload is its port; a tap on an older message of the same template may
-        # carry only its text.
-        ports = NODE_CATALOG[node_type].properties.model_validate(props).reply_ports()
+        # flow_token is the step's token here (FlowWorkflow._token).
         payload = (reply.get("fields") or {}).get("id")
-        if payload in ports:
-            return payload
-        text = (reply.get("text") or "").strip().casefold()
-        return next((f"qr{b['index']}" for b in props["buttons"] + [b for c in props["cards"][:1] for b in c["buttons"]]
-                     if b["type"] == "quick_reply" and b["label"].strip().casefold() == text), "other")
+        ports = NODE_CATALOG[node_type].properties.model_validate(props).reply_ports()
+        return next((port for port in ports if payload == quick_reply_payload(flow_token, port)), "other")
     return "other"

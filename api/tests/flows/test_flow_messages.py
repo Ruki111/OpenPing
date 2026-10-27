@@ -1,8 +1,8 @@
 """Offline: message steps' settings, problems and Cloud API payloads.
 uv run python -m tests.flows.test_flow_messages"""
 from modules.flow_workflow.media import webp_info
-from modules.flow_workflow.messages import (MEDIA_REF, ContactInfo, build_message, classify_reply, render, reply_of,
-                                           saved_answer)
+from modules.flow_workflow.messages import (MEDIA_REF, ContactInfo, build_message, classify_reply, quick_reply_payload, render,
+                                           reply_of, saved_answer)
 from modules.flow_workflow.node_catalog import NODE_CATALOG
 from modules.flow_workflow.schemas import FlowGraph
 from modules.temporal.activities.send_session_message import SendSessionMessageInput, _graph
@@ -379,7 +379,7 @@ def templates():
     priya = ContactInfo("919820000000", "Priya Sharma", {"vars.order": "A/12"})
 
     def send(node_type="send_template_message", **props):
-        kind, template = build_message(node_type, {"template_name": "t", "language_code": "en", **props}, priya)
+        kind, template = build_message(node_type, {"template_name": "t", "language_code": "en", **props}, priya, flow_token="run:s")
         assert kind == "template" and template["name"] == "t" and template["language"] == {"code": "en"}
         return template["components"]
 
@@ -387,6 +387,9 @@ def templates():
     old = {"template_name": "t", "language_code": "en", "components": [{"type": "body", "parameters": [
         {"type": "text", "text": "Asha", "parameter_name": "name"}]}]}
     assert NODE_CATALOG["send_template_message"].properties.model_validate(old).body[0].model_dump() == {"token": "name", "value": "Asha"}
+    # Old steps had no length limit on values, and still load.
+    long = {**old, "components": [{"type": "body", "parameters": [{"type": "text", "text": "x" * 3000}]}]}
+    assert NODE_CATALOG["send_template_message"].properties.model_validate(long).body[0].value == "x" * 3000
     assert send(**{k: v for k, v in old.items() if k != "template_name"}) == [
         {"type": "body", "parameters": [{"type": "text", "text": "Asha", "parameter_name": "name"}]}]
 
@@ -396,7 +399,7 @@ def templates():
                 buttons=[{"index": 0, "type": "quick_reply", "label": "Call me"}, {"index": 1, "type": "url", "label": "Track", "value": "{{vars.order}}"}]) == [
         {"type": "header", "parameters": [{"type": "document", "document": {"link": "https://a.co/A/12.pdf", "filename": "Plans.pdf"}}]},
         {"type": "body", "parameters": [{"type": "text", "text": "Priya"}]},
-        {"type": "button", "sub_type": "quick_reply", "index": "0", "parameters": [{"type": "payload", "payload": "qr0"}]},
+        {"type": "button", "sub_type": "quick_reply", "index": "0", "parameters": [{"type": "payload", "payload": quick_reply_payload("run:s", "qr0")}]},
         # A link ending is URL-encoded, so a value can't break the link.
         {"type": "button", "sub_type": "url", "index": "1", "parameters": [{"type": "text", "text": "A%2F12"}]}]
     # A library file is uploaded by the send activity, a place is sent as typed.
@@ -423,7 +426,7 @@ def templates():
         {"type": "header", "parameters": [{"type": "image", "image": {"link": "https://a.co/2.jpg"}}]},
         {"type": "body", "parameters": [{"type": "text", "text": "Kurta"}]},
         {"type": "button", "sub_type": "url", "index": "0", "parameters": [{"type": "text", "text": "sku1"}]},
-        {"type": "button", "sub_type": "quick_reply", "index": "1", "parameters": [{"type": "payload", "payload": "qr1"}]}]
+        {"type": "button", "sub_type": "quick_reply", "index": "1", "parameters": [{"type": "payload", "payload": quick_reply_payload("run:s", "qr1")}]}]
     # Every card has the same buttons, so a card's quick reply is one port for all of them.
     assert ports("send_template_carousel", wait_for_reply=True, cards=[card, card]) == ("qr1", "other", "timeout", "error")
     assert ports("send_template_carousel", wait_for_reply=False, cards=[card, card]) == ("out", "error")
@@ -463,12 +466,18 @@ def templates():
     assert problems("send_template_message", template_name="t", language_code="en", body=[{"token": "1", "value": "{{contact.plan}}"}]) == [
         "{{contact.plan}} isn't a variable you can use"]
 
-    # Replies: a quick reply's payload, or its text from an older message; call permission answers.
+    # Replies: a quick reply's payload names the step that sent it; call permission answers.
     quick = {"template_name": "t", "language_code": "en", "wait_for_reply": True,
              "buttons": [{"index": 0, "type": "quick_reply", "label": "Yes"}, {"index": 2, "type": "quick_reply", "label": "Stop offers"}]}
     assert ports("send_template_message", **quick) == ("qr0", "qr2", "other", "timeout", "error")
-    assert classify_reply("send_template_message", quick, reply_of({"type": "button", "button": {"text": "Yes", "payload": "qr0"}})) == "qr0"
-    assert classify_reply("send_template_message", quick, reply_of({"type": "button", "button": {"text": "stop offers", "payload": "x"}})) == "qr2"
+    def tapped(payload):
+        return classify_reply("send_template_message", quick, reply_of({"type": "button", "button": {"text": "Yes", "payload": payload}}),
+                              flow_token="run:s")
+    assert quick_reply_payload("run:s", "qr2") != quick_reply_payload("run:other", "qr2")
+    assert tapped(quick_reply_payload("run:s", "qr2")) == "qr2"
+    # Another step's message with the same buttons, or a payload we didn't send.
+    assert tapped(quick_reply_payload("run:other", "qr0")) == "other"
+    assert tapped("Yes") == "other"
     assert classify_reply("send_template_message", quick, reply_of({"type": "text", "text": {"body": "Yes"}})) == "other"
     allowed = reply_of({"type": "interactive", "interactive": {"type": "call_permission_reply", "call_permission_reply": {
         "response": "accept", "is_permanent": False}}})

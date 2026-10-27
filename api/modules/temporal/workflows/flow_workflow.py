@@ -162,9 +162,15 @@ class FlowWorkflow:
             self._last_inbound = datetime.fromtimestamp(int(reply.get("timestamp")), timezone.utc)
         except (TypeError, ValueError, OverflowError, OSError):
             self._last_inbound = workflow.now()
-        return classify_reply(node["type"], props, reply, flow_token=workflow_id)
+        return classify_reply(node["type"], props, reply, flow_token=self._token(node))
 
-    async def _send(self, node_type: str, props: dict, data: FlowWorkflowInput) -> None:
+    def _token(self, node: dict) -> str:
+        """Identifies a step's message in the contact's reply: the run for a WhatsApp Flow, the run
+        and step for a template's quick replies (messages.quick_reply_payload)."""
+        workflow_id = workflow.info().workflow_id
+        return f"{workflow_id}:{node['id']}" if NODE_CATALOG[node["type"]].group == "templates" else workflow_id
+
+    async def _send(self, node_type: str, props: dict, data: FlowWorkflowInput, token: str | None = None) -> None:
         if NODE_CATALOG[node_type].group == "templates" and not workflow.patched(TEMPLATE_STEPS):
             # A run started before templates were sent like other steps keeps the old activity, and
             # sends what it did then: the body values as typed.
@@ -186,7 +192,7 @@ class FlowWorkflow:
                 properties=props,
                 contact_name=data.contact_name,
                 reply_to=data.message_id if props.get("reply_to_trigger") else None,
-                flow_token=workflow.info().workflow_id,
+                flow_token=token or workflow.info().workflow_id,
                 variables={"trigger.text": data.message, **{f"vars.{k}": v for k, v in self._saved.items()}},
             ),
             **SESSION_SEND_OPTIONS,
@@ -207,7 +213,7 @@ class FlowWorkflow:
             if waits:
                 await self._start_waiting(node, data)
             try:
-                await self._send(node["type"], props, data)
+                await self._send(node["type"], props, data, self._token(node))
             except ActivityError:
                 if waits:
                     await self._stop_waiting()
@@ -241,7 +247,9 @@ class FlowWorkflow:
             if fallback == "skip":
                 return onward
             if fallback == "template":
-                await self._send("send_template_message", props["fallback_template"], data)
+                # Its own token: a tap on the fallback's quick replies answers no step.
+                await self._send("send_template_message", props["fallback_template"], data,
+                                 f"{workflow.info().workflow_id}:{node['id']}:fallback")
                 return onward
             return "error"
         except ActivityError as error:
