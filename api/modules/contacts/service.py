@@ -51,8 +51,12 @@ class ContactService:
         return True
 
     async def insert_new(self, rows: list[dict], created_by: int) -> list[int]:
-        """Caller commits: the importer commits before writing the audience."""
-        return await self.repo.insert_new(rows, created_by)
+        ids = await self.repo.insert_new(rows, created_by)
+        await self.repo.commit()
+        return ids
+
+    async def ids_by_phone_digits(self, digits: set[str]) -> dict[str, int]:
+        return await self.repo.ids_by_phone_digits(digits)
 
     async def create(self, fields: dict, created_by: int) -> tuple[Contact, bool]:
         created = await self.repo.insert_new([fields], created_by)

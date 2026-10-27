@@ -2,14 +2,12 @@ import logging
 
 from fastapi import HTTPException, Request, status
 from pydantic import TypeAdapter, ValidationError
-from sqlmodel import select
-from sqlmodel.ext.asyncio.session import AsyncSession
 from starlette.requests import ClientDisconnect
 
 from modules.contacts.parser import check_headers
 from modules.middlewares import current_user_id
 from modules.uploads import importer, reader
-from modules.uploads.model import Upload
+from modules.uploads.service import UploadService
 
 logger = logging.getLogger(__name__)
 
@@ -42,7 +40,7 @@ async def read_headers(request: Request, file_name: str) -> dict:
         await rows.aclose()
 
 
-async def create_upload(request: Request, file_name: str, mapping: str | None, session: AsyncSession) -> dict:
+async def create_upload(request: Request, file_name: str, mapping: str | None, service: UploadService) -> dict:
     """Read the file as it arrives and queue its rows, CHUNK at a time, for the import worker.
     Answers once every row is queued; the upload is DONE when the worker has saved them."""
     column_mapping = _mapping(mapping)
@@ -52,13 +50,7 @@ async def create_upload(request: Request, file_name: str, mapping: str | None, s
         columns = check_headers(headers, column_mapping)
     except ValueError as error:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(error)) from error
-    upload = Upload(
-        file_name=file_name, uploaded_by=current_user_id(request),
-        columns=columns,
-    )
-    session.add(upload)
-    await session.commit()
-    await session.refresh(upload)
+    upload = await service.create(file_name, current_user_id(request), columns)
 
     # Each batch carries how to read its rows, so the upload row needn't.
     job = {"upload_id": upload.id, "headers": headers, "mapping": column_mapping}
@@ -89,20 +81,16 @@ async def create_upload(request: Request, file_name: str, mapping: str | None, s
         await rows.aclose()
     # Recorded here, not queued, so it holds however long the worker is down.
     await importer.set_total(upload.id, total)
-    await session.refresh(upload)
+    await service.refresh(upload)
     return {"upload": upload.model_dump()}
 
 
-async def list_uploads(session: AsyncSession, limit: int = 20, offset: int = 0) -> dict:
-    """Every upload, newest first. Shared by all users, like contacts."""
-    rows = (
-        await session.exec(select(Upload).order_by(Upload.id.desc()).offset(offset).limit(limit))
-    ).all()
-    return {"uploads": [row.model_dump() for row in rows]}
+async def list_uploads(service: UploadService, limit: int = 20, offset: int = 0) -> dict:
+    return {"uploads": [row.model_dump() for row in await service.list_uploads(offset, limit)]}
 
 
-async def get_upload(upload_id: int, session: AsyncSession) -> dict:
-    upload = await session.get(Upload, upload_id)
+async def get_upload(upload_id: int, service: UploadService) -> dict:
+    upload = await service.get(upload_id)
     if upload is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Upload not found")
     return {"upload": upload.model_dump()}

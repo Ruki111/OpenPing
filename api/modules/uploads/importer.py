@@ -7,20 +7,18 @@ import logging
 from datetime import timedelta
 
 import aio_pika
-from sqlalchemy import case, func, not_, text, update
-from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from modules.broadcasts.queue import get_channel
+from modules.contacts.model import phone_digits
 from modules.contacts.repository import ContactRepository
-from modules.contacts.model import Contact, phone_digits
 from modules.contacts.parser import read_rows
 from modules.contacts.service import ContactService
 from modules.db.session import engine
 from modules.environment_variable_settings import settings
 from modules.templates.model import utcnow
 from modules.uploads import audience
-from modules.uploads.model import Upload
+from modules.uploads.repository import UploadRepository
 
 logger = logging.getLogger(__name__)
 
@@ -60,7 +58,7 @@ async def import_batch(
     upload_id: int, number: int, rows: list[list[str]], headers: list[str], mapping: dict | None
 ) -> None:
     async with AsyncSession(engine) as session:
-        upload = await session.get(Upload, upload_id)
+        upload = await UploadRepository(session).get(upload_id)
     if upload is None or upload.status != "IMPORTING" or number in upload.batches_done:
         return
     batch = read_rows(headers, rows, mapping)
@@ -70,34 +68,20 @@ async def import_batch(
         # Committed before the audience is written, so Redis never holds the
         # id of a contact that was rolled back.
         async with AsyncSession(engine) as session:
-            await ContactService(ContactRepository(session)).insert_new(
+            contacts = ContactService(ContactRepository(session))
+            await contacts.insert_new(
                 [{k: v for k, v in row.items() if k != "fields"} for row in valid],
                 upload.uploaded_by,
             )
-            await session.commit()
             digits = [phone_digits(row["phone"]) for row in valid]
-            ids = dict(
-                (await session.execute(
-                    select(Contact.phone_digits, Contact.id).where(Contact.phone_digits.in_(set(digits)))
-                )).all()
-            )
+            ids = await contacts.ids_by_phone_digits(set(digits))
         # First row wins within a batch; across batches, whichever is saved first wins if the queue
         # reorders them.
         size = await audience.add(upload.id, [(ids[d], row["fields"]) for d, row in zip(digits, valid)])
     async with AsyncSession(engine) as session:
-        await session.execute(
-            update(Upload)
-            .where(Upload.id == upload.id, Upload.status == "IMPORTING", not_(Upload.batches_done.any(number)))
-            .values(
-                batches_done=func.array_append(Upload.batches_done, number),
-                rows_done=Upload.rows_done + len(rows),
-                # The audience only grows; batches saved side by side can
-                # finish in either order.
-                contacts=func.greatest(Upload.contacts, size),
-                updated_at=utcnow(),
-            )
-        )
-        await session.commit()
+        repo = UploadRepository(session)
+        await repo.record_batch(upload.id, number, len(rows), size)
+        await repo.commit()
     await _finish_if_complete(upload.id)
 
 
@@ -105,12 +89,9 @@ async def set_total(upload_id: int, rows_total: int) -> None:
     """Record that every row is queued, preventing abandonment; this commit or the final batch completes
     the upload atomically."""
     async with AsyncSession(engine) as session:
-        await session.execute(
-            update(Upload)
-            .where(Upload.id == upload_id, Upload.status == "IMPORTING", Upload.rows_total.is_(None))
-            .values(rows_total=rows_total, updated_at=utcnow())
-        )
-        await session.commit()
+        repo = UploadRepository(session)
+        await repo.set_total(upload_id, rows_total)
+        await repo.commit()
     await _finish_if_complete(upload_id)
 
 
@@ -118,19 +99,14 @@ async def _finish_if_complete(upload_id: int) -> None:
     """DONE once every row of the file is saved, or FAILED if none was
     usable. Only one caller can make the change."""
     async with AsyncSession(engine) as session:
-        finished = (await session.execute(
-            update(Upload)
-            .where(Upload.id == upload_id, Upload.status == "IMPORTING",
-                   Upload.rows_total.is_not(None), Upload.rows_done >= Upload.rows_total)
-            .values(status=case((Upload.contacts == 0, "FAILED"), else_="DONE"), updated_at=utcnow())
-            .returning(Upload.status)
-        )).scalar_one_or_none()
-        await session.commit()
+        repo = UploadRepository(session)
+        finished = await repo.finish_if_complete(upload_id)
+        await repo.commit()
         if finished == "DONE":
             # Refresh planner statistics immediately after large imports to avoid slow broadcast
             # queries.
-            await session.execute(text("ANALYZE contacts"))
-            await session.commit()
+            await repo.analyze_contacts()
+            await repo.commit()
     if finished == "FAILED":
         await audience.drop(upload_id)
 
@@ -139,11 +115,9 @@ async def fail(upload_id: int) -> None:
     """The file couldn't be read to the end: FAILED, and what was saved of it dropped. Batches
     still queued are skipped."""
     async with AsyncSession(engine) as session:
-        await session.execute(
-            update(Upload).where(Upload.id == upload_id, Upload.status == "IMPORTING")
-            .values(status="FAILED", updated_at=utcnow())
-        )
-        await session.commit()
+        repo = UploadRepository(session)
+        await repo.fail(upload_id)
+        await repo.commit()
     await audience.drop(upload_id)
 
 
@@ -151,14 +125,9 @@ async def fail_abandoned() -> int:
     """Uploads whose request stopped before queueing every row become FAILED.
     Their batches still queued are then skipped: they're only part of a file."""
     async with AsyncSession(engine) as session:
-        ids = (await session.execute(
-            update(Upload)
-            .where(Upload.status == "IMPORTING", Upload.rows_total.is_(None),
-                   Upload.created_at < utcnow() - ABANDONED)
-            .values(status="FAILED", updated_at=utcnow())
-            .returning(Upload.id)
-        )).scalars().all()
-        await session.commit()
+        repo = UploadRepository(session)
+        ids = await repo.fail_started_before(utcnow() - ABANDONED)
+        await repo.commit()
     # ponytail: a batch landing in the same instant can leave its audience
     # keys in Redis; an hour-old upload makes that unlikely enough.
     for upload_id in ids:
@@ -166,35 +135,16 @@ async def fail_abandoned() -> int:
     return len(ids)
 
 
-# Expire DONE audiences after all broadcasts finish/cancel, or KEEP_UNUSED if unused; paused/failed
-# sends may resume.
-_UNNEEDED = text("""
-    SELECT u.id FROM uploads u
-    WHERE u.status = 'DONE'
-      AND NOT EXISTS (SELECT 1 FROM broadcasts b
-                      WHERE b.upload_id = u.id AND b.status NOT IN ('COMPLETED', 'CANCELLED'))
-      AND (EXISTS (SELECT 1 FROM broadcasts b WHERE b.upload_id = u.id)
-           OR u.updated_at < now() - make_interval(secs => :keep))
-""")
-
-
 async def cleanup() -> int:
-    """Delete the audience of uploads nobody needs; they become EXPIRED."""
+    """Delete the audience of uploads nobody needs (see repository._UNNEEDED); they become
+    EXPIRED."""
     expired = 0
+    keep = KEEP_UNUSED.total_seconds()
     async with AsyncSession(engine) as session:
-        for upload_id in (await session.execute(_UNNEEDED, {"keep": KEEP_UNUSED.total_seconds()})).scalars().all():
-            # Lock and recheck against broadcast creation's shared upload lock, preventing deletion
-            # of a newly referenced audience.
-            await session.execute(select(Upload.id).where(Upload.id == upload_id).with_for_update())
-            still = (await session.execute(
-                text(_UNNEEDED.text + " AND u.id = :id"),
-                {"keep": KEEP_UNUSED.total_seconds(), "id": upload_id},
-            )).first()
-            if still:
-                await session.execute(
-                    update(Upload).where(Upload.id == upload_id).values(status="EXPIRED", updated_at=utcnow())
-                )
-            await session.commit()
+        repo = UploadRepository(session)
+        for upload_id in await repo.unneeded_ids(keep):
+            still = await repo.expire_if_unneeded(upload_id, keep)
+            await repo.commit()
             if still:
                 await audience.drop(upload_id)
                 expired += 1

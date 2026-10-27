@@ -24,6 +24,13 @@ class ContactRepository:
     async def get_by_phone_digits(self, digits: str) -> Contact:
         return (await self.session.exec(select(Contact).where(Contact.phone_digits == digits))).one()
 
+    async def ids_by_phone_digits(self, digits: set[str]) -> dict[str, int]:
+        return dict(
+            (await self.session.execute(
+                select(Contact.phone_digits, Contact.id).where(Contact.phone_digits.in_(digits))
+            )).all()
+        )
+
     async def search(
         self, q: str | None, sort: str, order: str, offset: int, limit: int
     ) -> tuple[list[Contact], int]:
