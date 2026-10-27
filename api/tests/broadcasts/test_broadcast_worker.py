@@ -34,21 +34,25 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
-from modules.analytics import clickhouse, reports
-from modules.auth.security import hash_password
-from modules.broadcasts import consumer, queue, sender
-from modules.temporal import client as temporal_client
-from modules.temporal.activities.broadcast import ACTIVITIES
-from modules.temporal.workflows.broadcast_workflow import BroadcastWorkflow
-from modules.broadcasts.model import Broadcast
-from modules.uploads import audience
-from modules.uploads.model import Upload
-from modules.environment_variable_settings import settings
-from modules.templates.model import Template, utcnow
-from modules.user.model import User
-from modules.user_roles.service import get_or_create_admin_role
-from modules.whatsapp import client as whatsapp
-from modules.whatsapp import connection as whatsapp_connection
+from app.core import clickhouse
+from app.repositories import reports
+from app.core.security import hash_password
+from app.workers import broadcast_consumer as consumer, broadcast_sender as sender
+from app.temporal import broadcasts as queue
+from app.core import queue as send_queue
+from app.temporal import client as temporal_client
+from app.temporal.activities.broadcast import ACTIVITIES
+from app.temporal.workflows.broadcast_workflow import BroadcastWorkflow
+from app.models.broadcasts import Broadcast
+from app.core import audience
+from app.models.uploads import Upload
+from app.core.settings import settings
+from app.models.templates import Template, utcnow
+from app.models.users import User
+from app.repositories.roles import RoleRepository
+from app.services.roles import RoleService
+from app.core import whatsapp_client as whatsapp
+from app.core import whatsapp_connection
 
 RUN = os.environ.get("CONSUMER_TEST_RUN") or uuid4().hex[:8]
 # Phone prefixes must be digits: numbers are stored as digits, and unique.
@@ -109,7 +113,7 @@ def configure() -> None:
     if not settings.database_url.endswith(("/openping_tests", "/openping_tests_inbox_consumer")):
         raise RuntimeError("Set DATABASE_URL to the isolated openping_tests database")
     # Never let the developer .env's environment credentials replace the stubs.
-    from modules.whatsapp import connection as connections
+    from app.core import whatsapp_connection as connections
     connections._configured.meta_credentials_source = "database"
     settings.meta_access_token = "stub-token"
     settings.meta_waba_id = f"waba-{RUN}"
@@ -127,10 +131,10 @@ def configure() -> None:
 
 
 async def seed() -> tuple[int, int]:
-    from modules.db.session import engine
+    from app.core.db import engine
 
     async with AsyncSession(engine) as session:
-        role = await get_or_create_admin_role(session)
+        role = await RoleService(RoleRepository(session)).get_or_create_admin_role()
         user = User(
             first_name="Consumer", last_name="Tester",
             phone={"country_code": "+91", "number": "9999999999"},
@@ -159,7 +163,7 @@ async def seed() -> tuple[int, int]:
 async def make_broadcast(user_id: int, template_id: int, number: str, prefix: str,
                          count: int = RECIPIENTS, run_after=None) -> int:
     """A QUEUED broadcast to an upload whose phones all start with `prefix`."""
-    from modules.db.session import engine
+    from app.core.db import engine
 
     async with AsyncSession(engine) as session:
         upload = Upload(file_name=prefix, uploaded_by=user_id, status="DONE", rows_done=count, contacts=count)
@@ -188,7 +192,7 @@ async def make_broadcast(user_id: int, template_id: int, number: str, prefix: st
 
 async def state(broadcast_id: int) -> tuple[Broadcast, dict[str, int]]:
     """The broadcast row, and its counts as the dashboard shows them."""
-    from modules.db.session import engine
+    from app.core.db import engine
 
     async with AsyncSession(engine) as session:
         broadcast = await session.get(Broadcast, broadcast_id)
@@ -199,7 +203,7 @@ async def state(broadcast_id: int) -> tuple[Broadcast, dict[str, int]]:
 async def reached(broadcast_id: int) -> set[str]:
     """Phones a worker may have sent to: any with a row in ClickHouse, and
     the chunk in flight."""
-    from modules.db.session import engine
+    from app.core.db import engine
 
     broadcast, _ = await state(broadcast_id)
     async with engine.connect() as conn:
@@ -231,7 +235,7 @@ def overlapping(stub: "SendStub", first: str, second: str) -> bool:
 
 
 async def sql(statement: str, **params) -> None:
-    from modules.db.session import engine
+    from app.core.db import engine
 
     async with engine.begin() as conn:
         await conn.execute(sql_text(statement), params)
@@ -406,12 +410,12 @@ async def test_dead_letter_and_temporal_down() -> None:
     connection = await aio_pika.connect_robust(settings.rabbitmq_url)
     try:
         channel = await connection.channel()
-        dead = await channel.declare_queue(queue.DEAD_LETTER_QUEUE, durable=True)
+        dead = await channel.declare_queue(send_queue.DEAD_LETTER_QUEUE, durable=True)
         await dead.purge()
         await consumer.consume(connection, NUMBER_A)
-        await queue.declare_send_queue(channel, NUMBER_A)
+        await send_queue.declare_send_queue(channel, NUMBER_A)
         for body in (b"not json", b'{"broadcast_id": 1}'):
-            await channel.default_exchange.publish(aio_pika.Message(body), routing_key=queue.queue_name(NUMBER_A))
+            await channel.default_exchange.publish(aio_pika.Message(body), routing_key=send_queue.queue_name(NUMBER_A))
         await asyncio.sleep(1)
         bodies = []
         while message := await dead.get(timeout=5, fail=False):
@@ -429,7 +433,7 @@ async def test_dead_letter_and_temporal_down() -> None:
 
 async def cleanup(user_id: int) -> None:
     await sql("DELETE FROM broadcasts WHERE owner_id = :u", u=user_id)
-    from modules.db.session import engine
+    from app.core.db import engine
 
     async with engine.connect() as conn:
         uploads = (await conn.execute(sql_text("SELECT id FROM uploads WHERE uploaded_by = :u"), {"u": user_id})).scalars().all()
@@ -443,7 +447,7 @@ async def cleanup(user_id: int) -> None:
     async with connection:
         channel = await connection.channel()
         for number in (NUMBER_A, NUMBER_B, f"pnid-x-{RUN}"):
-            await channel.queue_delete(queue.queue_name(number))
+            await channel.queue_delete(send_queue.queue_name(number))
 
 
 async def worker() -> None:
@@ -465,7 +469,7 @@ async def worker() -> None:
 
 async def main() -> int:
     configure()
-    from modules.db import init_db
+    from app.core.db import init_db
 
     try:
         await init_db()
@@ -501,7 +505,7 @@ async def main() -> int:
         await test_dead_letter_and_temporal_down()
     finally:
         whatsapp.send_template_message = original_send
-        await queue.close()
+        await send_queue.close()
         await env.shutdown()
         await cleanup(user_id)
         clickhouse.DATABASE = "default"

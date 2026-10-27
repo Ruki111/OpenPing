@@ -6,8 +6,8 @@ import asyncio
 import httpx
 from sqlalchemy import text
 
-from modules.environment_variable_settings import settings
-from modules.uploads import audience
+from app.core.settings import settings
+from app.core import audience
 from tests.broadcasts.test_broadcasts_api import PASSWORD, RUN, USER, VARIABLES, cleanup, seed, skip_rabbitmq
 
 
@@ -17,9 +17,9 @@ async def run() -> int:
     settings.meta_access_token = "stub-token"
     settings.meta_waba_id = f"waba-{RUN}"
     settings.meta_phone_number_id = f"pnid-{RUN}"
-    import main
+    from app import main
     skip_rabbitmq()
-    from modules.db import engine, init_db
+    from app.core.db import engine, init_db
 
     await init_db()
     owner_id, template_id, contact_ids = await seed()

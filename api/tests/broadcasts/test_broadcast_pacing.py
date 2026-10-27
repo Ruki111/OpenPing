@@ -10,11 +10,12 @@ import httpx
 from sqlalchemy import text
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from modules.broadcasts import pacing, sender
-from modules.contacts.model import Contact
-from modules.environment_variable_settings import settings
-from modules.templates.model import utcnow
-from modules.whatsapp import client as whatsapp
+from app.workers import broadcast_sender as sender
+from app.utils import pacing
+from app.models.contacts import Contact
+from app.core.settings import settings
+from app.models.templates import utcnow
+from app.core import whatsapp_client as whatsapp
 from tests.broadcasts.test_broadcasts_api import (
     PASSWORD, RUN, USER, VARIABLES, SendStub, cleanup, drain, drop_clickhouse, run_once, seed,
     skip_rabbitmq, use_clickhouse,
@@ -29,9 +30,9 @@ async def run() -> int:
     settings.meta_access_token = "stub-token"
     settings.meta_waba_id = f"waba-{RUN}"
     settings.meta_phone_number_id = f"pnid-{RUN}"
-    import main
+    from app import main
     skip_rabbitmq()
-    from modules.db import engine, init_db
+    from app.core.db import engine, init_db
 
     await init_db()
     await use_clickhouse("openping_tests_pacing")
@@ -119,8 +120,8 @@ async def run() -> int:
 
                 # 230 distinct recipients in the rolling window; duplicate events count once and 50
                 # older recipients are excluded.
-                from modules.analytics import clickhouse
-                from modules.broadcasts import allowance
+                from app.core import clickhouse
+                from app.utils import allowance
 
                 def accepted(broadcast_id, contact_id, when):
                     return {"broadcast_id": broadcast_id, "contact_id": contact_id,

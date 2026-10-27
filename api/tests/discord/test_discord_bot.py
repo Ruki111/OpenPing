@@ -5,9 +5,9 @@ from unittest.mock import patch
 
 import discord
 
-from modules.discord_bot import bot as discord_bot
-from modules.environment_variable_settings import settings
-from modules.environment_variable_settings.settings import Settings
+from app.core import discord_bot
+from app.core.settings import settings
+from app.core.settings import Settings
 
 
 class FakeBot:

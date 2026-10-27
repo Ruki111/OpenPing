@@ -28,13 +28,14 @@ import httpx
 from sqlalchemy import text as sql_text
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from modules.auth.security import hash_password
-from modules.contacts.model import Contact
-from modules.environment_variable_settings import settings
-from modules.templates.model import Template, utcnow
-from modules.user.model import User
-from modules.user_roles.service import get_or_create_admin_role
-from modules.whatsapp import client as whatsapp
+from app.core.security import hash_password
+from app.models.contacts import Contact
+from app.core.settings import settings
+from app.models.templates import Template, utcnow
+from app.models.users import User
+from app.repositories.roles import RoleRepository
+from app.services.roles import RoleService
+from app.core import whatsapp_client as whatsapp
 
 RUN = uuid4().hex[:8]
 PASSWORD = secrets.token_urlsafe(24)
@@ -242,7 +243,7 @@ async def queue_webhook(raw, **kwargs):
 
 
 async def drain_webhooks():
-    from modules.webhooks.worker import process
+    from app.workers.webhook_worker import process
     while PENDING_WEBHOOKS:
         envelope = PENDING_WEBHOOKS.pop(0)
         try:
@@ -255,20 +256,20 @@ async def drain_webhooks():
 def skip_rabbitmq() -> None:
     """Creates start no workflow; drain() runs due broadcasts in-process instead.
     The workflow itself is covered by test_broadcast_workflow.py and test_broadcast_worker.py."""
-    from modules.broadcasts import controller
-    from modules.whatsapp import connection
+    from app.services import broadcasts as broadcast_service
+    from app.core import whatsapp_connection as connection
     # Fixtures intentionally replace credentials; never reload a developer's .env.
     connection._configured.meta_credentials_source = "database"
-    from modules.webhooks import worker
+    from app.workers import webhook_worker as worker
     worker.publish = queue_webhook
 
     # Create starts nothing; Resume reports the workflow woken.
-    controller.start_broadcast = AsyncMock(side_effect=lambda broadcast_id, resume=False: resume)
-    controller.signal_broadcast = AsyncMock(return_value=False)
+    broadcast_service.start_broadcast = AsyncMock(side_effect=lambda broadcast_id, resume=False: resume)
+    broadcast_service.signal_broadcast = AsyncMock(return_value=False)
     # No real Meta to ask for the number's limits: the documented default
     # speed and no daily limit (test_broadcast_pacing.py covers both).
     whatsapp.get_sending_limits = AsyncMock(return_value=UNLIMITED)
-    from modules.uploads import importer
+    from app.workers import upload_importer as importer
 
     # No import worker: each queued batch is saved at once, in-process.
     # test_uploads.py covers the real queue.
@@ -297,7 +298,7 @@ async def send_sheet(client, name: str, sheet: list[list[str]], mapping=None) ->
 async def use_clickhouse(database: str) -> None:
     """Counts and delivery statuses live in ClickHouse: give the suite its own
     database there, emptied first. drop_clickhouse() removes it."""
-    from modules.analytics import clickhouse
+    from app.core import clickhouse
 
     clickhouse.DATABASE = "default"
     await clickhouse.execute(f"DROP DATABASE IF EXISTS {database}")
@@ -307,7 +308,7 @@ async def use_clickhouse(database: str) -> None:
 
 
 async def drop_clickhouse(database: str) -> None:
-    from modules.analytics import clickhouse
+    from app.core import clickhouse
 
     clickhouse.DATABASE = "default"
     await clickhouse.execute(f"DROP DATABASE IF EXISTS {database}")
@@ -316,9 +317,14 @@ async def drop_clickhouse(database: str) -> None:
 async def run_once(broadcast_id: int) -> None:
     """BroadcastWorkflow's steps for one broadcast, up to where the workflow would wait (a
     backoff, a pause) or finish. An error fails it, as the workflow does once retries run out."""
-    from modules.broadcasts import sender
-    from modules.temporal.workflows.broadcast_workflow import (
-        ACCOUNT_REASON, ALLOWANCE_RECHECK, FAILED_REASON, OVER_LIMIT_REASON, THROTTLE_BACKOFF)
+    from app.workers import broadcast_sender as sender
+    from app.temporal.workflows.broadcast_workflow import (
+        ACCOUNT_REASON,
+        ALLOWANCE_RECHECK,
+        FAILED_REASON,
+        OVER_LIMIT_REASON,
+        THROTTLE_BACKOFF,
+    )
 
     try:
         if problem := await sender.prepare(broadcast_id):
@@ -354,9 +360,9 @@ async def drain() -> None:
     """Run every due broadcast to its end, or to where its workflow would wait."""
     from sqlmodel import or_, select
 
-    from modules.broadcasts.model import Broadcast
-    from modules.db import engine
-    from modules.templates.model import utcnow
+    from app.models.broadcasts import Broadcast
+    from app.core.db import engine
+    from app.models.templates import utcnow
 
     while True:
         async with AsyncSession(engine) as session:
@@ -379,7 +385,7 @@ async def drain() -> None:
 
 async def broadcast_flow(client, stub, template_id, contact_ids, fail) -> None:
     # A template still in review must not be sendable, whatever the form says.
-    from modules.db import engine
+    from app.core.db import engine
 
     async with engine.begin() as conn:
         await conn.execute(
@@ -769,7 +775,7 @@ async def broadcast_flow(client, stub, template_id, contact_ids, fail) -> None:
 async def upload_flow(client, stub, template_id, fail) -> None:
     """Send to an upload: values come from the file's own row."""
     sheet = [["Name", "Phone", "Coupon"], ["Ada From File", "+919876543210", "ADA20"], ["Grace", "+919000000001", "GR30"]]
-    from modules.uploads import importer
+    from app.workers import upload_importer as importer
 
     held = []
     with patch.object(importer, "publish", AsyncMock(side_effect=held.append)):
@@ -814,7 +820,7 @@ async def create(client, **overrides) -> dict:
 
 
 async def lifecycle_flow(client, stub, template_id, contact_ids, fail) -> None:
-    from modules.db import engine
+    from app.core.db import engine
 
     # --- a dead worker's broadcast is picked up again ----------------------
     # Temporal retries the step on another worker; nothing in the row blocks it.
@@ -852,8 +858,8 @@ async def lifecycle_flow(client, stub, template_id, contact_ids, fail) -> None:
     accepted = sum(c["to"] not in {"919000000001"} for c in stub.calls)
     # Temporal unreachable: a paused workflow can't be woken, so Resume says so instead of a
     # success that never sends.
-    from modules.broadcasts import controller
-    with patch.object(controller, "start_broadcast", AsyncMock(return_value=False)):
+    from app.services import broadcasts as broadcast_service
+    with patch.object(broadcast_service, "start_broadcast", AsyncMock(return_value=False)):
         response = await client.post(f"/broadcasts/{paused_id}/retry")
     if response.status_code != 503:
         fail(f"Resume with Temporal unreachable should be 503, got {response.status_code}")
@@ -959,7 +965,7 @@ async def lifecycle_flow(client, stub, template_id, contact_ids, fail) -> None:
 
 
 async def opt_out_flow(client, stub, template_id, contact_ids, fail) -> None:
-    from modules.db import engine
+    from app.core.db import engine
 
     grace = "919000000001"
 
@@ -1085,7 +1091,7 @@ async def opt_out_flow(client, stub, template_id, contact_ids, fail) -> None:
 
 
 async def reminder_flow(client, stub, template_id, fail) -> None:
-    from modules.db import engine
+    from app.core.db import engine
 
     response = await client.post("/broadcasts", json={
         "name": "Reminder", "template_id": template_id, "contact_ids": SEEDED, "variables": VARIABLES,
@@ -1109,7 +1115,7 @@ async def reminder_flow(client, stub, template_id, fail) -> None:
 
     # Re-sending a completed parent's unknowns completes it again: still one reminder, pushed back
     # a full day so the newly sent get time to reply.
-    from modules.broadcasts import sender
+    from app.workers import broadcast_sender as sender
     async with engine.begin() as conn:
         await conn.execute(sql_text("UPDATE broadcasts SET run_after = NOW() + INTERVAL '1 hour' WHERE id = :id"),
                            {"id": child_id})
@@ -1135,7 +1141,7 @@ async def reminder_flow(client, stub, template_id, fail) -> None:
     async with engine.begin() as conn:
         await conn.execute(sql_text("UPDATE broadcasts SET status = 'SENDING' WHERE id = :id"), {"id": child_id})
     raised = False
-    with patch("modules.analytics.reports.states", AsyncMock(side_effect=RuntimeError("down"))):
+    with patch("app.repositories.reports.states", AsyncMock(side_effect=RuntimeError("down"))):
         try:
             await sender.send_chunk(child_id, None)
         except RuntimeError:
@@ -1167,7 +1173,7 @@ async def reminder_flow(client, stub, template_id, fail) -> None:
 
 
 async def seed() -> tuple[int, int, list[int]]:
-    from modules.db import engine
+    from app.core.db import engine
 
     # Numbers are unique: clear these two if an earlier run died before cleanup.
     async with engine.begin() as conn:
@@ -1175,7 +1181,7 @@ async def seed() -> tuple[int, int, list[int]]:
         await conn.execute(sql_text("DELETE FROM contacts WHERE phone_digits = ANY(:d)"), {"d": digits})
 
     async with AsyncSession(engine) as session:
-        role = await get_or_create_admin_role(session)
+        role = await RoleService(RoleRepository(session)).get_or_create_admin_role()
         assert role.id is not None
         user = User(**USER, password=hash_password(PASSWORD), role_id=role.id)
         session.add(user)
@@ -1216,8 +1222,8 @@ async def seed() -> tuple[int, int, list[int]]:
 
 async def drop_audiences(user_id: int) -> None:
     """Delete the Redis audiences of every upload this user made."""
-    from modules.db import engine
-    from modules.uploads import audience
+    from app.core.db import engine
+    from app.core import audience
 
     async with engine.connect() as conn:
         uploads = (await conn.execute(
@@ -1227,7 +1233,7 @@ async def drop_audiences(user_id: int) -> None:
 
 
 async def cleanup(user_id: int) -> None:
-    from modules.db import engine
+    from app.core.db import engine
 
     await drop_audiences(user_id)
     async with engine.begin() as conn:
@@ -1242,7 +1248,7 @@ async def cleanup(user_id: int) -> None:
 
 
 async def run() -> int:
-    # Set before main is imported, so _active_waba_id() and the seeded rows
+    # Set before main is imported, so active_waba_id() and the seeded rows
     # agree on which WABA this run belongs to.
     settings.meta_access_token = "stub-token"
     settings.meta_waba_id = f"waba-{RUN}"
@@ -1250,10 +1256,10 @@ async def run() -> int:
     settings.meta_use_mm_lite = True
     # Webhooks are signed with it; never rely on a developer .env having one.
     settings.meta_app_secret = "broadcasts-test-secret"
-    import main
+    from app import main
 
     skip_rabbitmq()
-    from modules.db import init_db
+    from app.core.db import init_db
 
     try:
         await init_db()

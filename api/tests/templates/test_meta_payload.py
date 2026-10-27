@@ -5,13 +5,13 @@ import sys
 
 from pydantic import ValidationError
 
-from modules.templates.meta_payload import (
+from app.utils.template_payload import (
     from_meta_components,
     merge_media_handles,
     to_meta_components,
     to_stored_components,
 )
-from modules.templates.schemas import TemplateCreate
+from app.schemas.templates import TemplateCreate
 
 BASE = {"name": "t", "language": "en_US"}
 

@@ -16,18 +16,21 @@ from sqlalchemy.engine import make_url
 from sqlmodel import SQLModel
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from modules.analytics import clickhouse
-from modules.auth.security import create_access_token
-from modules.broadcasts import controller, sender as broadcast_sender, queue as broadcast_queue
-from modules.contacts.model import Contact
-from modules.db.session import engine, init_db
-from modules.environment_variable_settings import settings
-from modules.inbox import pending, sender as inbox_sender
-from modules.templates.model import utcnow
-from modules.webhooks import worker as ingress
-from modules.whatsapp import client as whatsapp
-from modules.whatsapp.model import WhatsAppConnection
-from modules.uploads.model import Upload
+from app.core import clickhouse
+from app.core.security import create_access_token
+from app.workers import broadcast_sender
+from app.services import broadcasts as broadcast_service
+from app.core import queue as send_queue
+from app.models.contacts import Contact
+from app.core.db import engine, init_db
+from app.core.settings import settings
+from app.core import inbox_pending as pending
+from app.workers import inbox_sender
+from app.models.templates import utcnow
+from app.workers import webhook_worker as ingress
+from app.core import whatsapp_client as whatsapp
+from app.models.whatsapp import WhatsAppConnection
+from app.models.uploads import Upload
 from tests.broadcasts.test_broadcasts_api import seed, use_clickhouse, drop_clickhouse, UNLIMITED, VARIABLES
 
 
@@ -40,10 +43,10 @@ def percentiles(values):
 async def run(count, report):
     if make_url(settings.database_url).database != "openping_tests_inbox_load":
         raise RuntimeError("Use the isolated openping_tests_inbox_load database")
-    import main
+    from app import main
     settings.meta_waba_id, settings.meta_phone_number_id = "load-waba", "load-number"
     settings.meta_access_token, settings.meta_app_secret = "stub-only", "stub-only-secret"
-    from modules.whatsapp import connection as connections
+    from app.core import whatsapp_connection as connections
     connections._configured.meta_credentials_source = "database"  # the seeded connection row, never the developer .env
     settings.jwt_secret_key = "load-only-secret-with-at-least-32-bytes"
     settings.inbox_replies_enabled = True
@@ -70,7 +73,7 @@ async def run(count, report):
             session.add_all(contacts)
             await session.flush()
             await session.commit()
-            from modules.uploads import audience
+            from app.core import audience
             await audience.add(upload_id, [(c.id, {}) for c in contacts])
     calls, chat_times, publish_times, reads = 0, [], [], []
     async def broadcast_send(**kwargs):
@@ -93,7 +96,7 @@ async def run(count, report):
             before = time.perf_counter()
             await ingress.publish(raw)
             publish_times.append(time.perf_counter() - before)
-        channel = await broadcast_queue.get_channel()
+        channel = await send_queue.get_channel()
         queue = await ingress.declare(channel)
         backlog = queue.declaration_result.message_count
         async def consume_one():
@@ -108,8 +111,8 @@ async def run(count, report):
              patch.object(whatsapp, "send_template_message", side_effect=broadcast_send), \
              patch.object(whatsapp, "send_message", side_effect=chat_send), \
              patch.object(whatsapp, "get_sending_limits", new_callable=AsyncMock, return_value=UNLIMITED), \
-             patch.object(controller, "start_broadcast", new_callable=AsyncMock, return_value=False), \
-             patch.object(broadcast_queue, "publish_replies", new_callable=AsyncMock, return_value=True):
+             patch.object(broadcast_service, "start_broadcast", new_callable=AsyncMock, return_value=False), \
+             patch.object(send_queue, "publish_replies", new_callable=AsyncMock, return_value=True):
             backlog = await accept_and_drain()
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://load") as client:
                 client.cookies.set(settings.jwt_cookie_name, create_access_token(actor))
@@ -169,9 +172,9 @@ async def run(count, report):
                 report.write_text(json.dumps(result, indent=2) + "\n")
                 print(json.dumps(result, indent=2), flush=True)
     finally:
-        channel = await broadcast_queue.get_channel()
+        channel = await send_queue.get_channel()
         await channel.queue_delete(ingress.QUEUE)
-        await broadcast_queue.close()
+        await send_queue.close()
         await drop_clickhouse("openping_tests_inbox_load")
         await engine.dispose()
 

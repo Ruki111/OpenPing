@@ -7,12 +7,13 @@ import httpx
 from sqlalchemy import text
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from modules.auth.security import hash_password
+from app.core.security import hash_password
 
-from modules.contacts.parser import normalize_phone
-from modules.environment_variable_settings import settings
-from modules.user.model import User
-from modules.user_roles.service import get_or_create_admin_role
+from app.utils.contact_parser import normalize_phone
+from app.core.settings import settings
+from app.models.users import User
+from app.repositories.roles import RoleRepository
+from app.services.roles import RoleService
 from tests.broadcasts.test_broadcasts_api import PASSWORD, USER, cleanup, seed, skip_rabbitmq
 
 ADA = "919876543210"  # seeded by test_broadcasts_api.seed()
@@ -44,9 +45,9 @@ def check_phone_rules(check) -> None:
 async def run() -> int:
     if not settings.database_url.rsplit("/", 1)[-1].startswith("openping_tests"):
         raise RuntimeError("Set DATABASE_URL to the isolated openping_tests database")
-    import main
+    from app import main
     skip_rabbitmq()
-    from modules.db import engine, init_db
+    from app.core.db import engine, init_db
 
     failures = []
 
@@ -97,7 +98,7 @@ async def run() -> int:
 
         # 3. Another user sees the same contacts.
         async with AsyncSession(engine) as session:
-            role = await get_or_create_admin_role(session)
+            role = await RoleService(RoleRepository(session)).get_or_create_admin_role()
             session.add(User(**{**USER, "email": other_email}, password=hash_password(PASSWORD), role_id=role.id))
             await session.commit()
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://tests") as other:

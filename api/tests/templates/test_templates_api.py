@@ -22,11 +22,12 @@ import httpx
 from sqlalchemy import text as sql_text
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from modules.auth.security import hash_password
-from modules.environment_variable_settings import settings
-from modules.user.model import User
-from modules.user_roles.service import get_or_create_admin_role
-from modules.whatsapp import client as whatsapp
+from app.core.security import hash_password
+from app.core.settings import settings
+from app.models.users import User
+from app.repositories.roles import RoleRepository
+from app.services.roles import RoleService
+from app.core import whatsapp_client as whatsapp
 
 RUN = uuid4().hex[:8]
 PASSWORD = secrets.token_urlsafe(24)
@@ -249,7 +250,7 @@ async def without_meta(client, fail) -> None:
 
     # Components we cannot rebuild must block an edit rather than be dropped
     # from the live template on save.
-    from modules.db import engine
+    from app.core.db import engine
 
     async with engine.begin() as conn:
         await conn.execute(
@@ -290,7 +291,7 @@ async def with_meta(client, stub, fail) -> None:
     template_id = template["id"]
 
     # Meta only accepts edits once a template has left review.
-    from modules.db import engine
+    from app.core.db import engine
 
     async with engine.begin() as conn:
         await conn.execute(
@@ -414,10 +415,10 @@ async def identity(client, fail) -> None:
 async def create_owner() -> int:
     """Insert directly: public signup requires an empty workspace and could leave a
     known-password admin behind."""
-    from modules.db import engine
+    from app.core.db import engine
 
     async with AsyncSession(engine) as session:
-        role = await get_or_create_admin_role(session)
+        role = await RoleService(RoleRepository(session)).get_or_create_admin_role()
         assert role.id is not None
         user = User(
             **USER,
@@ -432,7 +433,7 @@ async def create_owner() -> int:
 
 
 async def cleanup(user_id: int) -> None:
-    from modules.db import engine
+    from app.core.db import engine
 
     async with engine.begin() as conn:
         await conn.execute(
@@ -447,16 +448,16 @@ async def run() -> int:
     # present in .env or the database. Never submit test templates upstream.
     settings.meta_access_token = ""
     settings.meta_waba_id = ""
-    import main
-    from modules.inbox import service as inbox_service
+    from app import main
+    from app.core import whatsapp_connection
 
     # Handlers read the stored connection per request; pin them to these test settings so a
     # real connection in this database is never loaded.
     async def offline_scope(session):
         return settings.meta_waba_id, settings.meta_phone_number_id, None
 
-    inbox_service.active_scope = offline_scope
-    from modules.db import init_db
+    whatsapp_connection.active_scope = offline_scope
+    from app.core.db import init_db
 
     try:
         await init_db()

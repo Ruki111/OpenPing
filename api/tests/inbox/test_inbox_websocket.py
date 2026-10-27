@@ -14,19 +14,21 @@ import uvicorn
 from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed, InvalidStatus
 
-from modules.auth.security import create_access_token, create_email_verification_token
-from modules.db.session import engine, init_db
-from modules.environment_variable_settings import settings
-from modules.inbox import realtime, route
-from modules.inbox.model import Conversation
-from modules.inbox.service import changed
-from modules.middlewares.auth import AuthenticationMiddleware
-from modules.templates.model import utcnow
-from modules.user.model import User
-from modules.user_roles.enums import UserRoleType
-from modules.user_roles.model import Role
-from modules.whatsapp import connection as connections
-from modules.whatsapp.model import WhatsAppConnection
+from app.core.security import create_access_token, create_email_verification_token
+from app.core.db import engine, init_db
+from app.core.settings import settings
+from app.workers import inbox_realtime as realtime
+from app.routers import inbox as route
+from app.controllers import inbox as controller
+from app.models.inbox import Conversation
+from app.services.inbox import changed
+from app.middlewares.auth import AuthenticationMiddleware
+from app.models.templates import utcnow
+from app.models.users import User
+from app.models.role_enums import UserRoleType
+from app.models.roles import Role
+from app.core import whatsapp_connection as connections
+from app.models.whatsapp import WhatsAppConnection
 
 
 async def event(ws):
@@ -56,7 +58,7 @@ async def run():
     database = make_url(settings.database_url).database or ""
     if not database.startswith("openping_tests_ws_"):
         raise RuntimeError("Use a fresh isolated openping_tests_ws_* database")
-    realtime.AUTH_INTERVAL = 1
+    controller.AUTH_INTERVAL = 1
     settings.jwt_secret_key = "websocket-tests-secret-at-least-32-characters"
     settings.frontend_url = "https://app.test"
     settings.meta_waba_id, settings.meta_phone_number_id = "ws-waba", "ws-number"
@@ -82,7 +84,6 @@ async def run():
 
     app = FastAPI()
     app.add_middleware(AuthenticationMiddleware)
-    app.include_router(realtime.router)
     app.include_router(route.router)
     listener = asyncio.create_task(realtime.notifications.run())
     second = realtime.InboxNotifications()

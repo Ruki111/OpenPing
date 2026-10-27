@@ -56,7 +56,7 @@ services:
       timeout: 5s
       retries: 10
 
-  # Who is in each upload, until its broadcasts are done (api/modules/uploads/audience.py).
+  # Who is in each upload, until its broadcasts are done (api/app/core/audience.py).
   # It's the only copy of that list, so nothing may be evicted (noeviction: a
   # full Redis refuses writes instead of dropping keys) and every write is on
   # disk within a second (appendonly).
@@ -116,7 +116,7 @@ services:
   # No hot reload: restart it after changing workflow or activity code.
   flow-worker:
     build: ./api
-    command: ["uv", "run", "python", "-m", "modules.temporal.workers.flow_worker"]
+    command: ["uv", "run", "python", "-m", "app.temporal.workers.flow_worker"]
     env_file:
       - ./api/.env
     environment:

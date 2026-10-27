@@ -3,8 +3,9 @@ database. Run: .venv/bin/python -m tests.analytics.test_clickhouse_schema."""
 
 import asyncio
 
-from modules.analytics import clickhouse, reports
-from modules.environment_variable_settings import settings
+from app.core import clickhouse
+from app.repositories import reports
+from app.core.settings import settings
 
 ROW = {
     "broadcast_id": 2, "contact_id": 3, "phone_number_id": "pnid",

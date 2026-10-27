@@ -9,11 +9,11 @@ from unittest.mock import AsyncMock, patch
 import httpx
 from sqlalchemy import text
 
-from modules.analytics import clickhouse
-from modules.broadcasts import sender
-from modules.environment_variable_settings import settings
-from modules.whatsapp import client as whatsapp
-from modules.broadcasts.controller import delivery_outcome
+from app.core import clickhouse
+from app.workers import broadcast_sender as sender
+from app.core.settings import settings
+from app.core import whatsapp_client as whatsapp
+from app.services.broadcasts import delivery_outcome
 from tests.broadcasts.test_broadcasts_api import (
     PASSWORD, RUN, USER, VARIABLES, SendStub, cleanup, drain, post_webhook,
     seed, skip_rabbitmq, webhook_statuses,
@@ -30,9 +30,9 @@ async def run() -> int:
     settings.meta_waba_id = f"waba-{RUN}"
     settings.meta_phone_number_id = f"pnid-{RUN}"
     settings.meta_app_secret = "report-test-secret"
-    import main
+    from app import main
     skip_rabbitmq()
-    from modules.db import engine, init_db
+    from app.core.db import engine, init_db
 
     await init_db()
     clickhouse.DATABASE = "default"

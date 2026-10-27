@@ -1,11 +1,19 @@
 """Offline: message steps' settings, problems and Cloud API payloads.
 uv run python -m tests.flows.test_flow_messages"""
-from modules.flow_workflow.media import webp_info
-from modules.flow_workflow.messages import (MEDIA_REF, ContactInfo, build_message, classify_reply, quick_reply_payload, render,
-                                           reply_of, saved_answer)
-from modules.flow_workflow.node_catalog import NODE_CATALOG
-from modules.flow_workflow.schemas import FlowGraph
-from modules.temporal.activities.send_session_message import SendSessionMessageInput, _graph
+from app.utils.flow_media import webp_info
+from app.utils.flow_messages import (
+    MEDIA_REF,
+    ContactInfo,
+    build_message,
+    classify_reply,
+    quick_reply_payload,
+    render,
+    reply_of,
+    saved_answer,
+)
+from app.utils.node_catalog import NODE_CATALOG
+from app.schemas.flows import FlowGraph
+from app.temporal.activities.send_session_message import SendSessionMessageInput, _graph
 
 
 def problems(node_type, **props):
@@ -309,7 +317,7 @@ def wait_routing():
 
     from temporalio.service import RPCError, RPCStatusCode
 
-    from modules.flow_workflow import trigger
+    from app.services import flow_trigger as trigger
 
     class Wait:
         def __init__(self, workflow_id):

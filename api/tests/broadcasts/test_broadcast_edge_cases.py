@@ -9,11 +9,11 @@ import httpx
 from sqlalchemy import text
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from modules.broadcasts import sender
-from modules.db.session import engine
-from modules.environment_variable_settings import settings
-from modules.whatsapp import client as whatsapp
-from modules.contacts.model import Contact
+from app.workers import broadcast_sender as sender
+from app.core.db import engine
+from app.core.settings import settings
+from app.core import whatsapp_client as whatsapp
+from app.models.contacts import Contact
 from tests.broadcasts.test_broadcasts_api import (
     PASSWORD, RUN, USER, VARIABLES, SendStub, cleanup, drain, post_webhook,
     seed, skip_rabbitmq, use_clickhouse, drop_clickhouse, webhook_statuses,
@@ -27,9 +27,9 @@ async def run():
     settings.meta_waba_id = f"waba-{RUN}"
     settings.meta_phone_number_id = f"phone-{RUN}"
     settings.meta_app_secret = "edge-case-test-secret"
-    import main
+    from app import main
     skip_rabbitmq()
-    from modules.db import init_db
+    from app.core.db import init_db
 
     await asyncio.gather(init_db(), init_db())
     await use_clickhouse("openping_tests_edge")
@@ -181,7 +181,7 @@ async def run():
                     # The name lives on the contact and on the upload's row for it.
                     await conn.execute(text("UPDATE contacts SET name='' WHERE id=:id"), {"id": missing["contact_id"]})
                     upload_id = (await conn.execute(text("SELECT upload_id FROM broadcasts WHERE id=:b"), {"b": mixed_id})).scalar_one()
-                from modules.uploads import audience
+                from app.core import audience
                 await audience._redis().hset(audience._keys(upload_id)[1], missing["contact_id"], "{}")
                 stub.calls.clear()
                 stub.fail_for = {permanent["phone"]}
