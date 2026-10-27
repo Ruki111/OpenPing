@@ -14,7 +14,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from modules.analytics import clickhouse
 from modules.contacts.model import OptOut
-from modules.broadcasts.queue import get_channel
+from modules.messages.queue import get_channel
 from modules.db.session import engine
 from modules.environment_variable_settings import settings
 from modules.inbox.service import inbound, lock, provider_time

@@ -10,7 +10,7 @@ from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from modules.broadcasts.model import Broadcast
-from modules.broadcasts.queue import declare_send_queue
+from modules.messages.queue import declare_send_queue
 from modules.db.session import engine
 from modules.environment_variable_settings import settings
 

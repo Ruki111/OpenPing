@@ -4,7 +4,7 @@ Run: python -m tests.broadcasts.test_broadcast_payload."""
 import sys
 from types import SimpleNamespace
 
-from modules.broadcasts.payload import (
+from modules.messages.payload import (
     MissingValue,
     build_components,
     missing_variables,

@@ -10,12 +10,15 @@ from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from modules.contacts.model import OptOut
-from modules.broadcasts.payload import MissingValue, build_components
+from modules.messages.payload import MissingValue, build_components
 from modules.contacts.model import Contact
 from modules.db.session import engine
 from modules.environment_variable_settings import settings
 from modules.inbox import pending, storage
-from modules.inbox.coordinator import sender_turn
+from modules.messages import allowance
+from modules.messages import queue as send_queue
+from modules.messages.coordinator import sender_turn
+from modules.messages.pacing import pace
 from modules.inbox.model import Conversation, MediaAsset, MessageKey
 from modules.inbox.service import active_scope, changed, project, scoped_conversation, stable
 from modules.templates.model import Template, utcnow
@@ -138,8 +141,7 @@ async def stage(session, cid, actor, body):
     except pending.RedisError as error:
         await fail(session, key, "The reply could not be queued. Send it again.")
         raise RuntimeError("Reply waiting list unavailable") from error
-    from modules.broadcasts.queue import publish_replies
-    await publish_replies(key.phone_number_id)
+    await send_queue.publish_replies(key.phone_number_id)
     return key
 
 
@@ -303,7 +305,6 @@ async def prepare(session, key, conversation, client):
         return None
     business_initiated = content["type"] == "template" and (conversation.last_inbound_at is None or conversation.last_inbound_at <= utcnow() - timedelta(hours=24))
     if business_initiated:
-        from modules.broadcasts import allowance
         room = await allowance.check(key.phone_number_id, 1)
         if room.status in {"wait", "over"}:
             await fail(session, key, "The number's daily limit for business-initiated messages is reached. Send it again later.")
@@ -324,7 +325,6 @@ async def prepare(session, key, conversation, client):
             return None
         payload[content["type"]] = {k: v for k, v in payload[content["type"]].items() if k != "asset_id"}
         payload[content["type"]]["id"] = provider_id
-    from modules.broadcasts.pacing import pace
     speed = await pace(key.phone_number_id)
     await speed.limiter.acquire()
     # Pacing waits can outlive admission permission.

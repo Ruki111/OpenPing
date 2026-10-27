@@ -1,6 +1,7 @@
 """Bounded, scoped ClickHouse reads and immutable content/event writes."""
 import json
 from modules.analytics import clickhouse
+from modules.messages.errors import ERROR_LABELS
 
 SCHEMA = (
     """CREATE TABLE IF NOT EXISTS inbox_template_usage (
@@ -82,7 +83,6 @@ def status(event):
 def reason(event):
     """Why a reply failed, as the thread shows it: a label for known Meta codes, else Meta's own
     words. A failed webhook carries them in errors[]; a refused send under response.error.error."""
-    from modules.broadcasts.controller import ERROR_LABELS
     event = event if isinstance(event, dict) else {}
     errors = event.get("errors")
     if isinstance(errors, list) and errors and isinstance(errors[0], dict):

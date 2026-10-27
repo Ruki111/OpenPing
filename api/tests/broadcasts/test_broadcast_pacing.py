@@ -10,7 +10,8 @@ import httpx
 from sqlalchemy import text
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from modules.broadcasts import pacing, sender
+from modules.broadcasts import sender
+from modules.messages import pacing
 from modules.contacts.model import Contact
 from modules.environment_variable_settings import settings
 from modules.templates.model import utcnow
@@ -120,7 +121,7 @@ async def run() -> int:
                 # 230 distinct recipients in the rolling window; duplicate events count once and 50
                 # older recipients are excluded.
                 from modules.analytics import clickhouse
-                from modules.broadcasts import allowance
+                from modules.messages import allowance
 
                 def accepted(broadcast_id, contact_id, when):
                     return {"broadcast_id": broadcast_id, "contact_id": contact_id,

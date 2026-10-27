@@ -9,7 +9,7 @@ import httpx
 
 from modules.environment_variable_settings import settings
 from modules.analytics import clickhouse
-from modules.broadcasts import pacing
+from modules.messages import pacing
 
 logger = logging.getLogger(__name__)
 

@@ -14,9 +14,10 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from modules.analytics import clickhouse, reports
 from modules.analytics.model import RANKS
-from modules.broadcasts import allowance, pacing
+from modules.messages import allowance, pacing
+from modules.messages.coordinator import sender_turn
 from modules.broadcasts.model import Broadcast, blocks
-from modules.broadcasts.payload import MissingValue, build_components, render_text
+from modules.messages.payload import MissingValue, build_components, render_text
 from modules.contacts.model import Contact, OptOut, phone_digits
 from modules.db.session import engine
 from modules.environment_variable_settings import settings
@@ -499,7 +500,6 @@ async def send_chunk(broadcast_id: int, budget: int | None) -> tuple[str, int]:
     when the row says an operator stopped it; counted is what Meta may
     count against the daily limit. Raises if ClickHouse or Redis fails, so Temporal retries; the
     retry recovers whatever this attempt left in flight."""
-    from modules.inbox.coordinator import sender_turn
     from modules.inbox.sender import drain
     async with AsyncSession(engine) as session:
         broadcast = await session.get(Broadcast, broadcast_id)

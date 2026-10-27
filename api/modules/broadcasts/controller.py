@@ -12,19 +12,22 @@ from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from modules.analytics import reports
-from modules.broadcasts import allowance
 from modules.broadcasts.model import Broadcast, blocks
-from modules.broadcasts.payload import (
+from modules.broadcasts.queue import signal_broadcast, start_broadcast
+from modules.broadcasts.schemas import BroadcastCreate, BroadcastPreview, BroadcastTest
+from modules.contacts.model import Contact, OptOut, phone_digits
+from modules.environment_variable_settings import settings
+from modules.messages import allowance
+from modules.messages.coordinator import sender_turn
+from modules.messages.errors import ERROR_LABELS
+from modules.messages.pacing import pace
+from modules.messages.payload import (
     MissingValue,
     build_components,
     missing_variables,
     required_variables,
     unsupported_reason,
 )
-from modules.broadcasts.queue import signal_broadcast, start_broadcast
-from modules.broadcasts.schemas import BroadcastCreate, BroadcastPreview, BroadcastTest
-from modules.contacts.model import Contact, OptOut, phone_digits
-from modules.environment_variable_settings import settings
 from modules.middlewares import current_user_id
 from modules.templates.repository import TemplateRepository, waba_scope
 from modules.templates.service import TemplateService
@@ -39,25 +42,6 @@ logger = logging.getLogger(__name__)
 # Meta will not send an unapproved template, and a broadcast is the wrong
 # place to find that out.
 _SENDABLE_STATUS = "APPROVED"
-
-# What a Meta error code means to the person reading the report. Only codes
-# with something actionable to say — anything else shows Meta's own text.
-ERROR_LABELS = {
-    10: "Meta denied sending for this WhatsApp Business Account — check the token's WABA access and sending-number registration",
-    130429: "Meta's throughput limit was hit — send again shortly",
-    131026: "Not deliverable — the number may not be on WhatsApp",
-    131047: "More than 24 hours since this person last messaged you",
-    131053: "WhatsApp could not download the attachment — upload the file instead of using this URL",
-    131048: "Too many of your recent messages were reported as spam",
-    131049: "Meta capped marketing messages to this person — retry after 24 hours",
-    131050: "This person stopped marketing messages from you",
-    131056: "Too many messages to this number in a short time",
-    132000: "The number of variables does not match the template",
-    132001: "The template does not exist in this language, or is not approved",
-    132015: "Meta paused this template for low quality",
-    132016: "Meta disabled this template for low quality",
-}
-
 
 def error_label(recipient: dict) -> str | None:
     """`recipient` is a recipient row dict (see _recipients)."""
@@ -493,8 +477,6 @@ async def send_test(request: Request, body: BroadcastTest, session: AsyncSession
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error)
         ) from error
 
-    from modules.inbox.coordinator import sender_turn
-    from modules.broadcasts.pacing import pace
     try:
         async with sender_turn(settings.meta_phone_number_id) as held:
             if not held:

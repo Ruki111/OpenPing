@@ -221,9 +221,9 @@ async def run() -> int:
                     await asyncio.gather(worker, return_exceptions=True)
                     channel = await importer.get_channel()
                     await channel.queue_delete(importer.QUEUE)
-                    from modules.broadcasts import queue as broadcast_queue
+                    from modules.messages import queue as send_queue
 
-                    await broadcast_queue.close()
+                    await send_queue.close()
 
             listed = (await client.get("/contacts/uploads")).json()["uploads"]
             check("GET /contacts/uploads lists them newest first", listed[0]["id"] == queued["id"])

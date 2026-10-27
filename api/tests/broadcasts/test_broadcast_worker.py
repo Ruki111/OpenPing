@@ -37,6 +37,7 @@ from temporalio.worker import Worker
 from modules.analytics import clickhouse, reports
 from modules.auth.security import hash_password
 from modules.broadcasts import consumer, queue, sender
+from modules.messages import queue as send_queue
 from modules.temporal import client as temporal_client
 from modules.temporal.activities.broadcast import ACTIVITIES
 from modules.temporal.workflows.broadcast_workflow import BroadcastWorkflow
@@ -407,12 +408,12 @@ async def test_dead_letter_and_temporal_down() -> None:
     connection = await aio_pika.connect_robust(settings.rabbitmq_url)
     try:
         channel = await connection.channel()
-        dead = await channel.declare_queue(queue.DEAD_LETTER_QUEUE, durable=True)
+        dead = await channel.declare_queue(send_queue.DEAD_LETTER_QUEUE, durable=True)
         await dead.purge()
         await consumer.consume(connection, NUMBER_A)
-        await queue.declare_send_queue(channel, NUMBER_A)
+        await send_queue.declare_send_queue(channel, NUMBER_A)
         for body in (b"not json", b'{"broadcast_id": 1}'):
-            await channel.default_exchange.publish(aio_pika.Message(body), routing_key=queue.queue_name(NUMBER_A))
+            await channel.default_exchange.publish(aio_pika.Message(body), routing_key=send_queue.queue_name(NUMBER_A))
         await asyncio.sleep(1)
         bodies = []
         while message := await dead.get(timeout=5, fail=False):
@@ -444,7 +445,7 @@ async def cleanup(user_id: int) -> None:
     async with connection:
         channel = await connection.channel()
         for number in (NUMBER_A, NUMBER_B, f"pnid-x-{RUN}"):
-            await channel.queue_delete(queue.queue_name(number))
+            await channel.queue_delete(send_queue.queue_name(number))
 
 
 async def worker() -> None:
@@ -502,7 +503,7 @@ async def main() -> int:
         await test_dead_letter_and_temporal_down()
     finally:
         whatsapp.send_template_message = original_send
-        await queue.close()
+        await send_queue.close()
         await env.shutdown()
         await cleanup(user_id)
         clickhouse.DATABASE = "default"

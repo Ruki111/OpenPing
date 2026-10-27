@@ -18,7 +18,8 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from modules.analytics import clickhouse
 from modules.auth.security import create_access_token
-from modules.broadcasts import controller, sender as broadcast_sender, queue as broadcast_queue
+from modules.broadcasts import controller, sender as broadcast_sender
+from modules.messages import queue as send_queue
 from modules.contacts.model import Contact
 from modules.db.session import engine, init_db
 from modules.environment_variable_settings import settings
@@ -93,7 +94,7 @@ async def run(count, report):
             before = time.perf_counter()
             await ingress.publish(raw)
             publish_times.append(time.perf_counter() - before)
-        channel = await broadcast_queue.get_channel()
+        channel = await send_queue.get_channel()
         queue = await ingress.declare(channel)
         backlog = queue.declaration_result.message_count
         async def consume_one():
@@ -109,7 +110,7 @@ async def run(count, report):
              patch.object(whatsapp, "send_message", side_effect=chat_send), \
              patch.object(whatsapp, "get_sending_limits", new_callable=AsyncMock, return_value=UNLIMITED), \
              patch.object(controller, "start_broadcast", new_callable=AsyncMock, return_value=False), \
-             patch.object(broadcast_queue, "publish_replies", new_callable=AsyncMock, return_value=True):
+             patch.object(send_queue, "publish_replies", new_callable=AsyncMock, return_value=True):
             backlog = await accept_and_drain()
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://load") as client:
                 client.cookies.set(settings.jwt_cookie_name, create_access_token(actor))
@@ -169,9 +170,9 @@ async def run(count, report):
                 report.write_text(json.dumps(result, indent=2) + "\n")
                 print(json.dumps(result, indent=2), flush=True)
     finally:
-        channel = await broadcast_queue.get_channel()
+        channel = await send_queue.get_channel()
         await channel.queue_delete(ingress.QUEUE)
-        await broadcast_queue.close()
+        await send_queue.close()
         await drop_clickhouse("openping_tests_inbox_load")
         await engine.dispose()
 

@@ -9,7 +9,7 @@ from datetime import timedelta
 import aio_pika
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from modules.broadcasts.queue import get_channel
+from modules.messages.queue import get_channel
 from modules.contacts.model import phone_digits
 from modules.contacts.repository import ContactRepository
 from modules.contacts.parser import read_rows

@@ -25,7 +25,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from modules.analytics import clickhouse
 from modules.auth.security import create_access_token
-from modules.broadcasts import queue as broadcast_queue
+from modules.messages import queue as send_queue
 from modules.db.session import engine, init_db
 from modules.environment_variable_settings import settings
 from modules.inbox import pending, sender, storage, worker as jobs
@@ -129,7 +129,7 @@ async def run():
         with patch.object(whatsapp, "_request", new_callable=AsyncMock, side_effect=AssertionError("Unexpected real Meta call")), \
              patch.object(whatsapp, "get_sending_limits", new_callable=AsyncMock, return_value=UNLIMITED), \
              patch.object(whatsapp, "send_message", side_effect=meta_send), \
-             patch.object(broadcast_queue, "publish_replies", new_callable=AsyncMock, return_value=True) as publish_job:
+             patch.object(send_queue, "publish_replies", new_callable=AsyncMock, return_value=True) as publish_job:
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://tests") as client:
                 check("unauthenticated inbox access is rejected", (await client.get("/inbox/conversations")).status_code == 401)
                 client.cookies.set(settings.jwt_cookie_name, create_access_token(actor))
@@ -139,7 +139,7 @@ async def run():
                     check("broker outage returns 503", (await post(client, payload(fixture))).status_code == 503)
                 response = await post(client, payload(fixture))
                 check("signed fixture is confirmed by RabbitMQ", response.status_code == 200)
-                channel = await broadcast_queue.get_channel()
+                channel = await send_queue.get_channel()
                 queue = await ingress.declare(channel)
                 queued = await queue.get(timeout=5)
                 env = json.loads(queued.body)
@@ -151,8 +151,8 @@ async def run():
                     except RuntimeError:
                         await queued.nack(requeue=True)
                 # Simulate a worker restart by closing its broker connection and redelivering.
-                await broadcast_queue.close()
-                channel = await broadcast_queue.get_channel()
+                await send_queue.close()
+                channel = await send_queue.get_channel()
                 queue = await ingress.declare(channel)
                 queued = await queue.get(timeout=5)
                 await ingress.process(json.loads(queued.body))
@@ -502,10 +502,10 @@ async def run():
         Path("/tmp/openping-inbox-results.json").write_text(json.dumps(checks, indent=2))
     finally:
         try:
-            channel = await broadcast_queue.get_channel()
+            channel = await send_queue.get_channel()
             await channel.queue_delete(ingress.QUEUE)
         finally:
-            await broadcast_queue.close()
+            await send_queue.close()
             await drop_clickhouse("openping_tests_inbox")
             temp.cleanup()
             await engine.dispose()

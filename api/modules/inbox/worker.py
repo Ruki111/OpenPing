@@ -10,6 +10,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from modules.db.session import engine
 from modules.environment_variable_settings import settings
 from modules.inbox import pending
+from modules.messages import queue as send_queue
 from modules.inbox.model import Conversation, MediaAsset, MessageKey
 from modules.inbox.service import active_scope, changed
 from modules.templates.model import utcnow
@@ -25,8 +26,7 @@ async def nudge_replies():
     async with AsyncSession(engine) as session:
         _, number, _ = await active_scope(session)
     if number and await pending.waiting(number):
-        from modules.broadcasts.queue import publish_replies
-        await publish_replies(number)
+        await send_queue.publish_replies(number)
 
 
 async def download_due():

@@ -9,7 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from modules.analytics import clickhouse
 from modules.auth.route import router as auth_router
 from modules.broadcasts import consumer as broadcast_consumer
-from modules.broadcasts import queue as broadcast_queue
+from modules.messages import queue as send_queue
 from modules.broadcasts.route import router as broadcasts_router
 from modules.contacts.route import router as contacts_router
 from modules.flow_workflow.route import router as flows_router
@@ -56,7 +56,7 @@ async def lifespan(app: FastAPI):
         task.cancel()
         with suppress(asyncio.CancelledError):
             await task
-    await broadcast_queue.close()
+    await send_queue.close()
 
 
 app = FastAPI(lifespan=lifespan)
