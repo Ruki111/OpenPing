@@ -1,9 +1,8 @@
 """Signed intake waits for RabbitMQ confirmation; webhooks.worker handles durable processing."""
 
-import hashlib
-import hmac
 import logging
 
+import whatsapp_sdk
 from fastapi import HTTPException, Request, Response, status
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -21,11 +20,8 @@ def verify_subscription(mode: str | None, token: str | None, challenge: str | No
             detail="WhatsApp is not connected",
         )
 
-    # Bytes, not str: compare_digest raises TypeError on non-ASCII strings,
-    # and this value comes straight off the query string.
-    if mode != "subscribe" or not hmac.compare_digest(
-        (token or "").encode(), settings.meta_webhook_verify_token.encode()
-    ):
+    params = {"hub.mode": mode, "hub.verify_token": token}
+    if whatsapp_sdk.verify_challenge(params, settings.meta_webhook_verify_token) is None:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail="Verification failed"
         )
@@ -54,13 +50,7 @@ def verify_signature(raw_body: bytes, signature_header: str | None, *, app_secre
             detail="Missing X-Hub-Signature-256",
         )
 
-    expected = hmac.new(
-        app_secret.encode(), raw_body, hashlib.sha256
-    ).hexdigest()
-
-    if not hmac.compare_digest(
-        expected.encode(), signature_header.split("=", 1)[1].encode()
-    ):
+    if not whatsapp_sdk.verify_signature(app_secret, raw_body, signature_header):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid signature"
         )
