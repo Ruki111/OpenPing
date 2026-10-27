@@ -10,6 +10,7 @@ with workflow.unsafe.imports_passed_through():
     from modules.flow_workflow.messages import classify_reply, saved_answer
     from modules.flow_workflow.node_catalog import NODE_CATALOG, WAIT_TIMEOUTS
     from modules.temporal.activities.flow_waits import RegisterWaitInput, clear_wait, register_wait
+    from modules.temporal.activities.one_time_code import one_time_code
     from modules.temporal.activities.send_session_message import (
         SendSessionMessageInput,
         send_session_message,
@@ -197,7 +198,7 @@ class FlowWorkflow:
         props = node["properties"]
         if props.get("code_source") == "generate":
             # A fresh one-time password for this run, kept for later steps as {{vars.<save_as>}}.
-            code = "".join(str(workflow.random().randint(0, 9)) for _ in range(int(props["code_length"])))
+            code = await workflow.execute_activity(one_time_code, int(props["code_length"]), **ACTIVITY_OPTIONS)
             props = {**props, "code": code}
             if props["save_as"]:
                 self._saved[props["save_as"]] = code

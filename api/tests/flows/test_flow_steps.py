@@ -11,6 +11,7 @@ from temporalio.worker import Worker
 
 from modules.flow_workflow.node_catalog import WAIT_TIMEOUTS
 from modules.temporal.activities.flow_waits import RegisterWaitInput
+from modules.temporal.activities.one_time_code import one_time_code
 from modules.temporal.activities.send_session_message import SendSessionMessageInput
 from modules.temporal.activities.send_template_message import SendTemplateMessageInput
 from modules.temporal.activities.trigger_nodes.keyword_trigger import keyword_trigger
@@ -96,7 +97,7 @@ async def main():
     # A real-time server: the time-skipping one moves its clock while idle, which moves the window.
     async with await WorkflowEnvironment.start_local() as env:
         async with Worker(env.client, task_queue="test", workflows=[FlowWorkflow],
-                          activities=[keyword_trigger, fake_session, fake_template, fake_register_wait, fake_clear_wait]):
+                          activities=[keyword_trigger, fake_session, fake_template, fake_register_wait, fake_clear_wait, one_time_code]):
             now, stale = 0, 25
             # Sent: "out" is followed; quoting passes the trigger's wamid.
             g = flow(text_node("a", "Hello", reply_to_trigger=True), text_node("b", "Next"), text_node("c", "Oops"),

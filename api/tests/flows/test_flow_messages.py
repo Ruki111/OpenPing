@@ -450,6 +450,8 @@ def templates():
     assert code == [{"type": "body", "parameters": [{"type": "text", "text": "A/12"}]},
                     {"type": "button", "sub_type": "url", "index": "0", "parameters": [{"type": "text", "text": "A/12"}]}]
     assert problems("send_template_otp", template_name="t", language_code="en", code_source="variable") == ["add the code"]
+    assert problems("send_template_otp", template_name="t", language_code="en", code_source="variable", code="1234567890123456") == [
+        "the code can be at most 15 characters"]
     assert ports("send_template_otp") == ("out", "error")
 
     # What still has to be filled in before going live.

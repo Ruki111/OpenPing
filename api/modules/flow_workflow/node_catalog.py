@@ -781,6 +781,8 @@ class SendOtpProperties(SendTemplateMessageProperties):
             return out
         if self.code_source == "variable" and not self.code.strip():
             out.append("add the code")
+        elif self.code_source == "variable" and not VARIABLE.search(self.code) and len(self.code.strip()) > COUPON_MAX:
+            out.append(f"the code can be at most {COUPON_MAX} characters")
         out += _unknown_variables(self.code) if self.code_source == "variable" else []
         if self.code_source == "generate" and self.save_as and not SAVE_AS.fullmatch(self.save_as):
             out.append("an answer's name starts with a lower-case letter and has only lower-case letters, digits and _")
