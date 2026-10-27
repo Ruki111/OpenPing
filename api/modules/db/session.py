@@ -1,3 +1,5 @@
+import hashlib
+import json
 from collections.abc import AsyncGenerator
 
 from sqlalchemy import text
@@ -205,6 +207,12 @@ async def init_db() -> None:
         await conn.run_sync(SQLModel.metadata.create_all)
         for statement in _COLUMN_ADDITIONS:
             await conn.execute(text(statement))
+
+
+async def lock(session: AsyncSession, *parts) -> None:
+    # Transaction-scoped cross-process lock. Fixed digest, never Python hash().
+    key = int.from_bytes(hashlib.sha256(json.dumps(parts).encode()).digest()[:8], "big", signed=True)
+    await session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": key})
 
 
 async def get_session() -> AsyncGenerator[AsyncSession, None]:

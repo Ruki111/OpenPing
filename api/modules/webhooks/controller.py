@@ -318,7 +318,7 @@ async def receive_event(request: Request, session: AsyncSession) -> dict:
         if len(raw) > settings.webhook_max_bytes:
             raise HTTPException(413, "Webhook body exceeds configured limit")
     body = bytes(raw)
-    from modules.inbox.service import active_scope
+    from modules.whatsapp.connection import active_scope
     from modules.whatsapp.connection import uses_environment
     waba, number, connection = await active_scope(session)
     if not waba or not number:

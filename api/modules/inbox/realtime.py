@@ -8,15 +8,13 @@ from urllib.parse import urlsplit
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from jwt import InvalidTokenError
-from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from modules.auth.security import decode_access_token
 from modules.db.session import engine
 from modules.environment_variable_settings import settings
-from modules.inbox.service import active_scope
-from modules.user.model import User
-from modules.user_roles.model import Role
+from modules.user.repository import UserRepository
+from modules.whatsapp.connection import active_scope
 
 logger = logging.getLogger(__name__)
 CHANNEL = "openping_inbox"
@@ -126,9 +124,7 @@ def allowed_origin(websocket):
 async def authorized_scope(token):
     user_id = decode_access_token(token)
     async with AsyncSession(engine) as session:
-        user = (await session.exec(select(User.id).join(Role, User.role_id == Role.id)
-                                   .where(User.id == user_id))).first()
-        if user is None:
+        if not await UserRepository(session).exists_with_role(user_id):
             raise InvalidTokenError("Account no longer exists")
         waba, number, _ = await active_scope(session)
         if not waba or not number:

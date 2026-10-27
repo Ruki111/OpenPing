@@ -4,17 +4,17 @@ import asyncio
 from datetime import timedelta
 import logging
 
-from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from modules.db.session import engine
 from modules.environment_variable_settings import settings
 from modules.inbox import pending
 from modules.messages import queue as send_queue
-from modules.inbox.model import Conversation, MediaAsset, MessageKey
+from modules.inbox.repository import InboxRepository
 from modules.inbox.service import active_scope, changed
 from modules.templates.model import utcnow
 from modules.whatsapp import client as whatsapp
+from modules.whatsapp.connection import uses_environment
 
 logger = logging.getLogger(__name__)
 
@@ -34,14 +34,14 @@ async def download_due():
     that dies mid-download leaves it for another to pick up."""
     from modules.inbox.media import retrieve
     async with AsyncSession(engine, expire_on_commit=False) as session:
-        asset = (await session.exec(select(MediaAsset).where(MediaAsset.state == "PENDING", MediaAsset.due_at <= utcnow())
-            .order_by(MediaAsset.due_at).limit(1).with_for_update(skip_locked=True))).first()
+        repo = InboxRepository(session)
+        asset = await repo.claim_due_download()
         if not asset:
             return False
         asset.attempts += 1
         asset.due_at = utcnow() + timedelta(minutes=5)
-        session.add(asset)
-        await session.commit()
+        repo.add(asset)
+        await repo.commit()
     try:
         values, retry = await retrieve(asset), False
     except asyncio.CancelledError:
@@ -52,17 +52,18 @@ async def download_due():
         logger.warning("Download of asset %s failed (%s), retry=%s", asset.id, type(error).__name__, retry)
         values = {"due_at": utcnow() + timedelta(seconds=min(300, 2 ** asset.attempts))} if retry else {"state": "FAILED"}
     async with AsyncSession(engine) as session:
-        asset = (await session.exec(select(MediaAsset).where(MediaAsset.id == asset.id).with_for_update())).one()
+        repo = InboxRepository(session)
+        asset = await repo.lock_asset(asset.id)
         if asset.state != "PENDING":
             return True
         for name, value in values.items():
             setattr(asset, name, value)
-        session.add(asset)
+        repo.add(asset)
         if asset.message_id and not retry:
-            key = await session.get(MessageKey, asset.message_id)
-            c = (await session.exec(select(Conversation).where(Conversation.id == key.conversation_id).with_for_update())).one()
+            key = await repo.get_key(asset.message_id)
+            c = await repo.lock_conversation(key.conversation_id)
             await changed(session, c, "media", key.id)
-        await session.commit()
+        await repo.commit()
     return True
 
 
@@ -70,15 +71,13 @@ async def acknowledge_read(cid):
     """Blue ticks for the newest message the team has read. Best effort: a failure is only logged."""
     try:
         async with AsyncSession(engine) as session:
-            c = await session.get(Conversation, cid)
+            repo = InboxRepository(session)
+            c = await repo.get_conversation(cid)
             waba, number, connection = await active_scope(session)
             if not c or (c.waba_id, c.phone_number_id) != (waba, number):
                 return
-            key = (await session.exec(select(MessageKey).where(MessageKey.conversation_id == c.id,
-                MessageKey.direction == "IN", MessageKey.projected == True, MessageKey.expired == False,
-                MessageKey.seq <= c.read_seq, MessageKey.wamid.is_not(None)).order_by(MessageKey.seq.desc()).limit(1))).first()
+            key = await repo.latest_read_inbound(c.id, c.read_seq)
             if key and key.created_at > utcnow() - timedelta(days=30):
-                from modules.whatsapp.connection import uses_environment
                 token = connection.access_token if connection and not uses_environment() else settings.meta_access_token
                 await whatsapp.mark_message_read(key.wamid, phone_number_id=c.phone_number_id, access_token=token)
     except Exception as error:
@@ -89,20 +88,15 @@ async def cleanup():
     """Bounded cleanup; tombstones and unresolved receipts survive expiry."""
     from modules.inbox.media import LocalObjects
     async with AsyncSession(engine) as session:
-        # SQL calendar intervals match ClickHouse's 13-month TTL.
-        from sqlalchemy import text
-        keys = (await session.exec(select(MessageKey).where(MessageKey.expired == False,
-            MessageKey.created_at < text("now() - interval '13 months'")).limit(200))).all()
-        for key in keys:
+        repo = InboxRepository(session)
+        for key in await repo.keys_to_expire(200):
             key.expired = True
-            session.add(key)
-        assets = (await session.exec(select(MediaAsset).where(MediaAsset.state != "EXPIRED",
-            or_expired_assets()).limit(100))).all()
-        for asset in assets:
+            repo.add(key)
+        for asset in await repo.assets_to_expire(100):
             LocalObjects().path(asset.object_key).unlink(missing_ok=True)
             asset.state = "EXPIRED"
-            session.add(asset)
-        await session.commit()
+            repo.add(asset)
+        await repo.commit()
         # Object upload precedes metadata commit; reclaim interrupted uploads too.
         from itertools import islice
         from datetime import datetime, timezone
@@ -110,15 +104,9 @@ async def cleanup():
         for path in islice(objects.root.iterdir(), 500):
             if not path.is_file() or datetime.fromtimestamp(path.stat().st_mtime, timezone.utc) > utcnow() - timedelta(days=1):
                 continue
-            asset = await session.get(MediaAsset, path.name)
+            asset = await repo.get_asset(path.name)
             if asset is None:
                 path.unlink(missing_ok=True)
-
-
-def or_expired_assets():
-    from sqlalchemy import and_, or_, text
-    return or_(MediaAsset.created_at < text("now() - interval '13 months'"),
-               and_(MediaAsset.message_id.is_(None), MediaAsset.created_at < utcnow() - timedelta(days=1)))
 
 
 async def loop(work, enabled=lambda: True):

@@ -28,8 +28,7 @@ from modules.webhooks.route import router as webhooks_router
 from modules.whatsapp.route import router as whatsapp_router
 
 from modules.inbox.upload_guard import InboxUploadGuard
-from modules.inbox.route import router as inbox_router
-from modules.inbox.media import router as inbox_media_router
+from modules.inbox.route import media_router as inbox_media_router, router as inbox_router
 from modules.inbox import worker as inbox_worker
 from modules.inbox.realtime import notifications, router as inbox_live_router
 from modules.webhooks import worker as webhook_worker

@@ -195,6 +195,9 @@ class TemplateService:
     async def active_waba_id(self) -> str | None:
         return await self.repo.active_waba_id()
 
+    async def get(self, template_id: int, *, fresh: bool = False) -> Template | None:
+        return await (self.repo.get_fresh(template_id) if fresh else self.repo.get(template_id))
+
     async def get_scoped(self, template_id: int, waba_id: str | None) -> Template:
         """Fetch an active-WABA template or 404, hiding templates belonging to other WABAs."""
         template = await self.repo.get(template_id)

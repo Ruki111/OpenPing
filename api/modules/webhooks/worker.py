@@ -17,7 +17,8 @@ from modules.contacts.model import OptOut
 from modules.messages.queue import get_channel
 from modules.db.session import engine
 from modules.environment_variable_settings import settings
-from modules.inbox.service import inbound, lock, provider_time
+from modules.db.session import lock
+from modules.inbox.service import inbound, provider_time
 from modules.templates.model import utcnow
 
 logger = logging.getLogger(__name__)

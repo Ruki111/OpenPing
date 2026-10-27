@@ -3,6 +3,9 @@ Placeholder names determine parameter_name."""
 
 import re
 
+from pydantic import field_validator
+from sqlmodel import Field, SQLModel
+
 from modules.contacts.model import phone_digits
 from modules.templates.schemas import VARIABLE_PATTERN, variable_tokens
 
@@ -320,3 +323,28 @@ def render_text(stored: dict | None, components: list[dict]) -> str:
         (stored.get("footer") or {}).get("text") or "",
     ]
     return "\n\n".join(part for part in parts if part)
+
+
+def check_variables(value: dict) -> dict:
+    for section in ("header", "body", "buttons"):
+        fields = value.get(section)
+        if fields is None:
+            continue
+        if not isinstance(fields, dict):
+            raise ValueError(f"{section} variables must be an object")
+        if any(item is not None and type(item) not in (str, int, float) for item in fields.values()):
+            raise ValueError(f"{section} variable values must be text or numbers")
+    media_id = (value.get("header") or {}).get("media_id")
+    if media_id is not None and str(media_id).strip() and not str(media_id).strip().isdigit():
+        raise ValueError("header media_id must be a numeric WhatsApp media ID")
+    return value
+
+
+class TemplateVariables(SQLModel):
+    # {"header": {...}, "body": {...}, "buttons": {...}}; see payload.py.
+    variables: dict = Field(default_factory=dict)
+
+    @field_validator("variables")
+    @classmethod
+    def _validate_variables(cls, value: dict) -> dict:
+        return check_variables(value)

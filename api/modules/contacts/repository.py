@@ -4,7 +4,7 @@ from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from modules.contacts.model import Contact, OptOut, phone_digits
-from modules.inbox.service import lock
+from modules.db.session import lock
 from modules.templates.model import utcnow
 from modules.whatsapp.connection import active_waba_id
 
@@ -23,6 +23,23 @@ class ContactRepository:
 
     async def get_by_phone_digits(self, digits: str) -> Contact:
         return (await self.session.exec(select(Contact).where(Contact.phone_digits == digits))).one()
+
+    async def find_by_phone_digits(self, digits: str) -> Contact | None:
+        return (await self.session.exec(select(Contact).where(Contact.phone_digits == digits))).first()
+
+    async def insert_phone_if_absent(self, name: str, phone: dict, created_by: int) -> None:
+        await self.session.execute(
+            insert(Contact).values(name=name, phone=phone, created_by=created_by).on_conflict_do_nothing()
+        )
+
+    async def has_opt_out(self, waba_id: str | None, phone: str, *, marketing: bool = False) -> bool:
+        """A suppression (blocks every send), or with marketing=True Meta's marketing stop."""
+        flag = OptOut.marketing_stopped if marketing else OptOut.suppressed
+        return (
+            await self.session.exec(
+                select(OptOut.id).where(OptOut.waba_id == waba_id, OptOut.phone == phone, flag)
+            )
+        ).first() is not None
 
     async def ids_by_phone_digits(self, digits: set[str]) -> dict[str, int]:
         return dict(

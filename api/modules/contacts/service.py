@@ -58,6 +58,21 @@ class ContactService:
     async def ids_by_phone_digits(self, digits: set[str]) -> dict[str, int]:
         return await self.repo.ids_by_phone_digits(digits)
 
+    async def get_or_create_by_phone(self, phone: str, name: str, actor: int | None) -> Contact | None:
+        """The shared contact for these digits, created under actor if missing (None without one)."""
+        contact = await self.repo.find_by_phone_digits(phone)
+        if contact is None and actor:
+            # Generated phone_digits is the unique identity across ALL contacts.
+            await self.repo.insert_phone_if_absent(name, {"country_code": "", "number": phone}, actor)
+            contact = await self.repo.find_by_phone_digits(phone)
+        return contact
+
+    async def is_suppressed(self, waba_id: str | None, phone: str) -> bool:
+        return await self.repo.has_opt_out(waba_id, phone)
+
+    async def marketing_stopped(self, waba_id: str | None, phone: str) -> bool:
+        return await self.repo.has_opt_out(waba_id, phone, marketing=True)
+
     async def create(self, fields: dict, created_by: int) -> tuple[Contact, bool]:
         created = await self.repo.insert_new([fields], created_by)
         await self.repo.commit()

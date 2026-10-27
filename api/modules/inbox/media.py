@@ -8,19 +8,14 @@ from pathlib import Path
 import re
 import tempfile
 from urllib.parse import urlsplit
-from uuid import uuid4
 
 import httpx
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
-from fastapi.responses import FileResponse
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from modules.inbox.service import active_scope, inbox_session
+from modules.whatsapp.connection import active_scope
 from modules.environment_variable_settings import settings
-from modules.inbox.model import MediaAsset
 from modules.whatsapp import client as whatsapp
 
-router = APIRouter(prefix="/inbox/media", tags=["inbox"])
 LIMITS = {"image": 5 * 1024**2, "audio": 16 * 1024**2, "video": 16 * 1024**2, "document": 100 * 1024**2, "sticker": 100 * 1024}
 MIMES = {
     "image": {"image/jpeg", "image/png"}, "audio": {"audio/aac", "audio/amr", "audio/mpeg", "audio/mp4", "audio/ogg"},
@@ -138,65 +133,6 @@ def checksum_matches(expected, actual):
     return expected in {actual.hex(), base64.b64encode(actual).decode()}
 
 
-@router.post("", status_code=201)
-async def upload(file: UploadFile = File(), kind: str = Query(), session: AsyncSession = Depends(inbox_session)):
-    if not settings.inbox_media_enabled:
-        raise HTTPException(409, "Attachments are not enabled")
-    waba, number, _ = await active_scope(session)
-    if not waba or not number or kind not in LIMITS:
-        raise HTTPException(422, "Invalid sender or attachment kind")
-    mime = (file.content_type or "").split(";", 1)[0].lower()
-    if mime not in MIMES[kind]:
-        raise HTTPException(422, "Unsupported MIME type")
-    objects, asset_id = LocalObjects(), str(uuid4())
-    fd, temporary = tempfile.mkstemp(dir=objects.root)
-    size, digest = 0, hashlib.sha256()
-    try:
-        with os.fdopen(fd, "wb") as output:
-            while chunk := await file.read(65536):
-                size += len(chunk)
-                if size > LIMITS[kind]:
-                    raise HTTPException(413, "Attachment exceeds the size limit")
-                digest.update(chunk)
-                output.write(chunk)
-            output.flush()
-            os.fsync(output.fileno())
-        validate_type(temporary, mime, kind, size)
-        if kind == "image":
-            validate_outgoing_image(temporary, mime)
-        await validate_codecs(temporary, kind)
-        objects.commit(temporary, asset_id)
-        asset = MediaAsset(id=asset_id, waba_id=waba, phone_number_id=number,
-            object_key=asset_id, mime=mime, kind=kind, filename=Path(file.filename or "attachment").name[:256],
-            checksum=digest.hexdigest(), size=size, state="READY")
-        session.add(asset)
-        await session.commit()
-    except ValueError as error:
-        raise HTTPException(422, str(error)) from error
-    finally:
-        Path(temporary).unlink(missing_ok=True)
-        await file.close()
-    return {"id": asset_id, "state": "READY", "kind": kind, "filename": asset.filename}
-
-
-@router.get("/{asset_id}")
-async def download(asset_id: str, session: AsyncSession = Depends(inbox_session)):
-    asset = await session.get(MediaAsset, asset_id)
-    waba, number, _ = await active_scope(session)
-    if not asset or (asset.waba_id, asset.phone_number_id) != (waba, number):
-        raise HTTPException(404, "Attachment not found")
-    if asset.state == "EXPIRED":
-        raise HTTPException(410, "Attachment has expired")
-    if asset.state != "READY":
-        raise HTTPException(409, f"Attachment is {asset.state.lower()}")
-    path = LocalObjects().path(asset.object_key)
-    if not path.is_file():
-        raise HTTPException(503, "Attachment file is temporarily unavailable")
-    return FileResponse(path, media_type=asset.mime, filename=asset.filename,
-        content_disposition_type="attachment" if asset.kind == "document" else "inline",
-        headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store", "Content-Security-Policy": "sandbox"})
-
-
 async def retrieve(asset):
     from modules.db.session import engine
     from modules.whatsapp.connection import uses_environment
@@ -260,25 +196,3 @@ async def provider_upload(asset, *, client=None, access_token=None):
     if not result.get("id"):
         raise ValueError("Provider upload returned no media identifier")
     return str(result["id"])
-
-
-@router.post("/{asset_id}/retry", status_code=202)
-async def retry_download(asset_id: str, session: AsyncSession = Depends(inbox_session)):
-    from sqlmodel import select
-    from modules.inbox.model import Conversation, MessageKey
-    from modules.inbox.service import changed
-    from modules.templates.model import utcnow
-    asset = (await session.exec(select(MediaAsset).where(MediaAsset.id == asset_id).with_for_update())).first()
-    waba, number, _ = await active_scope(session)
-    if not asset or (asset.waba_id, asset.phone_number_id) != (waba, number):
-        raise HTTPException(404, "Attachment not found")
-    if asset.state != "FAILED" or not asset.provider_id:
-        raise HTTPException(409, "Only failed incoming downloads can be retried")
-    asset.state, asset.attempts, asset.due_at = "PENDING", 0, utcnow()
-    session.add(asset)
-    if asset.message_id:
-        key = await session.get(MessageKey, asset.message_id)
-        c = (await session.exec(select(Conversation).where(Conversation.id == key.conversation_id).with_for_update())).one()
-        await changed(session, c, "media", key.id)
-    await session.commit()
-    return {"id": asset_id, "state": "PENDING"}

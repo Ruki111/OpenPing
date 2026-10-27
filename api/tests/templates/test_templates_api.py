@@ -449,14 +449,14 @@ async def run() -> int:
     settings.meta_access_token = ""
     settings.meta_waba_id = ""
     import main
-    from modules.inbox import service as inbox_service
+    from modules.whatsapp import connection as whatsapp_connection
 
     # Handlers read the stored connection per request; pin them to these test settings so a
     # real connection in this database is never loaded.
     async def offline_scope(session):
         return settings.meta_waba_id, settings.meta_phone_number_id, None
 
-    inbox_service.active_scope = offline_scope
+    whatsapp_connection.active_scope = offline_scope
     from modules.db import init_db
 
     try:

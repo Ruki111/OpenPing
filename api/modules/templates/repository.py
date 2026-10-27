@@ -30,6 +30,14 @@ class TemplateRepository:
     async def get(self, template_id: int) -> Template | None:
         return await self.session.get(Template, template_id)
 
+    async def get_fresh(self, template_id: int) -> Template | None:
+        """Reloaded from the database even if this session already holds the row."""
+        return (
+            await self.session.exec(
+                select(Template).where(Template.id == template_id).execution_options(populate_existing=True)
+            )
+        ).first()
+
     async def list_page(
         self, waba_id: str | None, template_status: str | None, offset: int, limit: int
     ) -> tuple[list[Template], int]:

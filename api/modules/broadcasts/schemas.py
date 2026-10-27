@@ -2,38 +2,15 @@ from datetime import datetime, timezone
 from typing import Literal, Optional
 
 from pydantic import field_validator, model_validator
-from sqlmodel import Field, SQLModel
+from sqlmodel import Field
+
+from modules.messages.payload import TemplateVariables, check_variables
 
 # Audience size is governed by Meta's account messaging limit, checked separately from request
 # validation.
 
 
-def _check_variables(value: dict) -> dict:
-    for section in ("header", "body", "buttons"):
-        fields = value.get(section)
-        if fields is None:
-            continue
-        if not isinstance(fields, dict):
-            raise ValueError(f"{section} variables must be an object")
-        if any(item is not None and type(item) not in (str, int, float) for item in fields.values()):
-            raise ValueError(f"{section} variable values must be text or numbers")
-    media_id = (value.get("header") or {}).get("media_id")
-    if media_id is not None and str(media_id).strip() and not str(media_id).strip().isdigit():
-        raise ValueError("header media_id must be a numeric WhatsApp media ID")
-    return value
-
-
-class BroadcastVariables(SQLModel):
-    # {"header": {...}, "body": {...}, "buttons": {...}}; see payload.py.
-    variables: dict = Field(default_factory=dict)
-
-    @field_validator("variables")
-    @classmethod
-    def _validate_variables(cls, value: dict) -> dict:
-        return _check_variables(value)
-
-
-class BroadcastCreate(BroadcastVariables):
+class BroadcastCreate(TemplateVariables):
     name: str = Field(min_length=1, max_length=120)
     template_id: int
 
@@ -54,7 +31,7 @@ class BroadcastCreate(BroadcastVariables):
     @field_validator("reminder_variables")
     @classmethod
     def _validate_reminder_variables(cls, value: dict) -> dict:
-        return _check_variables(value)
+        return check_variables(value)
 
     @model_validator(mode="after")
     def _validate_audience(self) -> "BroadcastCreate":
@@ -68,14 +45,14 @@ class BroadcastCreate(BroadcastVariables):
         return self
 
 
-class BroadcastPreview(BroadcastVariables):
+class BroadcastPreview(TemplateVariables):
     """Render one recipient's message without sending anything."""
 
     template_id: int
     contact_id: Optional[int] = None
 
 
-class BroadcastTest(BroadcastVariables):
+class BroadcastTest(TemplateVariables):
     """Send a real test message to a contact so contact.* variables resolve as they do in the
     broadcast."""
 

@@ -231,12 +231,20 @@ def _iso(value: datetime | None) -> str | None:
     return value.isoformat() if value else None
 
 
+async def active_scope(session: AsyncSession) -> tuple[str, str, WhatsAppConnection | None]:
+    """(waba_id, phone_number_id, stored connection) of the number this process sends from."""
+    connection = await get_connection(session)
+    # Read the authoritative row on each access; another API process may have changed it.
+    if connection and not uses_environment():
+        return connection.waba_id, connection.phone_number_id, connection
+    if not connection and not uses_environment() and settings.app_env == "production":
+        return "", "", None
+    return settings.meta_waba_id, settings.meta_phone_number_id, connection
+
+
 async def active_waba_id(session: AsyncSession) -> str | None:
     """The connected WABA, read from the stored row: another API process may have changed it
     since this one mirrored it into settings."""
-    # ponytail: lazy until active_scope moves here from inbox (inbox refactor step).
-    from modules.inbox.service import active_scope
-
     waba_id, _, connection = await active_scope(session)
     if connection is not None and not uses_environment():
         # Graph calls read settings; keep them on the WABA these queries are scoped to.
