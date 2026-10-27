@@ -128,7 +128,7 @@ async def run():
         return {"messages": [{"id": mid}]}
 
     try:
-        with patch.object(whatsapp, "_request", new_callable=AsyncMock, side_effect=AssertionError("Unexpected real Meta call")), \
+        with patch.object(whatsapp.WhatsApp, "request", new_callable=AsyncMock, side_effect=AssertionError("Unexpected real Meta call")), \
              patch.object(whatsapp, "get_sending_limits", new_callable=AsyncMock, return_value=UNLIMITED), \
              patch.object(whatsapp, "send_message", side_effect=meta_send), \
              patch.object(send_queue, "publish_replies", new_callable=AsyncMock, return_value=True) as publish_job:
@@ -333,7 +333,7 @@ async def run():
                 check("JPEG upload accepts 8-bit RGB only (CMYK, gray, 12-bit, frameless rejected)",
                       uploads == {"rgb": 201, "progressive": 201, "cmyk": 422, "gray": 422, "12-bit": 422, "no-frame": 422})
                 outgoing_attachment = await client.post(f"/inbox/conversations/{cid}/messages", json={"type": "document", "asset_id": aid, "text": "Here is the file"})
-                with patch.object(whatsapp, "_request", new_callable=AsyncMock, return_value={"id": "uploaded-document"}):
+                with patch.object(whatsapp.WhatsApp, "request", new_callable=AsyncMock, return_value={"id": "uploaded-document"}):
                     await dispatch(outgoing_attachment.json()["message_id"])
                 check("outgoing attachment uses an uploaded provider ID and keeps READ", await state(outgoing_attachment.json()["message_id"]) == "READ" and send_calls[-1]["document"] == {"caption": "Here is the file", "id": "uploaded-document"})
                 # Incoming attachments use a real streamed HTTP response with provider metadata mocked.
@@ -346,8 +346,8 @@ async def run():
                     incoming_aid = incoming_asset.id
                 original_client = httpx.AsyncClient
                 transport = httpx.MockTransport(lambda request: httpx.Response(200, content=pdf))
-                with patch.object(whatsapp, "_request", new_callable=AsyncMock, return_value={"url": "https://lookaside.fbsbx.com/private", "mime_type": "application/pdf", "file_size": len(pdf), "sha256": pdf_hash}), \
-                     patch("app.utils.inbox_media.httpx.AsyncClient", side_effect=lambda **kwargs: original_client(transport=transport, **kwargs)):
+                with patch.object(whatsapp.WhatsApp, "request", new_callable=AsyncMock, return_value={"url": "https://lookaside.fbsbx.com/private", "mime_type": "application/pdf", "file_size": len(pdf), "sha256": pdf_hash}), \
+                     patch("httpx.AsyncClient", side_effect=lambda **kwargs: original_client(transport=transport, **kwargs)):
                     await jobs.download_due()
                 response = await client.get(f"/inbox/media/{incoming_aid}")
                 check("incoming attachment streams to the durable private volume", response.status_code == 200 and response.content == pdf)
@@ -355,8 +355,8 @@ async def run():
                 check("a reload shows the completed download", any(m.get("media", {}).get("state") == "READY" for m in changed_media["messages"] if m.get("media")))
                 bad_media = message("wamid.bad-media", type="document", document={"id": "provider-bad-hash", "mime_type": "application/pdf", "sha256": "0" * 64})
                 await process(payload(bad_media))
-                with patch.object(whatsapp, "_request", new_callable=AsyncMock, return_value={"url": "https://lookaside.fbsbx.com/private", "mime_type": "application/pdf", "file_size": len(pdf)}), \
-                     patch("app.utils.inbox_media.httpx.AsyncClient", side_effect=lambda **kwargs: original_client(transport=transport, **kwargs)):
+                with patch.object(whatsapp.WhatsApp, "request", new_callable=AsyncMock, return_value={"url": "https://lookaside.fbsbx.com/private", "mime_type": "application/pdf", "file_size": len(pdf)}), \
+                     patch("httpx.AsyncClient", side_effect=lambda **kwargs: original_client(transport=transport, **kwargs)):
                     await jobs.download_due()
                 async with AsyncSession(engine) as session:
                     bad_key = (await session.exec(select(MessageKey).where(MessageKey.wamid == "wamid.bad-media"))).one()

@@ -75,12 +75,12 @@ async def run():
 
     # The real validate_credentials, with only the Graph call faked: the proof Meta checks, and
     # Meta's proof rejection turned into a clear mismatch.
-    with patch.object(connection.whatsapp, "_request", new_callable=AsyncMock, return_value={"data": [{"id": "555"}]}) as graph:
+    with patch.object(connection.whatsapp.WhatsApp, "request", autospec=True, return_value={"data": [{"id": "555"}]}) as graph:
         number = await connection.validate_credentials(
             access_token="token", waba_id="444", phone_number_id="555", app_secret="secret"
         )
         assert number == {"id": "555"}
-        proof = graph.await_args.kwargs["params"]["appsecret_proof"]
+        proof = graph.await_args.args[0].appsecret_proof
         assert proof == hmac.new(b"secret", b"token", hashlib.sha256).hexdigest()
         graph.side_effect = MetaApiError(400, {"error": {"code": 100, "message": "Invalid appsecret_proof provided in the API argument"}})
         try:
