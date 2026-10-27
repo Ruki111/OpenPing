@@ -53,7 +53,7 @@ async def run():
         )
         return await call_next(request)
 
-    with patch("modules.broadcasts.controller.configuration_error", return_value=None), patch.object(
+    with patch("modules.broadcasts.service.configuration_error", return_value=None), patch.object(
         whatsapp, "upload_message_media", new_callable=AsyncMock, return_value="1234567"
     ) as upload:
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://tests") as client:

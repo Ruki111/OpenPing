@@ -6,10 +6,9 @@ import json
 import logging
 
 import aio_pika
-from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from modules.broadcasts.model import Broadcast
+from modules.broadcasts.repository import BroadcastRepository
 from modules.messages.queue import declare_send_queue
 from modules.db.session import engine
 from modules.environment_variable_settings import settings
@@ -57,18 +56,7 @@ async def _numbers_to_consume() -> set[str]:
     """The connected number, plus any number an unfinished broadcast sends from: replies to it
     come back on that number, and their jobs must not wait on a queue nobody reads."""
     async with AsyncSession(engine) as session:
-        numbers = set(
-            (
-                await session.exec(
-                    select(Broadcast.phone_number_id)
-                    .where(
-                        Broadcast.status.in_(("QUEUED", "SENDING", "WAITING")),
-                        Broadcast.phone_number_id.is_not(None),
-                    )
-                    .distinct()
-                )
-            ).all()
-        )
+        numbers = await BroadcastRepository(session).sending_numbers()
     if settings.meta_phone_number_id:
         numbers.add(settings.meta_phone_number_id)
     return numbers

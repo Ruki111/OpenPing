@@ -55,6 +55,17 @@ class ContactService:
         await self.repo.commit()
         return ids
 
+    async def get_many(self, ids: list[int]) -> list[Contact]:
+        """Ordered by id."""
+        return await self.repo.get_many(ids)
+
+    async def opted_out(self, waba_id: str | None, phones: list[str], *, marketing: bool) -> dict[str, bool]:
+        """phone -> True if suppressed, False if only marketing-stopped; phones free to send are absent."""
+        return await self.repo.opted_out(waba_id, phones, marketing=marketing)
+
+    async def opted_out_contact_ids(self, waba_id: str | None, *, marketing: bool) -> list[int]:
+        return await self.repo.opted_out_contact_ids(waba_id, marketing=marketing)
+
     async def ids_by_phone_digits(self, digits: set[str]) -> dict[str, int]:
         return await self.repo.ids_by_phone_digits(digits)
 

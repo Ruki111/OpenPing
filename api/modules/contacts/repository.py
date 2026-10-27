@@ -3,12 +3,19 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from modules.contacts.model import Contact, OptOut, phone_digits
+from modules.contacts.model import Contact, OptOut, blocks, phone_digits
 from modules.db.session import lock
 from modules.templates.model import utcnow
 from modules.whatsapp.connection import active_waba_id
 
 _SORTABLE = {"id": Contact.id, "name": Contact.name}
+
+# Contacts opted out of this WABA's broadcasts. ponytail: all of them, then
+# checked against the upload; fine while opt-outs number in the thousands.
+_OPTED_OUT_IDS = text("""
+    SELECT c.id FROM opt_outs o JOIN contacts c ON c.phone_digits = o.phone
+    WHERE o.waba_id = :waba AND (o.suppressed OR (:marketing AND o.marketing_stopped))
+""")
 
 
 class ContactRepository:
@@ -40,6 +47,19 @@ class ContactRepository:
                 select(OptOut.id).where(OptOut.waba_id == waba_id, OptOut.phone == phone, flag)
             )
         ).first() is not None
+
+    async def get_many(self, ids: list[int]) -> list[Contact]:
+        return list((await self.session.exec(select(Contact).where(Contact.id.in_(ids)).order_by(Contact.id))).all())
+
+    async def opted_out(self, waba_id: str | None, phones: list[str], *, marketing: bool) -> dict[str, bool]:
+        """phone -> suppressed, for phones a send must skip (see model.blocks)."""
+        return dict((await self.session.exec(
+            select(OptOut.phone, OptOut.suppressed).where(
+                OptOut.waba_id == waba_id, OptOut.phone.in_(phones), blocks(marketing))
+        )).all())
+
+    async def opted_out_contact_ids(self, waba_id: str | None, *, marketing: bool) -> list[int]:
+        return list((await self.session.execute(_OPTED_OUT_IDS, {"waba": waba_id, "marketing": marketing})).scalars().all())
 
     async def ids_by_phone_digits(self, digits: set[str]) -> dict[str, int]:
         return dict(

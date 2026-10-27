@@ -256,7 +256,7 @@ async def drain_webhooks():
 def skip_rabbitmq() -> None:
     """Creates start no workflow; drain() runs due broadcasts in-process instead.
     The workflow itself is covered by test_broadcast_workflow.py and test_broadcast_worker.py."""
-    from modules.broadcasts import controller
+    from modules.broadcasts import service as broadcast_service
     from modules.whatsapp import connection
     # Fixtures intentionally replace credentials; never reload a developer's .env.
     connection._configured.meta_credentials_source = "database"
@@ -264,8 +264,8 @@ def skip_rabbitmq() -> None:
     worker.publish = queue_webhook
 
     # Create starts nothing; Resume reports the workflow woken.
-    controller.start_broadcast = AsyncMock(side_effect=lambda broadcast_id, resume=False: resume)
-    controller.signal_broadcast = AsyncMock(return_value=False)
+    broadcast_service.start_broadcast = AsyncMock(side_effect=lambda broadcast_id, resume=False: resume)
+    broadcast_service.signal_broadcast = AsyncMock(return_value=False)
     # No real Meta to ask for the number's limits: the documented default
     # speed and no daily limit (test_broadcast_pacing.py covers both).
     whatsapp.get_sending_limits = AsyncMock(return_value=UNLIMITED)
@@ -853,8 +853,8 @@ async def lifecycle_flow(client, stub, template_id, contact_ids, fail) -> None:
     accepted = sum(c["to"] not in {"919000000001"} for c in stub.calls)
     # Temporal unreachable: a paused workflow can't be woken, so Resume says so instead of a
     # success that never sends.
-    from modules.broadcasts import controller
-    with patch.object(controller, "start_broadcast", AsyncMock(return_value=False)):
+    from modules.broadcasts import service as broadcast_service
+    with patch.object(broadcast_service, "start_broadcast", AsyncMock(return_value=False)):
         response = await client.post(f"/broadcasts/{paused_id}/retry")
     if response.status_code != 503:
         fail(f"Resume with Temporal unreachable should be 503, got {response.status_code}")

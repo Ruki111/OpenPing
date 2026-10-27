@@ -17,6 +17,14 @@ class UploadService:
             Upload(file_name=file_name, uploaded_by=uploaded_by, columns=columns)
         )
 
+    async def get_for_update(self, upload_id: int) -> Upload | None:
+        """Row-locked until the caller's transaction ends."""
+        return await self.repo.get_for_update(upload_id)
+
+    async def add_uncommitted(self, upload: Upload) -> Upload:
+        """Flushed for its id; the caller's transaction commits it."""
+        return await self.repo.add_uncommitted(upload)
+
     async def refresh(self, upload: Upload) -> Upload:
         await self.repo.refresh(upload)
         return upload

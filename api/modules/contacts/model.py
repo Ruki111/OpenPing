@@ -2,7 +2,7 @@ import re
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import Column, Computed, DateTime, String, UniqueConstraint
+from sqlalchemy import Column, Computed, DateTime, String, UniqueConstraint, or_
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
 
@@ -72,3 +72,8 @@ class OptOut(SQLModel, table=True):
     created_at: datetime = Field(
         default_factory=utcnow, sa_column=Column(DateTime(timezone=True), nullable=False)
     )
+
+
+def blocks(marketing: bool):
+    """Opt-out rows that stop a send: any suppression, plus Meta's marketing stop for marketing."""
+    return or_(OptOut.suppressed, OptOut.marketing_stopped) if marketing else OptOut.suppressed

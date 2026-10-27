@@ -345,3 +345,8 @@ async def retry_download(session, asset_id):
         c = await repo.lock_conversation(key.conversation_id)
         await changed(session, c, "media", key.id)
     await repo.commit()
+
+
+async def last_inbound(session, waba, number, phones):
+    """phone -> when they last messaged this number; phones that never did are absent."""
+    return await InboxRepository(session).last_inbound(waba, number, phones)

@@ -38,6 +38,14 @@ class UploadRepository:
             ).all()
         )
 
+    async def get_for_update(self, upload_id: int) -> Upload | None:
+        return await self.session.get(Upload, upload_id, with_for_update=True)
+
+    async def add_uncommitted(self, upload: Upload) -> Upload:
+        self.session.add(upload)
+        await self.session.flush()
+        return upload
+
     async def create(self, upload: Upload) -> Upload:
         self.session.add(upload)
         await self.session.commit()

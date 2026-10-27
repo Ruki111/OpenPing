@@ -60,7 +60,7 @@ async def run():
             validate.side_effect = MetaApiError(400, {"error": {"code": 100, "message": "Wrong WABA"}})
             await connection.load_into_settings(None, validate_environment=True)
             assert connection.configuration_error() == "Wrong WABA"
-            from modules.broadcasts.controller import _require_sending_configured
+            from modules.broadcasts.service import _require_sending_configured
             try:
                 _require_sending_configured()
             except HTTPException as error:

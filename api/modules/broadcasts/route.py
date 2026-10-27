@@ -1,9 +1,8 @@
 from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
-from sqlmodel.ext.asyncio.session import AsyncSession
 
 from modules.broadcasts import controller
 from modules.broadcasts.schemas import BroadcastCreate, BroadcastPreview, BroadcastTest
-from modules.db.session import get_session
+from modules.broadcasts.service import BroadcastService, get_broadcast_service
 from modules.middlewares import require_permissions
 from modules.user_roles.enums import RolePermission
 
@@ -13,10 +12,10 @@ router = APIRouter(prefix="/broadcasts", tags=["broadcasts"])
 @router.get("/templates")
 async def list_sendable_templates(
     request: Request,
-    session: AsyncSession = Depends(get_session),
+    service: BroadcastService = Depends(get_broadcast_service),
 ):
     """Approved templates plus the variables each one needs at send time."""
-    return await controller.list_sendable_templates(request, session)
+    return await controller.list_sendable_templates(request, service)
 
 
 @router.get("/allowance")
@@ -30,9 +29,9 @@ async def list_broadcasts(
     request: Request,
     limit: int = Query(20, ge=1, le=200),
     offset: int = Query(0, ge=0),
-    session: AsyncSession = Depends(get_session),
+    service: BroadcastService = Depends(get_broadcast_service),
 ):
-    return await controller.list_broadcasts(request, session, limit=limit, offset=offset)
+    return await controller.list_broadcasts(request, service, limit=limit, offset=offset)
 
 
 @router.post("")
@@ -40,11 +39,11 @@ async def list_broadcasts(
 async def create_broadcast(
     request: Request,
     body: BroadcastCreate,
-    session: AsyncSession = Depends(get_session),
+    service: BroadcastService = Depends(get_broadcast_service),
 ):
     """Queue a template broadcast now or at scheduled_at; poll GET /broadcasts/{id} for worker
     progress."""
-    return await controller.create_broadcast(request, body, session)
+    return await controller.create_broadcast(request, body, service)
 
 
 @router.post("/test")
@@ -52,10 +51,10 @@ async def create_broadcast(
 async def send_test(
     request: Request,
     body: BroadcastTest,
-    session: AsyncSession = Depends(get_session),
+    service: BroadcastService = Depends(get_broadcast_service),
 ):
     """Send the message for real to one contact, without creating a broadcast."""
-    return await controller.send_test(request, body, session)
+    return await controller.send_test(request, body, service)
 
 
 @router.post("/media")
@@ -70,9 +69,9 @@ async def upload_media(request: Request, file: UploadFile = File(...)):
 async def preview_broadcast(
     request: Request,
     body: BroadcastPreview,
-    session: AsyncSession = Depends(get_session),
+    service: BroadcastService = Depends(get_broadcast_service),
 ):
-    return await controller.preview_broadcast(request, body, session)
+    return await controller.preview_broadcast(request, body, service)
 
 
 @router.get("/{broadcast_id}")
@@ -81,20 +80,20 @@ async def get_broadcast(
     broadcast_id: int,
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
-    session: AsyncSession = Depends(get_session),
+    service: BroadcastService = Depends(get_broadcast_service),
 ):
     return await controller.get_broadcast(
-        request, broadcast_id, session, limit=limit, offset=offset
+        request, broadcast_id, service, limit=limit, offset=offset
     )
 
 
 @router.get("/{broadcast_id}/report")
 async def broadcast_report(
-    request: Request, broadcast_id: int, session: AsyncSession = Depends(get_session)
+    request: Request, broadcast_id: int, service: BroadcastService = Depends(get_broadcast_service)
 ):
     """ClickHouse recipient counts matching GET /broadcasts/{id}; briefly delayed after webhooks,
     503 if unavailable."""
-    return await controller.broadcast_report(request, broadcast_id, session)
+    return await controller.broadcast_report(request, broadcast_id, service)
 
 
 @router.post("/{broadcast_id}/retry")
@@ -110,33 +109,33 @@ async def retry_broadcast(
             "these, so this can duplicate."
         ),
     ),
-    session: AsyncSession = Depends(get_session),
+    service: BroadcastService = Depends(get_broadcast_service),
 ):
     """Resume a broadcast that stopped part way. PENDING recipients only,
     unless include_unknown is set."""
-    return await controller.retry_broadcast(request, broadcast_id, session, include_unknown)
+    return await controller.retry_broadcast(request, broadcast_id, service, include_unknown)
 
 
 @router.post("/{broadcast_id}/pause")
 @require_permissions(RolePermission.CREATE_BROADCAST)
 async def pause_broadcast(
-    request: Request, broadcast_id: int, session: AsyncSession = Depends(get_session)
+    request: Request, broadcast_id: int, service: BroadcastService = Depends(get_broadcast_service)
 ):
     """Stop after the current chunk. Resume continues the pending recipients."""
-    return await controller.pause_broadcast(request, broadcast_id, session)
+    return await controller.pause_broadcast(request, broadcast_id, service)
 
 
 @router.post("/{broadcast_id}/cancel")
 @require_permissions(RolePermission.CREATE_BROADCAST)
 async def cancel_broadcast(
-    request: Request, broadcast_id: int, session: AsyncSession = Depends(get_session)
+    request: Request, broadcast_id: int, service: BroadcastService = Depends(get_broadcast_service)
 ):
     """Stop for good. Pending recipients are never sent."""
-    return await controller.cancel_broadcast(request, broadcast_id, session)
+    return await controller.cancel_broadcast(request, broadcast_id, service)
 
 
 @router.get("/{broadcast_id}/export.csv")
 async def export_broadcast(
-    request: Request, broadcast_id: int, session: AsyncSession = Depends(get_session)
+    request: Request, broadcast_id: int, service: BroadcastService = Depends(get_broadcast_service)
 ):
-    return await controller.export_broadcast(request, broadcast_id, session)
+    return await controller.export_broadcast(request, broadcast_id, service)

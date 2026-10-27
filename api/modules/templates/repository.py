@@ -56,6 +56,10 @@ class TemplateRepository:
         ).all()
         return list(rows), total
 
+    async def approved(self, waba_id: str | None) -> list[Template]:
+        return list((await self.session.exec(select(Template).where(
+            Template.channel == "whatsapp", Template.status == "APPROVED", waba_scope(waba_id)))).all())
+
     async def all_whatsapp(self, waba_id: str | None) -> list[Template]:
         return list(
             (

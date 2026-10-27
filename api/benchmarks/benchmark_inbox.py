@@ -18,7 +18,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from modules.analytics import clickhouse
 from modules.auth.security import create_access_token
-from modules.broadcasts import controller, sender as broadcast_sender
+from modules.broadcasts import sender as broadcast_sender, service as broadcast_service
 from modules.messages import queue as send_queue
 from modules.contacts.model import Contact
 from modules.db.session import engine, init_db
@@ -109,7 +109,7 @@ async def run(count, report):
              patch.object(whatsapp, "send_template_message", side_effect=broadcast_send), \
              patch.object(whatsapp, "send_message", side_effect=chat_send), \
              patch.object(whatsapp, "get_sending_limits", new_callable=AsyncMock, return_value=UNLIMITED), \
-             patch.object(controller, "start_broadcast", new_callable=AsyncMock, return_value=False), \
+             patch.object(broadcast_service, "start_broadcast", new_callable=AsyncMock, return_value=False), \
              patch.object(send_queue, "publish_replies", new_callable=AsyncMock, return_value=True):
             backlog = await accept_and_drain()
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://load") as client:

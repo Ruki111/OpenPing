@@ -1,11 +1,10 @@
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import Column, DateTime, or_
+from sqlalchemy import Column, DateTime
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
 
-from modules.contacts.model import OptOut
 from modules.templates.model import utcnow
 
 
@@ -77,8 +76,3 @@ class Broadcast(SQLModel, table=True):
     completed_at: Optional[datetime] = Field(
         default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
     )
-
-
-def blocks(marketing: bool):
-    """Opt-out rows that stop a send: any suppression, plus Meta's marketing stop for marketing."""
-    return or_(OptOut.suppressed, OptOut.marketing_stopped) if marketing else OptOut.suppressed

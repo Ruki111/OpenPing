@@ -18,6 +18,7 @@ from modules.messages import queue as send_queue
 from modules.messages.coordinator import sender_turn
 from modules.messages.pacing import pace
 from modules.messages.payload import MissingValue, build_components
+from modules.messages.service import MessageService
 from modules.inbox.model import MessageKey
 from modules.inbox.repository import InboxRepository
 from modules.inbox.service import active_scope, changed, project, scoped_conversation, stable
@@ -269,7 +270,7 @@ async def send(mid, *, client=None):
     sent_at = utcnow()
     state, response, reason = "UNKNOWN", {}, None
     try:
-        response = await whatsapp.send_message(payload, phone_number_id=key.phone_number_id, client=client, access_token=token)
+        response = await MessageService().send(payload, phone_number_id=key.phone_number_id, client=client, access_token=token)
         messages = response.get("messages")
         wamid = messages[0].get("id") if isinstance(messages, list) and messages and isinstance(messages[0], dict) else None
         state = "ACCEPTED" if isinstance(wamid, str) and wamid else "UNKNOWN"
