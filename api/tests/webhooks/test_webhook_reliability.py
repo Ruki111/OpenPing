@@ -42,7 +42,7 @@ async def run(report: Path | None = None) -> int:
 
     import main
     from modules.db import init_db
-    from modules.webhooks import controller
+    from modules.webhooks import service
 
     skip_rabbitmq()
 
@@ -168,7 +168,7 @@ async def run(report: Path | None = None) -> int:
 
                 retry_mid = f"wamid.{RUN}.transient"
                 retry_payload = webhook_statuses(event(retry_mid, "delivered"))
-                with patch.object(controller.clickhouse, "insert", new_callable=AsyncMock,
+                with patch.object(service.clickhouse, "insert", new_callable=AsyncMock,
                                   side_effect=httpx.ConnectError("synthetic ClickHouse outage")):
                     response = await post(client, retry_payload, process=False)
                     try:

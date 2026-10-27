@@ -30,6 +30,10 @@ class TemplateRepository:
     async def get(self, template_id: int) -> Template | None:
         return await self.session.get(Template, template_id)
 
+    async def find_by_meta_id(self, meta_template_id: str, waba_id: str | None) -> Template | None:
+        return (await self.session.exec(select(Template).where(
+            Template.meta_template_id == meta_template_id, waba_scope(waba_id)))).first()
+
     async def get_fresh(self, template_id: int) -> Template | None:
         """Reloaded from the database even if this session already holds the row."""
         return (

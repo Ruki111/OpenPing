@@ -170,6 +170,10 @@ class BroadcastService:
         self.uploads = uploads
         self.messages = messages
 
+    async def scopes(self, ids: set[int]) -> dict[int, tuple]:
+        """broadcast id -> (waba_id, phone_number_id), for matching webhook statuses."""
+        return await self.repo.scopes(ids) if ids else {}
+
     async def owned(self, broadcast_id: int, owner_id: int) -> Broadcast:
         """Fetch a user-owned broadcast; another user's broadcast returns 404."""
         broadcast = await self.repo.get(broadcast_id)
@@ -610,15 +614,20 @@ class BroadcastService:
         return {"message": message, "queued": remaining, "released": released}
 
 
-def get_broadcast_service(
-    session: AsyncSession = Depends(get_session),
-    messages: MessageService = Depends(get_message_service),
-) -> BroadcastService:
-    # FastAPI caches get_session per request: every repository here shares one transaction.
+def broadcast_service_for(session: AsyncSession, messages: MessageService | None = None) -> BroadcastService:
+    """Every repository on one session, so they share its transaction. Workers call this directly."""
     return BroadcastService(
         BroadcastRepository(session),
         ContactService(ContactRepository(session)),
         TemplateService(TemplateRepository(session)),
         UploadService(UploadRepository(session)),
-        messages,
+        messages or MessageService(),
     )
+
+
+def get_broadcast_service(
+    session: AsyncSession = Depends(get_session),
+    messages: MessageService = Depends(get_message_service),
+) -> BroadcastService:
+    # FastAPI caches get_session per request, so this is the request's one session.
+    return broadcast_service_for(session, messages)

@@ -48,6 +48,12 @@ class ContactRepository:
             )
         ).first() is not None
 
+    async def get_opt_out(self, waba_id: str, phone: str) -> OptOut | None:
+        return (await self.session.exec(select(OptOut).where(OptOut.waba_id == waba_id, OptOut.phone == phone))).first()
+
+    def add_opt_out(self, row: OptOut) -> None:
+        self.session.add(row)
+
     async def get_many(self, ids: list[int]) -> list[Contact]:
         return list((await self.session.exec(select(Contact).where(Contact.id.in_(ids)).order_by(Contact.id))).all())
 

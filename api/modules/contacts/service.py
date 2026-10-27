@@ -1,7 +1,9 @@
 from fastapi import Depends
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from modules.contacts.model import Contact, phone_digits
+from datetime import datetime
+
+from modules.contacts.model import Contact, OptOut, phone_digits
 from modules.contacts.repository import ContactRepository
 from modules.db.session import get_session
 
@@ -83,6 +85,45 @@ class ContactService:
 
     async def marketing_stopped(self, waba_id: str | None, phone: str) -> bool:
         return await self.repo.has_opt_out(waba_id, phone, marketing=True)
+
+    async def apply_keyword(self, waba_id: str, phone: str, suppress: bool, when: datetime | None,
+                            received_at: datetime) -> None:
+        """A STOP (suppress) or START keyword at provider time `when`. Uncommitted."""
+        await self.repo.lock_consent(waba_id, phone)
+        row = await self.repo.get_opt_out(waba_id, phone)
+        # An unknown time can block but never unblock; a same-time STOP dominates START.
+        if when is None:
+            if not suppress:
+                return
+            when = received_at
+        if row and row.keyword_at and (when < row.keyword_at or (when == row.keyword_at and not suppress)):
+            return
+        if row is None:
+            row = OptOut(waba_id=waba_id, phone=phone, source="keyword", suppressed=False)
+        row.keyword_at = when
+        if suppress and not row.suppressed:
+            row.source, row.suppressed = "keyword", True
+        elif not suppress and row.source == "keyword":
+            # A keyword START cannot clear a manual suppression.
+            row.suppressed = False
+        self.repo.add_opt_out(row)
+
+    async def apply_marketing_preference(self, waba_id: str, phone: str, stop: bool, when: datetime | None,
+                                         now: datetime) -> None:
+        """Meta's word that a person stopped (or resumed) marketing messages. Uncommitted."""
+        await self.repo.lock_consent(waba_id, phone)
+        row = await self.repo.get_opt_out(waba_id, phone)
+        # Same rule as keywords: an unknown time can stop but never resume; a same-time stop wins.
+        if when is None:
+            if not stop:
+                return
+            when = now
+        if row and row.marketing_at and (when < row.marketing_at or (when == row.marketing_at and not stop)):
+            return
+        if row is None:
+            row = OptOut(waba_id=waba_id, phone=phone, source="meta", suppressed=False)
+        row.marketing_stopped, row.marketing_at = stop, when
+        self.repo.add_opt_out(row)
 
     async def create(self, fields: dict, created_by: int) -> tuple[Contact, bool]:
         created = await self.repo.insert_new([fields], created_by)

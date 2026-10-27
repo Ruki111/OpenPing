@@ -6,7 +6,7 @@ import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from modules.inbox.realtime import InboxNotifications, templates_channel
-from modules.webhooks import controller
+from modules.webhooks import service
 
 REMOTE = {"id": "900", "name": "made_in_manager", "language": "en_US", "category": "UTILITY",
           "status": "APPROVED", "components": [{"type": "BODY", "text": "Hi"}]}
@@ -27,8 +27,8 @@ async def run():
     event = {"message_template_id": 900, "event": "APPROVED"}
 
     session = fake_session()
-    with patch.object(controller, "_fetch_template", AsyncMock(return_value=REMOTE)) as fetch:
-        result = await controller._handle_change(session, "message_template_status_update", event, [5], "waba-a")
+    with patch.object(service, "_fetch_template", AsyncMock(return_value=REMOTE)) as fetch:
+        result = await service._handle_change(session, "message_template_status_update", event, [5], "waba-a")
     assert "waba_id" in str(session.exec.await_args.args[0]), "template lookup must filter by WABA"
     fetch.assert_awaited_once_with("900")
     imported = session.add.call_args.args[0]
@@ -37,25 +37,25 @@ async def run():
     assert notified(session)["waba"] == "waba-a"
 
     # A row from before waba_id existed is claimed, not re-imported into a unique-index clash.
-    legacy = controller.Template(name="old", language="en_US", category="UTILITY", components={},
+    legacy = service.Template(name="old", language="en_US", category="UTILITY", components={},
                                  status="PENDING", meta_template_id="900", waba_id=None, channel="whatsapp")
     session = fake_session(found=legacy)
-    with patch.object(controller, "_fetch_template", AsyncMock()) as fetch:
-        await controller._handle_change(session, "message_template_status_update", event, [5], "waba-a")
+    with patch.object(service, "_fetch_template", AsyncMock()) as fetch:
+        await service._handle_change(session, "message_template_status_update", event, [5], "waba-a")
     fetch.assert_not_awaited()
     assert (legacy.waba_id, legacy.status) == ("waba-a", "APPROVED")
 
     session = fake_session()
-    with patch.object(controller, "_fetch_template", AsyncMock()) as fetch:
+    with patch.object(service, "_fetch_template", AsyncMock()) as fetch:
         gone = {"message_template_id": 900, "event": "DELETED"}
-        assert await controller._handle_change(session, "message_template_status_update", gone, [5], "waba-a") is None
+        assert await service._handle_change(session, "message_template_status_update", gone, [5], "waba-a") is None
     fetch.assert_not_awaited()
     session.add.assert_not_called()
 
     for budget, fetched in (([5], None), ([0], REMOTE)):
-        with patch.object(controller, "_fetch_template", AsyncMock(return_value=fetched)):
+        with patch.object(service, "_fetch_template", AsyncMock(return_value=fetched)):
             try:
-                await controller._handle_change(fake_session(), "message_template_status_update", event, budget, "waba-a")
+                await service._handle_change(fake_session(), "message_template_status_update", event, budget, "waba-a")
                 raise AssertionError("an unknown template that can't be fetched must be retried")
             except RuntimeError:
                 pass

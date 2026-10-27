@@ -9,17 +9,18 @@ from datetime import datetime
 from uuid import uuid4
 
 import aio_pika
-from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from modules.analytics import clickhouse
-from modules.contacts.model import OptOut
-from modules.messages.queue import get_channel
+from modules.contacts.repository import ContactRepository
+from modules.contacts.service import ContactService
 from modules.db.session import engine
 from modules.environment_variable_settings import settings
-from modules.db.session import lock
+from modules.inbox.sender import apply_status
 from modules.inbox.service import inbound, provider_time
+from modules.messages.queue import get_channel
 from modules.templates.model import utcnow
+from modules.webhooks import service
 
 logger = logging.getLogger(__name__)
 QUEUE = "webhook.ingress.v1"
@@ -92,31 +93,12 @@ def elements(payload):
 
 
 async def consent(session, waba, message, received_at):
-    from modules.webhooks.controller import _reply_text, _OPT_IN_WORDS, _OPT_OUT_WORDS
-    words = _reply_text(message)
+    words = service._reply_text(message)
     identity = message.get("from", "")
-    if words not in _OPT_IN_WORDS | _OPT_OUT_WORDS or not isinstance(identity, str) or not identity.isascii() or not identity.isdigit():
+    if words not in service._OPT_IN_WORDS | service._OPT_OUT_WORDS or not isinstance(identity, str) or not identity.isascii() or not identity.isdigit():
         return
-    await lock(session, "consent", waba, identity)
-    row = (await session.exec(select(OptOut).where(OptOut.waba_id == waba, OptOut.phone == identity))).first()
-    when = provider_time(message.get("timestamp"), received_at)
-    suppress = words in _OPT_OUT_WORDS
-    # An unknown time can block but never unblock; a same-time STOP dominates START.
-    if when is None:
-        if not suppress:
-            return
-        when = received_at
-    if row and row.keyword_at and (when < row.keyword_at or (when == row.keyword_at and not suppress)):
-        return
-    if row is None:
-        row = OptOut(waba_id=waba, phone=identity, source="keyword", suppressed=False)
-    row.keyword_at = when
-    if suppress and not row.suppressed:
-        row.source, row.suppressed = "keyword", True
-    elif not suppress and row.source == "keyword":
-        # A keyword START cannot clear a manual suppression.
-        row.suppressed = False
-    session.add(row)
+    await ContactService(ContactRepository(session)).apply_keyword(
+        waba, identity, words in service._OPT_OUT_WORDS, provider_time(message.get("timestamp"), received_at), received_at)
 
 
 async def marketing_preference(session, waba, phone, stop, when):
@@ -126,19 +108,7 @@ async def marketing_preference(session, waba, phone, stop, when):
         # A username-only identity (BSUID, no wa_id) can't be matched to a contact's phone.
         logger.warning("Marketing preference for WABA %s skipped: no phone number", waba)
         return
-    await lock(session, "consent", waba, phone)
-    row = (await session.exec(select(OptOut).where(OptOut.waba_id == waba, OptOut.phone == phone))).first()
-    # Same rule as keywords: an unknown time can stop but never resume; a same-time stop wins.
-    if when is None:
-        if not stop:
-            return
-        when = utcnow()
-    if row and row.marketing_at and (when < row.marketing_at or (when == row.marketing_at and not stop)):
-        return
-    if row is None:
-        row = OptOut(waba_id=waba, phone=phone, source="meta", suppressed=False)
-    row.marketing_stopped, row.marketing_at = stop, when
-    session.add(row)
+    await ContactService(ContactRepository(session)).apply_marketing_preference(waba, phone, stop, when, utcnow())
 
 
 def stopped_marketing(status):
@@ -162,8 +132,6 @@ async def process(envelope):
 async def process_batch(envelopes):
     """Apply every element in one transaction, a savepoint each; return the ids of webhooks to
     retry. Malformed elements are logged and skipped; nothing else is kept about a webhook."""
-    from modules.webhooks import controller
-    from modules.inbox.sender import apply_status
     from modules.flow_workflow.trigger import start_flows
     work, retry, flow_messages = {}, [], []
     for envelope in envelopes:
@@ -178,7 +146,7 @@ async def process_batch(envelopes):
                 payload = json.loads(raw)
             except (ValueError, UnicodeDecodeError):
                 payload = None
-            budget = [controller._MAX_COMPONENT_FETCHES]
+            budget = [service._MAX_COMPONENT_FETCHES]
             for path, family, waba, number, value, item in elements(payload):
                 try:
                     # A savepoint per element: a bad one is undone alone.
@@ -196,16 +164,16 @@ async def process_batch(envelopes):
                             await inbound(session, waba, number, value, item, received_at)
                             await consent(session, waba, item, received_at)
                             # Opt-out and opt-in words are handled by consent, never by a flow.
-                            if controller._reply_text(item) not in controller._OPT_OUT_WORDS | controller._OPT_IN_WORDS:
+                            if service._reply_text(item) not in service._OPT_OUT_WORDS | service._OPT_IN_WORDS:
                                 flow_messages.append(item)
                         elif family == "statuses":
                             if stopped_marketing(item):
                                 await marketing_preference(session, waba, item.get("recipient_id"), True,
                                                            provider_time(item.get("timestamp"), received_at))
                             if not await apply_status(session, waba, number, item, received_at):
-                                rows = [{**r, "_waba": waba} for r in controller._status_rows({"metadata": {"phone_number_id": number}, "statuses": [item]})]
-                                rows = await controller._own_broadcasts(session, rows)
-                                if not controller._callback(item)[0]:
+                                rows = [{**r, "_waba": waba} for r in service._status_rows({"metadata": {"phone_number_id": number}, "statuses": [item]})]
+                                rows = await service._own_broadcasts(session, rows)
+                                if not service._callback(item)[0]:
                                     # Neither an inbox reply nor a broadcast: a message OpenPing didn't send.
                                     logger.info("Webhook %s element %s: status for an unknown message skipped", receipt_id, path)
                         elif family == "user_preferences":
@@ -216,8 +184,8 @@ async def process_batch(envelopes):
                                     continue
                                 await marketing_preference(session, waba, preference.get("wa_id"), preference["value"] == "stop",
                                                            provider_time(preference.get("timestamp"), received_at))
-                        elif family in controller.TEMPLATE_FIELDS:
-                            await controller._handle_change(session, family, value, budget, waba)
+                        elif family in service.TEMPLATE_FIELDS:
+                            await service._handle_change(session, family, value, budget, waba)
                         else:
                             raise ValueError("Unsupported event family")
                     events += rows

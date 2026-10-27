@@ -198,6 +198,19 @@ class TemplateService:
     async def get(self, template_id: int, *, fresh: bool = False) -> Template | None:
         return await (self.repo.get_fresh(template_id) if fresh else self.repo.get(template_id))
 
+    async def find_by_meta_id(self, meta_template_id: str, waba_id: str) -> Template | None:
+        template = await self.repo.find_by_meta_id(meta_template_id, waba_id)
+        if template is not None and template.waba_id is None:
+            # Rows from before waba_id existed; meta_template_id is unique, so importing a
+            # second copy would fail forever. Claim the row for the WABA Meta named.
+            template.waba_id = waba_id
+        return template
+
+    async def stage_change(self, template: Template, waba_id: str | None, field: str) -> None:
+        """Add a changed or imported template and tell open dashboards; the caller commits."""
+        self.repo.add(template)
+        await self.repo.notify_changed(waba_id, field, template)
+
     async def list_approved(self, waba_id: str | None) -> list[Template]:
         return await self.repo.approved(waba_id)
 

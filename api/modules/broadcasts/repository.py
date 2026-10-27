@@ -70,6 +70,11 @@ class BroadcastRepository:
         rows = (await self.session.exec(query.order_by(Broadcast.id.desc()).offset(offset).limit(limit))).all()
         return list(rows), total
 
+    async def scopes(self, ids: set[int]) -> dict[int, tuple]:
+        """broadcast id -> (waba_id, phone_number_id)."""
+        return {bid: (waba, number) for bid, waba, number in (await self.session.exec(
+            select(Broadcast.id, Broadcast.waba_id, Broadcast.phone_number_id).where(Broadcast.id.in_(ids)))).all()}
+
     async def sending_numbers(self) -> set[str]:
         """Numbers an unfinished broadcast sends from."""
         return set((await self.session.exec(
