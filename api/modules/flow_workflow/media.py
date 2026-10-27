@@ -185,14 +185,19 @@ async def file(request: Request, media_id: int, session: AsyncSession) -> FileRe
 
 def file_refs(node: dict) -> list[tuple[int, str]]:
     """(media id, expected kind) for each library file a step sends."""
-    props = node["properties"]
+    props, out = node["properties"], []
     if node["type"] in MEDIA_NODES and props.get("source") == "file" and props.get("media_id"):
-        return [(props["media_id"], MEDIA_NODES[node["type"]])]
+        out.append((props["media_id"], MEDIA_NODES[node["type"]]))
     header = props.get("header") or {}
     if node["type"] == "send_buttons" and header.get("type") in ("image", "video", "document") \
             and header.get("source") == "file" and header.get("media_id"):
-        return [(header["media_id"], header["type"])]
-    return []
+        out.append((header["media_id"], header["type"]))
+    # A template's header file, for a template step or a message step's fallback template.
+    for template in (props, props.get("fallback_template") or {}):
+        header = template.get("header_media") or {}
+        if header.get("source") == "file" and header.get("media_id"):
+            out.append((header["media_id"], header["format"]))
+    return out
 
 
 async def media_problems(session: AsyncSession, owner_id: int, graph: dict) -> list[dict]:

@@ -34,6 +34,7 @@ import {
   type TemplateProps,
   type TextProps,
 } from "./-flow"
+import { findTemplate, templateSummary } from "./-template-steps"
 
 export const DRAG_TYPE = "application/x-openping-step"
 
@@ -82,8 +83,8 @@ const TONES: Record<"answer" | "good" | "grey" | "wait" | "bad", PortTone> = {
 /** Colours for steps with more than one way out: answers orange, shared/submitted green,
  *  other replies grey, no reply amber, not sent red. */
 function portTone(port: string): PortTone {
-  if (port === "shared" || port === "submitted") return TONES.good
-  if (port === "other") return TONES.grey
+  if (port === "shared" || port === "submitted" || port === "allowed") return TONES.good
+  if (port === "other" || port === "declined") return TONES.grey
   if (port === "timeout") return TONES.wait
   if (port === "error") return TONES.bad
   return TONES.answer
@@ -597,15 +598,16 @@ function NodeBody({ node, trigger, catalog, templates, media, problem }: {
     title = MODE_TITLE[p.match_mode] ?? MODE_TITLE.contains
     chips = p.keywords.length > 6 ? [...p.keywords.slice(0, 6), `+${p.keywords.length - 6}`] : p.keywords
     meta = [MODE_LABEL[p.match_mode], p.match_mode !== "regex" && p.whole_words && "whole word"].filter(Boolean).join(" · ")
-  } else if (node.type === "send_template_message") {
+  } else if (catalog[node.type]?.group === "templates") {
     const p = node.properties as TemplateProps
-    const t = templates.find((x) => x.name === p.template_name && x.language === p.language_code)
-    kicker = t ? `Template · ${t.category.charAt(0)}${t.category.slice(1).toLowerCase()}` : "Template"
+    const t = findTemplate(templates, p)
+    kicker = t ? `Template · ${t.category.charAt(0)}${t.category.slice(1).toLowerCase()}` : `Template · ${catalog[node.type].label}`
     title = p.template_name || "Choose a template"
     if (p.template_name) {
       tags = t
         ? [{ label: t.status === "APPROVED" ? "Approved" : t.status.toLowerCase().replace("_", " "), ok: t.status === "APPROVED" }, { label: t.language, ok: true }]
         : [{ label: "Not found", ok: false }]
+      if (t) meta = templateSummary(t, p)
     }
   } else if (catalog[node.type]?.window === "session") {
     ;({ kicker, title, bubble, meta } = messageSummary(node, catalog, media))

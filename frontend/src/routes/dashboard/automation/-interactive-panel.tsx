@@ -77,7 +77,7 @@ export function InteractiveFields({ node, media, onMedia, set }: Props) {
 
 const count = (v: string, max: number) => `${v.length.toLocaleString("en-US")} / ${max.toLocaleString("en-US")}`
 
-function Text({ name, value, max, onChange, req, help, placeholder, mono, area, rows = 4, chips }: {
+export function Text({ name, value, max, onChange, req, help, placeholder, mono, area, rows = 4, chips }: {
   name: string
   value: string
   max: number
@@ -124,11 +124,11 @@ function Text({ name, value, max, onChange, req, help, placeholder, mono, area, 
   )
 }
 
-function Section({ title }: { title: string }) {
+export function Section({ title }: { title: string }) {
   return <div className="border-t border-[var(--op-line-2)] pt-3.5 text-[15px] font-semibold tracking-[-0.01em] text-[var(--op-ink)]">{title}</div>
 }
 
-function Note({ children, warn }: { children: React.ReactNode; warn?: boolean }) {
+export function Note({ children, warn }: { children: React.ReactNode; warn?: boolean }) {
   return (
     <div className={`rounded-xl px-[11px] py-[9px] text-xs leading-[1.45] ${warn ? "bg-[var(--op-warn-bg)] text-[var(--op-warn)] shadow-[inset_0_0_0_1px_var(--op-warn-line)]" : "bg-[var(--op-chip)] text-[var(--op-ink-2)]"}`}>
       {children}
@@ -137,7 +137,7 @@ function Note({ children, warn }: { children: React.ReactNode; warn?: boolean })
 }
 
 /** A list of editable items (buttons, rows, cards, sections). */
-function Items<T extends { key: string }>({ name, items, max, min, onChange, blank, render, counter, help, addLabel }: {
+export function Items<T extends { key: string }>({ name, items, max, min, onChange, blank, render, counter, help, addLabel }: {
   name: string
   items: T[]
   max: number
@@ -189,9 +189,9 @@ const answerName = (s: string) => s.toLowerCase().replace(/[^a-z0-9_]+/g, "_").r
 
 /** type: the step's, to suggest an answer name. always: the step can't be sent without waiting (a
  *  question). saves: what {{vars.<name>}} holds. */
-function Reply({ type, props, set, paths, saves, always, children }: {
+export function Reply({ type, props, set, paths, saves, always, children }: {
   type: string
-  props: WaitingProps
+  props: Pick<WaitingProps, "wait_for_reply" | "reply_timeout" | "save_as">
   set: Set
   paths?: string
   saves: string
@@ -593,7 +593,7 @@ function CarouselFields({ props, set }: { props: MediaCarouselProps; set: Set })
   )
 }
 
-function CatalogSelect({ value, onChange }: { value: string; onChange: (id: string) => void }) {
+export function CatalogSelect({ value, onChange }: { value: string; onChange: (id: string) => void }) {
   const { data: catalogs, error } = useMeta<MetaCatalog[]>("/flows/meta/catalogs")
   // One catalog connected: pick it.
   useEffect(() => {
@@ -615,7 +615,7 @@ function CatalogSelect({ value, onChange }: { value: string; onChange: (id: stri
 }
 
 /** Search the catalog and pick products; `max` 1 behaves as a single choice. */
-function ProductPicker({ catalogId, picked, onChange, max, name }: {
+export function ProductPicker({ catalogId, picked, onChange, max, name }: {
   catalogId: string
   picked: CatalogProduct[]
   onChange: (products: CatalogProduct[]) => void

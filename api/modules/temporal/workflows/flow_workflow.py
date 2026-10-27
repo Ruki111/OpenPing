@@ -23,6 +23,8 @@ with workflow.unsafe.imports_passed_through():
         keyword_trigger,
     )
 
+# Runs from before this patch sent templates with send_template_message, holding only body values.
+TEMPLATE_STEPS = "template-steps-v2"
 # Guards against a graph that loops back on itself.
 MAX_STEPS = 100
 # WhatsApp delivers free-form messages only this long after the contact's last message.
@@ -110,17 +112,8 @@ class FlowWorkflow:
                 **ACTIVITY_OPTIONS,
             )
             return "out" if matched else None
-        if node["type"] == "send_template_message":
-            await workflow.execute_activity(
-                send_template_message,
-                SendTemplateMessageInput(
-                    phone_number_id=data.phone_number_id,
-                    to=data.contact_phone,
-                    **props,
-                ),
-                **ACTIVITY_OPTIONS,
-            )
-            return "out"
+        if NODE_CATALOG[node["type"]].group == "templates":
+            return await self._send_template(node, data)
         if NODE_CATALOG[node["type"]].window == "session":
             return await self._send_session_message(node, data)
         raise ValueError(f"no runner for node type {node['type']!r}")
@@ -170,6 +163,59 @@ class FlowWorkflow:
             self._last_inbound = workflow.now()
         return classify_reply(node["type"], props, reply, flow_token=workflow_id)
 
+    async def _send(self, node_type: str, props: dict, data: FlowWorkflowInput) -> None:
+        if NODE_CATALOG[node_type].group == "templates" and not workflow.patched(TEMPLATE_STEPS):
+            # A run started before templates were sent like other steps keeps the old activity, and
+            # sends what it did then: the body values as typed.
+            body = [{"type": "text", "text": v["value"], **({} if v["token"].isdigit() else {"parameter_name": v["token"]})}
+                    for v in props["body"]]
+            await workflow.execute_activity(
+                send_template_message,
+                SendTemplateMessageInput(data.phone_number_id, data.contact_phone, props["template_name"], props["language_code"],
+                                         [{"type": "body", "parameters": body}] if body else []),
+                **ACTIVITY_OPTIONS,
+            )
+            return
+        await workflow.execute_activity(
+            send_session_message,
+            SendSessionMessageInput(
+                phone_number_id=data.phone_number_id,
+                to=data.contact_phone,
+                node_type=node_type,
+                properties=props,
+                contact_name=data.contact_name,
+                reply_to=data.message_id if props.get("reply_to_trigger") else None,
+                flow_token=workflow.info().workflow_id,
+                variables={"trigger.text": data.message, **{f"vars.{k}": v for k, v in self._saved.items()}},
+            ),
+            **SESSION_SEND_OPTIONS,
+        )
+
+    async def _send_template(self, node: dict, data: FlowWorkflowInput) -> str:
+        """Templates send any time. "out" once sent, "error" if WhatsApp refused it; one that waits
+        follows the contact's answer instead (a quick reply, or a call permission answer)."""
+        props = node["properties"]
+        if props.get("code_source") == "generate":
+            # A fresh one-time password for this run, kept for later steps as {{vars.<save_as>}}.
+            code = "".join(str(workflow.random().randint(0, 9)) for _ in range(int(props["code_length"])))
+            props = {**props, "code": code}
+            if props["save_as"]:
+                self._saved[props["save_as"]] = code
+        waits = "out" not in NODE_CATALOG[node["type"]].ports(props)
+        try:
+            if waits:
+                await self._start_waiting(node, data)
+            try:
+                await self._send(node["type"], props, data)
+            except ActivityError:
+                if waits:
+                    await self._stop_waiting()
+                raise
+        except ActivityError as error:
+            workflow.logger.warning("Step %s not sent: %s", node["id"], error.cause or error)
+            return "error"
+        return await self._await_reply(node, data) if waits else "out"
+
     async def _send_session_message(self, node: dict, data: FlowWorkflowInput) -> str:
         """"out" once sent (or skipped), "error" if it couldn't be."""
         props = node["properties"]
@@ -179,20 +225,7 @@ class FlowWorkflow:
                 if waits:
                     await self._start_waiting(node, data)
                 try:
-                    await workflow.execute_activity(
-                        send_session_message,
-                        SendSessionMessageInput(
-                            phone_number_id=data.phone_number_id,
-                            to=data.contact_phone,
-                            node_type=node["type"],
-                            properties=props,
-                            contact_name=data.contact_name,
-                            reply_to=data.message_id if props.get("reply_to_trigger") else None,
-                            flow_token=workflow.info().workflow_id,
-                            variables={"trigger.text": data.message, **{f"vars.{k}": v for k, v in self._saved.items()}},
-                        ),
-                        **SESSION_SEND_OPTIONS,
-                    )
+                    await self._send(node["type"], props, data)
                 except ActivityError:
                     if waits:
                         await self._stop_waiting()
@@ -207,15 +240,7 @@ class FlowWorkflow:
             if fallback == "skip":
                 return onward
             if fallback == "template":
-                await workflow.execute_activity(
-                    send_template_message,
-                    SendTemplateMessageInput(
-                        phone_number_id=data.phone_number_id,
-                        to=data.contact_phone,
-                        **props["fallback_template"],
-                    ),
-                    **ACTIVITY_OPTIONS,
-                )
+                await self._send("send_template_message", props["fallback_template"], data)
                 return onward
             return "error"
         except ActivityError as error:

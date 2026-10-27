@@ -20,6 +20,7 @@ import {
   type Template,
 } from "./-flow"
 import { Inspector, Switch } from "./-inspector"
+import { TEMPLATE_STEPS } from "./-template-steps"
 import { Variables, variableScope } from "./-variables"
 
 export const Route = createFileRoute("/dashboard/automation/$id")({ component: FlowBuilder })
@@ -262,7 +263,14 @@ function FlowBuilder() {
           </PaletteGroup>
           <PaletteGroup title="Templates" count={group("templates").length}>
             {group("templates").map(([type, c]) => (
-              <PaletteItem key={type} type={type} entry={c} hint="Sendable anytime. Drag onto the canvas, or click to add" onAdd={() => addStep(type)} />
+              <PaletteItem
+                key={type}
+                type={type}
+                entry={c}
+                tag={c.tag}
+                hint={`${TEMPLATE_STEPS[type]?.hint ?? c.label}. An approved template, sendable anytime. Drag onto the canvas, or click to add`}
+                onAdd={() => addStep(type)}
+              />
             ))}
           </PaletteGroup>
           <p className="m-0 px-2 pt-3 text-xs leading-relaxed text-[var(--op-muted)]">Delays, conditions and hand-over are coming next.</p>

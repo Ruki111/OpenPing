@@ -7,10 +7,12 @@ activity uploads the file and swaps in the Meta media ID. Links are left as they
 
 import json
 import re
+import time
 from dataclasses import dataclass, field
+from datetime import datetime
 from urllib.parse import quote
 
-from modules.flow_workflow.node_catalog import MEDIA_NODES, VARIABLE, NODE_CATALOG
+from modules.flow_workflow.node_catalog import MEDIA_NODES, NODE_CATALOG, OFFER_ENDS, VARIABLE
 
 MEDIA_REF = "__flow_media_id__"
 
@@ -78,6 +80,8 @@ def build_message(node_type: str, props: dict, contact: ContactInfo, *, flow_tok
     """(type, object) for the messages endpoint, e.g. ("text", {"body": ..., "preview_url": ...}).
     flow_token identifies the run in a WhatsApp Flow's reply."""
     props = NODE_CATALOG[node_type].properties.model_validate(props).model_dump()
+    if NODE_CATALOG[node_type].group == "templates":
+        return "template", template_message(props, contact)
     if node_type in INTERACTIVE:
         return "interactive", INTERACTIVE[node_type](props, contact, flow_token)
     if node_type == "send_text":
@@ -242,6 +246,101 @@ INTERACTIVE = {
 }
 
 
+# ---- Template messages: the template's own wording, with the step's values filled in ----
+
+def _params(values: list[dict], contact: ContactInfo) -> list[dict]:
+    # Named templates ({{first_name}}) say which value is which; numbered ones go in order.
+    return [{"type": "text", "text": render(v["value"], contact), **({} if v["token"].isdigit() else {"parameter_name": v["token"]})}
+            for v in values]
+
+
+def _product_ref(product: dict, catalog_id: str) -> dict:
+    return {"product_retailer_id": product["retailer_id"], "catalog_id": catalog_id}
+
+
+def _template_buttons(buttons: list[dict], contact: ContactInfo) -> list[dict]:
+    out = []
+    for b in buttons:
+        if b["type"] == "quick_reply":
+            # Comes back as the tap's payload, which picks the step's port (classify_reply).
+            param = {"type": "payload", "payload": f"qr{b['index']}"}
+        elif b["type"] == "url":
+            param = {"type": "text", "text": render(b["value"], contact, url=True)}
+        else:
+            param = {"type": "coupon_code", "coupon_code": render(b["value"], contact)}
+        out.append({"type": "button", "sub_type": b["type"], "index": str(b["index"]), "parameters": [param]})
+    return out
+
+
+def _template_header(p: dict, contact: ContactInfo) -> dict | None:
+    if p["header"]:
+        return {"type": "header", "parameters": _params(p["header"], contact)}
+    if m := p["header_media"]:
+        media: dict = {"link": render(m["url"], contact)} if m["source"] == "url" else {MEDIA_REF: m["media_id"]}
+        if m["format"] == "document" and m["filename"].strip():
+            media["filename"] = m["filename"].strip()
+        return {"type": "header", "parameters": [{"type": m["format"], m["format"]: media}]}
+    if loc := p["header_location"]:
+        location = {k: loc[k].strip() for k in ("latitude", "longitude", "name", "address") if loc[k].strip()}
+        return {"type": "header", "parameters": [{"type": "location", "location": location}]}
+    if p["template_type"] == "SPM" and p["product"]:
+        return {"type": "header", "parameters": [{"type": "product", "product": _product_ref(p["product"], p["catalog_id"])}]}
+    return None
+
+
+def _card(card: dict, i: int, catalog_id: str, contact: ContactInfo) -> dict:
+    if card["format"] == "product":
+        header = {"type": "product", "product": _product_ref(card["product"], catalog_id)}
+    else:
+        header = {"type": card["format"], card["format"]: {"link": render(card["media_url"], contact)}}
+    components = [{"type": "header", "parameters": [header]}]
+    if card["body"]:
+        components.append({"type": "body", "parameters": _params(card["body"], contact)})
+    return {"card_index": i, "components": components + _template_buttons(card["buttons"], contact)}
+
+
+def _offer_ends(p: dict) -> int:
+    """When a limited-time offer ends, in Unix milliseconds."""
+    if p["offer_ends"] == "date":
+        return int(datetime.fromisoformat(p["offer_ends_at"]).timestamp() * 1000)
+    return int((time.time() + OFFER_ENDS[p["offer_ends"]]) * 1000)
+
+
+def template_message(p: dict, contact: ContactInfo) -> dict:
+    """The template object for the messages endpoint: name, language and the send-time components
+    for the template's type. A step saved with a code (one-time passwords) sends it as the body and
+    as the copy or autofill button, which is how Meta wants authentication templates sent."""
+    components: list[dict] = []
+    if p["template_type"] == "AUTHENTICATION":
+        code = render(p.get("code", ""), contact)
+        components = [{"type": "body", "parameters": [{"type": "text", "text": code}]},
+                      {"type": "button", "sub_type": "url", "index": "0", "parameters": [{"type": "text", "text": code}]}]
+        return {"name": p["template_name"], "language": {"code": p["language_code"]}, "components": components}
+    if header := _template_header(p, contact):
+        components.append(header)
+    if p["body"]:
+        components.append({"type": "body", "parameters": _params(p["body"], contact)})
+    if p["offer_ends"]:
+        components.append({"type": "limited_time_offer", "parameters": [
+            {"type": "limited_time_offer", "limited_time_offer": {"expiration_time_ms": _offer_ends(p)}}]})
+    components += _template_buttons(p["buttons"], contact)
+    if p["template_type"] in ("CATALOG", "MPM"):
+        action: dict = {}
+        thumbnail = p["thumbnail"] or next((x for s in p["sections"] for x in s["products"]), None)
+        if thumbnail:
+            action["thumbnail_product_retailer_id"] = thumbnail["retailer_id"]
+        if p["template_type"] == "MPM":
+            action["sections"] = [{"title": s["title"].strip(), "product_items": [{"product_retailer_id": x["retailer_id"]} for x in s["products"]]}
+                                  for s in p["sections"]]
+        if action:
+            # Meta's examples spell these "CATALOG" and "mpm".
+            components.append({"type": "button", "sub_type": "CATALOG" if p["template_type"] == "CATALOG" else "mpm", "index": "0",
+                               "parameters": [{"type": "action", "action": action}]})
+    if p["cards"]:
+        components.append({"type": "carousel", "cards": [_card(c, i, p["catalog_id"], contact) for i, c in enumerate(p["cards"])]})
+    return {"name": p["template_name"], "language": {"code": p["language_code"]}, "components": components}
+
+
 # ---- Replies to waiting steps ----
 
 def reply_of(message: dict) -> dict:
@@ -270,6 +369,9 @@ def reply_of(message: dict) -> dict:
                 reply = interactive[key] or {}
                 out["reply_id"], out["text"] = reply.get("id"), reply.get("title") or ""
                 out["fields"] = {"id": reply.get("id") or "", **({"description": reply["description"]} if reply.get("description") else {})}
+        if "call_permission_reply" in interactive:  # the answer to a call permission request
+            response = (interactive["call_permission_reply"] or {}).get("response")
+            out["reply_id"], out["text"] = response, {"accept": "Allowed", "reject": "Declined"}.get(response, "")
         if "nfm_reply" in interactive:
             nfm = interactive["nfm_reply"] or {}
             out["reply_id"] = nfm.get("name")  # "flow" or "address_message"
@@ -334,4 +436,16 @@ def classify_reply(node_type: str, props: dict, reply: dict, *, flow_token: str 
         return "submitted" if not token or token in ("unused", flow_token) else "other"
     if node_type == "send_address_request" and rtype == "nfm_reply" and rid == "address_message":
         return "submitted"
+    if node_type == "send_template_call_permission" and rtype == "call_permission_reply":
+        return {"accept": "allowed", "reject": "declined"}.get(rid, "other")
+    if NODE_CATALOG[node_type].group == "templates" and reply.get("type") == "button":
+        # A quick reply's payload is its port; a tap on an older message of the same template may
+        # carry only its text.
+        ports = NODE_CATALOG[node_type].properties.model_validate(props).reply_ports()
+        payload = (reply.get("fields") or {}).get("id")
+        if payload in ports:
+            return payload
+        text = (reply.get("text") or "").strip().casefold()
+        return next((f"qr{b['index']}" for b in props["buttons"] + [b for c in props["cards"][:1] for b in c["buttons"]]
+                     if b["type"] == "quick_reply" and b["label"].strip().casefold() == text), "other")
     return "other"

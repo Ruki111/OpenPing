@@ -42,7 +42,46 @@ export type KeywordProps = {
   ignore_spaces_emoji: boolean
   look_in: Source[]
 }
-export type TemplateProps = { template_name: string; language_code: string; components: TemplateParamComponent[] }
+// ---- Template steps (API: node_catalog.py SendTemplateMessageProperties) ----
+export type TemplateType = "STANDARD" | "AUTHENTICATION" | "CAROUSEL" | "LIMITED_TIME_OFFER" | "CATALOG" | "MPM" | "SPM" | "CALL_PERMISSION_REQUEST"
+/** What fills one {{token}} of the template's text. */
+export type TemplateValue = { token: string; value: string }
+export type TemplateMedia = { format: "image" | "video" | "document"; source: "file" | "url"; media_id: number | null; url: string; filename: string }
+export type TemplateLocation = { latitude: string; longitude: string; name: string; address: string }
+/** A button that takes a value when sent; index is its place among the template's buttons. */
+export type TemplateButton = { index: number; type: "quick_reply" | "url" | "copy_code"; label: string; value: string }
+export type TemplateCard = {
+  format: "image" | "video" | "product"
+  media_url: string
+  product: CatalogProduct | null
+  body: TemplateValue[]
+  buttons: TemplateButton[]
+}
+export type OfferEnds = "" | "12h" | "24h" | "48h" | "date"
+export type TemplateProps = {
+  template_name: string
+  language_code: string
+  template_type: TemplateType
+  header: TemplateValue[]
+  header_media: TemplateMedia | null
+  header_location: TemplateLocation | null
+  body: TemplateValue[]
+  buttons: TemplateButton[]
+  cards: TemplateCard[]
+  catalog_id: string
+  product: CatalogProduct | null
+  thumbnail: CatalogProduct | null
+  sections: ProductSection[]
+  offer_ends: OfferEnds
+  offer_ends_at: string
+  wait_for_reply: boolean
+  reply_timeout: WaitTimeout
+  save_as: string
+  /** One-time passwords only. */
+  code_source?: "generate" | "variable"
+  code_length?: "4" | "6" | "8"
+  code?: string
+}
 
 export type WindowFallback = "template" | "skip" | "error"
 /** Settings every session message step shares. */
@@ -123,6 +162,7 @@ export type MetaProduct = { retailer_id: string; name: string; price: string; im
 export function portsOf(n: FlowNode, catalog: Catalog): string[] {
   const entry = catalog[n.type]
   if (!entry) return ["out"]
+  if (entry.group === "templates") return templatePorts(n.type, n.properties as TemplateProps)
   if (!entry.waits) return entry.outputs
   const p = n.properties as WaitingProps
   // A question always waits, and any reply answers it.
@@ -136,10 +176,31 @@ export function portsOf(n: FlowNode, catalog: Catalog): string[] {
   return [...answers, "other", "timeout", "error"]
 }
 
+/** A template's quick replies; every carousel card has the same buttons, so the first card's count. */
+export function quickReplies(p: TemplateProps): TemplateButton[] {
+  return [...p.buttons, ...(p.cards[0]?.buttons ?? [])].filter((b) => b.type === "quick_reply")
+}
+
+/** Mirrors SendTemplateMessageProperties.ports: a port per quick reply (or call permission
+ *  answer) while it waits, otherwise Sent and Not sent. */
+function templatePorts(type: string, p: TemplateProps): string[] {
+  const answers =
+    type === "send_template_call_permission" ? ["allowed", "declined"]
+    : type === "send_template_otp" ? []
+    : [...new Set(quickReplies(p).map((b) => `qr${b.index}`))]
+  return p.wait_for_reply && answers.length ? [...answers, "other", "timeout", "error"] : ["out", "error"]
+}
+
 /** What a port is called on the canvas. */
 export function portLabel(n: FlowNode, port: string): string {
-  const fixed: Record<string, string> = { out: "Sent", error: "Not sent", other: "Other reply", timeout: "No reply", shared: "Shared", submitted: "Submitted", answered: "Answered" }
+  const fixed: Record<string, string> = {
+    out: "Sent", error: "Not sent", other: "Other reply", timeout: "No reply", shared: "Shared", submitted: "Submitted", answered: "Answered",
+    allowed: "Allowed", declined: "Declined",
+  }
   if (fixed[port]) return fixed[port]
+  if (port.startsWith("qr") && Array.isArray((n.properties as Partial<TemplateProps>).buttons)) {
+    return quickReplies(n.properties as TemplateProps).find((b) => `qr${b.index}` === port)?.label || "Quick reply"
+  }
   if (n.type === "send_buttons") {
     const bs = (n.properties as ButtonsProps).buttons
     const i = bs.findIndex((b) => b.key === port)
@@ -208,8 +269,6 @@ export const CAPTION_MAX = 1024
 export function isSession(catalog: Catalog, type: string) {
   return catalog[type]?.window === "session"
 }
-type TemplateParamComponent = { type: "body"; parameters: { type: "text"; text: string; parameter_name?: string }[] }
-
 export type Template = {
   id: number
   name: string
@@ -258,6 +317,13 @@ export const ICONS: Record<string, string> = {
     "M5 5h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM9 9a2 2 0 1 1 0 4 2 2 0 0 1 0-4zM6 16.5c.6-1.4 1.7-2 3-2s2.4.6 3 2M14.5 10h3.5M14.5 13.5h3.5",
   send_template_message:
     "M7.5 3.5h9a3 3 0 0 1 3 3v11a3 3 0 0 1-3 3h-9a3 3 0 0 1-3-3v-11a3 3 0 0 1 3-3zM8.5 8.5h7M8.5 12h7M8.5 15.5h4",
+  send_template_carousel: "M7 5h10a1.5 1.5 0 0 1 1.5 1.5v11A1.5 1.5 0 0 1 17 19H7a1.5 1.5 0 0 1-1.5-1.5v-11A1.5 1.5 0 0 1 7 5zM2.5 7.5v9M21.5 7.5v9",
+  send_template_offer: "M12 7a7 7 0 1 1 0 14 7 7 0 0 1 0-14zM12 10.5V14l2 1.5M9.5 3h5M12 3v4",
+  send_template_coupon:
+    "M4 7.5A1.5 1.5 0 0 1 5.5 6h13A1.5 1.5 0 0 1 20 7.5V10a2 2 0 0 0 0 4v2.5a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 16.5V14a2 2 0 0 0 0-4zM14 6v2.5M14 11v2M14 15.5V18",
+  send_template_products: "M4.5 9.5 6 4.5h12l1.5 5M4.5 9.5a2.5 2.5 0 0 0 5 0 2.5 2.5 0 0 0 5 0 2.5 2.5 0 0 0 5 0M5.5 12v7.5h13V12M10 19.5v-4h4v4",
+  send_template_call_permission: "M6.5 4h3l1.5 4-2 1.5a10 10 0 0 0 5.5 5.5l1.5-2 4 1.5v3a2 2 0 0 1-2 2A15 15 0 0 1 4.5 6a2 2 0 0 1 2-2z",
+  send_template_otp: "M7 10V8a5 5 0 0 1 10 0v2M6 10h12a1.5 1.5 0 0 1 1.5 1.5v7A1.5 1.5 0 0 1 18 20H6a1.5 1.5 0 0 1-1.5-1.5v-7A1.5 1.5 0 0 1 6 10zM12 14v2.5",
 }
 
 /** Icon tile colours: trigger gradient, session messages peach, templates dark rust. */
@@ -315,33 +381,8 @@ export async function checkGraph(graph: Graph): Promise<Map<string, string>> {
   return out
 }
 
-const VARIABLE =/\{\{\s*([A-Za-z0-9_]+)\s*\}\}/g
+const VARIABLE = /\{\{\s*([A-Za-z0-9_]+)\s*\}\}/g
 
 export function variableTokens(text?: string | null): string[] {
   return [...new Set([...(text ?? "").matchAll(VARIABLE)].map((m) => m[1]))]
-}
-
-/** Why a flow can't send this template yet, or null. Flows only fill body text variables for now. */
-export function unsupportedReason(t: Template): string | null {
-  const c = t.components ?? {}
-  if ((c.type ?? "STANDARD") !== "STANDARD" || c.unsupported?.length) return "special template type"
-  if (c.header && (c.header.format !== "TEXT" || variableTokens(c.header.text).length)) return "media or variable header"
-  if ((c.buttons ?? []).some((b) => b.type === "COPY_CODE" || (b.type === "URL" && variableTokens(b.url).length))) {
-    return "button with a variable"
-  }
-  return null
-}
-
-/** Meta send components for the body variables, in token order. */
-export function bodyComponents(tokens: string[], values: string[]): TemplateParamComponent[] {
-  if (!tokens.length) return []
-  const named = !/^\d+$/.test(tokens[0])
-  return [{
-    type: "body",
-    parameters: tokens.map((token, i) => ({ type: "text", text: values[i] ?? "", ...(named ? { parameter_name: token } : {}) })),
-  }]
-}
-
-export function bodyValues(props: TemplateProps): string[] {
-  return props.components.find((c) => c.type === "body")?.parameters.map((p) => p.text) ?? []
 }

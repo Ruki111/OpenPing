@@ -27,8 +27,12 @@ calls: list[str] = []
 @activity.defn(name="send_session_message")
 async def fake_session(data: SendSessionMessageInput) -> str:
     calls.append("send")
-    if data.properties.get("text") in refuse or data.properties.get("body") in refuse:
+    if {data.properties.get(k) for k in ("text", "body", "template_name") if isinstance(data.properties.get(k), str)} & refuse:
         raise ApplicationError("(#131026) Message undeliverable", type="Refused", non_retryable=True)
+    if data.node_type.startswith("send_template"):
+        sent.append(("template", data.properties["template_name"]))
+        filled[data.properties["template_name"]] = {**data.variables, "code": data.properties.get("code")}
+        return "wamid.out"
     sent.append((data.node_type, data.properties.get("text"), data.reply_to, data.contact_name))
     filled[data.properties.get("text")] = data.variables
     return "wamid.out"
@@ -122,6 +126,7 @@ async def main():
             assert await run_flow(env, closed("error"), None) == [("send_text", "Hello", None, "Asha"), ("template", "next")]
             await waiting(env)
             await saving(env)
+            await templates(env)
     print("ok")
 
 
@@ -151,7 +156,7 @@ async def waiting(env):
     tap = {"id": "w2", "type": "interactive", "timestamp": "1800000000", "reply_type": "button_reply", "reply_id": "no"}
     assert await answer(tap) == [("template", "said_no")]
     # The wait is registered before the question goes out, so even an instant reply finds the run.
-    assert calls == ["register", "send", "clear"]
+    assert calls == ["register", "send", "clear", "send"]
     # A question WhatsApp refuses takes its error path and leaves no wait behind.
     refuse.add("Offers?")
     calls.clear()
@@ -216,6 +221,57 @@ async def saving(env):
     await handle.result()
     assert [x for x in sent if x[0] == "template"] == [("template", "no_reply")]
     assert await handle.query(FlowWorkflow.variables) == {}
+
+
+async def templates(env):
+    """Template steps: a quick reply follows its own port, a call permission answer its own, a refusal
+    "Not sent", and a generated one-time password reaches later steps."""
+    WAIT_TIMEOUTS["23h"] = 60
+    offer = {"id": "q", "type": "send_template_message", "position": {"x": 0, "y": 0}, "properties": {
+        "template_name": "plan_details", "language_code": "en", "wait_for_reply": True, "reply_timeout": "23h",
+        "buttons": [{"index": 0, "type": "quick_reply", "label": "Start trial"},
+                    {"index": 1, "type": "quick_reply", "label": "Talk to sales"}]}}
+    call = {"id": "c", "type": "send_template_call_permission", "position": {"x": 0, "y": 0},
+            "properties": {"template_name": "may_we_call", "language_code": "en", "reply_timeout": "23h"}}
+
+    async def answer(g, message):
+        sent.clear()
+        wid = str(uuid.uuid4())
+        handle = await env.client.start_workflow(
+            FlowWorkflow.run,
+            FlowWorkflowInput(graph=g, contact_phone="919800000000", message="hi", source="text",
+                              phone_number_id="1", message_id="wamid.in", received_at=None, contact_name="Asha"),
+            id=wid, task_queue="test")
+        await asyncio.wait_for(waits.setdefault(wid, asyncio.Event()).wait(), 20)
+        await handle.signal(FlowWorkflow.reply, message)
+        await handle.result()
+        return sent[1:]
+
+    g = flow(offer, template_node("a", "trial"), template_node("b", "sales"), template_node("o", "other"), template_node("x", "not_sent"),
+             edges=[("t", "out", "q"), ("q", "qr0", "a"), ("q", "qr1", "b"), ("q", "other", "o"), ("q", "error", "x")])
+    tap = {"id": "w1", "type": "button", "timestamp": "1800000000", "text": "Talk to sales", "fields": {"id": "qr1"}}
+    assert await answer(g, tap) == [("template", "sales")]
+    # A tap that carries only the button's text still finds it.
+    assert await answer(g, {**tap, "id": "w2", "text": "Start trial", "fields": {"id": "Start trial"}}) == [("template", "trial")]
+    assert await answer(g, {"id": "w3", "type": "text", "text": "how much?", "fields": {}}) == [("template", "other")]
+    refuse.add("plan_details")
+    assert await run_flow(env, g, 0) == [("template", "not_sent")]
+    refuse.clear()
+
+    g = flow(call, template_node("y", "allowed"), template_node("n", "declined"),
+             edges=[("t", "out", "c"), ("c", "allowed", "y"), ("c", "declined", "n")])
+    accept = {"id": "w4", "type": "interactive", "timestamp": "1800000000", "reply_type": "call_permission_reply",
+              "reply_id": "accept", "text": "Allowed", "fields": {}}
+    assert await answer(g, accept) == [("template", "allowed")]
+    assert await answer(g, {**accept, "id": "w5", "reply_id": "reject"}) == [("template", "declined")]
+
+    otp = {"id": "p", "type": "send_template_otp", "position": {"x": 0, "y": 0},
+           "properties": {"template_name": "login_code", "language_code": "en", "code_length": "8"}}
+    g = flow(otp, text_node("d", "Your code is {{vars.otp}}"), edges=[("t", "out", "p"), ("p", "out", "d")])
+    filled.clear()
+    assert [x[0] for x in await run_flow(env, g, 0)] == ["template", "send_text"]
+    code = filled["login_code"]["code"]
+    assert len(code) == 8 and code.isdigit() and filled["Your code is {{vars.otp}}"]["vars.otp"] == code
 
 
 if __name__ == "__main__":

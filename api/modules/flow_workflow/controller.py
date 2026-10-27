@@ -4,7 +4,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from modules.flow_workflow.media import media_problems
 from modules.flow_workflow.model import FlowWorkflow
-from modules.flow_workflow.node_catalog import NODE_CATALOG, WaitingProperties
+from modules.flow_workflow.node_catalog import NODE_CATALOG
 from modules.flow_workflow.schemas import FlowGraph, FlowWorkflowCreate, FlowWorkflowUpdate
 from modules.middlewares import current_user_id
 from modules.templates.model import utcnow
@@ -15,7 +15,9 @@ async def _problems(session: AsyncSession, flow: FlowWorkflow) -> list[dict]:
 
 
 async def _out(session: AsyncSession, flow: FlowWorkflow) -> dict:
-    return {**flow.model_dump(), "problems": await _problems(session, flow)}
+    # Read back with today's settings: a step saved before a setting existed gets its default.
+    graph = FlowGraph.model_validate(flow.graph).model_dump()
+    return {**flow.model_dump(), "graph": graph, "problems": await _problems(session, flow)}
 
 
 async def _get_owned(request: Request, session: AsyncSession, flow_id: int) -> FlowWorkflow:
@@ -34,7 +36,7 @@ def node_catalog() -> dict:
             "window": spec.window,
             "tag": spec.tag,
             # Its ports follow its settings (see CatalogNode.ports); "outputs" are the defaults'.
-            "waits": issubclass(spec.properties, WaitingProperties),
+            "waits": hasattr(spec.properties, "reply_ports"),
             "outputs": list(spec.ports(spec.properties().model_dump())),
             "defaults": spec.properties().model_dump(),
         }
