@@ -3,28 +3,6 @@ import json
 from modules.analytics import clickhouse
 from modules.messages.errors import ERROR_LABELS
 
-SCHEMA = (
-    """CREATE TABLE IF NOT EXISTS inbox_template_usage (
-        message_id String, waba_id String, phone_number_id String, contact_id Nullable(UInt64),
-        destination String, created_at DateTime64(3, 'UTC')
-    ) ENGINE = ReplacingMergeTree PARTITION BY toYYYYMM(created_at) ORDER BY (waba_id, message_id)
-    TTL toDateTime(created_at) + INTERVAL 13 MONTH""",
-    """CREATE TABLE IF NOT EXISTS inbox_content (
-        waba_id String, phone_number_id String, conversation_id String, message_id String,
-        created_at DateTime64(3, 'UTC'), payload String
-    ) ENGINE = ReplacingMergeTree PARTITION BY toYYYYMM(created_at)
-    ORDER BY (waba_id, phone_number_id, conversation_id, message_id)
-    TTL toDateTime(created_at) + INTERVAL 13 MONTH""",
-    """CREATE TABLE IF NOT EXISTS inbox_events (
-        waba_id String, phone_number_id String, conversation_id String, message_id String,
-        attempt_id String, event_id String, created_at DateTime64(3, 'UTC'), payload String
-    ) ENGINE = ReplacingMergeTree PARTITION BY toYYYYMM(created_at)
-    ORDER BY (waba_id, phone_number_id, conversation_id, message_id, attempt_id, event_id)
-    TTL toDateTime(created_at) + INTERVAL 13 MONTH""",
-    # Raw webhooks aren't kept any more.
-    "DROP TABLE IF EXISTS webhook_archive",
-)
-
 
 async def content(key, payload):
     await clickhouse.insert("inbox_content", [{

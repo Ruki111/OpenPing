@@ -42,6 +42,29 @@ _SCHEMA = (
     "ALTER TABLE message_events ADD INDEX IF NOT EXISTS ix_message_id message_id TYPE bloom_filter GRANULARITY 4",
 )
 
+# The inbox's message content and events, kept here with every other ClickHouse table.
+_INBOX_SCHEMA = (
+    """CREATE TABLE IF NOT EXISTS inbox_template_usage (
+        message_id String, waba_id String, phone_number_id String, contact_id Nullable(UInt64),
+        destination String, created_at DateTime64(3, 'UTC')
+    ) ENGINE = ReplacingMergeTree PARTITION BY toYYYYMM(created_at) ORDER BY (waba_id, message_id)
+    TTL toDateTime(created_at) + INTERVAL 13 MONTH""",
+    """CREATE TABLE IF NOT EXISTS inbox_content (
+        waba_id String, phone_number_id String, conversation_id String, message_id String,
+        created_at DateTime64(3, 'UTC'), payload String
+    ) ENGINE = ReplacingMergeTree PARTITION BY toYYYYMM(created_at)
+    ORDER BY (waba_id, phone_number_id, conversation_id, message_id)
+    TTL toDateTime(created_at) + INTERVAL 13 MONTH""",
+    """CREATE TABLE IF NOT EXISTS inbox_events (
+        waba_id String, phone_number_id String, conversation_id String, message_id String,
+        attempt_id String, event_id String, created_at DateTime64(3, 'UTC'), payload String
+    ) ENGINE = ReplacingMergeTree PARTITION BY toYYYYMM(created_at)
+    ORDER BY (waba_id, phone_number_id, conversation_id, message_id, attempt_id, event_id)
+    TTL toDateTime(created_at) + INTERVAL 13 MONTH""",
+    # Raw webhooks aren't kept any more.
+    "DROP TABLE IF EXISTS webhook_archive",
+)
+
 # Retired send-list tables; message_events now carries each contact.
 _RETIRED = ("recipient_state_mv", "recipient_state", "message_statuses")
 
@@ -97,8 +120,7 @@ async def init_clickhouse() -> bool:
             await execute("RENAME TABLE message_events TO message_events_v1")
         for table in _RETIRED:
             await execute(f"DROP TABLE IF EXISTS {table}")
-        from modules.inbox.storage import SCHEMA as INBOX_SCHEMA
-        for statement in (*_SCHEMA, *INBOX_SCHEMA):
+        for statement in (*_SCHEMA, *_INBOX_SCHEMA):
             await execute(statement)
     except (httpx.HTTPError, RuntimeError) as error:
         logger.warning("ClickHouse schema not created: %s", error)
