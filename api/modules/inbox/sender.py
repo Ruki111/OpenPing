@@ -9,7 +9,7 @@ from fastapi import HTTPException
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from modules.broadcasts.model import OptOut
+from modules.contacts.model import OptOut
 from modules.broadcasts.payload import MissingValue, build_components
 from modules.contacts.model import Contact
 from modules.db.session import engine

@@ -3,6 +3,7 @@ Placeholder names determine parameter_name."""
 
 import re
 
+from modules.contacts.model import phone_digits
 from modules.templates.schemas import VARIABLE_PATTERN, variable_tokens
 
 # Only STANDARD has supported send-time inputs. Add other types only alongside the UI that collects
@@ -23,16 +24,6 @@ _WHITESPACE = re.compile(r"\s+")
 
 class MissingValue(Exception):
     """A variable resolved to nothing for this particular recipient."""
-
-
-def phone_digits(phone: dict | None) -> str:
-    """Join country code and national digits without stripping overlapping prefixes. Italian 39x
-    and Kazakh 7xx numbers would otherwise be rewritten to other recipients."""
-    if not isinstance(phone, dict):
-        return ""
-    country = re.sub(r"\D", "", str(phone.get("country_code") or ""))
-    number = re.sub(r"\D", "", str(phone.get("number") or ""))
-    return f"{country}{number}"
 
 
 def is_named(tokens: list[str]) -> bool:

@@ -1,8 +1,7 @@
 from fastapi import Depends
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from modules.broadcasts.payload import phone_digits
-from modules.contacts.model import Contact
+from modules.contacts.model import Contact, phone_digits
 from modules.contacts.repository import ContactRepository
 from modules.db.session import get_session
 

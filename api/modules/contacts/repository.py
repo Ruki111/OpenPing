@@ -3,9 +3,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from modules.broadcasts.model import OptOut
-from modules.broadcasts.payload import phone_digits
-from modules.contacts.model import Contact
+from modules.contacts.model import Contact, OptOut, phone_digits
 from modules.inbox.service import lock
 from modules.templates.controller import _active_waba_id
 from modules.templates.model import utcnow

@@ -11,10 +11,9 @@ from sqlalchemy import case, func, not_, text, update
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from modules.broadcasts.payload import phone_digits
 from modules.broadcasts.queue import get_channel
 from modules.contacts.repository import ContactRepository
-from modules.contacts.model import Contact
+from modules.contacts.model import Contact, phone_digits
 from modules.contacts.parser import read_rows
 from modules.contacts.service import ContactService
 from modules.db.session import engine

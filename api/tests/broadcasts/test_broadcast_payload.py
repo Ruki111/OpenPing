@@ -8,11 +8,11 @@ from modules.broadcasts.payload import (
     MissingValue,
     build_components,
     missing_variables,
-    phone_digits,
     render_text,
     required_variables,
     unsupported_reason,
 )
+from modules.contacts.model import phone_digits
 
 
 def contact(name="Ada Lovelace", country="91", number="9876543210", **extra):
