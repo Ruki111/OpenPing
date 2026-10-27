@@ -330,7 +330,7 @@ async def prepare(session, key, conversation, client):
         try:
             provider_id = await provider_upload(asset, client=client, access_token=token)
         except (ValueError, whatsapp.MetaApiError) as error:
-            if isinstance(error, whatsapp.MetaApiError) and error.status_code not in {400, 404, 410}:
+            if isinstance(error, whatsapp.MetaApiError) and error.retryable:
                 raise
             await fail(session, key, "The attachment could not be prepared for sending")
             return None
