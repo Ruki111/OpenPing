@@ -5,8 +5,8 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from modules.contacts.model import Contact, OptOut, phone_digits
 from modules.inbox.service import lock
-from modules.templates.controller import _active_waba_id
 from modules.templates.model import utcnow
+from modules.whatsapp.connection import active_waba_id
 
 _SORTABLE = {"id": Contact.id, "name": Contact.name}
 
@@ -56,7 +56,7 @@ class ContactRepository:
         return list(rows), total
 
     async def active_waba_id(self) -> str | None:
-        return await _active_waba_id(self.session)
+        return await active_waba_id(self.session)
 
     async def consent_flags(self, waba_id: str | None, phones: list[str]) -> dict[str, tuple[bool, bool]]:
         """phone -> (suppressed, marketing_stopped), only for phones with either set."""

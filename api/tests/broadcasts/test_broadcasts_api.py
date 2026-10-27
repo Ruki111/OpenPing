@@ -1243,7 +1243,7 @@ async def cleanup(user_id: int) -> None:
 
 
 async def run() -> int:
-    # Set before main is imported, so _active_waba_id() and the seeded rows
+    # Set before main is imported, so active_waba_id() and the seeded rows
     # agree on which WABA this run belongs to.
     settings.meta_access_token = "stub-token"
     settings.meta_waba_id = f"waba-{RUN}"

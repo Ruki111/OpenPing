@@ -14,12 +14,8 @@ from modules.analytics import clickhouse
 from modules.analytics.model import RANKS, WEBHOOK_EVENTS
 from modules.broadcasts.model import Broadcast
 from modules.environment_variable_settings import settings
-from modules.templates.controller import (
-    _waba_scope,
-    apply_meta_state,
-    imported_template,
-    notify_templates_changed,
-)
+from modules.templates.repository import TemplateRepository, waba_scope
+from modules.templates.service import apply_meta_state, imported_template
 from modules.templates.meta_payload import from_meta_components, merge_media_handles
 from modules.templates.model import Template, utcnow
 from modules.whatsapp import client as whatsapp
@@ -142,7 +138,7 @@ async def _template_for(session: AsyncSession, meta_template_id: str, waba_id: s
     template = (
         await session.exec(
             select(Template).where(
-                Template.meta_template_id == meta_template_id, _waba_scope(waba_id)
+                Template.meta_template_id == meta_template_id, waba_scope(waba_id)
             )
         )
     ).first()
@@ -272,7 +268,7 @@ async def _handle_change(
             raise RuntimeError("Unknown template could not be fetched; retry this element")
         template = imported_template(item, waba_id)
         session.add(template)
-        await notify_templates_changed(session, waba_id, "created", template)
+        await TemplateRepository(session).notify_changed(waba_id, "created", template)
         return {"template_id": None, "meta_template_id": template.meta_template_id,
                 "name": template.name, "status": template.status, "field": field}
 
@@ -304,7 +300,7 @@ async def _handle_change(
         return None
 
     session.add(template)
-    await notify_templates_changed(session, waba_id, field, template)
+    await TemplateRepository(session).notify_changed(waba_id, field, template)
     return {
         "template_id": template.id,
         "meta_template_id": template.meta_template_id,

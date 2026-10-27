@@ -1,10 +1,9 @@
 from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
-from sqlmodel.ext.asyncio.session import AsyncSession
 
-from modules.db.session import get_session
 from modules.middlewares import require_permissions
 from modules.templates import controller
 from modules.templates.schemas import TemplateCreate
+from modules.templates.service import TemplateService, get_template_service
 from modules.user_roles.enums import RolePermission
 
 router = APIRouter(prefix="/templates", tags=["templates"])
@@ -16,10 +15,10 @@ async def list_templates(
     limit: int = Query(10, ge=1, le=200),
     offset: int = Query(0, ge=0),
     template_status: str | None = Query(default=None, alias="status"),
-    session: AsyncSession = Depends(get_session),
+    service: TemplateService = Depends(get_template_service),
 ):
     return await controller.list_templates(
-        request, session, limit=limit, offset=offset, template_status=template_status
+        service, limit=limit, offset=offset, template_status=template_status
     )
 
 
@@ -28,9 +27,9 @@ async def list_templates(
 async def create_template(
     request: Request,
     body: TemplateCreate,
-    session: AsyncSession = Depends(get_session),
+    service: TemplateService = Depends(get_template_service),
 ):
-    return await controller.create_template(request, body, session)
+    return await controller.create_template(request, body, service)
 
 
 @router.post("/media")
@@ -38,19 +37,20 @@ async def create_template(
 async def upload_media_sample(
     request: Request,
     file: UploadFile = File(...),
+    service: TemplateService = Depends(get_template_service),
 ):
     """Upload a header sample to Meta and return the handle a template needs."""
-    return await controller.upload_media_sample(file)
+    return await controller.upload_media_sample(file, service)
 
 
 @router.post("/sync")
 @require_permissions(RolePermission.CREATE_TEMPLATE)
 async def sync_templates(
     request: Request,
-    session: AsyncSession = Depends(get_session),
+    service: TemplateService = Depends(get_template_service),
 ):
     """Reconcile local statuses against Meta. Complements the webhook."""
-    return await controller.sync_templates(request, session)
+    return await controller.sync_templates(service)
 
 
 @router.put("/{template_id}")
@@ -59,11 +59,11 @@ async def update_template(
     request: Request,
     template_id: int,
     body: TemplateCreate,
-    session: AsyncSession = Depends(get_session),
+    service: TemplateService = Depends(get_template_service),
 ):
     """Resubmit a template. Meta replaces components wholesale, so the body is
     the complete template, not a patch."""
-    return await controller.update_template(request, template_id, body, session)
+    return await controller.update_template(template_id, body, service)
 
 
 @router.delete("/{template_id}")
@@ -71,6 +71,6 @@ async def update_template(
 async def delete_template(
     request: Request,
     template_id: int,
-    session: AsyncSession = Depends(get_session),
+    service: TemplateService = Depends(get_template_service),
 ):
-    return await controller.delete_template(request, template_id, session)
+    return await controller.delete_template(template_id, service)

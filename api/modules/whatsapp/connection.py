@@ -229,3 +229,16 @@ def public(connection: WhatsAppConnection, *, webhook_url: str, reveal: bool) ->
 
 def _iso(value: datetime | None) -> str | None:
     return value.isoformat() if value else None
+
+
+async def active_waba_id(session: AsyncSession) -> str | None:
+    """The connected WABA, read from the stored row: another API process may have changed it
+    since this one mirrored it into settings."""
+    # ponytail: lazy until active_scope moves here from inbox (inbox refactor step).
+    from modules.inbox.service import active_scope
+
+    waba_id, _, connection = await active_scope(session)
+    if connection is not None and not uses_environment():
+        # Graph calls read settings; keep them on the WABA these queries are scoped to.
+        apply_to_settings(connection)
+    return waba_id or None

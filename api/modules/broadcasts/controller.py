@@ -26,12 +26,13 @@ from modules.broadcasts.schemas import BroadcastCreate, BroadcastPreview, Broadc
 from modules.contacts.model import Contact, OptOut, phone_digits
 from modules.environment_variable_settings import settings
 from modules.middlewares import current_user_id
-from modules.templates.controller import _active_waba_id, _scoped_template, _waba_scope
+from modules.templates.repository import TemplateRepository, waba_scope
+from modules.templates.service import TemplateService
 from modules.templates.model import Template, utcnow
 from modules.uploads import audience
 from modules.uploads.model import Upload
 from modules.whatsapp import client as whatsapp
-from modules.whatsapp.connection import configuration_error
+from modules.whatsapp.connection import active_waba_id, configuration_error
 
 logger = logging.getLogger(__name__)
 
@@ -176,7 +177,7 @@ async def list_sendable_templates(request: Request, session: AsyncSession) -> di
             select(Template).where(
                 Template.channel == "whatsapp",
                 Template.status == _SENDABLE_STATUS,
-                _waba_scope(await _active_waba_id(session)),
+                waba_scope(await active_waba_id(session)),
             )
         )
     ).all()
@@ -208,7 +209,9 @@ async def preview_broadcast(
     request: Request, body: BroadcastPreview, session: AsyncSession
 ) -> dict:
     """The exact components array one recipient would receive. Sends nothing."""
-    template = await _scoped_template(session, body.template_id, await _active_waba_id(session))
+    template = await TemplateService(TemplateRepository(session)).get_scoped(
+        body.template_id, await active_waba_id(session)
+    )
 
     contact = None
     if body.contact_id is not None:
@@ -237,7 +240,7 @@ async def _sendable_template(
     session: AsyncSession, template_id: int, waba_id: str | None, variables: dict, columns=()
 ) -> Template:
     """Validate sendability and variables for both real and test sends; raise 4xx on rejection."""
-    template = await _scoped_template(session, template_id, waba_id)
+    template = await TemplateService(TemplateRepository(session)).get_scoped(template_id, waba_id)
 
     if template.status != _SENDABLE_STATUS:
         raise HTTPException(
@@ -336,7 +339,7 @@ async def create_broadcast(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Idempotency-Key is too long")
     if key and (earlier := await _created_by(session, owner_id, key)):
         return earlier
-    waba_id = await _active_waba_id(session)
+    waba_id = await active_waba_id(session)
     _require_sending_configured()
 
     selected: list[Contact] = []
@@ -464,7 +467,7 @@ async def create_broadcast(
 
 async def send_test(request: Request, body: BroadcastTest, session: AsyncSession) -> dict:
     """Send the real message to one contact. No broadcast row, no recipients."""
-    waba_id = await _active_waba_id(session)
+    waba_id = await active_waba_id(session)
     _require_sending_configured()
     template = await _sendable_template(session, body.template_id, waba_id, body.variables)
 
