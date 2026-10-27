@@ -4,22 +4,22 @@ rest of it runs."""
 
 from datetime import datetime, timezone
 
-from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 from temporalio.common import WorkflowIDReusePolicy
 from temporalio.service import RPCError, RPCStatusCode
 from temporalio.exceptions import WorkflowAlreadyStartedError
 
-from modules.contacts.model import Contact
+from modules.contacts.repository import ContactRepository
+from modules.contacts.service import ContactService
 from modules.environment_variable_settings import settings
 from modules.flow_workflow.messages import payload_tag, reply_of
-from modules.flow_workflow.model import FlowWait, FlowWorkflow
-from modules.inbox.service import active_scope
+from modules.flow_workflow.model import FlowWait
+from modules.flow_workflow.repository import FlowRepository
 from modules.temporal.client import FLOW_TASK_QUEUE, get_client
 from modules.temporal.workflows.flow_workflow import FlowWorkflow as FlowRun
 from modules.temporal.workflows.flow_workflow import FlowWorkflowInput
 from modules.templates.model import utcnow
-from modules.whatsapp.connection import uses_environment
+from modules.whatsapp.connection import active_scope, uses_environment
 
 
 def _text_and_source(message: dict) -> tuple[str, str] | None:
@@ -52,12 +52,8 @@ async def _answer_wait(session: AsyncSession, client, phone_number_id: str, mess
     """Hands the message to the run waiting on this contact: the run whose WhatsApp Flow it submits,
     else the newest. False if none is."""
     reply = reply_of(message)
-    waits = (await session.exec(
-        select(FlowWait)
-        .where(FlowWait.phone_number_id == phone_number_id, FlowWait.contact_phone == str(message["from"]),
-               FlowWait.expires_at > utcnow())
-        .order_by(FlowWait.created_at.desc())
-    )).all()
+    repo = FlowRepository(session)
+    waits = await repo.open_waits(phone_number_id, str(message["from"]), utcnow())
     # A Flow's submission carries its run's workflow ID as the flow token, and a template's quick
     # reply the tag of the run and step that sent it (messages.quick_reply_payload).
     tag = str((reply["fields"] or {}).get("id") or "").partition(":")[0] if reply["type"] == "button" else None
@@ -73,8 +69,7 @@ async def _answer_wait(session: AsyncSession, client, phone_number_id: str, mess
             if error.status != RPCStatusCode.NOT_FOUND:
                 raise
             # The run has ended without clearing its row (e.g. it was terminated).
-            await session.delete(wait)
-            await session.commit()
+            await repo.delete(wait)
     return False
 
 
@@ -86,7 +81,7 @@ async def start_flows(session: AsyncSession, messages: list[dict]) -> None:
     # Only checked here: the send activity reads the token itself.
     if not (access_token and phone_number_id):
         return
-    flows = (await session.exec(select(FlowWorkflow).where(FlowWorkflow.status == "live"))).all()
+    flows = await FlowRepository(session).live()
 
     client = await get_client()
     for message in messages:
@@ -101,7 +96,7 @@ async def start_flows(session: AsyncSession, messages: list[dict]) -> None:
             continue
         text, source = parsed
         # Stored by the inbox from the contact's WhatsApp profile, just before this runs.
-        contact = (await session.exec(select(Contact).where(Contact.phone_digits == str(message["from"])))).first()
+        contact = await ContactService(ContactRepository(session)).find_by_phone(str(message["from"]))
         for flow in flows:
             try:
                 await client.start_workflow(

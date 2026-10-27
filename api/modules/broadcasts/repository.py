@@ -75,6 +75,10 @@ class BroadcastRepository:
         return {bid: (waba, number) for bid, waba, number in (await self.session.exec(
             select(Broadcast.id, Broadcast.waba_id, Broadcast.phone_number_id).where(Broadcast.id.in_(ids)))).all()}
 
+    async def unfinished_ids(self) -> list[int]:
+        return list((await self.session.exec(
+            select(Broadcast.id).where(Broadcast.status.in_(("QUEUED", "SENDING", "WAITING"))))).all())
+
     async def sending_numbers(self) -> set[str]:
         """Numbers an unfinished broadcast sends from."""
         return set((await self.session.exec(

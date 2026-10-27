@@ -13,7 +13,9 @@ from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
 from modules.environment_variable_settings import settings
-from modules.flow_workflow.media import FlowMedia, FlowObjects, needs_upload
+from modules.flow_workflow.media import FlowObjects, needs_upload
+from modules.flow_workflow.model import FlowMedia
+from modules.flow_workflow.repository import FlowRepository
 from modules.flow_workflow.messages import MEDIA_REF, ContactInfo, build_message
 from modules.templates.model import utcnow
 from modules.whatsapp.connection import reload_into_settings
@@ -70,11 +72,7 @@ async def _upload(client: httpx.AsyncClient, data: SendSessionMessageInput, medi
     if not body.get("id"):
         raise _Refused(200, {"message": "WhatsApp returned no media ID for the upload"})
     async with AsyncSession(_engine(), expire_on_commit=False) as session:
-        row = await session.get(FlowMedia, media.id)
-        if row:
-            row.meta_media_id, row.meta_phone_number_id, row.meta_uploaded_at = str(body["id"]), data.phone_number_id, utcnow()
-            session.add(row)
-            await session.commit()
+        await FlowRepository(session).record_meta_upload(media.id, str(body["id"]), data.phone_number_id, utcnow())
     return str(body["id"])
 
 
@@ -110,7 +108,7 @@ async def send_session_message(data: SendSessionMessageInput) -> str:
     slot, media = _media_slot(content), None
     if slot is not None:
         async with AsyncSession(_engine()) as session:
-            media = await session.get(FlowMedia, slot.pop(MEDIA_REF))
+            media = await FlowRepository(session).get_media(slot.pop(MEDIA_REF))
         if media is None:
             raise ApplicationError("The step's file was deleted", type="MissingFile", non_retryable=True)
 

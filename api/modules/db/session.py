@@ -188,7 +188,6 @@ def load_models() -> None:
     from modules.aws_credentials import model as aws_credentials_model  # noqa: F401
     from modules.broadcasts import model as broadcasts_model  # noqa: F401
     from modules.contacts import model as contacts_model  # noqa: F401
-    from modules.flow_workflow import media as flow_media_model  # noqa: F401
     from modules.flow_workflow import model as flow_workflow_model  # noqa: F401
     from modules.templates import model as templates_model  # noqa: F401
     from modules.uploads import model as uploads_model  # noqa: F401

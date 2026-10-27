@@ -10,21 +10,18 @@ import hashlib
 import json
 import os
 import tempfile
-from datetime import datetime, timedelta
+from datetime import timedelta
 from pathlib import Path
 from uuid import uuid4
 
-from fastapi import HTTPException, Request, UploadFile
+from fastapi import HTTPException, UploadFile
 from fastapi.responses import FileResponse
-from sqlalchemy import Column, DateTime
-from sqlmodel import Field, SQLModel, select
-from sqlmodel.ext.asyncio.session import AsyncSession
 
 from modules.environment_variable_settings import settings
-from modules.flow_workflow.node_catalog import MEDIA_NODES, NODE_CATALOG, MediaKind
+from modules.flow_workflow.model import FlowMedia
+from modules.flow_workflow.node_catalog import MEDIA_NODES, NODE_CATALOG, MediaKind  # noqa: F401  (route imports MediaKind from here)
 from modules.inbox.media import LIMITS as INBOX_LIMITS
 from modules.inbox.media import MIMES, LocalObjects, validate_codecs, validate_outgoing_image, validate_type
-from modules.middlewares import current_user_id
 from modules.templates.model import utcnow
 
 STATIC_STICKER = 100 * 1024
@@ -46,25 +43,6 @@ BY_EXTENSION = {
     ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
 }
-
-
-class FlowMedia(SQLModel, table=True):
-    __tablename__ = "flow_media"
-
-    id: int | None = Field(default=None, primary_key=True)
-    owner_id: int = Field(foreign_key="users.id", index=True)
-    kind: str
-    mime: str
-    filename: str
-    size: int
-    # Stickers only: animated WebP may be 500 KB, static 100 KB.
-    animated: bool = False
-    object_key: str
-    # The last upload to Meta, for the number it was made for.
-    meta_media_id: str | None = None
-    meta_phone_number_id: str | None = None
-    meta_uploaded_at: datetime | None = Field(default=None, sa_column=Column(DateTime(timezone=True), nullable=True))
-    created_at: datetime = Field(default_factory=utcnow, sa_column=Column(DateTime(timezone=True), nullable=False))
 
 
 class FlowObjects(LocalObjects):
@@ -125,7 +103,8 @@ async def check_file(path, mime: str, kind: str, size: int) -> bool:
     return False
 
 
-async def upload(request: Request, kind: str, file: UploadFile, session: AsyncSession) -> dict:
+async def upload(owner_id: int, kind: str, file: UploadFile, service) -> dict:
+    """service: FlowService (imported there; it imports this module)."""
     if kind not in LIMITS:
         raise HTTPException(422, "Unknown file kind")
     mime = (file.content_type or "").split(";", 1)[0].lower()
@@ -156,24 +135,12 @@ async def upload(request: Request, kind: str, file: UploadFile, session: AsyncSe
     finally:
         Path(temporary).unlink(missing_ok=True)
         await file.close()
-    media = FlowMedia(owner_id=current_user_id(request), kind=kind, mime=mime, size=size, animated=animated,
-                      filename=Path(file.filename or kind).name[:240], object_key=key)
-    session.add(media)
-    await session.commit()
-    await session.refresh(media)
+    media = await service.save_media(FlowMedia(owner_id=owner_id, kind=kind, mime=mime, size=size, animated=animated,
+                                               filename=Path(file.filename or kind).name[:240], object_key=key))
     return media_json(media)
 
 
-async def library(request: Request, kind: str, session: AsyncSession) -> list[dict]:
-    rows = (await session.exec(select(FlowMedia).where(FlowMedia.owner_id == current_user_id(request), FlowMedia.kind == kind)
-                               .order_by(FlowMedia.id.desc()).limit(100))).all()
-    return [media_json(m) for m in rows]
-
-
-async def file(request: Request, media_id: int, session: AsyncSession) -> FileResponse:
-    media = await session.get(FlowMedia, media_id)
-    if media is None or media.owner_id != current_user_id(request):
-        raise HTTPException(404, "File not found")
+def file_response(media: FlowMedia) -> FileResponse:
     path = FlowObjects().path(media.object_key)
     if not path.is_file():
         raise HTTPException(410, "File is no longer stored")
@@ -197,31 +164,6 @@ def file_refs(node: dict) -> list[tuple[int, str]]:
         header = template.get("header_media") or {}
         if header.get("source") == "file" and header.get("media_id"):
             out.append((header["media_id"], header["format"]))
-    return out
-
-
-async def media_problems(session: AsyncSession, owner_id: int, graph: dict) -> list[dict]:
-    """File checks problems() can't do without the database: the file exists, is the owner's and
-    is the right kind, and a voice note is OGG."""
-    refs = {n["id"]: file_refs(n) for n in graph["nodes"]}
-    ids = {media_id for rs in refs.values() for media_id, _ in rs}
-    if not ids:
-        return []
-    found = {m.id: m for m in (await session.exec(select(FlowMedia).where(FlowMedia.id.in_(ids)))).all()}
-    nodes = {n["id"]: n for n in graph["nodes"]}
-    out = []
-    for node_id, rs in refs.items():
-        node = nodes[node_id]
-        label = NODE_CATALOG[node["type"]].label
-        for media_id, kind in rs:
-            media = found.get(media_id)
-            if media is None or media.owner_id != owner_id or media.kind != kind:
-                text = "The chosen file is gone; choose another"
-            elif node["properties"].get("voice") and media.mime != "audio/ogg":
-                text = "Voice messages need an OGG (Opus) file"
-            else:
-                continue
-            out.append({"node_id": node_id, "message": f"{label}: {text[0].lower()}{text[1:]}", "text": text})
     return out
 
 

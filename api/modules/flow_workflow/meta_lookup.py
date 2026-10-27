@@ -7,9 +7,8 @@ from fastapi import HTTPException
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from modules.environment_variable_settings import settings
-from modules.inbox.service import active_scope
 from modules.whatsapp import client as whatsapp
-from modules.whatsapp.connection import uses_environment
+from modules.whatsapp.connection import active_scope, uses_environment
 
 
 async def _scope(session: AsyncSession) -> tuple[str, str]:

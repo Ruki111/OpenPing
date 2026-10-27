@@ -2,12 +2,11 @@ import asyncio
 import logging
 import signal
 
-from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 from temporalio.worker import Worker
 
 from modules.analytics import clickhouse
-from modules.broadcasts.model import Broadcast
+from modules.broadcasts.repository import BroadcastRepository
 from modules.broadcasts.queue import start_broadcast
 from modules.db.session import engine
 from modules.temporal.activities.broadcast import ACTIVITIES as BROADCAST_ACTIVITIES
@@ -33,9 +32,7 @@ async def start_unfinished_broadcasts() -> None:
     """Start any broadcast whose workflow never started (Temporal was down when it was created or
     resumed). A no-op for those already running. Paused ones wait for Resume."""
     async with AsyncSession(engine) as session:
-        ids = (await session.exec(
-            select(Broadcast.id).where(Broadcast.status.in_(("QUEUED", "SENDING", "WAITING")))
-        )).all()
+        ids = await BroadcastRepository(session).unfinished_ids()
     for broadcast_id in ids:
         if not await start_broadcast(broadcast_id):
             return  # Temporal is still down: try them all again next sweep

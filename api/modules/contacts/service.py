@@ -71,6 +71,9 @@ class ContactService:
     async def ids_by_phone_digits(self, digits: set[str]) -> dict[str, int]:
         return await self.repo.ids_by_phone_digits(digits)
 
+    async def find_by_phone(self, digits: str) -> Contact | None:
+        return await self.repo.find_by_phone_digits(digits)
+
     async def get_or_create_by_phone(self, phone: str, name: str, actor: int | None) -> Contact | None:
         """The shared contact for these digits, created under actor if missing (None without one)."""
         contact = await self.repo.find_by_phone_digits(phone)

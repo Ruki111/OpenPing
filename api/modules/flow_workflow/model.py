@@ -41,3 +41,22 @@ class FlowWait(SQLModel, table=True):
     created_at: datetime = Field(
         default_factory=utcnow, sa_column=Column(DateTime(timezone=True), nullable=False)
     )
+
+
+class FlowMedia(SQLModel, table=True):
+    __tablename__ = "flow_media"
+
+    id: int | None = Field(default=None, primary_key=True)
+    owner_id: int = Field(foreign_key="users.id", index=True)
+    kind: str
+    mime: str
+    filename: str
+    size: int
+    # Stickers only: animated WebP may be 500 KB, static 100 KB.
+    animated: bool = False
+    object_key: str
+    # The last upload to Meta, for the number it was made for.
+    meta_media_id: str | None = None
+    meta_phone_number_id: str | None = None
+    meta_uploaded_at: datetime | None = Field(default=None, sa_column=Column(DateTime(timezone=True), nullable=True))
+    created_at: datetime = Field(default_factory=utcnow, sa_column=Column(DateTime(timezone=True), nullable=False))
