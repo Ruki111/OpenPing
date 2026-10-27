@@ -1,8 +1,8 @@
 """Offline: message steps' settings, problems and Cloud API payloads.
 uv run python -m tests.flows.test_flow_messages"""
 from modules.flow_workflow.media import webp_info
-from modules.flow_workflow.messages import (MEDIA_REF, ContactInfo, build_message, classify_reply, render, reply_of,
-                                           saved_answer)
+from modules.flow_workflow.messages import (MEDIA_REF, ContactInfo, build_message, classify_reply, quick_reply_payload, render,
+                                           reply_of, saved_answer)
 from modules.flow_workflow.node_catalog import NODE_CATALOG
 from modules.flow_workflow.schemas import FlowGraph
 from modules.temporal.activities.send_session_message import SendSessionMessageInput, _graph
@@ -313,7 +313,7 @@ def wait_routing():
 
     class Wait:
         def __init__(self, workflow_id):
-            self.workflow_id = workflow_id
+            self.workflow_id, self.node_id = workflow_id, "step"
 
     class Rows:
         def __init__(self, rows):
@@ -362,6 +362,10 @@ def wait_routing():
     assert answer(Session("newest", "older"), client, text) and client.signalled == ["newest"]
     client = Client()
     assert answer(Session("newest", "older"), client, submit) and client.signalled == ["older"]
+    # A template's quick reply goes to the run whose step sent it.
+    tap = {"id": "w3", "from": "919800000000", "type": "button", "button": {"text": "Yes", "payload": quick_reply_payload("older:step", "qr0")}}
+    client = Client()
+    assert answer(Session("newest", "older"), client, tap) and client.signalled == ["older"]
     session, client = Session("newest", "older"), Client(newest=RPCStatusCode.NOT_FOUND)
     assert answer(session, client, text) and client.signalled == ["older"] and session.deleted == ["newest"]
     assert not answer(Session(), Client(), text)
@@ -374,7 +378,128 @@ def wait_routing():
     assert session.deleted == []
 
 
+def templates():
+    """Template steps send only the values the approved template takes, filled per contact."""
+    priya = ContactInfo("919820000000", "Priya Sharma", {"vars.order": "A/12"})
+
+    def send(node_type="send_template_message", **props):
+        kind, template = build_message(node_type, {"template_name": "t", "language_code": "en", **props}, priya, flow_token="run:s")
+        assert kind == "template" and template["name"] == "t" and template["language"] == {"code": "en"}
+        return template["components"]
+
+    # Steps saved before per-part values kept ready-made body parameters; they read as values.
+    old = {"template_name": "t", "language_code": "en", "components": [{"type": "body", "parameters": [
+        {"type": "text", "text": "Asha", "parameter_name": "name"}]}]}
+    assert NODE_CATALOG["send_template_message"].properties.model_validate(old).body[0].model_dump() == {"token": "name", "value": "Asha"}
+    # Old steps had no length limit on values, and still load.
+    long = {**old, "components": [{"type": "body", "parameters": [{"type": "text", "text": "x" * 3000}]}]}
+    assert NODE_CATALOG["send_template_message"].properties.model_validate(long).body[0].value == "x" * 3000
+    assert send(**{k: v for k, v in old.items() if k != "template_name"}) == [
+        {"type": "body", "parameters": [{"type": "text", "text": "Asha", "parameter_name": "name"}]}]
+
+    # Standard: a PDF header from a link, numbered body values, a quick reply and a link ending.
+    assert send(header_media={"format": "document", "source": "url", "url": "https://a.co/{{vars.order}}.pdf", "filename": "Plans.pdf"},
+                body=[{"token": "1", "value": "{{contact.first_name}}"}],
+                buttons=[{"index": 0, "type": "quick_reply", "label": "Call me"}, {"index": 1, "type": "url", "label": "Track", "value": "{{vars.order}}"}]) == [
+        {"type": "header", "parameters": [{"type": "document", "document": {"link": "https://a.co/A/12.pdf", "filename": "Plans.pdf"}}]},
+        {"type": "body", "parameters": [{"type": "text", "text": "Priya"}]},
+        {"type": "button", "sub_type": "quick_reply", "index": "0", "parameters": [{"type": "payload", "payload": quick_reply_payload("run:s", "qr0")}]},
+        # A link ending is URL-encoded, so a value can't break the link.
+        {"type": "button", "sub_type": "url", "index": "1", "parameters": [{"type": "text", "text": "A%2F12"}]}]
+    # A library file is uploaded by the send activity, a place is sent as typed.
+    assert send(header_media={"format": "image", "source": "file", "media_id": 7})[0]["parameters"][0] == {"type": "image", "image": {MEDIA_REF: 7}}
+    assert send(header_location={"latitude": "12.97", "longitude": "77.64", "name": "Acme", "address": ""})[0] == {
+        "type": "header", "parameters": [{"type": "location", "location": {"latitude": "12.97", "longitude": "77.64", "name": "Acme"}}]}
+
+    # Coupon and limited-time offer: the code to copy, and when the offer ends.
+    coupon = send(buttons=[{"index": 1, "type": "copy_code", "value": "WELCOME10"}])
+    assert coupon == [{"type": "button", "sub_type": "copy_code", "index": "1", "parameters": [{"type": "coupon_code", "coupon_code": "WELCOME10"}]}]
+    ends = "2026-10-31T18:29:59+00:00"
+    offer = send(template_type="LIMITED_TIME_OFFER", offer_ends="date", offer_ends_at=ends)
+    assert offer == [{"type": "limited_time_offer", "parameters": [{"type": "limited_time_offer", "limited_time_offer": {
+        "expiration_time_ms": 1793471399000}}]}]
+    assert problems("send_template_offer", template_name="t", language_code="en", offer_ends="date", offer_ends_at="31 Oct") == [
+        "choose when the offer ends"]
+
+    # Media carousel: each card's own file, text and link ending, in order.
+    card = {"format": "image", "media_url": "https://a.co/1.jpg", "body": [{"token": "1", "value": "Kurta"}],
+            "buttons": [{"index": 0, "type": "url", "label": "Shop", "value": "sku1"}, {"index": 1, "type": "quick_reply", "label": "Later"}]}
+    cards = send(template_type="CAROUSEL", body=[{"token": "1", "value": "Priya"}], cards=[card, {**card, "media_url": "https://a.co/2.jpg"}])
+    assert cards[1]["type"] == "carousel" and [c["card_index"] for c in cards[1]["cards"]] == [0, 1]
+    assert cards[1]["cards"][1]["components"] == [
+        {"type": "header", "parameters": [{"type": "image", "image": {"link": "https://a.co/2.jpg"}}]},
+        {"type": "body", "parameters": [{"type": "text", "text": "Kurta"}]},
+        {"type": "button", "sub_type": "url", "index": "0", "parameters": [{"type": "text", "text": "sku1"}]},
+        {"type": "button", "sub_type": "quick_reply", "index": "1", "parameters": [{"type": "payload", "payload": quick_reply_payload("run:s", "qr1")}]}]
+    # Every card has the same buttons, so a card's quick reply is one port for all of them.
+    assert ports("send_template_carousel", wait_for_reply=True, cards=[card, card]) == ("qr1", "other", "timeout", "error")
+    assert ports("send_template_carousel", wait_for_reply=False, cards=[card, card]) == ("out", "error")
+
+    # Catalog and product templates.
+    kurta, jutti = {"retailer_id": "K1", "name": "Kurta"}, {"retailer_id": "J1", "name": "Juttis"}
+    assert send(template_type="CATALOG", thumbnail=kurta) == [{"type": "button", "sub_type": "CATALOG", "index": "0", "parameters": [
+        {"type": "action", "action": {"thumbnail_product_retailer_id": "K1"}}]}]
+    assert send(template_type="CATALOG") == []
+    mpm = send(template_type="MPM", catalog_id="c1", sections=[{"key": "s1", "title": "New in", "products": [jutti, kurta]}])
+    assert mpm == [{"type": "button", "sub_type": "mpm", "index": "0", "parameters": [{"type": "action", "action": {
+        "thumbnail_product_retailer_id": "J1", "sections": [{"title": "New in", "product_items": [
+            {"product_retailer_id": "J1"}, {"product_retailer_id": "K1"}]}]}}]}]
+    assert send(template_type="SPM", catalog_id="c1", product=kurta) == [{"type": "header", "parameters": [
+        {"type": "product", "product": {"product_retailer_id": "K1", "catalog_id": "c1"}}]}]
+    products = send(template_type="CAROUSEL", catalog_id="c1", cards=[{"format": "product", "product": kurta}, {"format": "product", "product": jutti}])
+    assert products[0]["cards"][0]["components"] == [{"type": "header", "parameters": [
+        {"type": "product", "product": {"product_retailer_id": "K1", "catalog_id": "c1"}}]}]
+    assert problems("send_template_products", template_name="t", language_code="en", template_type="SPM") == [
+        "choose a catalog", "choose a product"]
+
+    # One-time password: the code is the body and the button's value.
+    code = send("send_template_otp", template_type="AUTHENTICATION", code="{{vars.order}}")
+    assert code == [{"type": "body", "parameters": [{"type": "text", "text": "A/12"}]},
+                    {"type": "button", "sub_type": "url", "index": "0", "parameters": [{"type": "text", "text": "A/12"}]}]
+    assert problems("send_template_otp", template_name="t", language_code="en", code_source="variable") == ["add the code"]
+    assert problems("send_template_otp", template_name="t", language_code="en", code_source="variable", code="1234567890123456") == [
+        "the code can be at most 15 characters"]
+    assert ports("send_template_otp") == ("out", "error")
+
+    # What still has to be filled in before going live.
+    assert problems("send_template_message") == ["choose a template"]
+    assert problems("send_template_message", template_name="t", language_code="en", body=[{"token": "1", "value": " "}],
+                    header_media={"format": "video", "source": "file"},
+                    buttons=[{"index": 0, "type": "url", "label": "Track"}, {"index": 1, "type": "copy_code", "value": "WAY_TOO_LONG_CODE"}]) == [
+        "fill in every template variable", "choose the header video", "add the link ending for “Track”", "the code can be at most 15 characters"]
+    assert problems("send_template_message", template_name="t", language_code="en", body=[{"token": "1", "value": "{{contact.plan}}"}]) == [
+        "{{contact.plan}} isn't a variable you can use"]
+
+    # Replies: a quick reply's payload names the step that sent it; call permission answers.
+    quick = {"template_name": "t", "language_code": "en", "wait_for_reply": True,
+             "buttons": [{"index": 0, "type": "quick_reply", "label": "Yes"}, {"index": 2, "type": "quick_reply", "label": "Stop offers"}]}
+    assert ports("send_template_message", **quick) == ("qr0", "qr2", "other", "timeout", "error")
+    def tapped(payload):
+        return classify_reply("send_template_message", quick, reply_of({"type": "button", "button": {"text": "Yes", "payload": payload}}),
+                              flow_token="run:s")
+    assert quick_reply_payload("run:s", "qr2") != quick_reply_payload("run:other", "qr2")
+    assert tapped(quick_reply_payload("run:s", "qr2")) == "qr2"
+    # Another step's message with the same buttons, or a payload we didn't send.
+    assert tapped(quick_reply_payload("run:other", "qr0")) == "other"
+    assert tapped("Yes") == "other"
+    assert classify_reply("send_template_message", quick, reply_of({"type": "text", "text": {"body": "Yes"}})) == "other"
+    allowed = reply_of({"type": "interactive", "interactive": {"type": "call_permission_reply", "call_permission_reply": {
+        "response": "accept", "is_permanent": False}}})
+    assert saved_answer(allowed) == {"": "Allowed"}
+    assert classify_reply("send_template_call_permission", {}, allowed) == "allowed"
+    assert ports("send_template_call_permission") == ("allowed", "declined", "other", "timeout", "error")
+    assert ports("send_template_call_permission", wait_for_reply=False) == ("out", "error")
+
+    # A generated code counts as a saved answer, so later steps may use {{vars.otp}}.
+    otp = node("p", "send_template_otp", template_name="t", language_code="en")
+    thanks = node("a", "send_text", text="Code {{vars.otp}}")
+    g = FlowGraph.model_validate({"nodes": [node("t", "keyword_trigger", keywords=["hi"]), otp, thanks],
+                                  "edges": [{"id": "1", "source": "t", "target": "p"}]})
+    assert g.saved_answers() == {"otp"}
+
+
 def run():
+    templates()
     variables()
     text()
     media()

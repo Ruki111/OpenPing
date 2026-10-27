@@ -12,7 +12,7 @@ from temporalio.exceptions import WorkflowAlreadyStartedError
 
 from modules.contacts.model import Contact
 from modules.environment_variable_settings import settings
-from modules.flow_workflow.messages import reply_of
+from modules.flow_workflow.messages import payload_tag, reply_of
 from modules.flow_workflow.model import FlowWait, FlowWorkflow
 from modules.inbox.service import active_scope
 from modules.temporal.client import FLOW_TASK_QUEUE, get_client
@@ -58,8 +58,14 @@ async def _answer_wait(session: AsyncSession, client, phone_number_id: str, mess
                FlowWait.expires_at > utcnow())
         .order_by(FlowWait.created_at.desc())
     )).all()
-    # A Flow's submission carries its run's workflow ID as the flow token.
-    for wait in sorted(waits, key=lambda w: w.workflow_id != reply["flow_token"]):
+    # A Flow's submission carries its run's workflow ID as the flow token, and a template's quick
+    # reply the tag of the run and step that sent it (messages.quick_reply_payload).
+    tag = str((reply["fields"] or {}).get("id") or "").partition(":")[0] if reply["type"] == "button" else None
+
+    def sent_it(wait: FlowWait) -> bool:
+        return wait.workflow_id == reply["flow_token"] or (tag and tag == payload_tag(f"{wait.workflow_id}:{wait.node_id}"))
+
+    for wait in sorted(waits, key=lambda w: not sent_it(w)):
         try:
             await client.get_workflow_handle(wait.workflow_id).signal(FlowRun.reply, reply)
             return True

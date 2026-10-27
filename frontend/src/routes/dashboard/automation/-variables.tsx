@@ -30,6 +30,13 @@ const ANSWER_PARTS: Record<string, [string, string][]> = {
   send_list: [["", "Row they picked"], ["id", "Row ID"], ["description", "Row description"]],
   send_location_request: [["", "Place"], ["latitude", "Latitude"], ["longitude", "Longitude"], ["name", "Place name"], ["address", "Place address"]],
   send_flow: [["", "All answers"]],
+  send_template_message: [["", "Button they tapped"]],
+  send_template_carousel: [["", "Button they tapped"]],
+  send_template_offer: [["", "Button they tapped"]],
+  send_template_coupon: [["", "Button they tapped"]],
+  send_template_products: [["", "Button they tapped"]],
+  send_template_call_permission: [["", "Allowed or Declined"]],
+  send_template_otp: [["", "The code"]],
   send_address_request: [
     ["", "Full address"],
     ["name", "Name"],
@@ -54,6 +61,7 @@ const SUGGESTED: Record<string, string> = {
   send_location_request: "location",
   send_flow: "form",
   send_address_request: "address",
+  send_template_call_permission: "call_ok",
 }
 
 export function suggestAnswerName(type: string, taken: string[]): string {
@@ -81,8 +89,9 @@ function stepsBefore(graph: Graph, nodeId: string): Set<string> {
 /** Answers this step can use: from steps on the way to it, or from any step while it isn't connected yet. */
 export function variableScope(graph: Graph, node: FlowNode | null, catalog: Catalog): VariableScope {
   const savers = graph.nodes.filter((n) => {
-    const p = n.properties as Partial<WaitingProps>
-    return ANSWER_PARTS[n.type] && p.wait_for_reply && p.save_as
+    const p = n.properties as Partial<WaitingProps> & { code_source?: string }
+    // A one-time password step keeps the code it generates (SendOtpProperties).
+    return ANSWER_PARTS[n.type] && (p.wait_for_reply || p.code_source === "generate") && p.save_as
   })
   const saved = [...new Set(savers.map((n) => (n.properties as WaitingProps).save_as))].sort()
   if (!node) return { answers: [], saved }
@@ -91,13 +100,14 @@ export function variableScope(graph: Graph, node: FlowNode | null, catalog: Cata
   const answers: Answer[] = []
   for (const n of savers) {
     if (connected ? !before.has(n.id) : n.id === node.id) continue
-    const p = n.properties as WaitingProps & { text?: string; body?: string }
+    const p = n.properties as WaitingProps & { text?: string; body?: unknown; template_name?: string }
     const name = p.save_as
     let parts = ANSWER_PARTS[n.type]
     if (n.type === "send_flow") parts = [...parts, ...(n.properties as FlowProps).reply_fields.map((f): [string, string] => [f, f.replace(/_/g, " ")])]
     const items = parts.map(([part, label]) => ({ token: part ? `vars.${name}.${part}` : `vars.${name}`, label }))
     // Its text as it reads, variables by name: Hi ‹First name›, ...
-    const said = (p.text ?? p.body ?? "").replace(TOKEN, (_, t: string) => `‹${VARIABLES.find(([v]) => v === t)?.[1] ?? t.replace(/^vars\./, "")}›`).trim()
+    // Template steps' body is the template's values, so they go by the template's name.
+    const said = (p.template_name ?? p.text ?? (typeof p.body === "string" ? p.body : "")).replace(TOKEN, (_, t: string) => `‹${VARIABLES.find(([v]) => v === t)?.[1] ?? t.replace(/^vars\./, "")}›`).trim()
     const step = `${catalog[n.type]?.label ?? n.type}${said ? ` · “${clip(said)}”` : ""}`
     const same = answers.find((a) => a.name === name)
     // Two steps saving the same name (e.g. asking again) are one answer: the latest reply.

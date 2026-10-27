@@ -82,8 +82,8 @@ class FlowGraph(SQLModel):
 
     def saved_answers(self) -> set[str]:
         """Names steps in this flow save their answers under ({{vars.<name>}})."""
-        return {n.properties["save_as"] for n in self.nodes
-                if n.properties.get("wait_for_reply") and n.properties.get("save_as")}
+        return {n.properties["save_as"] for n in self.nodes if n.properties.get("save_as") and (
+            n.properties.get("wait_for_reply") or n.properties.get("code_source") == "generate")}
 
 
 class FlowWorkflowCreate(SQLModel):

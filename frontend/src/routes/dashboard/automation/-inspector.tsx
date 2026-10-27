@@ -1,16 +1,11 @@
 // Right-hand panel: settings for the selected step, or the flow's to-do list when nothing is selected.
 import { useState } from "react"
 
-import { TemplatePreview } from "@/components/template-preview"
-
 import { MessagePanel } from "./-message-panel"
+import { TemplatePanel } from "./-template-panel"
 
 import {
   ICONS,
-  bodyComponents,
-  bodyValues,
-  unsupportedReason,
-  variableTokens,
   type Catalog,
   type FlowNode,
   type KeywordProps,
@@ -18,7 +13,6 @@ import {
   type MatchMode,
   type Source,
   type Template,
-  type TemplateProps,
 } from "./-flow"
 
 type Props = {
@@ -43,8 +37,18 @@ export function Inspector({ node, catalog, templates, problems, media, onMedia, 
         {node?.type === "keyword_trigger" && (
           <KeywordPanel props={node.properties as KeywordProps} onChange={onChange} />
         )}
-        {node?.type === "send_template_message" && (
-          <TemplatePanel props={node.properties as TemplateProps} templates={templates} onChange={onChange} onDelete={onDelete} />
+        {node && catalog[node.type]?.group === "templates" && (
+          <TemplatePanel
+            key={node.id}
+            node={node}
+            entry={catalog[node.type]}
+            templates={templates}
+            media={media}
+            onMedia={onMedia}
+            problem={problems.get(node.id)}
+            onChange={onChange}
+            onDelete={onDelete}
+          />
         )}
         {node && catalog[node.type]?.window === "session" && (
           <MessagePanel
@@ -274,103 +278,5 @@ export function Switch({ on }: { on: boolean }) {
     <span className="relative h-5 w-[34px] flex-none rounded-[10px] transition-colors" style={{ background: on ? "#E2560F" : "#D1D1D6" }}>
       <span className="absolute top-0.5 size-4 rounded-full bg-white shadow-[0_1px_3px_rgba(0,0,0,0.25)] transition-[left]" style={{ left: on ? 16 : 2 }} />
     </span>
-  )
-}
-
-function TemplatePanel({ props, templates, onChange, onDelete }: {
-  props: TemplateProps
-  templates: Template[]
-  onChange: (p: TemplateProps) => void
-  onDelete: () => void
-}) {
-  return (
-    <>
-      <Heading kicker="Template" title="Template message" icon={ICONS.send_template_message} onDelete={onDelete} />
-      <TemplateFields id="flow-template" props={props} templates={templates} onChange={onChange} />
-    </>
-  )
-}
-
-/** Approved-template picker with its preview and body variables. Also a message step's fallback. */
-export function TemplateFields({ id, props, templates, onChange }: {
-  id: string
-  props: TemplateProps
-  templates: Template[]
-  onChange: (p: TemplateProps) => void
-}) {
-  const key = (t: { name: string; language: string }) => `${t.name}|${t.language}`
-  const selected = templates.find((t) => t.name === props.template_name && t.language === props.language_code)
-  const body = selected?.components?.body?.text ?? ""
-  const tokens = variableTokens(body)
-  const values = bodyValues(props)
-
-  const pick = (value: string) => {
-    const t = templates.find((x) => key(x) === value)
-    if (!t) return onChange({ template_name: "", language_code: "", components: [] })
-    const fresh = variableTokens(t.components?.body?.text)
-    onChange({ template_name: t.name, language_code: t.language, components: bodyComponents(fresh, fresh.map(() => "")) })
-  }
-
-  const setValue = (i: number, value: string) => {
-    const next = tokens.map((_, j) => (j === i ? value : (values[j] ?? "")))
-    onChange({ ...props, components: bodyComponents(tokens, next) })
-  }
-
-  return (
-    <>
-      <div className="flex flex-col gap-2">
-        <label htmlFor={id} className={label}>Template</label>
-        <select
-          id={id}
-          value={selected ? key(selected) : ""}
-          onChange={(e) => pick(e.target.value)}
-          className="min-h-10 cursor-pointer rounded-xl border-0 bg-[var(--op-field)] px-3 text-sm text-[var(--op-ink)] shadow-[inset_0_1px_2px_rgba(20,20,20,0.06)] outline-none"
-        >
-          <option value="">{templates.length ? "Choose an approved template…" : "No approved templates yet"}</option>
-          {templates.map((t) => {
-            const reason = unsupportedReason(t)
-            return (
-              <option key={key(t)} value={key(t)} disabled={!!reason}>
-                {t.name} · {t.language}{reason ? ` (not supported yet: ${reason})` : ""}
-              </option>
-            )
-          })}
-        </select>
-        {props.template_name && !selected && (
-          <div className="rounded-xl bg-[var(--op-warn-bg)] px-3 py-2 text-xs text-[var(--op-warn)] shadow-[inset_0_0_0_1px_var(--op-warn-line)]">
-            “{props.template_name}” ({props.language_code}) is no longer an approved template. Pick another.
-          </div>
-        )}
-        <div className="text-xs leading-relaxed text-[var(--op-muted)]">
-          Templates can be sent anytime, even outside the 24-hour reply window. Only approved templates are listed.
-        </div>
-      </div>
-
-      {selected && (
-        <div className="flex flex-col gap-2">
-          <span className={label}>Preview</span>
-          <TemplatePreview components={selected.components} values={{ body: Object.fromEntries(tokens.map((token, i) => [token, values[i] ?? ""])) }} />
-        </div>
-      )}
-
-      {tokens.length > 0 && (
-        <div className="flex flex-col gap-2">
-          <span className={label}>Variables</span>
-          {tokens.map((token, i) => (
-            <label key={token} className="flex items-center gap-2">
-              <span className="w-16 flex-none font-mono text-xs text-[var(--op-muted)]">{`{{${token}}}`}</span>
-              <input
-                type="text"
-                value={values[i] ?? ""}
-                onChange={(e) => setValue(i, e.target.value)}
-                placeholder="Text to send"
-                className="min-h-9 min-w-0 flex-1 rounded-xl border-0 bg-[var(--op-field)] px-3 text-sm text-[var(--op-ink)] shadow-[inset_0_1px_2px_rgba(20,20,20,0.06)] outline-none"
-              />
-            </label>
-          ))}
-          <div className="text-xs leading-relaxed text-[var(--op-muted)]">Every contact gets the same text for now.</div>
-        </div>
-      )}
-    </>
   )
 }

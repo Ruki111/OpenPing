@@ -7,7 +7,7 @@ says what still has to be filled in before the flow can go live."""
 
 import re
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
@@ -48,18 +48,6 @@ class KeywordTriggerProperties(BaseModel):
         return out
 
 
-class SendTemplateMessageProperties(BaseModel):
-    template_name: str = ""
-    language_code: str = ""
-    components: list[dict] = []
-
-    def problems(self) -> list[str]:
-        if not (self.template_name and self.language_code):
-            return ["choose a template"]
-        values = [p.get("text", "") for c in self.components for p in c.get("parameters", [])]
-        return ["fill in every template variable"] if any(not str(v).strip() for v in values) else []
-
-
 def _unknown_variables(text: str) -> list[str]:
     # Whether a step saves vars.* is a question for the whole graph (schemas.FlowGraph.problems).
     return [f"{{{{{name}}}}} isn't a variable you can use" for name in
@@ -85,7 +73,8 @@ class SessionMessageProperties(BaseModel):
     # Quote the message that started the flow.
     reply_to_trigger: bool = False
     if_window_closed: WindowFallback = "error"
-    fallback_template: SendTemplateMessageProperties = Field(default_factory=SendTemplateMessageProperties)
+    # Defined further down; pydantic resolves the name on first use.
+    fallback_template: "SendTemplateMessageProperties" = Field(default_factory=lambda: SendTemplateMessageProperties())
 
     def problems(self) -> list[str]:
         out = self.content_problems()
@@ -580,6 +569,227 @@ class SendAddressRequestProperties(WaitingProperties):
         return out + _unknown_variables(self.footer)
 
 
+# ---- Template messages. Meta approved the wording; a step fills in only the send-time values. ----
+
+# The template's own type, as stored with it (templates/schemas.py TemplateType).
+TemplateType = Literal["STANDARD", "AUTHENTICATION", "CAROUSEL", "LIMITED_TIME_OFFER", "CATALOG", "MPM", "SPM",
+                       "CALL_PERMISSION_REQUEST"]
+OFFER_ENDS = {"12h": 12 * 60 * 60, "24h": 24 * 60 * 60, "48h": 48 * 60 * 60}
+COUPON_MAX = 15
+
+
+class TemplateValue(BaseModel):
+    """What fills one {{token}} of the template's text. It may use the flow's variables."""
+
+    token: str
+    # No length limit: steps saved before this kept values of any length, and must still load.
+    value: str = ""
+
+
+class TemplateMedia(BaseModel):
+    # The header's file: from the flow media library, or a link (which may hold variables).
+    format: Literal["image", "video", "document"] = "image"
+    source: Literal["file", "url"] = "file"
+    media_id: int | None = None
+    url: str = Field(default="", max_length=2048)
+    filename: str = Field(default="", max_length=240)
+
+    def problems(self) -> list[str]:
+        if self.source == "file":
+            return [] if self.media_id else [f"choose the header {self.format}"]
+        return [f"header: {p}" for p in _https_problem(self.url, f"{self.format} link")]
+
+
+class TemplateLocation(BaseModel):
+    latitude: str = Field(default="", max_length=32)
+    longitude: str = Field(default="", max_length=32)
+    name: str = Field(default="", max_length=1000)
+    address: str = Field(default="", max_length=1000)
+
+    def problems(self) -> list[str]:
+        if not (self.latitude.strip() and self.longitude.strip()):
+            return ["add the header location's latitude and longitude"]
+        if not (_coordinate(self.latitude, 90) and _coordinate(self.longitude, 180)):
+            return ["the header location needs a latitude from -90 to 90 and a longitude from -180 to 180"]
+        return []
+
+
+class TemplateButton(BaseModel):
+    """A template button that takes a value when sent. index is its place among the template's
+    buttons, which is how Meta matches the value to it."""
+
+    index: int = Field(ge=0, le=9)
+    type: Literal["quick_reply", "url", "copy_code"]
+    label: str = Field(default="", max_length=25)
+    # The end of a URL button's link, or the code a copy-code button copies. Quick replies: unused.
+    value: str = Field(default="", max_length=2000)
+
+    def problems(self) -> list[str]:
+        if self.type == "url":
+            return [f"add the link ending for “{self.label}”"] if not self.value.strip() else _unknown_variables(self.value)
+        if self.type == "copy_code":
+            if not self.value.strip():
+                return ["add the code"]
+            if not VARIABLE.search(self.value) and len(self.value.strip()) > COUPON_MAX:
+                return [f"the code can be at most {COUPON_MAX} characters"]
+            return _unknown_variables(self.value)
+        return []
+
+
+def _values_problems(values: list[TemplateValue]) -> list[str]:
+    out = ["fill in every template variable"] if any(not v.value.strip() for v in values) else []
+    return out + [p for v in values for p in _unknown_variables(v.value)]
+
+
+class TemplateCard(BaseModel):
+    # Carousel cards: the template fixes how many there are and what each holds.
+    format: Literal["image", "video", "product"] = "image"
+    media_url: str = Field(default="", max_length=2048)
+    product: CatalogProduct | None = None
+    body: list[TemplateValue] = Field(default=[], max_length=20)
+    buttons: list[TemplateButton] = Field(default=[], max_length=2)
+
+    def problems(self) -> list[str]:
+        if self.format == "product":
+            out = [] if self.product else ["choose a product"]
+        else:
+            out = _https_problem(self.media_url, f"{self.format} link")
+        return out + _values_problems(self.body) + [p for b in self.buttons for p in b.problems()]
+
+
+class SendTemplateMessageProperties(BaseModel):
+    """An approved template and the values it's sent with. The builder lists the values the template
+    takes when it's picked; the template's own type decides how they're sent (messages.py)."""
+
+    template_name: str = ""
+    language_code: str = ""
+    template_type: TemplateType = "STANDARD"
+    # A text header's variable, or the header's file, place or product.
+    header: list[TemplateValue] = Field(default=[], max_length=1)
+    header_media: TemplateMedia | None = None
+    header_location: TemplateLocation | None = None
+    body: list[TemplateValue] = Field(default=[], max_length=100)
+    buttons: list[TemplateButton] = Field(default=[], max_length=10)
+    cards: list[TemplateCard] = Field(default=[], max_length=10)
+    # Catalog and product templates.
+    catalog_id: str = Field(default="", max_length=40)
+    product: CatalogProduct | None = None  # single product
+    thumbnail: CatalogProduct | None = None  # catalog and multi-product cover
+    sections: list[ProductSection] = Field(default=[], max_length=10)  # multi-product
+    # Limited-time offers that expire: a countdown from the send, or a set time (ISO 8601). "" if the
+    # template has no expiry.
+    offer_ends: Literal["", "12h", "24h", "48h", "date"] = ""
+    offer_ends_at: str = Field(default="", max_length=40)
+    # A tap on a quick reply (or, for call permission, the answer) leaves by its own port.
+    wait_for_reply: bool = False
+    reply_timeout: WaitTimeout = "23h"
+    save_as: str = Field(default="", max_length=SAVE_AS_MAX)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_components(cls, data):
+        # Steps saved before templates took per-part values kept ready-made body parameters.
+        if isinstance(data, dict) and "components" in data:
+            components = data["components"] or []
+            data = {k: v for k, v in data.items() if k != "components"}
+            if "body" not in data:
+                params = [p for c in components if c.get("type") == "body" for p in c.get("parameters", [])]
+                data["body"] = [{"token": p.get("parameter_name") or str(i), "value": p.get("text", "")}
+                                for i, p in enumerate(params, 1)]
+        return data
+
+    def reply_ports(self) -> list[str]:
+        return list(dict.fromkeys(f"qr{b.index}" for b in self.quick_replies()))
+
+    def quick_replies(self) -> list[TemplateButton]:
+        cards = self.cards[:1]  # every card has the same buttons
+        return [b for b in self.buttons + [b for c in cards for b in c.buttons] if b.type == "quick_reply"]
+
+    def ports(self) -> tuple[str, ...]:
+        answers = self.reply_ports()
+        if self.wait_for_reply and answers:
+            return (*answers, "other", "timeout", "error")
+        return ("out", "error")
+
+    def problems(self) -> list[str]:
+        if not (self.template_name and self.language_code):
+            return ["choose a template"]
+        out = _values_problems(self.header) + _values_problems(self.body)
+        if self.header_media:
+            out += self.header_media.problems()
+        if self.header_location:
+            out += self.header_location.problems()
+        out += [p for b in self.buttons for p in b.problems()]
+        many = len(self.cards) > 1
+        out += [f"card {i}: {p}" if many else p for i, c in enumerate(self.cards, 1) for p in c.problems()]
+        out += self.product_problems() + self.offer_problems()
+        if self.wait_for_reply and self.save_as and not SAVE_AS.fullmatch(self.save_as):
+            out.append("an answer's name starts with a lower-case letter and has only lower-case letters, digits and _")
+        return list(dict.fromkeys(out))
+
+    def product_problems(self) -> list[str]:
+        products = self.template_type in ("SPM", "MPM") or any(c.format == "product" for c in self.cards)
+        out = ["choose a catalog"] if products and not self.catalog_id else []
+        if self.template_type == "SPM" and not self.product:
+            out.append("choose a product")
+        if self.template_type == "MPM":
+            total = sum(len(s.products) for s in self.sections)
+            if not total:
+                out.append("add products")
+            elif total > 30:
+                out.append(f"{total} products: the limit is 30")
+            if any(not s.title.strip() for s in self.sections):
+                out.append("give every section a title")
+            if any(not s.products for s in self.sections):
+                out.append("every section needs a product")
+        return out
+
+    def offer_problems(self) -> list[str]:
+        if self.offer_ends != "date":
+            return []
+        try:
+            ends = datetime.fromisoformat(self.offer_ends_at)
+        except ValueError:
+            return ["choose when the offer ends"]
+        return [] if ends.tzinfo else ["choose when the offer ends"]
+
+
+class SendCallPermissionProperties(SendTemplateMessageProperties):
+    template_type: TemplateType = "CALL_PERMISSION_REQUEST"
+    wait_for_reply: bool = True
+
+    def reply_ports(self) -> list[str]:
+        return ["allowed", "declined"]
+
+
+class SendOtpProperties(SendTemplateMessageProperties):
+    """Meta writes an authentication template's text; the step sends only the code."""
+
+    template_type: TemplateType = "AUTHENTICATION"
+    # A fresh code each run, or one from a variable (e.g. made by your own system).
+    code_source: Literal["generate", "variable"] = "generate"
+    code_length: Literal["4", "6", "8"] = "6"
+    code: str = Field(default="", max_length=200)
+    # A generated code is kept as {{vars.<save_as>}} so a later step can use it.
+    save_as: str = Field(default="otp", max_length=SAVE_AS_MAX)
+
+    def reply_ports(self) -> list[str]:
+        return []
+
+    def problems(self) -> list[str]:
+        out = super().problems()
+        if not (self.template_name and self.language_code):
+            return out
+        if self.code_source == "variable" and not self.code.strip():
+            out.append("add the code")
+        elif self.code_source == "variable" and not VARIABLE.search(self.code) and len(self.code.strip()) > COUPON_MAX:
+            out.append(f"the code can be at most {COUPON_MAX} characters")
+        out += _unknown_variables(self.code) if self.code_source == "variable" else []
+        if self.code_source == "generate" and self.save_as and not SAVE_AS.fullmatch(self.save_as):
+            out.append("an answer's name starts with a lower-case letter and has only lower-case letters, digits and _")
+        return out
+
+
 @dataclass(frozen=True)
 class CatalogNode:
     kind: NodeKind
@@ -602,6 +812,7 @@ class CatalogNode:
 # the 24-hour window had closed. An unconnected "error" ends the flow there.
 _SESSION = {"group": "messages", "outputs": ("out", "error"), "window": "session", "tag": "24h"}
 _INTERACTIVE = {**_SESSION, "group": "interactive"}
+_TEMPLATE = {"group": "templates", "outputs": ("out", "error")}
 # Catalog steps need a Meta catalog connected to the WhatsApp account.
 _CATALOG = {**_INTERACTIVE, "tag": "Catalog"}
 
@@ -628,7 +839,14 @@ NODE_CATALOG: dict[str, CatalogNode] = {
     "send_product_carousel": CatalogNode("action", "Product carousel", SendProductCarouselProperties, **_CATALOG),
     # Meta offers address messages only to businesses in India messaging Indian numbers.
     "send_address_request": CatalogNode("action", "Address request", SendAddressRequestProperties, **{**_INTERACTIVE, "tag": "India"}),
-    "send_template_message": CatalogNode("action", "Template message", SendTemplateMessageProperties, group="templates"),
+    # Templates send any time, even outside the 24-hour window. One step per kind of template.
+    "send_template_message": CatalogNode("action", "Standard template", SendTemplateMessageProperties, **_TEMPLATE),
+    "send_template_carousel": CatalogNode("action", "Media card carousel", SendTemplateMessageProperties, **_TEMPLATE, tag="Marketing"),
+    "send_template_offer": CatalogNode("action", "Limited-time offer", SendTemplateMessageProperties, **_TEMPLATE, tag="Marketing"),
+    "send_template_coupon": CatalogNode("action", "Coupon code", SendTemplateMessageProperties, **_TEMPLATE, tag="Marketing"),
+    "send_template_products": CatalogNode("action", "Catalog & products", SendTemplateMessageProperties, **_TEMPLATE, tag="Marketing"),
+    "send_template_call_permission": CatalogNode("action", "Call permission request", SendCallPermissionProperties, **_TEMPLATE),
+    "send_template_otp": CatalogNode("action", "One-time password", SendOtpProperties, **_TEMPLATE, tag="Auth"),
 }
 
 MEDIA_NODES: dict[str, MediaKind] = {

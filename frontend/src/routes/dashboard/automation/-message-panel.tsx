@@ -29,7 +29,8 @@ import {
   type WaitingProps,
   type WindowFallback,
 } from "./-flow"
-import { Heading, Switch, TemplateFields, label } from "./-inspector"
+import { Heading, Switch, label } from "./-inspector"
+import { TemplateFields } from "./-template-panel"
 import { InteractiveFields } from "./-interactive-panel"
 import { VariablePicker, insertAtCursor, selection, touch } from "./-variables"
 
@@ -98,7 +99,15 @@ export function MessagePanel({ node, entry, templates, media, onMedia, problem, 
         />
       </div>
 
-      <WindowFields props={props} templates={templates} id={`fallback-${node.id}`} set={set} waits={!!(node.properties as Partial<WaitingProps>).wait_for_reply} />
+      <WindowFields
+        props={props}
+        templates={templates}
+        media={media}
+        onMedia={onMedia}
+        id={`fallback-${node.id}`}
+        set={set}
+        waits={!!(node.properties as Partial<WaitingProps>).wait_for_reply}
+      />
 
       <div className={`${hint} px-0.5`}>Limits follow the WhatsApp Cloud API docs. OpenPing checks files and lengths before a flow goes live.</div>
     </>
@@ -163,9 +172,11 @@ const WINDOW_OPTIONS: [WindowFallback, string, string][] = [
   ["error", "Take the “Not sent” path", "Follows this step’s Not sent connection, or ends the flow if there isn’t one."],
 ]
 
-function WindowFields({ props, templates, id, set, waits }: {
+function WindowFields({ props, templates, media, onMedia, id, set, waits }: {
   props: SessionProps
   templates: Template[]
+  media: Map<number, Media>
+  onMedia: (files: Media[]) => void
   id: string
   set: (p: Record<string, unknown>) => void
   waits: boolean
@@ -180,7 +191,7 @@ function WindowFields({ props, templates, id, set, waits }: {
       </div>
       {props.if_window_closed === "template" && (
         <div className="flex flex-col gap-[18px] rounded-2xl p-3 shadow-[inset_0_0_0_1px_var(--op-line-4)]">
-          <TemplateFields id={id} props={props.fallback_template} templates={templates} onChange={(t) => set({ fallback_template: t })} />
+          <TemplateFields id={id} props={props.fallback_template} templates={templates} media={media} onMedia={onMedia} onChange={(t) => set({ fallback_template: t })} />
         </div>
       )}
       <div className={hint}>
