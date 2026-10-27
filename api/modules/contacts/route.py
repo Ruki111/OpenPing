@@ -1,11 +1,10 @@
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Query, Request
-from sqlmodel.ext.asyncio.session import AsyncSession
 
 from modules.contacts import controller
 from modules.contacts.schemas import ContactCreate
-from modules.db.session import get_session
+from modules.contacts.service import ContactService, get_contact_service
 from modules.middlewares import require_permissions
 from modules.user_roles.enums import RolePermission
 
@@ -20,10 +19,10 @@ async def list_contacts(
     q: Optional[str] = None,
     sort: str = "id",
     order: str = "desc",
-    session: AsyncSession = Depends(get_session),
+    service: ContactService = Depends(get_contact_service),
 ):
     return await controller.list_contacts(
-        request, session, limit=limit, offset=offset, q=q, sort=sort, order=order
+        service, limit=limit, offset=offset, q=q, sort=sort, order=order
     )
 
 
@@ -32,23 +31,23 @@ async def list_contacts(
 async def create_contact(
     request: Request,
     body: ContactCreate,
-    session: AsyncSession = Depends(get_session),
+    service: ContactService = Depends(get_contact_service),
 ):
-    return await controller.create_contact(request, body, session)
+    return await controller.create_contact(request, body, service)
 
 
 @router.put("/{contact_id}/opt-out")
 @require_permissions(RolePermission.CREATE_CONTACT)
 async def opt_out_contact(
-    request: Request, contact_id: int, session: AsyncSession = Depends(get_session)
+    request: Request, contact_id: int, service: ContactService = Depends(get_contact_service)
 ):
     """Exclude this number from every future broadcast."""
-    return await controller.set_opt_out(request, contact_id, True, session)
+    return await controller.set_opt_out(service, contact_id, True)
 
 
 @router.delete("/{contact_id}/opt-out")
 @require_permissions(RolePermission.CREATE_CONTACT)
 async def opt_in_contact(
-    request: Request, contact_id: int, session: AsyncSession = Depends(get_session)
+    request: Request, contact_id: int, service: ContactService = Depends(get_contact_service)
 ):
-    return await controller.set_opt_out(request, contact_id, False, session)
+    return await controller.set_opt_out(service, contact_id, False)

@@ -1,0 +1,102 @@
+from sqlalchemy import func, or_, text, update
+from sqlalchemy.dialects.postgresql import insert
+from sqlmodel import select
+from sqlmodel.ext.asyncio.session import AsyncSession
+
+from modules.broadcasts.model import OptOut
+from modules.broadcasts.payload import phone_digits
+from modules.contacts.model import Contact
+from modules.inbox.service import lock
+from modules.templates.controller import _active_waba_id
+from modules.templates.model import utcnow
+
+_SORTABLE = {"id": Contact.id, "name": Contact.name}
+
+
+class ContactRepository:
+    def __init__(self, session: AsyncSession):
+        self.session = session
+
+    async def commit(self) -> None:
+        await self.session.commit()
+
+    async def get(self, contact_id: int) -> Contact | None:
+        return await self.session.get(Contact, contact_id)
+
+    async def get_by_phone_digits(self, digits: str) -> Contact:
+        return (await self.session.exec(select(Contact).where(Contact.phone_digits == digits))).one()
+
+    async def search(
+        self, q: str | None, sort: str, order: str, offset: int, limit: int
+    ) -> tuple[list[Contact], int]:
+        query = select(Contact)
+        if q:
+            like = f"%{q}%"
+            query = query.where(
+                or_(
+                    Contact.name.ilike(like),
+                    Contact.phone_digits.ilike(like),
+                    Contact.instagram_username.ilike(like),
+                    Contact.facebook_user_id.ilike(like),
+                )
+            )
+        total = (
+            await self.session.exec(select(func.count()).select_from(query.subquery()))
+        ).one()
+        sort_column = _SORTABLE.get(sort, Contact.id)
+        sort_column = sort_column.asc() if order == "asc" else sort_column.desc()
+        rows = (
+            await self.session.exec(query.order_by(sort_column).offset(offset).limit(limit))
+        ).all()
+        return list(rows), total
+
+    async def active_waba_id(self) -> str | None:
+        return await _active_waba_id(self.session)
+
+    async def consent_flags(self, waba_id: str | None, phones: list[str]) -> dict[str, tuple[bool, bool]]:
+        """phone -> (suppressed, marketing_stopped), only for phones with either set."""
+        rows = await self.session.exec(
+            select(OptOut.phone, OptOut.suppressed, OptOut.marketing_stopped).where(
+                OptOut.waba_id == waba_id,
+                OptOut.phone.in_(phones),
+                or_(OptOut.suppressed, OptOut.marketing_stopped),
+            )
+        )
+        return {phone: (suppressed, stopped) for phone, suppressed, stopped in rows.all()}
+
+    async def lock_consent(self, waba_id: str | None, phone: str) -> None:
+        # Same lock as a STOP/START webhook, which reads then writes this row.
+        await lock(self.session, "consent", waba_id, phone)
+
+    async def suppress(self, waba_id: str | None, phone: str) -> None:
+        await self.session.execute(
+            insert(OptOut)
+            .values(waba_id=waba_id, phone=phone, source="manual", created_at=utcnow())
+            .on_conflict_do_update(
+                index_elements=["waba_id", "phone"], set_={"source": "manual", "suppressed": True}
+            )
+        )
+
+    async def unsuppress(self, waba_id: str | None, phone: str) -> None:
+        # Keep the row: its keyword time still outranks a delayed older STOP.
+        await self.session.execute(
+            update(OptOut)
+            .where(OptOut.waba_id == waba_id, OptOut.phone == phone)
+            .values(suppressed=False)
+        )
+
+    async def insert_new(self, rows: list[dict], created_by: int) -> list[int]:
+        """Return IDs of newly inserted numbers; preserve existing contacts and sort inserts to
+        prevent concurrent deadlocks."""
+        rows = sorted(rows, key=lambda row: phone_digits(row["phone"]))
+        result = await self.session.execute(
+            insert(Contact)
+            .values([{**row, "created_by": created_by} for row in rows])
+            .on_conflict_do_nothing(
+                # A literal, not a bound parameter: PostgreSQL's generic plan
+                # (from the 6th run on) can't match a parameter to the index.
+                index_elements=["phone_digits"], index_where=text("phone_digits <> ''")
+            )
+            .returning(Contact.id)
+        )
+        return list(result.scalars())

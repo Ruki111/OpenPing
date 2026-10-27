@@ -13,9 +13,10 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from modules.broadcasts.payload import phone_digits
 from modules.broadcasts.queue import get_channel
-from modules.contacts.controller import insert_new
+from modules.contacts.repository import ContactRepository
 from modules.contacts.model import Contact
 from modules.contacts.parser import read_rows
+from modules.contacts.service import ContactService
 from modules.db.session import engine
 from modules.environment_variable_settings import settings
 from modules.templates.model import utcnow
@@ -70,8 +71,7 @@ async def import_batch(
         # Committed before the audience is written, so Redis never holds the
         # id of a contact that was rolled back.
         async with AsyncSession(engine) as session:
-            await insert_new(
-                session,
+            await ContactService(ContactRepository(session)).insert_new(
                 [{k: v for k, v in row.items() if k != "fields"} for row in valid],
                 upload.uploaded_by,
             )
