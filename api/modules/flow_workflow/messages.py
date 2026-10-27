@@ -262,7 +262,11 @@ def _product_ref(product: dict, catalog_id: str) -> dict:
 def quick_reply_payload(token: str, port: str) -> str:
     """What a template's quick reply sends back when tapped: the port, tagged with the step that sent
     it (token), so a tap on an older message from another step or flow isn't taken as this one's."""
-    return f"{hashlib.sha256(token.encode()).hexdigest()[:16]}:{port}"
+    return f"{payload_tag(token)}:{port}"
+
+
+def payload_tag(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()[:16]
 
 
 def _template_buttons(buttons: list[dict], contact: ContactInfo, token: str) -> list[dict]:

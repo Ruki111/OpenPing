@@ -313,7 +313,7 @@ def wait_routing():
 
     class Wait:
         def __init__(self, workflow_id):
-            self.workflow_id = workflow_id
+            self.workflow_id, self.node_id = workflow_id, "step"
 
     class Rows:
         def __init__(self, rows):
@@ -362,6 +362,10 @@ def wait_routing():
     assert answer(Session("newest", "older"), client, text) and client.signalled == ["newest"]
     client = Client()
     assert answer(Session("newest", "older"), client, submit) and client.signalled == ["older"]
+    # A template's quick reply goes to the run whose step sent it.
+    tap = {"id": "w3", "from": "919800000000", "type": "button", "button": {"text": "Yes", "payload": quick_reply_payload("older:step", "qr0")}}
+    client = Client()
+    assert answer(Session("newest", "older"), client, tap) and client.signalled == ["older"]
     session, client = Session("newest", "older"), Client(newest=RPCStatusCode.NOT_FOUND)
     assert answer(session, client, text) and client.signalled == ["older"] and session.deleted == ["newest"]
     assert not answer(Session(), Client(), text)
