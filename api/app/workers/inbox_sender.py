@@ -116,7 +116,10 @@ async def stage(session, cid, actor, body):
     if body.get("resend_of"):
         previous = await repo.get_key(body["resend_of"])
         latest = previous and previous.conversation_id == cid and (await storage.events(conversation, [previous.id]))[0].get(previous.id)
-        if not latest or storage.status(latest) != "UNKNOWN" or not body.get("confirm_duplicate_risk"):
+        state = latest and storage.status(latest)
+        if state == "FAILED" and not storage.resendable(latest):
+            raise HTTPException(409, "This reply would fail again. Check the reason under it.")
+        if state != "FAILED" and (state != "UNKNOWN" or not body.get("confirm_duplicate_risk")):
             raise HTTPException(409, "An unknown resend requires explicit duplicate-risk confirmation")
     key = MessageKey(conversation_id=cid, waba_id=conversation.waba_id, phone_number_id=conversation.phone_number_id, direction="OUT")
     display_text = body.get("text", "")

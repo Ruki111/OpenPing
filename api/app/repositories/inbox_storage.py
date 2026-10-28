@@ -58,9 +58,9 @@ def status(event):
     return str((event or {}).get("status", "")).upper() or None
 
 
-def reason(event):
-    """Why a reply failed, as the thread shows it: a label for known Meta codes, else Meta's own
-    words. A failed webhook carries them in errors[]; a refused send under response.error.error."""
+def _error(event):
+    """Meta's error and its words. A failed webhook carries them in errors[]; a refused send under
+    response.error.error."""
     event = event if isinstance(event, dict) else {}
     errors = event.get("errors")
     if isinstance(errors, list) and errors and isinstance(errors[0], dict):
@@ -73,7 +73,23 @@ def reason(event):
         error = error.get("error") if isinstance(error, dict) else None
         error = error if isinstance(error, dict) else {}
         text = event.get("error")
+    return error, text
+
+
+def reason(event):
+    """Why a reply failed, as the thread shows it: a label for known Meta codes, else Meta's own words."""
+    error, text = _error(event)
     return ERROR_LABELS.get(error.get("code")) or (text if isinstance(text, str) else None)
+
+
+# Undeliverable, out of the 24-hour window, or opted out: the same reply fails again.
+_FINAL_CODES = {131026, 131047, 131050}
+
+
+def resendable(event):
+    """A FAILED reply that could succeed if sent again; template faults (132xxx) can't."""
+    code = _error(event)[0].get("code")
+    return code not in _FINAL_CODES and not (isinstance(code, int) and 132000 <= code < 133000)
 
 
 async def previews(waba, number, ids):
