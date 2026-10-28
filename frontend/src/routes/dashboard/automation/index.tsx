@@ -2,7 +2,7 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router"
 import { useEffect, useState } from "react"
 import { toast } from "sonner"
 
-import { PageHeader, PlusDisc, card, primaryBtn } from "@/components/op"
+import { PageHeader, PlusDisc, card, confirmAction, primaryBtn } from "@/components/op"
 import { api, starterGraph, type Catalog, type Flow, type KeywordProps } from "./-flow"
 
 export const Route = createFileRoute("/dashboard/automation/")({ component: Automation })
@@ -35,7 +35,7 @@ function Automation() {
   }
 
   const remove = async (flow: Flow) => {
-    if (!window.confirm(`Delete “${flow.name}”? Contacts already in it finish their current step.`)) return
+    if (!(await confirmAction(`Delete “${flow.name}”?`, "Contacts already in it finish their current step.", "Delete flow"))) return
     try {
       await api(`/flows/${flow.id}`, { method: "DELETE" })
       setFlows((all) => all?.filter((f) => f.id !== flow.id) ?? null)
