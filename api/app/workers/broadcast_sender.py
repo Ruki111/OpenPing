@@ -80,6 +80,12 @@ _ACCOUNT_CODES = {
     132016,  # template disabled for low quality
     133010,  # sending number not registered
 }
+# Pause reasons only a broadcast should show; ERROR_LABELS is shared with the inbox and test sends.
+_PAUSE_REASONS = {
+    # The mapping was checked at create time, so the stored template no longer matches Meta's copy.
+    132000: ("The template's variables no longer match Meta's copy of it. Sync templates, then press "
+             "Resume; if the template gained variables, cancel and create the broadcast again."),
+}
 
 
 @dataclass
@@ -179,8 +185,9 @@ async def _send_one(run: _Run, target: _Target) -> None:
             if _is_transient(error):
                 target.retry, target.error = "throttled", error.message
             elif error.code in _ACCOUNT_CODES:
+                why = ERROR_LABELS.get(error.code) or f"Meta refused the send: {error.message}"
                 target.retry = "account"
-                target.error = ERROR_LABELS.get(error.code) or f"Meta refused the send: {error.message}"
+                target.error = _PAUSE_REASONS.get(error.code) or f"{why.rstrip('.')}. Fix it, then press Resume."
             elif _is_unknown_outcome(error):
                 target.row = _event(broadcast, contact_id, "UNKNOWN", error_code=error.code, text=text,
                                     error=f"Send outcome unknown: {error.message}. Check before resending.")
@@ -584,7 +591,7 @@ async def _send_taken(session: AsyncSession, run: _Run, targets: list[_Target], 
         return stopped, counted
     if account := next((t for t in targets if t.retry == "account"), None):
         logger.warning("Broadcast %s paused: %s", broadcast_id, account.error)
-        return "account", counted, f"{account.error.rstrip('.')}. Fix it, then press Resume."
+        return "account", counted, account.error
     if any(t.retry == "throttled" for t in targets):
         pacing.forget(number)  # Meta's level may have changed
         logger.warning("Broadcast %s backing off: Meta rate-limited the send; %d contacts will be retried",

@@ -615,8 +615,9 @@ async def broadcast_flow(client, stub, template_id, contact_ids, fail) -> None:
     detail = (await client.get(f"/broadcasts/{systemic_id}")).json()
     if detail["broadcast"]["status"] != "PAUSED" or "FAILED" in detail["counts"]:
         fail(f"a 132000 should pause, not fail contacts: {detail['broadcast']} {detail['counts']}")
-    if "variable mapping" not in (detail["broadcast"]["status_reason"] or ""):
-        fail(f"the pause should say what to fix: {detail['broadcast']['status_reason']!r}")
+    if "Sync templates" not in (detail["broadcast"]["status_reason"] or ""):
+        fail(f"the pause should name a fix the operator can make: {detail['broadcast']['status_reason']!r}")
+    # Meta accepting again stands in for the template sync the reason asks for.
     response = await client.post(f"/broadcasts/{systemic_id}/retry")
     if response.json().get("queued") != 2:
         fail(f"Resume should retry both unsent contacts: {response.text[:200]}")

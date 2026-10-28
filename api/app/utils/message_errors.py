@@ -11,7 +11,7 @@ ERROR_LABELS = {
     131050: "This person stopped marketing messages from you",
     131064: "This account hit Meta's messaging limit for wrongly categorized templates — review your template categories",
     131056: "Too many messages to this number in a short time",
-    132000: "The number of variables does not match the template — fix the broadcast's variable mapping",
+    132000: "The number of variables does not match the template",
     132001: "The template does not exist in this language, or is not approved",
     132005: "The template's translated text is too long — check its translation in WhatsApp Manager",
     132007: "The template's content breaks a WhatsApp policy — edit the template or send a different one",
