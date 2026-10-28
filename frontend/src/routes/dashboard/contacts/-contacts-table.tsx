@@ -4,7 +4,7 @@ import { toast } from "sonner";
 
 import { API } from "@/lib/api";
 import { formatError } from "@/lib/api-error";
-import { Chip, Avatar, card } from "@/components/op";
+import { Chip, Avatar, card, confirmAction } from "@/components/op";
 
 type Contact = {
   id: number;
@@ -27,6 +27,7 @@ function OptOutToggle({ contact }: { contact: Contact }) {
   const [busy, setBusy] = useState(false);
 
   async function toggle() {
+    if (!optedOut && !(await confirmAction(`Opt out ${contact.name}?`, "Broadcasts and inbox replies stop sending to them until you opt them back in.", "Opt out"))) return;
     setBusy(true);
     try {
       const res = await fetch(`${API}/contacts/${contact.id}/opt-out`, {
@@ -54,8 +55,8 @@ function OptOutToggle({ contact }: { contact: Contact }) {
       ) : (
         <Chip tone="Subscribed">Subscribed</Chip>
       )}
-      <button type="button" onClick={toggle} disabled={busy} className="cursor-pointer border-0 bg-transparent p-0 text-xs font-semibold text-[var(--op-rust)] hover:underline disabled:opacity-50">
-        {optedOut ? "Opt back in" : "Opt out"}
+      <button type="button" onClick={toggle} disabled={busy} aria-label={`${optedOut ? "Opt back in" : "Opt out"} ${contact.name}`} className="inline-flex min-h-7 cursor-pointer items-center rounded-full border border-[var(--op-line-3)] bg-[var(--op-card)] px-2.5 text-[11px] font-semibold whitespace-nowrap text-[var(--op-ink-2)] hover:border-[#C2410C] hover:text-[var(--op-rust)] disabled:cursor-default disabled:opacity-50">
+        {busy ? "Saving…" : optedOut ? "Opt back in" : "Opt out"}
       </button>
     </span>
   );

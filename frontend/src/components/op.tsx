@@ -115,3 +115,46 @@ export function BackIcon() {
     <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--op-ink)" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="m15 6-6 6 6 6" /></svg>
   )
 }
+
+const dialogBtn = "inline-flex min-h-9 cursor-pointer items-center justify-center rounded-full px-4 text-[13px] font-semibold"
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text = "") {
+  const node = document.createElement(tag)
+  node.className = className
+  node.textContent = text // text, never HTML: titles carry contact and template names
+  return node
+}
+
+// In-app stand-in for window.confirm. Resolves true only when the action button is pressed;
+// Escape, a backdrop click or "Go back" resolve false.
+export function confirmAction(title: string, body: string, action: string): Promise<boolean> {
+  const dialog = el("dialog", `op-app ${card} m-auto w-[min(420px,calc(100vw-32px))] p-0 text-[var(--op-ink)] shadow-[0_24px_60px_rgba(0,0,0,0.35)] backdrop:bg-black/50`)
+  // Padding sits on the form so a click on the dialog element itself can only be the backdrop.
+  const form = el("form", "m-0 flex flex-col gap-2 p-6")
+  form.method = "dialog"
+  const buttons = el("div", "mt-4 flex justify-end gap-2")
+  const back = el("button", `${dialogBtn} border border-[var(--op-line-3)] bg-[var(--op-card)] text-[var(--op-ink)]`, "Go back")
+  back.value = "back"
+  back.autofocus = true // a stray Enter must not confirm a destructive action
+  const confirm = el("button", `${dialogBtn} border-0 bg-[#C2410C] text-white`, action)
+  confirm.value = "ok"
+  buttons.append(back, confirm)
+  const heading = el("h2", "op-display m-0 text-lg font-semibold", title)
+  const text = el("p", "m-0 text-sm leading-relaxed text-[var(--op-muted)]", body)
+  // Fixed ids are safe: the dialog is modal, so only one exists at a time.
+  heading.id = "confirm-title"
+  text.id = "confirm-body"
+  dialog.setAttribute("aria-labelledby", heading.id)
+  dialog.setAttribute("aria-describedby", text.id)
+  form.append(heading, text, buttons)
+  dialog.append(form)
+  dialog.addEventListener("click", (e) => e.target === dialog && dialog.close())
+  document.body.append(dialog)
+  return new Promise((resolve) => {
+    dialog.addEventListener("close", () => {
+      resolve(dialog.returnValue === "ok")
+      dialog.remove()
+    })
+    dialog.showModal()
+  })
+}

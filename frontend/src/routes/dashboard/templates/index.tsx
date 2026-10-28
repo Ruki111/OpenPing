@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { API } from "@/lib/api";
 import { formatError } from "@/lib/api-error";
 import { TEMPLATES_CHANGED } from "@/lib/inbox-live";
-import { PageHeader, PlusDisc, card, outlineBtn, primaryBtn } from "@/components/op";
+import { PageHeader, PlusDisc, card, confirmAction, outlineBtn, primaryBtn } from "@/components/op";
 import { TemplatePreview } from "@/components/template-preview";
 import type { TemplateComponents } from "@/lib/template-preview";
 import { TEMPLATE_TYPE_LABELS } from "@/stores/template-builder";
@@ -153,7 +153,7 @@ function TemplatesPage() {
   const n = (g: Group) => (loading ? "–" : templates.filter((t) => GROUPS[g].match(t.status)).length.toLocaleString());
 
   async function confirmDelete(t: Template) {
-    if (window.confirm(`Delete "${t.name}"? It is removed from Meta too, and campaigns can no longer use it. This cannot be undone.`)) await onDelete(t.id);
+    if (await confirmAction(`Delete "${t.name}"?`, "It is removed from Meta too, and campaigns can no longer use it. This cannot be undone.", "Delete template")) await onDelete(t.id);
   }
 
   return (
