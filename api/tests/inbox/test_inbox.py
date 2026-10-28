@@ -384,6 +384,12 @@ async def run():
                 thread = (await client.get(f"/inbox/conversations/{cid}/messages")).json()["messages"]
                 check("a failed reply shows Meta's reason", any(m["id"] == throttled and (m["event"] or {}).get("error") == "Meta's throughput limit was hit — send again shortly" for m in thread))
                 check("a throttled reply is offered Send again", any(m["id"] == throttled and m["resendable"] for m in thread))
+                # The copy's content is written, then staging fails before its key commits.
+                with patch.object(storage, "event", side_effect=RuntimeError("ClickHouse down")):
+                    response = await client.post(f"/inbox/conversations/{cid}/messages", json={**body, "resend_of": throttled})
+                thread = (await client.get(f"/inbox/conversations/{cid}/messages")).json()["messages"]
+                check("a resend that failed to stage still leaves the reply resendable", response.status_code == 503
+                      and any(m["id"] == throttled and not m["resent"] and m["resendable"] for m in thread))
                 response = await client.post(f"/inbox/conversations/{cid}/messages", json={**body, "resend_of": throttled})
                 check("a retryable FAILED reply can be resent", response.status_code == 202)
                 await dispatch(response.json()["message_id"])

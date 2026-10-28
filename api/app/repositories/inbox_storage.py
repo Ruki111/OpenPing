@@ -25,16 +25,18 @@ async def contents(conversation, ids):
     return {r["message_id"]: json.loads(r["payload"]) for r in map(json.loads, rows.splitlines())}
 
 
-async def resent(conversation, ids):
-    """Which of these messages a later reply was sent again from."""
+async def resent(repo, conversation, ids):
+    """Which of these messages a later reply was sent again from. Content is written before its key
+    commits, so a copy counts only once its key exists; a failed stage leaves content behind."""
     if not ids:
         return set()
     rows = await clickhouse.execute(
-        "SELECT DISTINCT JSONExtractString(payload, 'request', 'resend_of') AS original FROM inbox_content "
+        "SELECT message_id, JSONExtractString(payload, 'request', 'resend_of') AS original FROM inbox_content "
         "WHERE waba_id = {w:String} AND phone_number_id = {p:String} AND conversation_id = {c:String} "
         "AND original IN {ids:Array(String)} FORMAT JSONEachRow",
         params={"w": conversation.waba_id, "p": conversation.phone_number_id, "c": conversation.id, "ids": repr(ids)})
-    return {json.loads(r)["original"] for r in rows.splitlines()}
+    copies = {r["message_id"]: r["original"] for r in map(json.loads, rows.splitlines())}
+    return {copies[mid] for mid in await repo.existing_keys(list(copies))}
 
 
 async def event(key, event_id, payload, *, created_at=None):

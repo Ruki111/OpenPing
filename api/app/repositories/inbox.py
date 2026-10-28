@@ -90,6 +90,9 @@ class InboxRepository:
 
     # Message keys
 
+    async def existing_keys(self, ids: list[str]) -> set[str]:
+        return set((await self.session.exec(select(MessageKey.id).where(MessageKey.id.in_(ids)))).all()) if ids else set()
+
     async def get_key(self, mid: str) -> MessageKey | None:
         return await self.session.get(MessageKey, mid)
 

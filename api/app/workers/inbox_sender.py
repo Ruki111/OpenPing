@@ -116,7 +116,7 @@ async def stage(session, cid, actor, body):
     if body.get("resend_of"):
         # Held to commit, so two tabs can't both resend the same reply.
         await repo.lock_conversation(cid)
-        if await storage.resent(conversation, [body["resend_of"]]):
+        if await storage.resent(repo, conversation, [body["resend_of"]]):
             raise HTTPException(409, "This reply was already sent again")
         previous = await repo.get_key(body["resend_of"])
         latest = previous and previous.conversation_id == cid and (await storage.events(conversation, [previous.id]))[0].get(previous.id)
