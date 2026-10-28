@@ -32,6 +32,7 @@ RETRY = RetryPolicy(maximum_interval=timedelta(minutes=1), maximum_attempts=15)
 FAILED_REASON = "The send stopped part way through. Nobody was messaged twice — press Resume to continue."
 OVER_LIMIT_REASON = ("More recipients than Meta's daily limit for this number allows. Split the list or wait "
                      "for a higher limit, then press Resume.")
+# For histories recorded before chunks carried their own reason.
 ACCOUNT_REASON = ("Meta refused the send: the account or the template has a problem (for example, the "
                   "template was paused). Fix it in Meta, then press Resume.")
 
@@ -100,7 +101,7 @@ class BroadcastWorkflow:
                 if chunk.outcome == "done":
                     return await self._act(broadcast_complete, self.id)
                 if chunk.outcome == "account":
-                    await self._pause(ACCOUNT_REASON)
+                    await self._pause(chunk.reason or ACCOUNT_REASON)
                 elif chunk.outcome == "paused" and not self.woken:
                     # Woken: a Resume arrived after the chunk read PAUSED from the row.
                     self.paused = True

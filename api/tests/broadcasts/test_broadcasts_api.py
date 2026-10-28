@@ -92,6 +92,8 @@ class SendStub:
         self.fail_for: set[str] = set()
         self.rate_limit_for: set[str] = set()
         self.unknown_for: set[str] = set()
+        # phone -> the Meta error code its send is refused with.
+        self.refuse_with: dict[str, int] = {}
         # Awaited once, on the next send — to act "while the send is running".
         self.during_send = None
 
@@ -121,6 +123,10 @@ class SendStub:
         if to in self.unknown_for:
             raise whatsapp.MetaApiError(
                 502, {"error": {"message": "Response lost after sending"}}
+            )
+        if to in self.refuse_with:
+            raise whatsapp.MetaApiError(
+                400, {"error": {"code": self.refuse_with[to], "message": "Refused"}}
             )
         if to in self.fail_for:
             raise whatsapp.MetaApiError(
@@ -336,13 +342,13 @@ async def run_once(broadcast_id: int) -> None:
             return await sender.save_status(broadcast_id, "WAITING", wait=ALLOWANCE_RECHECK)
         await sender.save_status(broadcast_id, "SENDING")
         while True:
-            outcome, counted = await sender.send_chunk(broadcast_id, budget)
+            outcome, counted, *reason = await sender.send_chunk(broadcast_id, budget)
             if budget is not None:
                 budget -= counted
             if outcome == "done":
                 return await sender.complete(broadcast_id)
             if outcome == "account":
-                return await sender.save_status(broadcast_id, "PAUSED", ACCOUNT_REASON)
+                return await sender.save_status(broadcast_id, "PAUSED", *(reason or [ACCOUNT_REASON]))
             if outcome == "paused":
                 return await sender.save_status(broadcast_id, "PAUSED")
             if outcome == "cancelled":
@@ -598,6 +604,36 @@ async def broadcast_flow(client, stub, template_id, contact_ids, fail) -> None:
     detail = (await client.get(f"/broadcasts/{refused_id}")).json()
     if detail["delivery_outcome"] != "FAILED":
         fail(f"all-refused broadcast was reported as success: {detail['delivery_outcome']}")
+
+    # --- a template-wide refusal pauses instead of failing everyone ---------
+
+    stub.calls.clear()
+    stub.refuse_with = {"919876543210": 132000, "919000000001": 132000}
+    systemic_id = (await create(client, template_id=template_id))["broadcast"]["id"]
+    await drain()
+    stub.refuse_with = {}
+    detail = (await client.get(f"/broadcasts/{systemic_id}")).json()
+    if detail["broadcast"]["status"] != "PAUSED" or "FAILED" in detail["counts"]:
+        fail(f"a 132000 should pause, not fail contacts: {detail['broadcast']} {detail['counts']}")
+    if "Sync templates" not in (detail["broadcast"]["status_reason"] or ""):
+        fail(f"the pause should name a fix the operator can make: {detail['broadcast']['status_reason']!r}")
+    # Meta accepting again stands in for the template sync the reason asks for.
+    response = await client.post(f"/broadcasts/{systemic_id}/retry")
+    if response.json().get("queued") != 2:
+        fail(f"Resume should retry both unsent contacts: {response.text[:200]}")
+    await drain()
+    detail = (await client.get(f"/broadcasts/{systemic_id}")).json()
+    if detail["broadcast"]["status"] != "COMPLETED" or detail["counts"] != {"SENT": 2}:
+        fail(f"after Resume everyone should be sent: {detail['broadcast']} {detail['counts']}")
+
+    # 132012 (parameter format) can come from one contact's data, so it stays per-contact.
+    stub.refuse_with = {"919000000001": 132012}
+    format_id = (await create(client, template_id=template_id))["broadcast"]["id"]
+    await drain()
+    stub.refuse_with = {}
+    detail = (await client.get(f"/broadcasts/{format_id}")).json()
+    if detail["broadcast"]["status"] != "COMPLETED" or detail["counts"] != {"SENT": 1, "FAILED": 1}:
+        fail(f"a 132012 should fail only that contact: {detail['broadcast']} {detail['counts']}")
 
     # A queued campaign must not silently switch to a different sender WABA
     # after onboarding credentials are changed.

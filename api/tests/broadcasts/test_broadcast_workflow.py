@@ -40,6 +40,7 @@ class Stub:
         self.broken, self.chunk_seconds = broken, chunk_seconds
         self.log: list[str] = []
         self.statuses: list[str] = []
+        self.reasons: list[str | None] = []
 
     def activities(self):
         @activity.defn(name="broadcast_due_in")
@@ -62,12 +63,14 @@ class Stub:
                 raise ApplicationError("ClickHouse is down")
             self.log.append("chunk")
             await asyncio.sleep(self.chunk_seconds)
-            return Chunk(self.chunks.pop(0) if len(self.chunks) > 1 else self.chunks[0])
+            outcome = self.chunks.pop(0) if len(self.chunks) > 1 else self.chunks[0]
+            return Chunk(outcome, reason="Fix the template, then press Resume." if outcome == "account" else None)
 
         @activity.defn(name="broadcast_save_status")
         async def save_status(broadcast_id: int, status: str, reason: str | None = None,
                               wait: float | None = None) -> None:
             self.statuses.append(status)
+            self.reasons.append(reason)
 
         @activity.defn(name="broadcast_complete")
         async def complete(broadcast_id: int) -> None:
@@ -222,6 +225,8 @@ async def main() -> int:
             await asyncio.sleep(0.5)
             check("account refused: PAUSED written, no more chunks",
                   stub.statuses == ["SENDING", "PAUSED"] and stub.log.count("chunk") == 1)
+            check("account refused: the pause shows the chunk's reason",
+                  stub.reasons[-1] == "Fix the template, then press Resume.")
             await handle.signal(BroadcastWorkflow.cancel)
 
         await run(env, stub, "account", account)
