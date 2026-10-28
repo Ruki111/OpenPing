@@ -23,6 +23,7 @@ class Allowance:
 class Chunk:
     outcome: str  # "more" | "done" | "busy" | "throttled" | "account" | "paused" | "cancelled"
     counted: int = 0  # sends Meta may count against the daily limit
+    reason: str | None = None  # why an "account" outcome paused, shown on the broadcast
 
 
 @activity.defn
