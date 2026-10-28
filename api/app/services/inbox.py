@@ -197,6 +197,7 @@ async def hydrate(session, c, keys, actor=None):
         bodies = await storage.contents(c, [k.id for k in keys if not k.expired])
         # Errors are content too; retain only one summary per message in this bounded response.
         event_map, reactions = await storage.events(c, [k.id for k in keys])
+        resent = await storage.resent(c, [k.id for k in keys if k.direction == "OUT"])
     except Exception as error:
         raise HTTPException(503, "Message history is temporarily unavailable") from error
     # A reply's state is its strongest event; nothing about it stays in PostgreSQL.
@@ -243,7 +244,8 @@ async def hydrate(session, c, keys, actor=None):
             "created_at": key.created_at, "provider_at": key.provider_at,
             "content": content or {"type": "expired", "text": "Message content has expired or is unavailable"},
             "state": states.get(key.id), "event": event,
-            "resendable": bool(content) and states.get(key.id) == "FAILED" and storage.resendable(event), "reaction": reactions.get(key.id), "media": media.get(key.id), "quote": quote})
+            "resent": key.id in resent, "resendable": bool(content) and key.id not in resent
+                and (states.get(key.id) == "UNKNOWN" or states.get(key.id) == "FAILED" and storage.resendable(event)), "reaction": reactions.get(key.id), "media": media.get(key.id), "quote": quote})
     return result
 
 

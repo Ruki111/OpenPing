@@ -25,6 +25,18 @@ async def contents(conversation, ids):
     return {r["message_id"]: json.loads(r["payload"]) for r in map(json.loads, rows.splitlines())}
 
 
+async def resent(conversation, ids):
+    """Which of these messages a later reply was sent again from."""
+    if not ids:
+        return set()
+    rows = await clickhouse.execute(
+        "SELECT DISTINCT JSONExtractString(payload, 'request', 'resend_of') AS original FROM inbox_content "
+        "WHERE waba_id = {w:String} AND phone_number_id = {p:String} AND conversation_id = {c:String} "
+        "AND original IN {ids:Array(String)} FORMAT JSONEachRow",
+        params={"w": conversation.waba_id, "p": conversation.phone_number_id, "c": conversation.id, "ids": repr(ids)})
+    return {json.loads(r)["original"] for r in rows.splitlines()}
+
+
 async def event(key, event_id, payload, *, created_at=None):
     from app.models.templates import utcnow
     await clickhouse.insert("inbox_events", [{
@@ -82,14 +94,14 @@ def reason(event):
     return ERROR_LABELS.get(error.get("code")) or (text if isinstance(text, str) else None)
 
 
-# Undeliverable, out of the 24-hour window, or opted out: the same reply fails again.
-_FINAL_CODES = {131026, 131047, 131050}
+# Undeliverable or opted out: the same reply fails again. The window and template approval can
+# change, so validate rechecks those on the resend instead.
+_FINAL_CODES = {131026, 131050}
 
 
 def resendable(event):
-    """A FAILED reply that could succeed if sent again; template faults (132xxx) can't."""
-    code = _error(event)[0].get("code")
-    return code not in _FINAL_CODES and not (isinstance(code, int) and 132000 <= code < 133000)
+    """A FAILED reply that could succeed if sent again."""
+    return _error(event)[0].get("code") not in _FINAL_CODES
 
 
 async def previews(waba, number, ids):
