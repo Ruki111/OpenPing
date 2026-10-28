@@ -1,5 +1,5 @@
 """Offline: the reason a failed inbox reply shows. uv run python -m tests.inbox.test_failure_reason"""
-from app.repositories.inbox_storage import reason
+from app.repositories.inbox_storage import reason, resendable
 
 
 def run():
@@ -20,6 +20,12 @@ def run():
     assert reason({"status": "FAILED", "error": "The reply's content is unavailable"}) == "The reply's content is unavailable"
     assert reason({"status": "UNKNOWN", "response": {"error": "ReadTimeout"}}) is None
     assert reason(None) is None
+    # Send again: undeliverable and opted out never; the window and templates are validate's to recheck.
+    assert resendable({"status": "failed", "errors": [{"code": 130429}]})
+    assert resendable({"status": "FAILED", "error": "The reply could not be queued. Send it again."})
+    assert not resendable(webhook) and not resendable({"status": "failed", "errors": [{"code": 131050}]})
+    assert resendable(refused | {"response": {"error": {"error": {"code": 131047}}}})
+    assert resendable({"status": "failed", "errors": [{"code": 132015}]})
     print("ok")
 
 

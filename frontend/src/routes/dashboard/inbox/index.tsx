@@ -21,8 +21,10 @@ type Conversation = {
 type Message = {
   id: string; seq: number; direction: "IN" | "OUT"; created_at: string; provider_at: string | null;
   wamid: string | null; state: string | null;
-  content: { type: string; text: string; reply_to?: string; raw?: Record<string, unknown> };
+  content: { type: string; text: string; reply_to?: string; raw?: Record<string, unknown>; request?: Record<string, unknown> };
   event?: { error?: unknown; response?: { error?: unknown } };
+  resent?: boolean;
+  resendable?: boolean;
   media?: { id: string; kind: string; state: string; filename: string };
   quote?: { text: string };
   reaction?: { emoji: string };
@@ -96,8 +98,6 @@ function Inbox() {
   const [draft, setDraft] = useState("");
   const drafts = useRef(new Map<string, string>());
   const [sending, setSending] = useState(false);
-  // The original stays FAILED/UNKNOWN after a resend, so this stops a second click sending a duplicate.
-  const [resent, setResent] = useState<Set<string>>(() => new Set());
   const [quote, setQuote] = useState<Message | null>(null);
   const [templates, setTemplates] = useState<Template[]>([]);
   const [templateId, setTemplateId] = useState("");
@@ -231,14 +231,13 @@ function Inbox() {
     try {
       const body: Record<string, unknown> = reaction !== undefined
         ? { type: "reaction", reply_to: resend?.id, emoji: reaction }
-        : resend ? { type: "text", text: resend.content.text, reply_to: resend.content.reply_to }
+        : resend ? { ...resend.content.request, resend_of: resend.id }
         : templateId ? { type: "template", template_id: Number(templateId), variables: values, reply_to: quote?.id }
         : asset ? { type: asset.kind, asset_id: asset.id, text: draft, reply_to: quote?.id }
         : { type: "text", text: draft, reply_to: quote?.id };
       // A FAILED reply never reached Meta, so only UNKNOWN carries duplicate risk.
-      if (resend?.state === "UNKNOWN" && reaction === undefined) { body.resend_of = resend.id; body.confirm_duplicate_risk = true; }
+      if (resend && reaction === undefined) body.confirm_duplicate_risk = resend.state === "UNKNOWN";
       await api(`/inbox/conversations/${cid}/messages`, json(body));
-      if (resend && reaction === undefined) setResent((ids) => new Set(ids).add(resend.id));
       // Resends and reactions don't come from the composer, so the agent's draft stays.
       if (!resend) {
         drafts.current.delete(cid);
@@ -345,8 +344,8 @@ function Inbox() {
               {m.reaction?.emoji && <span className="mt-1 inline-block rounded-full border border-[var(--op-line)] bg-[var(--op-card)] px-2 py-0.5 text-sm">{m.reaction.emoji}</span>}
             </article>
             <div className={`items-center gap-3 ${m.direction === "OUT" ? "flex-row-reverse" : ""} ${last || m.state === "FAILED" || m.state === "UNKNOWN" ? "flex" : "hidden group-focus-within:flex group-hover:flex"}`}><Meta at={m.provider_at ?? m.created_at} who={m.direction === "OUT" ? "You" : undefined} state={m.direction === "OUT" ? m.state : undefined} />{m.wamid && <span className="flex gap-3 text-xs opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100"><button type="button" aria-label="Quote message" onClick={() => setQuote(m)} className="flex cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-[var(--op-muted)] hover:text-[var(--op-ink)]"><Reply size={12} />Reply</button>{thread.conversation.reactions_enabled && <button type="button" className="cursor-pointer border-0 bg-transparent p-0" aria-label="React with thumbs up" onClick={() => { void submit(m, "👍"); }}>👍</button>}</span>}</div>
-            {m.state === "FAILED" && <div className="text-xs text-destructive"><p className="m-0">{typeof m.event?.error === "string" ? m.event.error : "Send failed. Check permissions, suppression and template approval."}</p>{m.content.type === "text" && (resent.has(m.id) ? <p className="m-0 mt-1">Sent again</p> : <button type="button" className="mt-1 cursor-pointer border-0 bg-transparent p-0 text-xs text-destructive underline" disabled={sending} onClick={() => { void submit(m); }}>Send again</button>)}</div>}
-            {m.state === "UNKNOWN" && <div className="text-xs text-amber-700"><p className="m-0">Meta may have received this message. It will not be sent again automatically.</p>{m.content.type === "text" && (resent.has(m.id) ? <p className="m-0 mt-1">Sent again</p> : <button type="button" className="mt-1 cursor-pointer border-0 bg-transparent p-0 text-xs text-amber-700 underline" onClick={() => { if (window.confirm("Meta may already have this message. Sending again can create a duplicate. Send a separate message?")) void submit(m); }}>Send again with duplicate risk</button>)}</div>}
+            {m.state === "FAILED" && <div className="text-xs text-destructive"><p className="m-0">{typeof m.event?.error === "string" ? m.event.error : "Send failed. Check permissions, suppression and template approval."}</p>{m.resent ? <p className="m-0 mt-1">Sent again</p> : m.resendable && (<button type="button" className="mt-1 cursor-pointer border-0 bg-transparent p-0 text-xs text-destructive underline" disabled={sending} onClick={() => { void submit(m); }}>Send again</button>)}</div>}
+            {m.state === "UNKNOWN" && <div className="text-xs text-amber-700"><p className="m-0">Meta may have received this message. It will not be sent again automatically.</p>{m.resent ? <p className="m-0 mt-1">Sent again</p> : m.content.type === "text" && m.resendable && (<button type="button" className="mt-1 cursor-pointer border-0 bg-transparent p-0 text-xs text-amber-700 underline" disabled={sending} onClick={() => { if (window.confirm("Meta may already have this message. Sending again can create a duplicate. Send a separate message?")) void submit(m); }}>Send again with duplicate risk</button>)}</div>}
           </div>}
           </Fragment>)}
           {thread && thread.messages.length === 0 && thread.broadcasts.length === 0 && <p className="py-10 text-center text-sm text-[var(--op-muted)]">No messages yet. Start with an approved template.</p>}

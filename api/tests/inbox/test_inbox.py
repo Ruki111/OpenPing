@@ -383,6 +383,39 @@ async def run():
                     check("a throttled reply is FAILED and never resent", await state(throttled) == "FAILED" and mock.call_count == 1)
                 thread = (await client.get(f"/inbox/conversations/{cid}/messages")).json()["messages"]
                 check("a failed reply shows Meta's reason", any(m["id"] == throttled and (m["event"] or {}).get("error") == "Meta's throughput limit was hit — send again shortly" for m in thread))
+                check("a throttled reply is offered Send again", any(m["id"] == throttled and m["resendable"] for m in thread))
+                # The copy's content is written, then staging fails before its key commits.
+                with patch.object(storage, "event", side_effect=RuntimeError("ClickHouse down")):
+                    response = await client.post(f"/inbox/conversations/{cid}/messages", json={**body, "resend_of": throttled})
+                thread = (await client.get(f"/inbox/conversations/{cid}/messages")).json()["messages"]
+                check("a resend that failed to stage still leaves the reply resendable", response.status_code == 503
+                      and any(m["id"] == throttled and not m["resent"] and m["resendable"] for m in thread))
+                response = await client.post(f"/inbox/conversations/{cid}/messages", json={**body, "resend_of": throttled})
+                check("a retryable FAILED reply can be resent", response.status_code == 202)
+                await dispatch(response.json()["message_id"])
+                thread = (await client.get(f"/inbox/conversations/{cid}/messages")).json()["messages"]
+                again = await client.post(f"/inbox/conversations/{cid}/messages", json={**body, "resend_of": throttled})
+                check("a reply already sent again shows Sent again, and a second resend is 409", again.status_code == 409
+                      and any(m["id"] == throttled and m["resent"] and not m["resendable"] for m in thread))
+                for code in (131026, 131050):
+                    response = await client.post(f"/inbox/conversations/{cid}/messages", json=body)
+                    final = response.json()["message_id"]
+                    with patch.object(whatsapp, "send_message", side_effect=whatsapp.MetaApiError(400, {"error": {"code": code, "message": "final"}})):
+                        await dispatch(final)
+                    thread = (await client.get(f"/inbox/conversations/{cid}/messages")).json()["messages"]
+                    response = await client.post(f"/inbox/conversations/{cid}/messages", json={**body, "resend_of": final})
+                    check(f"a {code} reply is not offered Send again, and its resend is 409",
+                          response.status_code == 409 and any(m["id"] == final and not m["resendable"] for m in thread))
+                response = await client.post(f"/inbox/conversations/{cid}/messages", json=body)
+                gone = response.json()["message_id"]
+                with patch.object(whatsapp, "send_message", side_effect=whatsapp.MetaApiError(429, {"error": {"code": 130429, "message": "throttle"}})):
+                    await dispatch(gone)
+                async with AsyncSession(engine) as session:
+                    key = await session.get(MessageKey, gone)
+                    key.expired = True
+                    session.add(key); await session.commit()
+                thread = (await client.get(f"/inbox/conversations/{cid}/messages")).json()["messages"]
+                check("an expired failed reply is not offered Send again", any(m["id"] == gone and m["state"] == "FAILED" and not m["resendable"] for m in thread))
                 old_waba, old_number = settings.meta_waba_id, settings.meta_phone_number_id
                 async with AsyncSession(engine) as session:
                     connection = (await session.exec(select(WhatsAppConnection))).one()

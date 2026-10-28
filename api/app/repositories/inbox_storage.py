@@ -25,6 +25,20 @@ async def contents(conversation, ids):
     return {r["message_id"]: json.loads(r["payload"]) for r in map(json.loads, rows.splitlines())}
 
 
+async def resent(repo, conversation, ids):
+    """Which of these messages a later reply was sent again from. Content is written before its key
+    commits, so a copy counts only once its key exists; a failed stage leaves content behind."""
+    if not ids:
+        return set()
+    rows = await clickhouse.execute(
+        "SELECT message_id, JSONExtractString(payload, 'request', 'resend_of') AS original FROM inbox_content "
+        "WHERE waba_id = {w:String} AND phone_number_id = {p:String} AND conversation_id = {c:String} "
+        "AND original IN {ids:Array(String)} FORMAT JSONEachRow",
+        params={"w": conversation.waba_id, "p": conversation.phone_number_id, "c": conversation.id, "ids": repr(ids)})
+    copies = {r["message_id"]: r["original"] for r in map(json.loads, rows.splitlines())}
+    return {copies[mid] for mid in await repo.existing_keys(list(copies))}
+
+
 async def event(key, event_id, payload, *, created_at=None):
     from app.models.templates import utcnow
     await clickhouse.insert("inbox_events", [{
@@ -58,9 +72,9 @@ def status(event):
     return str((event or {}).get("status", "")).upper() or None
 
 
-def reason(event):
-    """Why a reply failed, as the thread shows it: a label for known Meta codes, else Meta's own
-    words. A failed webhook carries them in errors[]; a refused send under response.error.error."""
+def _error(event):
+    """Meta's error and its words. A failed webhook carries them in errors[]; a refused send under
+    response.error.error."""
     event = event if isinstance(event, dict) else {}
     errors = event.get("errors")
     if isinstance(errors, list) and errors and isinstance(errors[0], dict):
@@ -73,7 +87,23 @@ def reason(event):
         error = error.get("error") if isinstance(error, dict) else None
         error = error if isinstance(error, dict) else {}
         text = event.get("error")
+    return error, text
+
+
+def reason(event):
+    """Why a reply failed, as the thread shows it: a label for known Meta codes, else Meta's own words."""
+    error, text = _error(event)
     return ERROR_LABELS.get(error.get("code")) or (text if isinstance(text, str) else None)
+
+
+# Undeliverable or opted out: the same reply fails again. The window and template approval can
+# change, so validate rechecks those on the resend instead.
+_FINAL_CODES = {131026, 131050}
+
+
+def resendable(event):
+    """A FAILED reply that could succeed if sent again."""
+    return _error(event)[0].get("code") not in _FINAL_CODES
 
 
 async def previews(waba, number, ids):
