@@ -322,7 +322,7 @@ function AddContact({ onAdded, onClose }: { onAdded: () => void; onClose: () => 
         body: JSON.stringify({ name: name.trim(), phone: { country_code: countryCode.trim(), number: number.trim() } }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(res.status === 403 ? "You don't have permission to create contacts." : formatError(data.detail, "Could not add contact"));
+      if (!res.ok) throw new Error(formatError(data.detail, "Could not add contact"));
       toast.success(data.message ?? "Contact created");
       setName("");
       setNumber("");
@@ -370,7 +370,6 @@ function errorMessage(status: number, detail?: string): React.ReactNode {
       </>
     );
   }
-  if (status === 403) return "You don't have permission to create contacts.";
   return detail ?? "Upload failed";
 }
 
