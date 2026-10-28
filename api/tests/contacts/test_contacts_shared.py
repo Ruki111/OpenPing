@@ -12,8 +12,6 @@ from app.core.security import hash_password
 from app.utils.contact_parser import normalize_phone
 from app.core.settings import settings
 from app.models.users import User
-from app.repositories.roles import RoleRepository
-from app.services.roles import RoleService
 from tests.broadcasts.test_broadcasts_api import PASSWORD, USER, cleanup, seed, skip_rabbitmq
 
 ADA = "919876543210"  # seeded by test_broadcasts_api.seed()
@@ -98,8 +96,7 @@ async def run() -> int:
 
         # 3. Another user sees the same contacts.
         async with AsyncSession(engine) as session:
-            role = await RoleService(RoleRepository(session)).get_or_create_admin_role()
-            session.add(User(**{**USER, "email": other_email}, password=hash_password(PASSWORD), role_id=role.id))
+            session.add(User(**{**USER, "email": other_email}, password=hash_password(PASSWORD)))
             await session.commit()
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://tests") as other:
             response = await other.post("/auth/login", json={"email": other_email, "password": PASSWORD})

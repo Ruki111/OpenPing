@@ -151,8 +151,7 @@ function TopBar() {
   const navigate = useNavigate()
   const { user } = useRouteContext({ from: "/dashboard" })
   const name = `${user.first_name ?? ""} ${user.last_name ?? ""}`.trim() || user.email
-  const role = user.role_type ? user.role_type.charAt(0).toUpperCase() + user.role_type.slice(1).toLowerCase() : ""
-  const sub = [user.org_name, role].filter(Boolean).join(" · ")
+  const sub = user.org_name ?? ""
   const search = useRef<HTMLInputElement>(null)
   const [unread, setUnread] = useState(false)
 

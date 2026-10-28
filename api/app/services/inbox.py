@@ -371,7 +371,7 @@ async def last_inbound(session, waba, number, phones):
 async def authorized_scope(token):
     user_id = decode_access_token(token)
     async with AsyncSession(engine) as session:
-        if not await UserRepository(session).exists_with_role(user_id):
+        if not await UserRepository(session).get(user_id):
             raise InvalidTokenError("Account no longer exists")
         waba, number, _ = await active_scope(session)
         if not waba or not number:

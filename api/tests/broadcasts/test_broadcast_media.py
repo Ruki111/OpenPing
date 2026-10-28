@@ -9,7 +9,6 @@ from fastapi import FastAPI
 
 from app.routers.broadcasts import router
 from app.core.settings import settings
-from app.models.role_enums import UserRoleType
 from app.core import whatsapp_client as whatsapp
 
 
@@ -47,20 +46,12 @@ async def run():
     @app.middleware("http")
     async def identity(request, call_next):
         request.state.user = SimpleNamespace(id=1)
-        request.state.role = SimpleNamespace(
-            role_type=UserRoleType.ADMIN if request.headers.get("x-test-admin") else "member",
-            permissions=[],
-        )
         return await call_next(request)
 
     with patch("app.services.broadcasts.configuration_error", return_value=None), patch.object(
         whatsapp, "upload_message_media", new_callable=AsyncMock, return_value="1234567"
     ) as upload:
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://tests") as client:
-            denied = await client.post("/broadcasts/media", files={"file": ("banner.jpg", content, "image/jpeg")})
-            assert denied.status_code == 403
-            upload.assert_not_awaited()
-            client.headers["x-test-admin"] = "true"
             response = await client.post("/broadcasts/media", files={"file": ("banner.jpg", content, "image/jpeg")})
             assert response.status_code == 200, response.text
             assert response.json() == {"media_id": "1234567", "media_type": "image", "filename": "banner.jpg"}

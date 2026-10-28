@@ -23,5 +23,5 @@ async def put_connection(
 
 
 @router.delete("/connection")
-async def delete_connection(request: Request, session: AsyncSession = Depends(get_session)):
-    return await controller.delete_connection(request, session)
+async def delete_connection(session: AsyncSession = Depends(get_session)):
+    return await controller.delete_connection(session)

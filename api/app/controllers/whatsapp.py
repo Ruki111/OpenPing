@@ -3,8 +3,6 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.core.settings import settings
 from app.dependencies import current_user_id
-from app.middlewares.permissions import _check_permissions
-from app.models.role_enums import RolePermission
 from app.core import whatsapp_client as whatsapp
 from app.core import whatsapp_connection as connections
 from app.schemas.whatsapp import ConnectionRequest
@@ -15,34 +13,19 @@ def _webhook_url(request: Request) -> str:
     return f"{base.rstrip('/')}/webhooks/whatsapp"
 
 
-def _can_manage(request: Request) -> bool:
-    try:
-        _check_permissions(request, RolePermission.MANAGE_WHATSAPP)
-    except HTTPException:
-        return False
-    return True
-
-
 async def get_connection(
     request: Request, session: AsyncSession
 ):
     connection = await connections.load_into_settings(session)
     error = connections.configuration_error()
-    # Lets the dashboard hide editing from someone the API would refuse.
-    can_manage = _can_manage(request)
     if connection is None:
         return {
             "connected": False, "sending_ready": False,
             "source": "environment" if connections.uses_environment() else "database",
-            "configuration_error": error, "can_manage": can_manage,
+            "configuration_error": error,
         }
-    result = connections.public(
-        connection,
-        webhook_url=_webhook_url(request),
-        reveal=can_manage,
-    )
+    result = connections.public(connection, webhook_url=_webhook_url(request))
     result["configuration_error"] = error
-    result["can_manage"] = can_manage
     result["sending_ready"] = settings.meta_sending_configured and error is None
     return result
 
@@ -60,7 +43,6 @@ async def put_connection(
     body: ConnectionRequest,
     session: AsyncSession,
 ):
-    _check_permissions(request, RolePermission.MANAGE_WHATSAPP)
     _require_database_source()
 
     access_token, app_secret = body.access_token, body.app_secret
@@ -116,15 +98,10 @@ async def put_connection(
         webhook_verify_token=body.webhook_verify_token,
         phone=phone,
     )
-    return connections.public(
-        connection, webhook_url=_webhook_url(request), reveal=True
-    )
+    return connections.public(connection, webhook_url=_webhook_url(request))
 
 
-async def delete_connection(
-    request: Request, session: AsyncSession
-):
-    _check_permissions(request, RolePermission.MANAGE_WHATSAPP)
+async def delete_connection(session: AsyncSession):
     _require_database_source()
     await connections.delete_connection(session)
     return {"connected": False}

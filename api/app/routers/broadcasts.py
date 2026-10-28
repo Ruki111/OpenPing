@@ -3,8 +3,6 @@ from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
 from app.controllers import broadcasts as controller
 from app.schemas.broadcasts import BroadcastCreate, BroadcastPreview, BroadcastTest
 from app.services.broadcasts import BroadcastService, get_broadcast_service
-from app.middlewares.permissions import require_permissions
-from app.models.role_enums import RolePermission
 
 router = APIRouter(prefix="/broadcasts", tags=["broadcasts"])
 
@@ -35,7 +33,6 @@ async def list_broadcasts(
 
 
 @router.post("")
-@require_permissions(RolePermission.CREATE_BROADCAST)
 async def create_broadcast(
     request: Request,
     body: BroadcastCreate,
@@ -47,7 +44,6 @@ async def create_broadcast(
 
 
 @router.post("/test")
-@require_permissions(RolePermission.CREATE_BROADCAST)
 async def send_test(
     request: Request,
     body: BroadcastTest,
@@ -58,14 +54,12 @@ async def send_test(
 
 
 @router.post("/media")
-@require_permissions(RolePermission.CREATE_BROADCAST)
-async def upload_media(request: Request, file: UploadFile = File(...)):
+async def upload_media(file: UploadFile = File(...)):
     """Upload an attachment for use as variables.header.media_id. Sends nothing."""
     return await controller.upload_media(file)
 
 
 @router.post("/preview")
-@require_permissions(RolePermission.CREATE_BROADCAST)
 async def preview_broadcast(
     request: Request,
     body: BroadcastPreview,
@@ -97,7 +91,6 @@ async def broadcast_report(
 
 
 @router.post("/{broadcast_id}/retry")
-@require_permissions(RolePermission.CREATE_BROADCAST)
 async def retry_broadcast(
     request: Request,
     broadcast_id: int,
@@ -117,7 +110,6 @@ async def retry_broadcast(
 
 
 @router.post("/{broadcast_id}/pause")
-@require_permissions(RolePermission.CREATE_BROADCAST)
 async def pause_broadcast(
     request: Request, broadcast_id: int, service: BroadcastService = Depends(get_broadcast_service)
 ):
@@ -126,7 +118,6 @@ async def pause_broadcast(
 
 
 @router.post("/{broadcast_id}/cancel")
-@require_permissions(RolePermission.CREATE_BROADCAST)
 async def cancel_broadcast(
     request: Request, broadcast_id: int, service: BroadcastService = Depends(get_broadcast_service)
 ):

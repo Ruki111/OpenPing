@@ -202,9 +202,9 @@ def token_hint(token: str) -> str:
     return f"…{token[-4:]}" if len(token) > 4 else "…"
 
 
-def public(connection: WhatsAppConnection, *, webhook_url: str, reveal: bool) -> dict:
+def public(connection: WhatsAppConnection, *, webhook_url: str) -> dict:
     """What the API returns. The access token and app secret never leave."""
-    body: dict = {
+    return {
         "connected": True,
         "source": "environment" if connection.id is None else "database",
         "waba_id": connection.waba_id,
@@ -213,11 +213,9 @@ def public(connection: WhatsAppConnection, *, webhook_url: str, reveal: bool) ->
         "verified_name": connection.verified_name,
         "token_hint": token_hint(connection.access_token),
         "connected_at": _iso(connection.updated_at),
+        "webhook_url": webhook_url,
+        "webhook_verify_token": connection.webhook_verify_token,
     }
-    if reveal:
-        body["webhook_url"] = webhook_url
-        body["webhook_verify_token"] = connection.webhook_verify_token
-    return body
 
 
 def _iso(value: datetime | None) -> str | None:

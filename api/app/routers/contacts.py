@@ -5,8 +5,6 @@ from fastapi import APIRouter, Depends, Query, Request
 from app.controllers import contacts as controller
 from app.schemas.contacts import ContactCreate
 from app.services.contacts import ContactService, get_contact_service
-from app.middlewares.permissions import require_permissions
-from app.models.role_enums import RolePermission
 
 router = APIRouter(prefix="/contacts", tags=["contacts"])
 
@@ -27,7 +25,6 @@ async def list_contacts(
 
 
 @router.post("")
-@require_permissions(RolePermission.CREATE_CONTACT)
 async def create_contact(
     request: Request,
     body: ContactCreate,
@@ -37,7 +34,6 @@ async def create_contact(
 
 
 @router.put("/{contact_id}/opt-out")
-@require_permissions(RolePermission.CREATE_CONTACT)
 async def opt_out_contact(
     request: Request, contact_id: int, service: ContactService = Depends(get_contact_service)
 ):
@@ -46,7 +42,6 @@ async def opt_out_contact(
 
 
 @router.delete("/{contact_id}/opt-out")
-@require_permissions(RolePermission.CREATE_CONTACT)
 async def opt_in_contact(
     request: Request, contact_id: int, service: ContactService = Depends(get_contact_service)
 ):

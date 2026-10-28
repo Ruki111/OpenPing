@@ -16,7 +16,6 @@ from app.core.whatsapp_client import MetaApiError
 from app.models.whatsapp import WhatsAppConnection
 from app.routers.whatsapp import router
 from app.core.db import get_session
-from app.models.role_enums import UserRoleType
 from app.routers.broadcasts import router as broadcasts_router
 
 
@@ -52,7 +51,7 @@ async def run():
             assert active.access_token == "environment-token"
             assert settings.meta_phone_number_id == "333"
         read_database.assert_not_awaited()
-        response = connection.public(active, webhook_url="http://tests/webhooks/whatsapp", reveal=False)
+        response = connection.public(active, webhook_url="http://tests/webhooks/whatsapp")
         assert response["source"] == "environment"
         assert "access_token" not in response and "app_secret" not in response
 
@@ -118,7 +117,6 @@ async def run():
     @app.middleware("http")
     async def identity(request, call_next):
         request.state.user = SimpleNamespace(id=17)
-        request.state.role = SimpleNamespace(role_type=UserRoleType.ADMIN)
         return await call_next(request)
 
     async def session_override():
@@ -130,7 +128,6 @@ async def run():
         with patch.object(connection, "_configured", environment):
             response = await client.get("/whatsapp/connection")
             assert response.json()["source"] == "environment"
-            assert response.json()["can_manage"] is True
             assert response.json()["phone_number_id"] == "333"
             assert (await client.put("/whatsapp/connection", json=body)).status_code == 409
             assert (await client.delete("/whatsapp/connection")).status_code == 409

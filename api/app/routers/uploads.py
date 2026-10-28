@@ -1,22 +1,18 @@
 from fastapi import APIRouter, Depends, Query, Request
 
-from app.middlewares.permissions import require_permissions
 from app.controllers import uploads as controller
 from app.services.uploads import UploadService, get_upload_service
-from app.models.role_enums import RolePermission
 
 router = APIRouter(prefix="/contacts/uploads", tags=["contacts"])
 
 
 # The file is the raw request body (not multipart), read as it arrives.
 @router.post("/headers")
-@require_permissions(RolePermission.CREATE_CONTACT)
 async def read_headers(request: Request, file_name: str = Query(min_length=1, max_length=255)):
     return await controller.read_headers(request, file_name)
 
 
 @router.post("")
-@require_permissions(RolePermission.CREATE_CONTACT)
 async def create_upload(
     request: Request,
     file_name: str = Query(min_length=1, max_length=255),

@@ -24,7 +24,7 @@ const SHIPPED: Item[] = [
   { icon: "inbox", title: "Shared inbox", text: "Live conversations with the 24-hour reply window.", tags: ["Text", "Attachments", "Template replies", "Read ticks"] },
   { icon: "contacts", title: "Contacts", text: "One shared list built from your files.", tags: ["CSV / Excel", "De-duplication", "Opt-outs"] },
   { icon: "templates", title: "Templates", text: "No-code builder kept in sync with Meta.", tags: ["Live preview", "Meta review", "Quality"] },
-  { icon: "shield", title: "Accounts", text: "Sign-in, roles and email verification.", tags: ["Cookie sessions", "Roles"] },
+  { icon: "shield", title: "Accounts", text: "Sign-in and email verification.", tags: ["Cookie sessions"] },
 ]
 
 const NEXT: Item[] = [

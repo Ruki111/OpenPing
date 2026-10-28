@@ -1,10 +1,8 @@
 from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
 
-from app.middlewares.permissions import require_permissions
 from app.controllers import templates as controller
 from app.schemas.templates import TemplateCreate
 from app.services.templates import TemplateService, get_template_service
-from app.models.role_enums import RolePermission
 
 router = APIRouter(prefix="/templates", tags=["templates"])
 
@@ -23,7 +21,6 @@ async def list_templates(
 
 
 @router.post("")
-@require_permissions(RolePermission.CREATE_TEMPLATE)
 async def create_template(
     request: Request,
     body: TemplateCreate,
@@ -33,7 +30,6 @@ async def create_template(
 
 
 @router.post("/media")
-@require_permissions(RolePermission.CREATE_TEMPLATE)
 async def upload_media_sample(
     request: Request,
     file: UploadFile = File(...),
@@ -44,7 +40,6 @@ async def upload_media_sample(
 
 
 @router.post("/sync")
-@require_permissions(RolePermission.CREATE_TEMPLATE)
 async def sync_templates(
     request: Request,
     service: TemplateService = Depends(get_template_service),
@@ -54,7 +49,6 @@ async def sync_templates(
 
 
 @router.put("/{template_id}")
-@require_permissions(RolePermission.CREATE_TEMPLATE)
 async def update_template(
     request: Request,
     template_id: int,
@@ -67,7 +61,6 @@ async def update_template(
 
 
 @router.delete("/{template_id}")
-@require_permissions(RolePermission.CREATE_TEMPLATE)
 async def delete_template(
     request: Request,
     template_id: int,
