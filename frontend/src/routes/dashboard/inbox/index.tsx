@@ -229,13 +229,18 @@ function Inbox() {
     try {
       const body: Record<string, unknown> = reaction !== undefined
         ? { type: "reaction", reply_to: resend?.id, emoji: reaction }
+        : resend ? { type: "text", text: resend.content.text }
         : templateId ? { type: "template", template_id: Number(templateId), variables: values, reply_to: quote?.id }
         : asset ? { type: asset.kind, asset_id: asset.id, text: draft, reply_to: quote?.id }
-        : { type: "text", text: resend?.content.text ?? draft, reply_to: quote?.id };
-      if (resend && reaction === undefined) { body.resend_of = resend.id; body.confirm_duplicate_risk = true; }
+        : { type: "text", text: draft, reply_to: quote?.id };
+      // A FAILED reply never reached Meta, so only UNKNOWN carries duplicate risk.
+      if (resend?.state === "UNKNOWN" && reaction === undefined) { body.resend_of = resend.id; body.confirm_duplicate_risk = true; }
       await api(`/inbox/conversations/${cid}/messages`, json(body));
-      drafts.current.delete(cid);
-      if (selectedRef.current === cid) { setDraft(""); setQuote(null); setAsset(null); if (reaction === undefined && !resend) { setTemplateId(""); setValues(NO_VALUES); setPickTemplate(false); } }
+      // Resends and reactions don't come from the composer, so the agent's draft stays.
+      if (!resend) {
+        drafts.current.delete(cid);
+        if (selectedRef.current === cid) { setDraft(""); setQuote(null); setAsset(null); setTemplateId(""); setValues(NO_VALUES); setPickTemplate(false); }
+      }
       window.dispatchEvent(new Event(INBOX_CHANGED));
     } catch (e) {
       if (selectedRef.current === cid) setSendError((e as Error).message);
@@ -337,7 +342,7 @@ function Inbox() {
               {m.reaction?.emoji && <span className="mt-1 inline-block rounded-full border border-[var(--op-line)] bg-[var(--op-card)] px-2 py-0.5 text-sm">{m.reaction.emoji}</span>}
             </article>
             <div className={`items-center gap-3 ${m.direction === "OUT" ? "flex-row-reverse" : ""} ${last || m.state === "FAILED" || m.state === "UNKNOWN" ? "flex" : "hidden group-focus-within:flex group-hover:flex"}`}><Meta at={m.provider_at ?? m.created_at} who={m.direction === "OUT" ? "You" : undefined} state={m.direction === "OUT" ? m.state : undefined} />{m.wamid && <span className="flex gap-3 text-xs opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100"><button type="button" aria-label="Quote message" onClick={() => setQuote(m)} className="flex cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-[var(--op-muted)] hover:text-[var(--op-ink)]"><Reply size={12} />Reply</button>{thread.conversation.reactions_enabled && <button type="button" className="cursor-pointer border-0 bg-transparent p-0" aria-label="React with thumbs up" onClick={() => { void submit(m, "👍"); }}>👍</button>}</span>}</div>
-            {m.state === "FAILED" && <p className="m-0 text-xs text-destructive">{typeof m.event?.error === "string" ? m.event.error : "Send failed. Check permissions, suppression and template approval."}</p>}
+            {m.state === "FAILED" && <div className="text-xs text-destructive"><p className="m-0">{typeof m.event?.error === "string" ? m.event.error : "Send failed. Check permissions, suppression and template approval."}</p>{m.content.type === "text" && <button type="button" className="mt-1 cursor-pointer border-0 bg-transparent p-0 text-xs text-destructive underline" disabled={sending} onClick={() => { void submit(m); }}>Send again</button>}</div>}
             {m.state === "UNKNOWN" && <div className="text-xs text-amber-700"><p className="m-0">Meta may have received this message. It will not be sent again automatically.</p>{m.content.type === "text" && <button type="button" className="mt-1 cursor-pointer border-0 bg-transparent p-0 text-xs text-amber-700 underline" onClick={() => { if (window.confirm("Meta may already have this message. Sending again can create a duplicate. Send a separate message?")) void submit(m); }}>Send again with duplicate risk</button>}</div>}
           </div>}
           </Fragment>)}
