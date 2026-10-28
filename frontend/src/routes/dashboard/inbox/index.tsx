@@ -232,7 +232,7 @@ function Inbox() {
     try {
       const body: Record<string, unknown> = reaction !== undefined
         ? { type: "reaction", reply_to: resend?.id, emoji: reaction }
-        : resend ? { ...(resend.content.request ?? { type: "text", text: resend.content.text, reply_to: resend.content.reply_to }), resend_of: resend.id }
+        : resend ? { ...resend.content.request, resend_of: resend.id }
         : templateId ? { type: "template", template_id: Number(templateId), variables: values, reply_to: quote?.id }
         : asset ? { type: asset.kind, asset_id: asset.id, text: draft, reply_to: quote?.id }
         : { type: "text", text: draft, reply_to: quote?.id };

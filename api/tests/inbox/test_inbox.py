@@ -396,6 +396,12 @@ async def run():
                     response = await client.post(f"/inbox/conversations/{cid}/messages", json={**body, "resend_of": final})
                     check(f"a {code} reply is not offered Send again, and its resend is 409",
                           response.status_code == 409 and any(m["id"] == final and not m["resendable"] for m in thread))
+                async with AsyncSession(engine) as session:
+                    key = await session.get(MessageKey, throttled)
+                    key.expired = True
+                    session.add(key); await session.commit()
+                thread = (await client.get(f"/inbox/conversations/{cid}/messages")).json()["messages"]
+                check("an expired failed reply is not offered Send again", any(m["id"] == throttled and not m["resendable"] for m in thread))
                 old_waba, old_number = settings.meta_waba_id, settings.meta_phone_number_id
                 async with AsyncSession(engine) as session:
                     connection = (await session.exec(select(WhatsAppConnection))).one()
