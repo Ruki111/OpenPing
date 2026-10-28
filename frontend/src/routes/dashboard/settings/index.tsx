@@ -4,7 +4,7 @@ import { toast } from "sonner"
 
 import { API } from "@/lib/api"
 import { formatError } from "@/lib/api-error"
-import { Arrow, Avatar, PageHeader, Soon, card } from "@/components/op"
+import { Arrow, Avatar, PageHeader, Soon, card, confirmAction } from "@/components/op"
 
 export const Route = createFileRoute("/dashboard/settings/")({ component: Settings })
 
@@ -174,7 +174,7 @@ function Settings() {
   const short = problem && /expired/i.test(problem) ? "Access token expired" : problem
 
   async function disconnect() {
-    if (!window.confirm("Disconnect WhatsApp? Campaigns and inbox replies stop until you connect again. Your contacts, templates and history are kept.")) return
+    if (!(await confirmAction("Disconnect WhatsApp?", "Campaigns and inbox replies stop until you connect again. Your contacts, templates and history are kept.", "Disconnect"))) return
     setBusy(true)
     try {
       const res = await fetch(`${API}/whatsapp/connection`, { method: "DELETE", credentials: "include" })

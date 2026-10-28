@@ -4,7 +4,7 @@ import { ArrowDown, Check, CheckCheck, LoaderCircle, MessageCircle, Paperclip, R
 import { API } from "@/lib/api";
 import { connectInboxLive, type InboxLiveState } from "@/lib/inbox-live";
 import type { TemplateComponents } from "@/lib/template-preview";
-import { Avatar, Soon } from "@/components/op";
+import { Avatar, Soon, confirmAction } from "@/components/op";
 import { TemplatePreview } from "@/components/template-preview";
 
 export const Route = createFileRoute("/dashboard/inbox/")({
@@ -345,7 +345,7 @@ function Inbox() {
             </article>
             <div className={`items-center gap-3 ${m.direction === "OUT" ? "flex-row-reverse" : ""} ${last || m.state === "FAILED" || m.state === "UNKNOWN" ? "flex" : "hidden group-focus-within:flex group-hover:flex"}`}><Meta at={m.provider_at ?? m.created_at} who={m.direction === "OUT" ? "You" : undefined} state={m.direction === "OUT" ? m.state : undefined} />{m.wamid && <span className="flex gap-3 text-xs opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100"><button type="button" aria-label="Quote message" onClick={() => setQuote(m)} className="flex cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-[var(--op-muted)] hover:text-[var(--op-ink)]"><Reply size={12} />Reply</button>{thread.conversation.reactions_enabled && <button type="button" className="cursor-pointer border-0 bg-transparent p-0" aria-label="React with thumbs up" onClick={() => { void submit(m, "👍"); }}>👍</button>}</span>}</div>
             {m.state === "FAILED" && <div className="text-xs text-destructive"><p className="m-0">{typeof m.event?.error === "string" ? m.event.error : "Send failed. Check permissions, suppression and template approval."}</p>{m.resent ? <p className="m-0 mt-1">Sent again</p> : m.resendable && (<button type="button" className="mt-1 cursor-pointer border-0 bg-transparent p-0 text-xs text-destructive underline" disabled={sending} onClick={() => { void submit(m); }}>Send again</button>)}</div>}
-            {m.state === "UNKNOWN" && <div className="text-xs text-amber-700"><p className="m-0">Meta may have received this message. It will not be sent again automatically.</p>{m.resent ? <p className="m-0 mt-1">Sent again</p> : m.content.type === "text" && m.resendable && (<button type="button" className="mt-1 cursor-pointer border-0 bg-transparent p-0 text-xs text-amber-700 underline" disabled={sending} onClick={() => { if (window.confirm("Meta may already have this message. Sending again can create a duplicate. Send a separate message?")) void submit(m); }}>Send again with duplicate risk</button>)}</div>}
+            {m.state === "UNKNOWN" && <div className="text-xs text-amber-700"><p className="m-0">Meta may have received this message. It will not be sent again automatically.</p>{m.resent ? <p className="m-0 mt-1">Sent again</p> : m.content.type === "text" && m.resendable && (<button type="button" className="mt-1 cursor-pointer border-0 bg-transparent p-0 text-xs text-amber-700 underline" disabled={sending} onClick={async () => { if (await confirmAction("Send this message again?", "Meta may already have this message. Sending again can create a duplicate.", "Send again")) void submit(m); }}>Send again with duplicate risk</button>)}</div>}
           </div>}
           </Fragment>)}
           {thread && thread.messages.length === 0 && thread.broadcasts.length === 0 && <p className="py-10 text-center text-sm text-[var(--op-muted)]">No messages yet. Start with an approved template.</p>}

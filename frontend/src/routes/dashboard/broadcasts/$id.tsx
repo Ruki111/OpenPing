@@ -4,7 +4,7 @@ import { toast } from "sonner";
 
 import { API } from "@/lib/api";
 import { formatError } from "@/lib/api-error";
-import { Avatar } from "@/components/op";
+import { Avatar, confirmAction } from "@/components/op";
 import {
   BROADCAST_STATUS_STYLES,
   broadcastStatusLabel,
@@ -98,11 +98,13 @@ function BroadcastPage() {
   async function onRetry(includeUnknown = false) {
     if (
       includeUnknown &&
-      !window.confirm(
+      !(await confirmAction(
+        "Send again to unconfirmed recipients?",
         `${unknown} recipient(s) were handed to WhatsApp but their outcome was ` +
           "never recorded. Meta may already have delivered them. Re-sending " +
-          "could send a duplicate and will be charged again. Continue?",
-      )
+          "could send a duplicate and will be charged again.",
+        "Send again",
+      ))
     ) {
       return;
     }
@@ -111,10 +113,11 @@ function BroadcastPage() {
 
   async function onCancel() {
     if (
-      !window.confirm(
-        "Cancel this broadcast? Recipients not yet sent to will never be " +
-          "messaged, and it cannot be resumed.",
-      )
+      !(await confirmAction(
+        "Cancel this broadcast?",
+        "Recipients not yet sent to will never be messaged, and it cannot be resumed.",
+        "Cancel broadcast",
+      ))
     ) {
       return;
     }
