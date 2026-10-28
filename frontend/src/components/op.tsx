@@ -139,7 +139,14 @@ export function confirmAction(title: string, body: string, action: string): Prom
   const confirm = el("button", `${dialogBtn} border-0 bg-[#C2410C] text-white`, action)
   confirm.value = "ok"
   buttons.append(back, confirm)
-  form.append(el("h2", "op-display m-0 text-lg font-semibold", title), el("p", "m-0 text-sm leading-relaxed text-[var(--op-muted)]", body), buttons)
+  const heading = el("h2", "op-display m-0 text-lg font-semibold", title)
+  const text = el("p", "m-0 text-sm leading-relaxed text-[var(--op-muted)]", body)
+  // Fixed ids are safe: the dialog is modal, so only one exists at a time.
+  heading.id = "confirm-title"
+  text.id = "confirm-body"
+  dialog.setAttribute("aria-labelledby", heading.id)
+  dialog.setAttribute("aria-describedby", text.id)
+  form.append(heading, text, buttons)
   dialog.append(form)
   dialog.addEventListener("click", (e) => e.target === dialog && dialog.close())
   document.body.append(dialog)
