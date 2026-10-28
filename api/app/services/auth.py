@@ -15,13 +15,11 @@ from app.core.db import get_session
 from app.core.settings import settings
 from app.models.users import User
 from app.repositories.users import UserRepository
-from app.services.roles import RoleService, get_role_service
 
 
 class AuthService:
-    def __init__(self, users: UserRepository, roles: RoleService):
+    def __init__(self, users: UserRepository):
         self.users = users
-        self.roles = roles
 
     async def admin_signup(self, request: SignupRequest) -> User:
         # Public signup bootstraps the first admin only. Further accounts require invites to
@@ -37,15 +35,11 @@ class AuthService:
                 detail="Email already registered",
             )
 
-        admin_role = await self.roles.get_or_create_admin_role()
-        assert admin_role.id is not None
-
         user = await self.users.save(
             User(
                 **request.model_dump(exclude={"password"}),
                 # Offload bcrypt's CPU work so unauthenticated requests cannot block the event loop.
                 password=await run_in_threadpool(hash_password, request.password),
-                role_id=admin_role.id,
                 # Verified outright when verification is off (development), so the
                 # same login path works in both modes.
                 email_verified=not settings.resolved_email_verification_required,
@@ -113,9 +107,5 @@ class AuthService:
             await send_verification_email(user.id, user.email, user.first_name)
 
 
-def get_auth_service(
-    session: AsyncSession = Depends(get_session),
-    roles: RoleService = Depends(get_role_service),
-) -> AuthService:
-    # FastAPI caches get_session per request, so roles and users share one transaction.
-    return AuthService(UserRepository(session), roles)
+def get_auth_service(session: AsyncSession = Depends(get_session)) -> AuthService:
+    return AuthService(UserRepository(session))

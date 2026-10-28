@@ -1,10 +1,9 @@
-"""Read validated user/role objects from request.state, avoiding repeated lookups and Latin-1
+"""Read the validated user object from request.state, avoiding repeated lookups and Latin-1
 header encoding."""
 
 from fastapi import HTTPException, Request, status
 
 from app.models.users import User
-from app.models.roles import Role
 
 
 def _from_state(request: Request, attribute: str):
@@ -28,6 +27,3 @@ def current_user_id(request: Request) -> int:
     assert user_id is not None  # persisted rows always have one
     return user_id
 
-
-def current_role(request: Request) -> Role:
-    return _from_state(request, "role")

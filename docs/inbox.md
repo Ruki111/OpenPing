@@ -168,7 +168,7 @@ A list preview is fetched from ClickHouse in a bounded batch and truncated to 20
 
 ## 4. PostgreSQL: every inbox table
 
-Source: [inbox/model.py](../api/app/models/inbox.py). There are **13 `inbox_*` tables**, alongside the existing contact, connection, template, broadcast, user and role tables.
+Source: [inbox/model.py](../api/app/models/inbox.py). There are **13 `inbox_*` tables**, alongside the existing contact, connection, template, broadcast and user tables.
 
 UUID-like identifiers are stored as strings by the current models. Some IDs are random UUID4 values; others use deterministic UUID5 generation. Not every logical reference below is a database foreign key.
 
@@ -251,7 +251,7 @@ There are no file bytes in this row. A cleanup index covers state/time. An outgo
 | `templates` | Approval, language, name and components used to prepare/recheck template replies |
 | `opt_outs` | One consent row per WABA + phone. Only `suppressed` rows block; `keyword_at` (the latest STOP/START's provider time) stops a delayed older keyword overriding a newer one. A keyword START cannot clear a manual suppression |
 | `broadcasts` | Owner/WABA/number verification for quotes and statuses; chunk progress |
-| `users`, `roles` | Authentication, sending actor and operator permission |
+| `users` | Authentication and sending actor |
 | `uploads` (and the upload's list in Redis) | Existing broadcast audience path; inbox does not create a new campaign recipient table |
 
 Existing broadcast content/history is not copied into `inbox_content` automatically.
@@ -803,7 +803,7 @@ Cookie: <application session cookie>
 | HTTP status | Typical inbox meaning |
 | --- | --- |
 | 401 | Missing login, or invalid webhook signature |
-| 403 | Missing operator permission, or failed handshake token |
+| 403 | Failed handshake token |
 | 404 | Unknown/foreign conversation or asset; missing contact |
 | 409 | Disabled feature, closed window, suppression, body/key conflict, unusable asset or retry state |
 | 410 | Expired attachment |
@@ -939,11 +939,11 @@ Minimal keys, conversations and consent rows do not all have a complete deletion
 
 ### 20.1 Access boundaries
 
-Ordinary inbox/list/thread/read/send/media endpoints require login, but do not require a separate inbox-specific role or send permission. That implements the agreed shared inbox for all logged-in users.
+Ordinary inbox/list/thread/read/send/media endpoints require login, but OpenPing has no roles: the one user is the workspace admin and can do everything.
 
 Conversation and media endpoints validate the active WABA/number. Local quotes must belong to the same conversation. Inbound messages/statuses must match the trusted intake scope, and callback targets must match their stored scope/attempt. Broadcast-name exposure additionally respects the campaign owner.
 
-Raw operator access is intentionally more powerful and can expose customer content from retained earlier scopes. It needs careful role assignment and a fuller audit trail. Current controls do not implement per-team queues, private notes, granular send approval or per-agent thread visibility.
+Raw operator access is intentionally more powerful and can expose customer content from retained earlier scopes. Current controls do not implement per-team queues, private notes, granular send approval or per-agent thread visibility.
 
 ### 20.2 Dependency failure matrix
 

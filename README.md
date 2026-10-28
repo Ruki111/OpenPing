@@ -18,7 +18,7 @@ signed webhooks.
   shared attachments, scheduling, pause/resume, and delivery reports.
 - **Consent handling:** apply phone-number opt-outs from STOP replies or
   manual changes in the contact list.
-- **Authentication:** cookie-based sessions, role permissions, and optional
+- **Authentication:** cookie-based sessions for the workspace admin, and optional
   email verification, enabled by default in production.
 
 ## Stack

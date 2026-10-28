@@ -46,17 +46,15 @@ class AuthenticationMiddleware(BaseHTTPMiddleware):
             )
 
         async with AsyncSession(engine) as session:
-            row = await UserRepository(session).with_role(user_id)
+            user = await UserRepository(session).get(user_id)
 
-        if row is None:
-            # Either the user was deleted or their role was, and the caller
-            # cannot tell the difference or do anything about it either way.
+        if user is None:
             return JSONResponse(
                 status_code=401, content={"detail": "Not authenticated"}
             )
 
         # Keep identity as objects on request.state; ASGI's Latin-1 headers cannot carry arbitrary
         # user names.
-        request.state.user, request.state.role = row
+        request.state.user = user
 
         return await call_next(request)

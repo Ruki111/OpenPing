@@ -25,8 +25,6 @@ from app.services.inbox import changed
 from app.middlewares.auth import AuthenticationMiddleware
 from app.models.templates import utcnow
 from app.models.users import User
-from app.models.role_enums import UserRoleType
-from app.models.roles import Role
 from app.core import whatsapp_connection as connections
 from app.models.whatsapp import WhatsAppConnection
 
@@ -65,12 +63,9 @@ async def run():
     connections._configured.meta_credentials_source = "database"
     await init_db()
     async with AsyncSession(engine, expire_on_commit=False) as session:
-        role = Role(name="ws-test", role_type=UserRoleType.ADMIN, permissions=[])
-        session.add(role)
-        await session.flush()
         user = User(first_name="WebSocket", last_name="Test", phone={"country_code": "91", "number": "9876543210"},
                     org_name="Tests", address={"country": "IN", "postal_code": "000000", "city": "Test"},
-                    email="ws@example.test", password="unused", role_id=role.id, email_verified=True)
+                    email="ws@example.test", password="unused", email_verified=True)
         session.add(user)
         await session.flush()
         actor = user.id

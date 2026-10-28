@@ -7,7 +7,7 @@ from app.schemas.auth import (
     VerifyEmailRequest,
 )
 from app.services.auth import AuthService
-from app.dependencies import current_role, current_user
+from app.dependencies import current_user
 
 
 async def admin_signup(request: SignupRequest, service: AuthService) -> dict:
@@ -45,5 +45,4 @@ def me(request: Request) -> dict:
         "first_name": user.first_name,
         "last_name": user.last_name,
         "org_name": user.org_name,
-        "role_type": current_role(request).role_type,
     }

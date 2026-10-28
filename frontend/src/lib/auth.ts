@@ -8,7 +8,6 @@ export type MeUser = {
   first_name?: string
   last_name?: string
   org_name?: string
-  role_type?: string
 }
 
 // Resolve the HTTP-only session through the API; failures count as signed out.

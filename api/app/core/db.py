@@ -139,6 +139,9 @@ _COLUMN_ADDITIONS = (
         RAISE WARNING 'broadcasts.request_key is not unique, index skipped: %', SQLERRM;
     END $$;
     """,
+    # No roles: every user is the workspace admin. Dropping the column drops its foreign key.
+    "ALTER TABLE users DROP COLUMN IF EXISTS role_id",
+    "DROP TABLE IF EXISTS roles",
     # Delivery statuses live only in ClickHouse now.
     "DROP TABLE IF EXISTS delivery_receipts",
     # Templates imported from Meta have no local creator, and visibility is
@@ -192,7 +195,6 @@ def load_models() -> None:
     from app.models import templates as templates_model  # noqa: F401
     from app.models import uploads as uploads_model  # noqa: F401
     from app.models import users as model  # noqa: F401
-    from app.models import roles as user_roles_model  # noqa: F401
     from app.models import whatsapp as whatsapp_model  # noqa: F401
 
     from app.models import inbox as inbox_model  # noqa: F401

@@ -36,4 +36,3 @@ class User(SQLModel, table=True):
     )
     email_verified: bool = Field(default=False)
     phone_verified: bool = Field(default=False)
-    role_id: int = Field(foreign_key="roles.id")

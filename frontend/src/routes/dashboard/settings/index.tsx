@@ -20,7 +20,6 @@ type Connection = {
   webhook_verify_token?: string
   configuration_error?: string | null
   sending_ready?: boolean
-  can_manage?: boolean
 }
 type Allowance = { known: boolean; unlimited: boolean; limit: number | null; used: number }
 
@@ -171,7 +170,6 @@ function Settings() {
   }, [])
 
   const name = `${user.first_name ?? ""} ${user.last_name ?? ""}`.trim() || user.email
-  const role = user.role_type ? user.role_type.charAt(0).toUpperCase() + user.role_type.slice(1).toLowerCase() : "—"
   const problem = conn && (!conn.connected ? "Not connected" : conn.configuration_error || (conn.sending_ready === false ? "Sending isn't ready" : ""))
   const short = problem && /expired/i.test(problem) ? "Access token expired" : problem
 
@@ -184,7 +182,7 @@ function Settings() {
       if (!res.ok) toast.error(formatError(data.detail, "Could not disconnect"))
       else {
         toast.success("WhatsApp disconnected")
-        setConn({ connected: false, source: conn?.source, can_manage: conn?.can_manage })
+        setConn({ connected: false, source: conn?.source })
       }
     } catch {
       toast.error("Could not reach the server")
@@ -215,7 +213,7 @@ function Settings() {
             <span className="rounded-full ring-2 ring-white/30"><Avatar name={name} size={44} /></span>
             <span className="min-w-0">
               <span className="op-display block truncate text-[22px] leading-tight font-semibold tracking-[-0.02em]">{name}</span>
-              <span className="block truncate text-[13px] text-[var(--op-peach)]">{role} · {user.org_name || "—"}</span>
+              <span className="block truncate text-[13px] text-[var(--op-peach)]">{user.org_name || "—"}</span>
             </span>
           </div>
         </Link>
@@ -269,7 +267,6 @@ function Settings() {
                 <Row label="Last name">{user.last_name || "—"}</Row>
                 <Row label="Email">{user.email}</Row>
                 <Row label="Organization">{user.org_name || "—"}</Row>
-                <Row label="Role">{role}</Row>
               </div>
             </>
           )}
@@ -280,7 +277,7 @@ function Settings() {
             ) : (
               <>
                 <CardHead title="WhatsApp connection" sub="The number OpenPing sends from, and where Meta posts updates.">
-                  {conn.source !== "environment" && conn.can_manage && !editing && (
+                  {conn.source !== "environment" && !editing && (
                     <span className="flex gap-2">
                       {conn.connected ? (
                         <button type="button" onClick={() => setEditing(true)} className={`${btn} bg-[#C2410C] text-white`}>Edit</button>

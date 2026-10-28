@@ -49,8 +49,6 @@ from app.models.uploads import Upload
 from app.core.settings import settings
 from app.models.templates import Template, utcnow
 from app.models.users import User
-from app.repositories.roles import RoleRepository
-from app.services.roles import RoleService
 from app.core import whatsapp_client as whatsapp
 from app.core import whatsapp_connection
 
@@ -134,14 +132,13 @@ async def seed() -> tuple[int, int]:
     from app.core.db import engine
 
     async with AsyncSession(engine) as session:
-        role = await RoleService(RoleRepository(session)).get_or_create_admin_role()
         user = User(
             first_name="Consumer", last_name="Tester",
             phone={"country_code": "+91", "number": "9999999999"},
             org_name="OpenPing Tests",
             address={"country": "IN", "postal_code": "560001", "address_line_1": "1 Test St"},
             email=f"consumer-tests-{RUN}@openping.local",
-            password=hash_password(secrets.token_urlsafe(16)), role_id=role.id,
+            password=hash_password(secrets.token_urlsafe(16)),
         )
         session.add(user)
         await session.commit()
