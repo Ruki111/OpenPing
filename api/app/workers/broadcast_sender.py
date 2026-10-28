@@ -584,7 +584,7 @@ async def _send_taken(session: AsyncSession, run: _Run, targets: list[_Target], 
         return stopped, counted
     if account := next((t for t in targets if t.retry == "account"), None):
         logger.warning("Broadcast %s paused: %s", broadcast_id, account.error)
-        return "account", counted, f"{account.error}. Fix it, then press Resume."
+        return "account", counted, f"{account.error.rstrip('.')}. Fix it, then press Resume."
     if any(t.retry == "throttled" for t in targets):
         pacing.forget(number)  # Meta's level may have changed
         logger.warning("Broadcast %s backing off: Meta rate-limited the send; %d contacts will be retried",
