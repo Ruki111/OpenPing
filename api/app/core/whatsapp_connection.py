@@ -39,6 +39,7 @@ def environment_connection(config: Settings | None = None) -> WhatsAppConnection
     if missing:
         raise ValueError(f"Environment WhatsApp connection is incomplete: set {', '.join(missing)}")
     return WhatsAppConnection(
+        id=None,  # never stored: public() tells it from a stored connection by this
         access_token=config.meta_access_token.strip(),
         waba_id=config.meta_waba_id.strip(),
         phone_number_id=config.meta_phone_number_id.strip(),
@@ -150,7 +151,7 @@ async def subscribe_waba(*, access_token: str, waba_id: str) -> None:
 async def save_connection(
     session: AsyncSession,
     *,
-    user_id: int,
+    user_id: str,
     waba_id: str,
     phone_number_id: str,
     access_token: str,

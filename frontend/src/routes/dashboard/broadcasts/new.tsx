@@ -45,7 +45,7 @@ type RequiredVariables = {
 };
 
 type SendableTemplate = {
-  id: number;
+  id: string;
   name: string;
   category: string;
   language: string;
@@ -57,7 +57,7 @@ type SendableTemplate = {
 };
 
 type Upload = {
-  id: number;
+  id: string;
   file_name: string;
   status: string;
   contacts: number;
@@ -76,7 +76,7 @@ type Allowance = {
 };
 
 type Contact = {
-  id: number;
+  id: string;
   name: string;
   phone: { country_code: string; number: string };
   opted_out: boolean;
@@ -206,13 +206,13 @@ function NewBroadcastPage() {
   const [buttons, setButtons] = useState<Record<string, string>>({});
 
   const { contacts: picked } = Route.useSearch();
-  const pickedIds = (picked ?? "").split(",").map(Number).filter((n) => Number.isInteger(n) && n > 0);
+  const pickedIds = (picked ?? "").split(",").filter((id) => /^[0-9a-f-]{36}$/i.test(id));
   const [audience, setAudience] = useState<"upload" | "selected">(pickedIds.length ? "selected" : "upload");
   const [uploads, setUploads] = useState<Upload[]>([]);
   const [allowance, setAllowance] = useState<Allowance | null>(null);
   const [uploadId, setUploadId] = useState("");
   const [contacts, setContacts] = useState<Contact[]>([]);
-  const [selected, setSelected] = useState<Set<number>>(() => new Set(pickedIds));
+  const [selected, setSelected] = useState<Set<string>>(() => new Set(pickedIds));
   const [search, setSearch] = useState("");
 
   const [scheduleAt, setScheduleAt] = useState(""); // datetime-local, local time
@@ -388,7 +388,7 @@ function NewBroadcastPage() {
         body: JSON.stringify({
           template_id: template.id,
           variables,
-          contact_id: Number(testContact),
+          contact_id: testContact,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -413,7 +413,7 @@ function NewBroadcastPage() {
           name: name.trim(),
           template_id: template.id,
           ...(audience === "upload"
-            ? { upload_id: Number(uploadId) }
+            ? { upload_id: uploadId }
             : { contact_ids: [...selected] }),
           variables,
           // toISOString carries the offset (Z), which the API insists on.

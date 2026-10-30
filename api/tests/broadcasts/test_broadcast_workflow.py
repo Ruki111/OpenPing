@@ -44,21 +44,21 @@ class Stub:
 
     def activities(self):
         @activity.defn(name="broadcast_due_in")
-        async def due_in(broadcast_id: int) -> float:
+        async def due_in(broadcast_id: str) -> float:
             return self.due.pop(0) if len(self.due) > 1 else self.due[0]
 
         @activity.defn(name="broadcast_prepare")
-        async def prepare(broadcast_id: int) -> str | None:
+        async def prepare(broadcast_id: str) -> str | None:
             self.log.append("prepare")
             return None
 
         @activity.defn(name="broadcast_check_allowance")
-        async def check_allowance(broadcast_id: int) -> Allowance:
+        async def check_allowance(broadcast_id: str) -> Allowance:
             decision = self.allowance.pop(0) if len(self.allowance) > 1 else self.allowance[0]
             return Allowance(decision)
 
         @activity.defn(name="broadcast_send_chunk")
-        async def send_chunk(broadcast_id: int, budget: int | None) -> Chunk:
+        async def send_chunk(broadcast_id: str, budget: int | None) -> Chunk:
             if self.broken:
                 raise ApplicationError("ClickHouse is down")
             self.log.append("chunk")
@@ -67,20 +67,20 @@ class Stub:
             return Chunk(outcome, reason="Fix the template, then press Resume." if outcome == "account" else None)
 
         @activity.defn(name="broadcast_save_status")
-        async def save_status(broadcast_id: int, status: str, reason: str | None = None,
+        async def save_status(broadcast_id: str, status: str, reason: str | None = None,
                               wait: float | None = None) -> None:
             self.statuses.append(status)
             self.reasons.append(reason)
 
         @activity.defn(name="broadcast_complete")
-        async def complete(broadcast_id: int) -> None:
+        async def complete(broadcast_id: str) -> None:
             self.log.append("complete")
 
         return [due_in, prepare, check_allowance, send_chunk, save_status, complete]
 
 
 async def start(env: WorkflowEnvironment, queue: str) -> WorkflowHandle:
-    return await env.client.start_workflow(BroadcastWorkflow.run, 1, id=f"broadcast-{uuid4()}", task_queue=queue)
+    return await env.client.start_workflow(BroadcastWorkflow.run, str(uuid4()), id=f"broadcast-{uuid4()}", task_queue=queue)
 
 
 async def run(env: WorkflowEnvironment, stub: Stub, name: str, steer=None) -> WorkflowHistory:

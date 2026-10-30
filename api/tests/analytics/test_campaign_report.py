@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, patch
 import httpx
 from sqlalchemy import text
 
+from app.models.ids import new_id
 from app.core import clickhouse
 from app.workers import broadcast_sender as sender
 from app.core.settings import settings
@@ -104,18 +105,18 @@ async def run() -> int:
 
                 # Copies of every event, as a retried insert writes; the report must not move.
                 copies = await clickhouse.execute(
-                    "SELECT * FROM message_events WHERE broadcast_id = {b:UInt64} FORMAT JSONEachRow",
+                    "SELECT * FROM message_events WHERE broadcast_id = {b:String} FORMAT JSONEachRow",
                     params={"b": bid},
                 )
                 await clickhouse.execute("INSERT INTO message_events FORMAT JSONEachRow", content=copies)
                 check("replayed copies don't change the report", (await report(bid))["counts"] == {"READ": 1, "FAILED": 1})
 
                 # Another broadcast's rows are not counted.
-                stranger = {**json.loads(copies.splitlines()[0]), "broadcast_id": bid + 1_000_000, "contact_id": 999_999}
+                stranger = {**json.loads(copies.splitlines()[0]), "broadcast_id": new_id(), "contact_id": new_id()}
                 await clickhouse.execute("INSERT INTO message_events FORMAT JSONEachRow", content=json.dumps(stranger))
                 check("rows of another broadcast are ignored", (await report(bid))["counts"] == {"READ": 1, "FAILED": 1})
 
-                missing = await client.get("/broadcasts/999999999/report")
+                missing = await client.get(f"/broadcasts/{new_id()}/report")
                 check("unknown or someone else's broadcast is 404", missing.status_code == 404)
 
                 # Unknown outcome: shown as IN_FLIGHT, as the UI has always called it.

@@ -65,7 +65,7 @@ class Settings(BaseSettings):
     # Files for flow message steps. Kept apart from inbox attachments, whose cleanup removes
     # files no reply uses. The API and the flow worker must both see this directory.
     flow_media_dir: str = "data/flow-media"
-    inbox_contact_actor_id: int | None = None
+    inbox_contact_actor_id: str | None = None
     inbox_replies_enabled: bool = False
     inbox_media_enabled: bool = False
     # Enable only after the pinned version/account contract is verified live.

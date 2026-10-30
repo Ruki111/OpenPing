@@ -12,6 +12,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
+from app.models.ids import Id
+
 NodeKind = Literal["trigger", "action"]
 NodeGroup = Literal["triggers", "messages", "interactive", "templates"]
 MatchMode = Literal["exact", "contains", "starts", "regex"]
@@ -99,7 +101,7 @@ class MediaProperties(SessionMessageProperties):
     downloads itself. Meta recommends uploading: links are slower and fail if the host is down."""
 
     source: Literal["file", "url"] = "file"
-    media_id: int | None = None
+    media_id: Id | None = None
     url: str = Field(default="", max_length=2048)
 
     def content_problems(self) -> list[str]:
@@ -254,7 +256,7 @@ class InteractiveHeader(BaseModel):
     text: str = Field(default="", max_length=HEADER_TEXT_MAX)
     # Media headers: a library file or a public link, as for media steps.
     source: Literal["file", "url"] = "file"
-    media_id: int | None = None
+    media_id: Id | None = None
     url: str = Field(default="", max_length=2048)
 
     def problems(self, *, link_only: bool = False) -> list[str]:
@@ -590,7 +592,7 @@ class TemplateMedia(BaseModel):
     # The header's file: from the flow media library, or a link (which may hold variables).
     format: Literal["image", "video", "document"] = "image"
     source: Literal["file", "url"] = "file"
-    media_id: int | None = None
+    media_id: Id | None = None
     url: str = Field(default="", max_length=2048)
     filename: str = Field(default="", max_length=240)
 

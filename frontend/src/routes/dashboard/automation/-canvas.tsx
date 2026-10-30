@@ -51,7 +51,7 @@ type Props = {
   catalog: Catalog
   templates: Template[]
   problems: Map<string, string>
-  media: Map<number, Media>
+  media: Map<string, Media>
   selection: Selection
   onSelect: (selection: Selection) => void
   onChange: (graph: Graph) => void
@@ -480,7 +480,7 @@ const FALLBACK_NOTE: Record<string, (p: SessionProps) => string> = {
 }
 
 /** Kicker, title and summary lines for a session message card. */
-function messageSummary(node: FlowNode, catalog: Catalog, media: Map<number, Media>) {
+function messageSummary(node: FlowNode, catalog: Catalog, media: Map<string, Media>) {
   const label = catalog[node.type]?.label ?? node.type
   const kicker = `Send · ${label}`
   let title = label
@@ -585,7 +585,7 @@ function NodeBody({ node, trigger, catalog, templates, media, problem }: {
   trigger: boolean
   catalog: Catalog
   templates: Template[]
-  media: Map<number, Media>
+  media: Map<string, Media>
   problem?: string
 }) {
   let kicker: string, title: string, meta = "", bubble = ""

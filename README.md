@@ -72,6 +72,10 @@ Open the app and create the first administrator account. Public signup is
 bootstrap-only: it closes once an account exists. Development skips email
 verification by default.
 
+Every ID is a UUID. A database from when IDs were integers can't be upgraded in
+place: the API refuses to start on one. Recreate the volumes, which deletes
+their data: `docker compose down -v`, then `docker compose up -d --build`.
+
 ## Connect WhatsApp
 
 Use onboarding to enter the access token, WhatsApp Business Account (WABA),

@@ -1,6 +1,6 @@
-from typing import Optional
+from sqlmodel import SQLModel
 
-from sqlmodel import Field, SQLModel
+from app.models.ids import id_field
 
 
 class AwsCredentialsInput(SQLModel):
@@ -12,4 +12,4 @@ class AwsCredentialsInput(SQLModel):
 class AwsCredentials(AwsCredentialsInput, table=True):
     __tablename__ = "aws_credentials"
 
-    id: Optional[int] = Field(default=None, primary_key=True)
+    id: str = id_field()

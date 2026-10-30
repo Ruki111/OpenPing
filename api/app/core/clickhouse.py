@@ -18,8 +18,8 @@ DATABASE = "openping"
 _SCHEMA = (
     """
     CREATE TABLE IF NOT EXISTS message_events (
-        broadcast_id     UInt64,
-        contact_id       UInt64,
+        broadcast_id     String,
+        contact_id       String,
         message_id       Nullable(String),
         status           LowCardinality(String),
         status_rank      UInt8,
@@ -45,7 +45,7 @@ _SCHEMA = (
 # The inbox's message content and events, kept here with every other ClickHouse table.
 _INBOX_SCHEMA = (
     """CREATE TABLE IF NOT EXISTS inbox_template_usage (
-        message_id String, waba_id String, phone_number_id String, contact_id Nullable(UInt64),
+        message_id String, waba_id String, phone_number_id String, contact_id Nullable(String),
         destination String, created_at DateTime64(3, 'UTC')
     ) ENGINE = ReplacingMergeTree PARTITION BY toYYYYMM(created_at) ORDER BY (waba_id, message_id)
     TTL toDateTime(created_at) + INTERVAL 13 MONTH""",

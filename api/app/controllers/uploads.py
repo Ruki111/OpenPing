@@ -90,7 +90,7 @@ async def list_uploads(service: UploadService, limit: int = 20, offset: int = 0)
     return {"uploads": [row.model_dump() for row in await service.list_uploads(offset, limit)]}
 
 
-async def get_upload(upload_id: int, service: UploadService) -> dict:
+async def get_upload(upload_id: str, service: UploadService) -> dict:
     upload = await service.get(upload_id)
     if upload is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Upload not found")

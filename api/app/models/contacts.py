@@ -6,6 +6,7 @@ from sqlalchemy import Column, Computed, DateTime, String, UniqueConstraint, or_
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
 
+from app.models.ids import id_field, ref
 from app.models.templates import utcnow
 
 # Generated digits match phone_digits(); uq_contacts_phone_digits enforces one shared contact
@@ -19,7 +20,7 @@ PHONE_DIGITS_SQL = (
 class Contact(SQLModel, table=True):
     __tablename__ = "contacts"
 
-    id: Optional[int] = Field(default=None, primary_key=True)
+    id: str = id_field()
     name: str = Field(index=True)
     # {country_code, number} as stored: rows load it as a dict; contacts/schemas.py validates input.
     phone: dict = Field(sa_column=Column(JSONB, nullable=False))
@@ -28,10 +29,7 @@ class Contact(SQLModel, table=True):
     )
     instagram_username: Optional[str] = None
     facebook_user_id: Optional[str] = None
-    created_by: int = Field(
-        foreign_key="users.id",
-        description="The user who added this number first. Contacts are shared.",
-    )
+    created_by: str = ref("users", description="The user who added this number first. Contacts are shared.")
 
 
 def phone_digits(phone: dict | None) -> str:
@@ -50,7 +48,7 @@ class OptOut(SQLModel, table=True):
     __tablename__ = "opt_outs"
     __table_args__ = (UniqueConstraint("waba_id", "phone"),)
 
-    id: Optional[int] = Field(default=None, primary_key=True)
+    id: str = id_field()
     waba_id: Optional[str] = Field(default=None, index=True)
     # Digits only, country code first, as contacts.phone_digits.
     phone: str = Field(index=True)

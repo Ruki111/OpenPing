@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
 
+from app.models.ids import Id
 from app.controllers import broadcasts as controller
 from app.schemas.broadcasts import BroadcastCreate, BroadcastPreview, BroadcastTest
 from app.services.broadcasts import BroadcastService, get_broadcast_service
@@ -71,7 +72,7 @@ async def preview_broadcast(
 @router.get("/{broadcast_id}")
 async def get_broadcast(
     request: Request,
-    broadcast_id: int,
+    broadcast_id: Id,
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
     service: BroadcastService = Depends(get_broadcast_service),
@@ -83,7 +84,7 @@ async def get_broadcast(
 
 @router.get("/{broadcast_id}/report")
 async def broadcast_report(
-    request: Request, broadcast_id: int, service: BroadcastService = Depends(get_broadcast_service)
+    request: Request, broadcast_id: Id, service: BroadcastService = Depends(get_broadcast_service)
 ):
     """ClickHouse recipient counts matching GET /broadcasts/{id}; briefly delayed after webhooks,
     503 if unavailable."""
@@ -93,7 +94,7 @@ async def broadcast_report(
 @router.post("/{broadcast_id}/retry")
 async def retry_broadcast(
     request: Request,
-    broadcast_id: int,
+    broadcast_id: Id,
     include_unknown: bool = Query(
         False,
         description=(
@@ -111,7 +112,7 @@ async def retry_broadcast(
 
 @router.post("/{broadcast_id}/pause")
 async def pause_broadcast(
-    request: Request, broadcast_id: int, service: BroadcastService = Depends(get_broadcast_service)
+    request: Request, broadcast_id: Id, service: BroadcastService = Depends(get_broadcast_service)
 ):
     """Stop after the current chunk. Resume continues the pending recipients."""
     return await controller.pause_broadcast(request, broadcast_id, service)
@@ -119,7 +120,7 @@ async def pause_broadcast(
 
 @router.post("/{broadcast_id}/cancel")
 async def cancel_broadcast(
-    request: Request, broadcast_id: int, service: BroadcastService = Depends(get_broadcast_service)
+    request: Request, broadcast_id: Id, service: BroadcastService = Depends(get_broadcast_service)
 ):
     """Stop for good. Pending recipients are never sent."""
     return await controller.cancel_broadcast(request, broadcast_id, service)
@@ -127,6 +128,6 @@ async def cancel_broadcast(
 
 @router.get("/{broadcast_id}/export.csv")
 async def export_broadcast(
-    request: Request, broadcast_id: int, service: BroadcastService = Depends(get_broadcast_service)
+    request: Request, broadcast_id: Id, service: BroadcastService = Depends(get_broadcast_service)
 ):
     return await controller.export_broadcast(request, broadcast_id, service)

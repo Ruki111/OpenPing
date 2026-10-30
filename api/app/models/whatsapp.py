@@ -4,6 +4,7 @@ from typing import Optional
 from sqlalchemy import Column, DateTime
 from sqlmodel import Field, SQLModel
 
+from app.models.ids import id_field, ref
 from app.models.templates import utcnow
 
 
@@ -13,7 +14,7 @@ class WhatsAppConnection(SQLModel, table=True):
 
     __tablename__ = "whatsapp_connections"
 
-    id: Optional[int] = Field(default=None, primary_key=True)
+    id: str = id_field()
     waba_id: str
     phone_number_id: str
     access_token: str
@@ -21,7 +22,7 @@ class WhatsAppConnection(SQLModel, table=True):
     webhook_verify_token: str
     display_phone_number: Optional[str] = None
     verified_name: Optional[str] = None
-    connected_by: Optional[int] = Field(default=None, foreign_key="users.id")
+    connected_by: Optional[str] = ref("users", default=None)
     created_at: datetime = Field(
         default_factory=utcnow, sa_column=Column(DateTime(timezone=True), nullable=False)
     )

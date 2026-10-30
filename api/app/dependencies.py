@@ -22,7 +22,7 @@ def current_user(request: Request) -> User:
     return _from_state(request, "user")
 
 
-def current_user_id(request: Request) -> int:
+def current_user_id(request: Request) -> str:
     user_id = current_user(request).id
     assert user_id is not None  # persisted rows always have one
     return user_id

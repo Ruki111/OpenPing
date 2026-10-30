@@ -195,7 +195,7 @@ class TemplateService:
     async def active_waba_id(self) -> str | None:
         return await self.repo.active_waba_id()
 
-    async def get(self, template_id: int, *, fresh: bool = False) -> Template | None:
+    async def get(self, template_id: str, *, fresh: bool = False) -> Template | None:
         return await (self.repo.get_fresh(template_id) if fresh else self.repo.get(template_id))
 
     async def find_by_meta_id(self, meta_template_id: str, waba_id: str) -> Template | None:
@@ -214,7 +214,7 @@ class TemplateService:
     async def list_approved(self, waba_id: str | None) -> list[Template]:
         return await self.repo.approved(waba_id)
 
-    async def get_scoped(self, template_id: int, waba_id: str | None) -> Template:
+    async def get_scoped(self, template_id: str, waba_id: str | None) -> Template:
         """Fetch an active-WABA template or 404, hiding templates belonging to other WABAs."""
         template = await self.repo.get(template_id)
         if (
@@ -263,7 +263,7 @@ class TemplateService:
         except whatsapp.MetaApiError as error:
             raise _meta_http_error(error) from error
 
-    async def create(self, body: TemplateCreate, owner_id: int) -> tuple[Template, bool]:
+    async def create(self, body: TemplateCreate, owner_id: str) -> tuple[Template, bool]:
         """Returns (template, submitted_to_meta)."""
         waba_id = await self.repo.active_waba_id()
 
@@ -445,7 +445,7 @@ class TemplateService:
 
         return updated_rows, imported_rows, len(remote)
 
-    async def delete(self, template_id: int) -> bool:
+    async def delete(self, template_id: str) -> bool:
         """False if it was already deleted."""
         waba_id = await self.repo.active_waba_id()
         template = await self.get_scoped(template_id, waba_id)
@@ -497,7 +497,7 @@ class TemplateService:
         await self.repo.commit()
         return True
 
-    async def update(self, template_id: int, body: TemplateCreate) -> tuple[Template, bool]:
+    async def update(self, template_id: str, body: TemplateCreate) -> tuple[Template, bool]:
         """Resubmit the full component replacement; name and language are immutable. Returns
         (template, submitted_to_meta)."""
         waba_id = await self.repo.active_waba_id()

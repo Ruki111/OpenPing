@@ -13,6 +13,7 @@ from app.core.settings import Settings
 from app.core.settings import settings
 from app.core import whatsapp_connection as connection
 from app.core.whatsapp_client import MetaApiError
+from app.models.ids import new_id
 from app.models.whatsapp import WhatsAppConnection
 from app.routers.whatsapp import router
 from app.core.db import get_session
@@ -35,7 +36,7 @@ async def run():
         meta_phone_number_id="333", meta_app_secret="environment-secret",
     )
     stored = WhatsAppConnection(
-        id=1, access_token="old-database-token", waba_id="444", phone_number_id="555",
+        id=new_id(), access_token="old-database-token", waba_id="444", phone_number_id="555",
         app_secret="database-secret", webhook_verify_token="verify",
     )
     assert connection.uses_environment(environment)
@@ -116,7 +117,7 @@ async def run():
 
     @app.middleware("http")
     async def identity(request, call_next):
-        request.state.user = SimpleNamespace(id=17)
+        request.state.user = SimpleNamespace(id=new_id())
         return await call_next(request)
 
     async def session_override():
@@ -140,7 +141,7 @@ async def run():
                 validate.side_effect = MetaApiError(400, {"error": {"code": 100, "message": "Wrong WABA"}})
                 await connection.load_into_settings(None, validate_environment=True)
                 response = await client.post(
-                    "/broadcasts", json={"name": "Invalid configuration", "template_id": 1, "contact_ids": [1]}
+                    "/broadcasts", json={"name": "Invalid configuration", "template_id": new_id(), "contact_ids": [new_id()]}
                 )
                 assert response.status_code == 503, response.text
                 assert "Wrong WABA" in response.json()["detail"]

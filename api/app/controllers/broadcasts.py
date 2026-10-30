@@ -58,7 +58,7 @@ async def list_broadcasts(request: Request, service: BroadcastService, limit: in
 
 
 async def get_broadcast(
-    request: Request, broadcast_id: int, service: BroadcastService, limit: int = 100, offset: int = 0
+    request: Request, broadcast_id: str, service: BroadcastService, limit: int = 100, offset: int = 0
 ) -> dict:
     broadcast = await service.owned(broadcast_id, current_user_id(request))
     counts = (await broadcasts.dashboard_counts([broadcast])).get(broadcast_id)
@@ -77,7 +77,7 @@ async def get_broadcast(
     }
 
 
-async def broadcast_report(request: Request, broadcast_id: int, service: BroadcastService) -> dict:
+async def broadcast_report(request: Request, broadcast_id: str, service: BroadcastService) -> dict:
     """Count each recipient's strongest ClickHouse event using GET /broadcasts/{id} keys; 503 if
     unavailable."""
     broadcast = await service.owned(broadcast_id, current_user_id(request))
@@ -95,13 +95,13 @@ async def broadcast_report(request: Request, broadcast_id: int, service: Broadca
     }
 
 
-async def export_broadcast(request: Request, broadcast_id: int, service: BroadcastService) -> Response:
+async def export_broadcast(request: Request, broadcast_id: str, service: BroadcastService) -> Response:
     """Export all recipients as CSV; currently built in memory (~10 MB per 100k recipients)."""
     broadcast = await service.owned(broadcast_id, current_user_id(request))
     async with clickhouse_or_503(broadcast_id):
         rows = []
         while page := await service.recipients(
-            broadcast, limit=_EXPORT_PAGE, after_id=rows[-1]["contact_id"] if rows else 0
+            broadcast, limit=_EXPORT_PAGE, after_id=rows[-1]["contact_id"] if rows else ""
         ):
             rows += page
 
@@ -135,15 +135,15 @@ async def export_broadcast(request: Request, broadcast_id: int, service: Broadca
     )
 
 
-async def pause_broadcast(request: Request, broadcast_id: int, service: BroadcastService) -> dict:
+async def pause_broadcast(request: Request, broadcast_id: str, service: BroadcastService) -> dict:
     return await service.pause(current_user_id(request), broadcast_id)
 
 
-async def cancel_broadcast(request: Request, broadcast_id: int, service: BroadcastService) -> dict:
+async def cancel_broadcast(request: Request, broadcast_id: str, service: BroadcastService) -> dict:
     return await service.cancel(current_user_id(request), broadcast_id)
 
 
 async def retry_broadcast(
-    request: Request, broadcast_id: int, service: BroadcastService, include_unknown: bool = False
+    request: Request, broadcast_id: str, service: BroadcastService, include_unknown: bool = False
 ) -> dict:
     return await service.retry(current_user_id(request), broadcast_id, include_unknown)

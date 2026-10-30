@@ -27,14 +27,14 @@ class TemplateRepository:
     async def active_waba_id(self) -> str | None:
         return await active_waba_id(self.session)
 
-    async def get(self, template_id: int) -> Template | None:
+    async def get(self, template_id: str) -> Template | None:
         return await self.session.get(Template, template_id)
 
     async def find_by_meta_id(self, meta_template_id: str, waba_id: str | None) -> Template | None:
         return (await self.session.exec(select(Template).where(
             Template.meta_template_id == meta_template_id, waba_scope(waba_id)))).first()
 
-    async def get_fresh(self, template_id: int) -> Template | None:
+    async def get_fresh(self, template_id: str) -> Template | None:
         """Reloaded from the database even if this session already holds the row."""
         return (
             await self.session.exec(
@@ -56,7 +56,7 @@ class TemplateRepository:
             await self.session.exec(select(func.count()).select_from(query.subquery()))
         ).one()
         rows = (
-            await self.session.exec(query.order_by(Template.id.desc()).offset(offset).limit(limit))
+            await self.session.exec(query.order_by(Template.created_at.desc(), Template.id.desc()).offset(offset).limit(limit))
         ).all()
         return list(rows), total
 

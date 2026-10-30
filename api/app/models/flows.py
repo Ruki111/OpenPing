@@ -1,18 +1,18 @@
 from datetime import datetime
-from typing import Optional
 
 from sqlalchemy import Column, DateTime, Index
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
 
+from app.models.ids import id_field, ref
 from app.models.templates import utcnow
 
 
 class FlowWorkflow(SQLModel, table=True):
     __tablename__ = "flow_workflows"
 
-    id: Optional[int] = Field(default=None, primary_key=True)
-    owner_id: int = Field(foreign_key="users.id", index=True)
+    id: str = id_field()
+    owner_id: str = ref("users", index=True)
     name: str
     status: str = Field(default="draft", index=True)
     # {"nodes": [...], "edges": [...]} as validated by schemas.FlowGraph.
@@ -46,8 +46,8 @@ class FlowWait(SQLModel, table=True):
 class FlowMedia(SQLModel, table=True):
     __tablename__ = "flow_media"
 
-    id: int | None = Field(default=None, primary_key=True)
-    owner_id: int = Field(foreign_key="users.id", index=True)
+    id: str = id_field()
+    owner_id: str = ref("users", index=True)
     kind: str
     mime: str
     filename: str

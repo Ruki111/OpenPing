@@ -10,7 +10,7 @@ from app.models.uploads import Upload
 # Expire DONE audiences after all broadcasts finish/cancel, or after `keep` seconds if unused;
 # paused/failed sends may resume.
 _UNNEEDED = text("""
-    SELECT u.id FROM uploads u
+    SELECT u.id::text FROM uploads u
     WHERE u.status = 'DONE'
       AND NOT EXISTS (SELECT 1 FROM broadcasts b
                       WHERE b.upload_id = u.id AND b.status NOT IN ('COMPLETED', 'CANCELLED'))
@@ -26,19 +26,19 @@ class UploadRepository:
     async def commit(self) -> None:
         await self.session.commit()
 
-    async def get(self, upload_id: int) -> Upload | None:
+    async def get(self, upload_id: str) -> Upload | None:
         return await self.session.get(Upload, upload_id)
 
     async def list_uploads(self, offset: int, limit: int) -> list[Upload]:
         return list(
             (
                 await self.session.exec(
-                    select(Upload).order_by(Upload.id.desc()).offset(offset).limit(limit)
+                    select(Upload).order_by(Upload.created_at.desc(), Upload.id.desc()).offset(offset).limit(limit)
                 )
             ).all()
         )
 
-    async def get_for_update(self, upload_id: int) -> Upload | None:
+    async def get_for_update(self, upload_id: str) -> Upload | None:
         return await self.session.get(Upload, upload_id, with_for_update=True)
 
     async def add_uncommitted(self, upload: Upload) -> Upload:
@@ -55,7 +55,7 @@ class UploadRepository:
     async def refresh(self, upload: Upload) -> None:
         await self.session.refresh(upload)
 
-    async def record_batch(self, upload_id: int, number: int, rows: int, size: int) -> None:
+    async def record_batch(self, upload_id: str, number: int, rows: int, size: int) -> None:
         await self.session.execute(
             update(Upload)
             .where(Upload.id == upload_id, Upload.status == "IMPORTING", not_(Upload.batches_done.any(number)))
@@ -69,14 +69,14 @@ class UploadRepository:
             )
         )
 
-    async def set_total(self, upload_id: int, rows_total: int) -> None:
+    async def set_total(self, upload_id: str, rows_total: int) -> None:
         await self.session.execute(
             update(Upload)
             .where(Upload.id == upload_id, Upload.status == "IMPORTING", Upload.rows_total.is_(None))
             .values(rows_total=rows_total, updated_at=utcnow())
         )
 
-    async def finish_if_complete(self, upload_id: int) -> str | None:
+    async def finish_if_complete(self, upload_id: str) -> str | None:
         """DONE or FAILED (nothing usable) once every row is saved; None if not finished, or another
         caller already finished it."""
         return (await self.session.execute(
@@ -90,13 +90,13 @@ class UploadRepository:
     async def analyze_contacts(self) -> None:
         await self.session.execute(text("ANALYZE contacts"))
 
-    async def fail(self, upload_id: int) -> None:
+    async def fail(self, upload_id: str) -> None:
         await self.session.execute(
             update(Upload).where(Upload.id == upload_id, Upload.status == "IMPORTING")
             .values(status="FAILED", updated_at=utcnow())
         )
 
-    async def fail_started_before(self, cutoff: datetime) -> list[int]:
+    async def fail_started_before(self, cutoff: datetime) -> list[str]:
         """IMPORTING uploads never fully queued, created before cutoff, become FAILED."""
         return list((await self.session.execute(
             update(Upload)
@@ -105,10 +105,10 @@ class UploadRepository:
             .returning(Upload.id)
         )).scalars().all())
 
-    async def unneeded_ids(self, keep_seconds: float) -> list[int]:
+    async def unneeded_ids(self, keep_seconds: float) -> list[str]:
         return list((await self.session.execute(_UNNEEDED, {"keep": keep_seconds})).scalars().all())
 
-    async def expire_if_unneeded(self, upload_id: int, keep_seconds: float) -> bool:
+    async def expire_if_unneeded(self, upload_id: str, keep_seconds: float) -> bool:
         """Lock and recheck against broadcast creation's shared upload lock, preventing deletion of
         a newly referenced audience. Caller commits."""
         await self.session.execute(select(Upload.id).where(Upload.id == upload_id).with_for_update())

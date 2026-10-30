@@ -16,6 +16,11 @@ from app.schemas.flows import FlowGraph
 from app.temporal.activities.send_session_message import SendSessionMessageInput
 
 
+def media_ref(n: int) -> str:
+    """A flow media library ID."""
+    return f"00000000-0000-7000-8000-{n:012d}"
+
+
 def problems(node_type, **props):
     return NODE_CATALOG[node_type].properties.model_validate(props).problems()
 
@@ -55,19 +60,19 @@ def text():
 
 def media():
     assert problems("send_image") == ["choose a file"]
-    assert problems("send_image", media_id=3) == []
+    assert problems("send_image", media_id=media_ref(3)) == []
     assert problems("send_video", source="url") == ["add the file's link"]
     assert problems("send_video", source="url", url="http://x.com/a.mp4") == ["the link must be a public https:// address"]
     assert problems("send_video", source="url", url="https://cdn.x.com/a.mp4") == []
     c = ContactInfo("1", "Asha")
-    assert build_message("send_image", {"media_id": 3, "caption": "For {{contact.first_name}}"}, c) == ("image", {MEDIA_REF: 3, "caption": "For Asha"})
+    assert build_message("send_image", {"media_id": media_ref(3), "caption": "For {{contact.first_name}}"}, c) == ("image", {MEDIA_REF: media_ref(3), "caption": "For Asha"})
     assert build_message("send_video", {"source": "url", "url": " https://x.co/v.mp4 "}, c) == ("video", {"link": "https://x.co/v.mp4"})
-    assert build_message("send_document", {"media_id": 1, "filename": "prices.pdf"}, c) == ("document", {MEDIA_REF: 1, "filename": "prices.pdf"})
-    assert build_message("send_audio", {"media_id": 1, "voice": True}, c) == ("audio", {MEDIA_REF: 1, "voice": True})
+    assert build_message("send_document", {"media_id": media_ref(1), "filename": "prices.pdf"}, c) == ("document", {MEDIA_REF: media_ref(1), "filename": "prices.pdf"})
+    assert build_message("send_audio", {"media_id": media_ref(1), "voice": True}, c) == ("audio", {MEDIA_REF: media_ref(1), "voice": True})
     # Audio and stickers take no caption: the settings don't even hold one.
     assert "caption" not in NODE_CATALOG["send_audio"].properties().model_dump()
     assert "caption" not in NODE_CATALOG["send_sticker"].properties().model_dump()
-    assert build_message("send_sticker", {"media_id": 1}, c) == ("sticker", {MEDIA_REF: 1})
+    assert build_message("send_sticker", {"media_id": media_ref(1)}, c) == ("sticker", {MEDIA_REF: media_ref(1)})
 
 
 def location():
@@ -208,8 +213,8 @@ def buttons():
     assert ports("send_buttons", **props) == ("k1", "k2", "other", "timeout", "error")
     assert ports("send_buttons", **props, wait_for_reply=False) == ("out", "error")
     # A file header is a placeholder the activity swaps for a Meta media ID.
-    _, body = build_message("send_buttons", {**props, "header": {"type": "image", "media_id": 7}}, asha)
-    assert body["header"] == {"type": "image", "image": {MEDIA_REF: 7}}
+    _, body = build_message("send_buttons", {**props, "header": {"type": "image", "media_id": media_ref(7)}}, asha)
+    assert body["header"] == {"type": "image", "image": {MEDIA_REF: media_ref(7)}}
     dupes = {**props, "buttons": [{"key": "a", "title": "Yes", "id": "x"}, {"key": "b", "title": "yes", "id": "x"}]}
     assert problems("send_buttons", **dupes) == ["each button title must be different", "each reply ID must be different"]
     assert problems("send_buttons", buttons=[]) == ["write the message", "add at least one button"]
@@ -247,7 +252,7 @@ def others():
     assert body["action"] == {"name": "cta_url", "parameters": {"display_text": "Go", "url": "https://a.co/?n=Asha%20K"}}
     assert problems("send_cta_url", body="x", label="Go", url="ftp://x") == ["the link must be a public https:// address"]
     # CTA media headers are links only.
-    assert problems("send_cta_url", body="x", label="Go", url="https://a.co", header={"type": "image", "source": "file", "media_id": 1}) == \
+    assert problems("send_cta_url", body="x", label="Go", url="https://a.co", header={"type": "image", "source": "file", "media_id": media_ref(1)}) == \
         ["header: add the image link"]
     assert build_message("send_location_request", {"body": "Where?"}, c)[1] == {
         "type": "location_request_message", "body": {"text": "Where?"}, "action": {"name": "send_location"}}
@@ -426,7 +431,7 @@ def templates():
         # A link ending is URL-encoded, so a value can't break the link.
         {"type": "button", "sub_type": "url", "index": "1", "parameters": [{"type": "text", "text": "A%2F12"}]}]
     # A library file is uploaded by the send activity, a place is sent as typed.
-    assert send(header_media={"format": "image", "source": "file", "media_id": 7})[0]["parameters"][0] == {"type": "image", "image": {MEDIA_REF: 7}}
+    assert send(header_media={"format": "image", "source": "file", "media_id": media_ref(7)})[0]["parameters"][0] == {"type": "image", "image": {MEDIA_REF: media_ref(7)}}
     assert send(header_location={"latitude": "12.97", "longitude": "77.64", "name": "Acme", "address": ""})[0] == {
         "type": "header", "parameters": [{"type": "location", "location": {"latitude": "12.97", "longitude": "77.64", "name": "Acme"}}]}
 

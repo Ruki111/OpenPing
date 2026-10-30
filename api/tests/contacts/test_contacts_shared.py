@@ -71,7 +71,7 @@ async def run() -> int:
             o=owner_id,
         )).scalar_one()
         await init_db()
-        rows = (await sql("SELECT id, name FROM contacts WHERE phone_digits = :p", p=ADA)).all()
+        rows = (await sql("SELECT id::text, name FROM contacts WHERE phone_digits = :p", p=ADA)).all()
         check("startup merges a number stored twice into the oldest contact",
               [tuple(r) for r in rows] == [(ada_id, "Ada Lovelace")], rows)
         check("the newer twin is gone", (await sql("SELECT count(*) FROM contacts WHERE id = :t", t=twin)).scalar_one() == 0)

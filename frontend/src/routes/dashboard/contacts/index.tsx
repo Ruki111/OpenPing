@@ -373,7 +373,7 @@ function errorMessage(status: number, detail?: string): React.ReactNode {
   return detail ?? "Upload failed";
 }
 
-type Upload = { id: number; file_name: string; status: string; contacts: number; rows_done: number; created_at: string };
+type Upload = { id: string; file_name: string; status: string; contacts: number; rows_done: number; created_at: string };
 
 const UPLOAD_STATUS: Record<string, string> = {
   DONE: "border-[var(--op-ok-line)] bg-[var(--op-ok-bg)] text-[var(--op-ok)]",

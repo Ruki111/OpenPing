@@ -24,13 +24,13 @@ def _send(message: EmailMessage) -> None:
         smtp.send_message(message)
 
 
-def verification_link(user_id: int, email: str) -> str:
+def verification_link(user_id: str, email: str) -> str:
     token = create_email_verification_token(user_id, email)
     base = settings.frontend_url.rstrip("/")
     return f"{base}/verify-email?token={quote(token)}"
 
 
-async def send_verification_email(user_id: int, email: str, first_name: str) -> bool:
+async def send_verification_email(user_id: str, email: str, first_name: str) -> bool:
     """Return SMTP acceptance; never raise after signup has persisted the user, so callers can
     offer a resend."""
     link = verification_link(user_id, email)

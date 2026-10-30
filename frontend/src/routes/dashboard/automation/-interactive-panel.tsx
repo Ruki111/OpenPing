@@ -39,7 +39,7 @@ import { MediaFields, Segmented, ToggleRow, field, hint, optional, required } fr
 import { VariablePicker, Variables, insertAtCursor, suggestAnswerName, touch } from "./-variables"
 
 type Set = (patch: Record<string, unknown>) => void
-type Props = { node: FlowNode; media: Map<number, Media>; onMedia: (files: Media[]) => void; set: Set }
+type Props = { node: FlowNode; media: Map<string, Media>; onMedia: (files: Media[]) => void; set: Set }
 
 export function InteractiveFields({ node, media, onMedia, set }: Props) {
   const p = node.properties
@@ -256,7 +256,7 @@ const HEADER_NAMES: Record<HeaderType, string> = { none: "None", text: "Text", i
 function Header({ header, set, media, onMedia, linkOnly }: {
   header: InteractiveHeader
   set: (h: InteractiveHeader) => void
-  media: Map<number, Media>
+  media: Map<string, Media>
   onMedia: (files: Media[]) => void
   linkOnly?: boolean
 }) {
@@ -301,7 +301,7 @@ function BodyFooter({ props, set, max = 1024, bodyRequired = true }: { props: { 
 
 // ---- Steps ----
 
-function ButtonsFields({ props, media, onMedia, set }: { props: ButtonsProps; media: Map<number, Media>; onMedia: (f: Media[]) => void; set: Set }) {
+function ButtonsFields({ props, media, onMedia, set }: { props: ButtonsProps; media: Map<string, Media>; onMedia: (f: Media[]) => void; set: Set }) {
   return (
     <>
       <Header header={props.header} set={(header) => set({ header })} media={media} onMedia={onMedia} />
@@ -380,7 +380,7 @@ function ListFields({ props, set }: { props: ListProps; set: Set }) {
   )
 }
 
-function CtaFields({ props, media, onMedia, set }: { props: CtaUrlProps; media: Map<number, Media>; onMedia: (f: Media[]) => void; set: Set }) {
+function CtaFields({ props, media, onMedia, set }: { props: CtaUrlProps; media: Map<string, Media>; onMedia: (f: Media[]) => void; set: Set }) {
   return (
     <>
       <Header header={props.header} set={(header) => set({ header })} media={media} onMedia={onMedia} linkOnly />

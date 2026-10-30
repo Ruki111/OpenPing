@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, Query, Request
 
+from app.models.ids import Id
 from app.controllers import uploads as controller
 from app.services.uploads import UploadService, get_upload_service
 
@@ -32,5 +33,5 @@ async def list_uploads(
 
 
 @router.get("/{upload_id}")
-async def get_upload(upload_id: int, service: UploadService = Depends(get_upload_service)):
+async def get_upload(upload_id: Id, service: UploadService = Depends(get_upload_service)):
     return await controller.get_upload(upload_id, service)

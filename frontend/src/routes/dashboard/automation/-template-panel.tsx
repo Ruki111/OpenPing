@@ -31,7 +31,7 @@ type Props = {
   node: FlowNode
   entry: CatalogEntry
   templates: Template[]
-  media: Map<number, Media>
+  media: Map<string, Media>
   onMedia: (files: Media[]) => void
   problem?: string
   onChange: (properties: Record<string, unknown>) => void
@@ -114,7 +114,7 @@ export function TemplateFields({ id, props, templates, fits = fitsFallback, none
   fits?: (t: Template) => boolean
   none?: string
   waits?: boolean
-  media: Map<number, Media>
+  media: Map<string, Media>
   onMedia: (files: Media[]) => void
   onChange: (p: TemplateProps) => void
 }) {

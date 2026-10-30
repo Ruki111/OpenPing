@@ -5,6 +5,7 @@ from sqlalchemy import Column, DateTime, Integer
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlmodel import Field, SQLModel
 
+from app.models.ids import id_field, ref
 from app.models.templates import utcnow
 
 
@@ -14,9 +15,9 @@ class Upload(SQLModel, table=True):
 
     __tablename__ = "uploads"
 
-    id: Optional[int] = Field(default=None, primary_key=True)
+    id: str = id_field()
     file_name: str
-    uploaded_by: int = Field(foreign_key="users.id")
+    uploaded_by: str = ref("users")
     # The keys every row's fields can have (the file's other columns, plus
     # "name"): what a template variable can be filled from.
     columns: list = Field(default_factory=list, sa_column=Column(JSONB, nullable=False, server_default="[]"))

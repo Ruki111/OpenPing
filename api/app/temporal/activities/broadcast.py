@@ -27,17 +27,17 @@ class Chunk:
 
 
 @activity.defn
-async def broadcast_due_in(broadcast_id: int) -> float:
+async def broadcast_due_in(broadcast_id: str) -> float:
     return await sender.due_in(broadcast_id)
 
 
 @activity.defn
-async def broadcast_prepare(broadcast_id: int) -> str | None:
+async def broadcast_prepare(broadcast_id: str) -> str | None:
     return await sender.prepare(broadcast_id)
 
 
 @activity.defn
-async def broadcast_check_allowance(broadcast_id: int) -> Allowance:
+async def broadcast_check_allowance(broadcast_id: str) -> Allowance:
     return Allowance(*await sender.check_allowance(broadcast_id))
 
 
@@ -48,7 +48,7 @@ async def _beat() -> None:
 
 
 @activity.defn
-async def broadcast_send_chunk(broadcast_id: int, budget: int | None) -> Chunk:
+async def broadcast_send_chunk(broadcast_id: str, budget: int | None) -> Chunk:
     # Heartbeats let Temporal notice a dead worker in seconds and deliver cancellation on shutdown.
     beat = asyncio.create_task(_beat())
     try:
@@ -58,13 +58,13 @@ async def broadcast_send_chunk(broadcast_id: int, budget: int | None) -> Chunk:
 
 
 @activity.defn
-async def broadcast_save_status(broadcast_id: int, status: str, reason: str | None = None,
+async def broadcast_save_status(broadcast_id: str, status: str, reason: str | None = None,
                                 wait: float | None = None) -> None:
     await sender.save_status(broadcast_id, status, reason, wait)
 
 
 @activity.defn
-async def broadcast_complete(broadcast_id: int) -> None:
+async def broadcast_complete(broadcast_id: str) -> None:
     from app.temporal.broadcasts import start_broadcast
     if reminder_id := await sender.complete(broadcast_id):
         await start_broadcast(reminder_id)

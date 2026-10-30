@@ -12,7 +12,7 @@ class UserRepository:
     async def count(self) -> int:
         return (await self.session.exec(select(func.count()).select_from(User))).one()
 
-    async def get(self, user_id: int) -> User | None:
+    async def get(self, user_id: str) -> User | None:
         return await self.session.get(User, user_id)
 
     async def get_by_email(self, email: str) -> User | None:

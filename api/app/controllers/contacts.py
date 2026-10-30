@@ -18,7 +18,7 @@ async def list_contacts(
     return {"contacts": contacts, "total": total}
 
 
-async def set_opt_out(service: ContactService, contact_id: int, opted_out: bool) -> dict:
+async def set_opt_out(service: ContactService, contact_id: str, opted_out: bool) -> dict:
     contact = await service.get(contact_id)
     if contact is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Contact not found")

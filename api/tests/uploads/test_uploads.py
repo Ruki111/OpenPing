@@ -101,7 +101,7 @@ async def run() -> int:
             ada = (await sql("SELECT name FROM contacts WHERE id = :i", i=ada_id)).scalar_one()
             check("an existing contact is unchanged", ada == "Ada Lovelace", ada)
             members = await audience.page(done["id"], limit=100)
-            phones = dict((await sql("SELECT id, phone_digits FROM contacts WHERE id = ANY(:i)", i=members)).all())
+            phones = dict((await sql("SELECT id::text, phone_digits FROM contacts WHERE id = ANY(CAST(:i AS uuid[]))", i=members)).all())
             fields = {phones[i]: f for i, f in (await audience.fields(done["id"], members)).items()}
             check("the file's own values are kept for this upload",
                   fields.get(ADA) == {"name": "Ada From File", "full_name": "Ada From File", "coupon": "ADA20"}, fields.get(ADA))
@@ -227,7 +227,8 @@ async def run() -> int:
                     await send_queue.close()
 
             listed = (await client.get("/contacts/uploads")).json()["uploads"]
-            check("GET /contacts/uploads lists them newest first", listed[0]["id"] == queued["id"])
+            started_at = [u["created_at"] for u in listed]
+            check("GET /contacts/uploads lists them newest first", started_at == sorted(started_at, reverse=True), started_at)
     finally:
         await drop_audiences(owner_id)
         await sql("DELETE FROM uploads WHERE uploaded_by = :o", o=owner_id)

@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
 
+from app.models.ids import Id
 from app.controllers import templates as controller
 from app.schemas.templates import TemplateCreate
 from app.services.templates import TemplateService, get_template_service
@@ -51,7 +52,7 @@ async def sync_templates(
 @router.put("/{template_id}")
 async def update_template(
     request: Request,
-    template_id: int,
+    template_id: Id,
     body: TemplateCreate,
     service: TemplateService = Depends(get_template_service),
 ):
@@ -63,7 +64,7 @@ async def update_template(
 @router.delete("/{template_id}")
 async def delete_template(
     request: Request,
-    template_id: int,
+    template_id: Id,
     service: TemplateService = Depends(get_template_service),
 ):
     return await controller.delete_template(template_id, service)
