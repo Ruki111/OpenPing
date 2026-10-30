@@ -2,6 +2,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, Query, Request
 
+from app.models.ids import Id
 from app.controllers import contacts as controller
 from app.schemas.contacts import ContactCreate
 from app.services.contacts import ContactService, get_contact_service
@@ -35,7 +36,7 @@ async def create_contact(
 
 @router.put("/{contact_id}/opt-out")
 async def opt_out_contact(
-    request: Request, contact_id: int, service: ContactService = Depends(get_contact_service)
+    request: Request, contact_id: Id, service: ContactService = Depends(get_contact_service)
 ):
     """Exclude this number from every future broadcast."""
     return await controller.set_opt_out(service, contact_id, True)
@@ -43,6 +44,6 @@ async def opt_out_contact(
 
 @router.delete("/{contact_id}/opt-out")
 async def opt_in_contact(
-    request: Request, contact_id: int, service: ContactService = Depends(get_contact_service)
+    request: Request, contact_id: Id, service: ContactService = Depends(get_contact_service)
 ):
     return await controller.set_opt_out(service, contact_id, False)

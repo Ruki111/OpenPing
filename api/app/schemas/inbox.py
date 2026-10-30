@@ -3,6 +3,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field as PydanticField, model_validator
 
+from app.models.ids import Id
 from app.utils.message_payload import TemplateVariables
 
 
@@ -11,19 +12,19 @@ class ReadBody(BaseModel):
 
 
 class StartBody(BaseModel):
-    contact_id: int
+    contact_id: Id
 
 
 class SendBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     type: Literal["text", "template", "image", "audio", "video", "document", "sticker", "reaction"] = "text"
     text: str = PydanticField(default="", max_length=4096)
-    template_id: int | None = None
+    template_id: Id | None = None
     variables: dict = PydanticField(default_factory=dict)
-    asset_id: str | None = PydanticField(default=None, max_length=36)
-    reply_to: str | None = PydanticField(default=None, max_length=36)
+    asset_id: Id | None = None
+    reply_to: Id | None = None
     emoji: str = PydanticField(default="", max_length=16)
-    resend_of: str | None = PydanticField(default=None, max_length=36)
+    resend_of: Id | None = None
     confirm_duplicate_risk: bool = False
 
     @model_validator(mode="after")

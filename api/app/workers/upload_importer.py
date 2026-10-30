@@ -55,7 +55,7 @@ async def handle(job: dict) -> None:
 
 
 async def import_batch(
-    upload_id: int, number: int, rows: list[list[str]], headers: list[str], mapping: dict | None
+    upload_id: str, number: int, rows: list[list[str]], headers: list[str], mapping: dict | None
 ) -> None:
     async with AsyncSession(engine) as session:
         upload = await UploadRepository(session).get(upload_id)
@@ -85,7 +85,7 @@ async def import_batch(
     await _finish_if_complete(upload.id)
 
 
-async def set_total(upload_id: int, rows_total: int) -> None:
+async def set_total(upload_id: str, rows_total: int) -> None:
     """Record that every row is queued, preventing abandonment; this commit or the final batch completes
     the upload atomically."""
     async with AsyncSession(engine) as session:
@@ -95,7 +95,7 @@ async def set_total(upload_id: int, rows_total: int) -> None:
     await _finish_if_complete(upload_id)
 
 
-async def _finish_if_complete(upload_id: int) -> None:
+async def _finish_if_complete(upload_id: str) -> None:
     """DONE once every row of the file is saved, or FAILED if none was
     usable. Only one caller can make the change."""
     async with AsyncSession(engine) as session:
@@ -111,7 +111,7 @@ async def _finish_if_complete(upload_id: int) -> None:
         await audience.drop(upload_id)
 
 
-async def fail(upload_id: int) -> None:
+async def fail(upload_id: str) -> None:
     """The file couldn't be read to the end: FAILED, and what was saved of it dropped. Batches
     still queued are skipped."""
     async with AsyncSession(engine) as session:
@@ -154,7 +154,7 @@ async def cleanup() -> int:
 async def _on_message(message: aio_pika.abc.AbstractIncomingMessage) -> None:
     try:
         job = json.loads(message.body)
-        int(job["upload_id"])
+        str(job["upload_id"])
         # Anything but a batch (an old job without headers, say) would fail forever.
         if not {"batch", "rows", "headers", "mapping"} <= job.keys():
             raise KeyError("batch")

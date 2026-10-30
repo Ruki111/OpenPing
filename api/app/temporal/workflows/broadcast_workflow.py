@@ -55,7 +55,7 @@ class BroadcastWorkflow:
         self.cancelled = True
 
     @workflow.run
-    async def run(self, broadcast_id: int) -> None:
+    async def run(self, broadcast_id: str) -> None:
         self.id = broadcast_id
         try:
             await self._run()

@@ -5,6 +5,7 @@ from sqlalchemy import Column, DateTime
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
 
+from app.models.ids import id_field, ref
 from app.models.templates import utcnow
 
 
@@ -14,12 +15,12 @@ class Broadcast(SQLModel, table=True):
 
     __tablename__ = "broadcasts"
 
-    id: Optional[int] = Field(default=None, primary_key=True)
-    owner_id: int = Field(foreign_key="users.id", index=True)
+    id: str = id_field()
+    owner_id: str = ref("users", index=True)
     waba_id: Optional[str] = Field(default=None, index=True)
 
     name: str
-    template_id: int = Field(foreign_key="templates.id", index=True)
+    template_id: str = ref("templates", index=True)
     # Snapshotted so the history still reads correctly if the template is
     # later deleted upstream — the row it points at becomes a tombstone.
     template_name: str
@@ -28,12 +29,12 @@ class Broadcast(SQLModel, table=True):
 
     # Optional follow-up: sent 24 hours after this broadcast completes, to whoever got it and
     # hasn't replied. It runs as its own broadcast, with reminder_of pointing back here.
-    reminder_template_id: Optional[int] = Field(default=None, foreign_key="templates.id")
+    reminder_template_id: Optional[str] = ref("templates", default=None)
     reminder_variables: Optional[dict] = Field(default=None, sa_column=Column(JSONB, nullable=True))
-    reminder_of: Optional[int] = Field(default=None, foreign_key="broadcasts.id", index=True)
+    reminder_of: Optional[str] = ref("broadcasts", default=None, index=True)
 
     # Who to send to. NULL only on rows from before uploads existed.
-    upload_id: Optional[int] = Field(default=None, foreign_key="uploads.id", index=True)
+    upload_id: Optional[str] = ref("uploads", default=None, index=True)
 
     # header/body/buttons mappings: contact.<field> resolves from the upload row first, then the
     # contact; other values are literals.
@@ -57,7 +58,7 @@ class Broadcast(SQLModel, table=True):
 
     # Last contact ID taken; compare-and-set progress prevents workers taking the same contact
     # twice.
-    taken_through: int = Field(default=0)
+    taken_through: str = Field(default="")
     # Taken contacts with unrecorded outcomes; crash recovery marks them UNKNOWN instead of
     # automatically resending.
     in_flight: list = Field(default_factory=list, sa_column=Column(JSONB, nullable=False, server_default="[]"))

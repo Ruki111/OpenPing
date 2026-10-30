@@ -14,7 +14,7 @@ class FlowService:
     def __init__(self, repo: FlowRepository):
         self.repo = repo
 
-    async def media_problems(self, owner_id: int, graph: dict) -> list[dict]:
+    async def media_problems(self, owner_id: str, graph: dict) -> list[dict]:
         """File checks problems() can't do without the database: the file exists, is the owner's and
         is the right kind, and a voice note is OGG."""
         refs = {n["id"]: file_refs(n) for n in graph["nodes"]}
@@ -41,22 +41,22 @@ class FlowService:
     async def problems(self, flow: FlowWorkflow) -> list[dict]:
         return FlowGraph.model_validate(flow.graph).problems() + await self.media_problems(flow.owner_id, flow.graph)
 
-    async def check(self, owner_id: int, graph: FlowGraph) -> list[dict]:
+    async def check(self, owner_id: str, graph: FlowGraph) -> list[dict]:
         return graph.problems() + await self.media_problems(owner_id, graph.model_dump())
 
-    async def get_owned(self, owner_id: int, flow_id: int) -> FlowWorkflow:
+    async def get_owned(self, owner_id: str, flow_id: str) -> FlowWorkflow:
         flow = await self.repo.get(flow_id)
         if flow is None or flow.owner_id != owner_id:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Flow not found")
         return flow
 
-    async def list_owned(self, owner_id: int) -> list[FlowWorkflow]:
+    async def list_owned(self, owner_id: str) -> list[FlowWorkflow]:
         return await self.repo.list_owned(owner_id)
 
-    async def create(self, owner_id: int, body: FlowWorkflowCreate) -> FlowWorkflow:
+    async def create(self, owner_id: str, body: FlowWorkflowCreate) -> FlowWorkflow:
         return await self.repo.save(FlowWorkflow(owner_id=owner_id, **body.model_dump()))
 
-    async def update(self, owner_id: int, flow_id: int, body: FlowWorkflowUpdate) -> FlowWorkflow:
+    async def update(self, owner_id: str, flow_id: str, body: FlowWorkflowUpdate) -> FlowWorkflow:
         flow = await self.get_owned(owner_id, flow_id)
         for field, value in body.model_dump(exclude_none=True).items():
             setattr(flow, field, value)
@@ -72,16 +72,16 @@ class FlowService:
         flow.updated_at = utcnow()
         return await self.repo.save(flow)
 
-    async def delete(self, owner_id: int, flow_id: int) -> None:
+    async def delete(self, owner_id: str, flow_id: str) -> None:
         await self.repo.delete(await self.get_owned(owner_id, flow_id))
 
     async def save_media(self, media: FlowMedia) -> FlowMedia:
         return await self.repo.save(media)
 
-    async def media_library(self, owner_id: int, kind: str) -> list[FlowMedia]:
+    async def media_library(self, owner_id: str, kind: str) -> list[FlowMedia]:
         return await self.repo.media_library(owner_id, kind, 100)
 
-    async def owned_media(self, owner_id: int, media_id: int) -> FlowMedia:
+    async def owned_media(self, owner_id: str, media_id: str) -> FlowMedia:
         media = await self.repo.get_media(media_id)
         if media is None or media.owner_id != owner_id:
             raise HTTPException(404, "File not found")

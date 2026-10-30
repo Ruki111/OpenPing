@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from time import monotonic
 from urllib.parse import urlsplit
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 from fastapi import BackgroundTasks, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
@@ -55,7 +55,7 @@ def conversation_json(c):
 def _cursor(cursor, waba, number):
     try:
         w, p, timestamp, cid = json.loads(base64.urlsafe_b64decode(cursor))
-        when = datetime.fromisoformat(timestamp)
+        when, cid = datetime.fromisoformat(timestamp), str(UUID(cid))
         if (w, p) != (waba, number) or not when.tzinfo:
             raise ValueError()
     except Exception as error:

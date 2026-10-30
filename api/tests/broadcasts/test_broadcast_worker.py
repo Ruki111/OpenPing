@@ -171,7 +171,7 @@ async def make_broadcast(user_id: int, template_id: int, number: str, prefix: st
             INSERT INTO contacts (name, phone, created_by)
             SELECT 'Person ' || i, jsonb_build_object('country_code', '', 'number', :prefix || lpad(i::text, 4, '0')), :u
             FROM generate_series(0, :n - 1) i
-            RETURNING id
+            RETURNING id::text
         """), {"prefix": prefix, "u": user_id, "n": count})).scalars().all()
         await audience.add(upload_id, [(contact_id, {}) for contact_id in made])
         broadcast = Broadcast(

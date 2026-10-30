@@ -38,7 +38,7 @@ type Props = {
   node: FlowNode
   entry: CatalogEntry
   templates: Template[]
-  media: Map<number, Media>
+  media: Map<string, Media>
   onMedia: (files: Media[]) => void
   problem?: string
   onChange: (properties: Record<string, unknown>) => void
@@ -175,7 +175,7 @@ const WINDOW_OPTIONS: [WindowFallback, string, string][] = [
 function WindowFields({ props, templates, media, onMedia, id, set, waits }: {
   props: SessionProps
   templates: Template[]
-  media: Map<number, Media>
+  media: Map<string, Media>
   onMedia: (files: Media[]) => void
   id: string
   set: (p: Record<string, unknown>) => void
@@ -296,14 +296,14 @@ function TextFields({ props, set }: { props: TextProps; set: (p: Record<string, 
 
 // ---- Media ----
 
-const fileUrl = (id: number) => `${API}/flows/media/${id}/file`
+const fileUrl = (id: string) => `${API}/flows/media/${id}/file`
 
 /** A media step's file, caption and file name. fileOnly: just the file (an interactive header);
  *  linkOnly: only a public link, where Meta documents no uploaded media. */
 export function MediaFields({ kind, props, media, onMedia, set, fileOnly, linkOnly, label: title = "File" }: {
   kind: MediaKind
   props: Pick<MediaProps, "source" | "media_id" | "url"> & Partial<MediaProps>
-  media: Map<number, Media>
+  media: Map<string, Media>
   onMedia: (files: Media[]) => void
   set: (p: Record<string, unknown>) => void
   fileOnly?: boolean

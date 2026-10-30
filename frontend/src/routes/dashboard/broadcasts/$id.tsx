@@ -22,12 +22,12 @@ export const Route = createFileRoute("/dashboard/broadcasts/$id")({
 
 type Detail = Broadcast & {
   completed_at: string | null;
-  reminder_template_id: number | null;
+  reminder_template_id: string | null;
   reminder_of: number | null;
 };
 
 type Recipient = {
-  id: number;
+  id: string;
   name: string | null;
   phone: string;
   status: string;

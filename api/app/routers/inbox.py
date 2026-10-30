@@ -1,6 +1,7 @@
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Query, Request, UploadFile, WebSocket
 from sqlmodel.ext.asyncio.session import AsyncSession
 
+from app.models.ids import Id
 from app.controllers import inbox as controller
 from app.services.inbox import inbox_session
 from app.schemas.inbox import ReadBody, SendBody, StartBody
@@ -22,13 +23,13 @@ async def start_conversation(body: StartBody, session: AsyncSession = Depends(in
 
 
 @router.get("/conversations/{cid}/messages")
-async def messages(cid: str, request: Request, before_seq: int | None = Query(default=None, ge=1),
+async def messages(cid: Id, request: Request, before_seq: int | None = Query(default=None, ge=1),
                    limit: int = Query(default=50, ge=1, le=100), session: AsyncSession = Depends(inbox_session)):
     return await controller.messages(session, request, cid, before_seq, limit)
 
 
 @router.post("/conversations/{cid}/read")
-async def read(cid: str, body: ReadBody, background: BackgroundTasks, session: AsyncSession = Depends(inbox_session)):
+async def read(cid: Id, body: ReadBody, background: BackgroundTasks, session: AsyncSession = Depends(inbox_session)):
     return await controller.read(session, background, cid, body.through_seq)
 
 
@@ -38,7 +39,7 @@ async def live(websocket: WebSocket):
 
 
 @router.post("/conversations/{cid}/messages", status_code=202)
-async def send(cid: str, body: SendBody, request: Request, session: AsyncSession = Depends(inbox_session)):
+async def send(cid: Id, body: SendBody, request: Request, session: AsyncSession = Depends(inbox_session)):
     return await controller.send(session, request, cid, body.model_dump())
 
 
@@ -48,10 +49,10 @@ async def upload(file: UploadFile = File(), kind: str = Query(), session: AsyncS
 
 
 @media_router.get("/{asset_id}")
-async def download(asset_id: str, session: AsyncSession = Depends(inbox_session)):
+async def download(asset_id: Id, session: AsyncSession = Depends(inbox_session)):
     return await controller.download(session, asset_id)
 
 
 @media_router.post("/{asset_id}/retry", status_code=202)
-async def retry_download(asset_id: str, session: AsyncSession = Depends(inbox_session)):
+async def retry_download(asset_id: Id, session: AsyncSession = Depends(inbox_session)):
     return await controller.retry_download(session, asset_id)

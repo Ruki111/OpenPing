@@ -4,6 +4,7 @@ from typing import Literal, Optional
 from pydantic import field_validator, model_validator
 from sqlmodel import Field
 
+from app.models.ids import Id
 from app.utils.message_payload import TemplateVariables, check_variables
 
 # Audience size is governed by Meta's account messaging limit, checked separately from request
@@ -12,12 +13,12 @@ from app.utils.message_payload import TemplateVariables, check_variables
 
 class BroadcastCreate(TemplateVariables):
     name: str = Field(min_length=1, max_length=120)
-    template_id: int
+    template_id: Id
 
     # Who to send to: everyone in an upload, or contacts picked by hand (saved
     # as an upload of their own). Exactly one.
-    upload_id: Optional[int] = None
-    contact_ids: list[int] = []
+    upload_id: Optional[Id] = None
+    contact_ids: list[Id] = []
 
     # Send later instead of now. Must carry a timezone: a naive time would be
     # read as UTC and land hours off for anyone who is not.
@@ -25,7 +26,7 @@ class BroadcastCreate(TemplateVariables):
     # More people than Meta's daily limit has room for: wait, or send what fits and skip the rest.
     on_limit: Literal["wait", "skip"] = "wait"
     # Optional follow-up for whoever hasn't replied 24 hours after sending; see model.Broadcast.
-    reminder_template_id: Optional[int] = None
+    reminder_template_id: Optional[Id] = None
     reminder_variables: dict = Field(default_factory=dict)
 
     @field_validator("reminder_variables")
@@ -48,13 +49,13 @@ class BroadcastCreate(TemplateVariables):
 class BroadcastPreview(TemplateVariables):
     """Render one recipient's message without sending anything."""
 
-    template_id: int
-    contact_id: Optional[int] = None
+    template_id: Id
+    contact_id: Optional[Id] = None
 
 
 class BroadcastTest(TemplateVariables):
     """Send a real test message to a contact so contact.* variables resolve as they do in the
     broadcast."""
 
-    template_id: int
-    contact_id: int
+    template_id: Id
+    contact_id: Id

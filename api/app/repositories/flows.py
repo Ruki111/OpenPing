@@ -13,12 +13,12 @@ class FlowRepository:
 
     # Flows
 
-    async def get(self, flow_id: int) -> FlowWorkflow | None:
+    async def get(self, flow_id: str) -> FlowWorkflow | None:
         return await self.session.get(FlowWorkflow, flow_id)
 
-    async def list_owned(self, owner_id: int) -> list[FlowWorkflow]:
+    async def list_owned(self, owner_id: str) -> list[FlowWorkflow]:
         return list((await self.session.exec(
-            select(FlowWorkflow).where(FlowWorkflow.owner_id == owner_id).order_by(FlowWorkflow.id.desc()))).all())
+            select(FlowWorkflow).where(FlowWorkflow.owner_id == owner_id).order_by(FlowWorkflow.created_at.desc(), FlowWorkflow.id.desc()))).all())
 
     async def live(self) -> list[FlowWorkflow]:
         return list((await self.session.exec(select(FlowWorkflow).where(FlowWorkflow.status == "live"))).all())
@@ -37,17 +37,17 @@ class FlowRepository:
 
     # Files
 
-    async def get_media(self, media_id: int) -> FlowMedia | None:
+    async def get_media(self, media_id: str) -> FlowMedia | None:
         return await self.session.get(FlowMedia, media_id)
 
-    async def media_library(self, owner_id: int, kind: str, limit: int) -> list[FlowMedia]:
+    async def media_library(self, owner_id: str, kind: str, limit: int) -> list[FlowMedia]:
         return list((await self.session.exec(select(FlowMedia).where(FlowMedia.owner_id == owner_id, FlowMedia.kind == kind)
-                                             .order_by(FlowMedia.id.desc()).limit(limit))).all())
+                                             .order_by(FlowMedia.created_at.desc(), FlowMedia.id.desc()).limit(limit))).all())
 
-    async def media_by_ids(self, ids: set[int]) -> dict[int, FlowMedia]:
+    async def media_by_ids(self, ids: set[str]) -> dict[str, FlowMedia]:
         return {m.id: m for m in (await self.session.exec(select(FlowMedia).where(FlowMedia.id.in_(ids)))).all()}
 
-    async def record_meta_upload(self, media_id: int, meta_media_id: str, phone_number_id: str, when: datetime) -> None:
+    async def record_meta_upload(self, media_id: str, meta_media_id: str, phone_number_id: str, when: datetime) -> None:
         """Commits. A no-op if the file was deleted meanwhile."""
         row = await self.session.get(FlowMedia, media_id)
         if row:

@@ -1,4 +1,5 @@
-"""Redis audiences: sorted contact IDs and first-row-wins fields, immutable after import.
+"""Redis audiences: contact IDs in ID order (one score, so Redis sorts them as strings) and
+first-row-wins fields, immutable after import.
 Requires noeviction and appendonly: this is the only copy until broadcasts finish."""
 
 import json
@@ -18,40 +19,43 @@ def _redis() -> redis.Redis:
     return _client
 
 
-def _keys(upload_id: int) -> tuple[str, str]:
+def _keys(upload_id: str) -> tuple[str, str]:
     # Prefixed with the database name, so the tests' uploads (openping_tests)
     # never collide with the app's in a shared Redis.
     prefix = f"{settings.database_url.rsplit('/', 1)[-1]}:upload:{upload_id}"
     return f"{prefix}:contacts", f"{prefix}:fields"
 
 
-async def add(upload_id: int, rows: list[tuple[int, dict]]) -> int:
+async def add(upload_id: str, rows: list[tuple[str, dict]]) -> int:
     """Add (contact id, fields) rows in file order; returns the upload's size."""
     contacts, fields = _keys(upload_id)
     async with _redis().pipeline(transaction=True) as pipe:
         for contact_id, values in rows:
             pipe.hsetnx(fields, contact_id, json.dumps(values))
         if rows:
-            pipe.zadd(contacts, {contact_id: contact_id for contact_id, _ in rows})
+            pipe.zadd(contacts, {contact_id: 0 for contact_id, _ in rows})
         pipe.zcard(contacts)
         return (await pipe.execute())[-1]
 
 
-async def exists(upload_id: int) -> bool:
+async def exists(upload_id: str) -> bool:
     return bool(await _redis().exists(_keys(upload_id)[0]))
 
 
-async def page(upload_id: int, *, after: int = 0, offset: int = 0, limit: int) -> list[int]:
-    """Contact ids after `after`, in id order."""
-    return [int(i) for i in await _redis().zrangebyscore(
-        _keys(upload_id)[0], f"({after}", "+inf", start=offset, num=limit)]
+def _after(after: str) -> str:
+    return f"({after}" if after else "-"
 
 
-async def count_after(upload_id: int, after: int) -> int:
-    return await _redis().zcount(_keys(upload_id)[0], f"({after}", "+inf")
+async def page(upload_id: str, *, after: str = "", offset: int = 0, limit: int) -> list[str]:
+    """Contact ids after `after` ("": from the start), in id order."""
+    return await _redis().zrangebylex(_keys(upload_id)[0], _after(after), "+", start=offset, num=limit)
 
 
-async def fields(upload_id: int, ids: list[int]) -> dict[int, dict]:
+async def count_after(upload_id: str, after: str) -> int:
+    return await _redis().zlexcount(_keys(upload_id)[0], _after(after), "+")
+
+
+async def fields(upload_id: str, ids: list[str]) -> dict[str, dict]:
     """Each contact's columns from the file; {} for any not in the upload."""
     if not ids:
         return {}
@@ -59,7 +63,7 @@ async def fields(upload_id: int, ids: list[int]) -> dict[int, dict]:
     return {i: json.loads(v) if v else {} for i, v in zip(ids, values)}
 
 
-async def members(upload_id: int, ids: list[int]) -> list[int]:
+async def members(upload_id: str, ids: list[str]) -> list[str]:
     """Which of `ids` are in the upload."""
     if not ids:
         return []
@@ -67,7 +71,7 @@ async def members(upload_id: int, ids: list[int]) -> list[int]:
     return [i for i, score in zip(ids, scores) if score is not None]
 
 
-async def drop(upload_id: int) -> None:
+async def drop(upload_id: str) -> None:
     await _redis().delete(*_keys(upload_id))
 
 
@@ -76,16 +80,19 @@ if __name__ == "__main__":
     import asyncio
 
     async def check():
-        upload = 999_999_999
+        from app.models.ids import new_id
+
+        upload = new_id()
+        a, b, c, missing = sorted(new_id() for _ in range(4))
         await drop(upload)
-        assert await add(upload, [(30, {"name": "C"}), (10, {"name": "A"}), (10, {"name": "A again"})]) == 2
-        assert await add(upload, [(20, {"name": "B"}), (10, {"name": "A later"})]) == 3  # replay-safe
-        assert await page(upload, limit=10) == [10, 20, 30]
-        assert await page(upload, after=10, limit=1) == [20]
-        assert await page(upload, offset=2, limit=5) == [30]
-        assert await count_after(upload, 10) == 2
-        assert await fields(upload, [10, 99]) == {10: {"name": "A"}, 99: {}}  # first row wins
-        assert await members(upload, [20, 99]) == [20]
+        assert await add(upload, [(c, {"name": "C"}), (a, {"name": "A"}), (a, {"name": "A again"})]) == 2
+        assert await add(upload, [(b, {"name": "B"}), (a, {"name": "A later"})]) == 3  # replay-safe
+        assert await page(upload, limit=10) == [a, b, c]
+        assert await page(upload, after=a, limit=1) == [b]
+        assert await page(upload, offset=2, limit=5) == [c]
+        assert await count_after(upload, a) == 2 and await count_after(upload, "") == 3
+        assert await fields(upload, [a, missing]) == {a: {"name": "A"}, missing: {}}  # first row wins
+        assert await members(upload, [b, missing]) == [b]
         await drop(upload)
         assert not await exists(upload)
         print("audience: all checks passed")

@@ -39,7 +39,7 @@ function FlowBuilder() {
   const [loadError, setLoadError] = useState("")
   const [selection, setSelection] = useState<Selection>({ node: null, edge: null })
   // Flow media library files seen so far, by id: cards and checks show their names and types.
-  const [media, setMedia] = useState<Map<number, Media>>(new Map())
+  const [media, setMedia] = useState<Map<string, Media>>(new Map())
   const rememberMedia = (files: Media[]) =>
     setMedia((prev) => {
       const next = new Map(prev)

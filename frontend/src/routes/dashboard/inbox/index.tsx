@@ -14,7 +14,7 @@ export const Route = createFileRoute("/dashboard/inbox/")({
 });
 
 type Conversation = {
-  id: string; contact_id: number | null; phone: string | null; profile_name: string;
+  id: string; contact_id: string | null; phone: string | null; profile_name: string;
   preview?: string | null; content_unavailable?: boolean; last_activity_at?: string | null; last_inbound_at?: string | null; unread_count: number; revision: number; read_seq: number; can_reply: boolean;
   replies_enabled: boolean; media_enabled: boolean; reactions_enabled: boolean;
 };
@@ -30,11 +30,11 @@ type Message = {
   reaction?: { emoji: string };
 };
 // A broadcast template sent to this contact; it lives in the broadcast's history, not the thread.
-type BroadcastMessage = { broadcast_id: number; name: string | null; text: string; sent_at: string; state: string };
+type BroadcastMessage = { broadcast_id: string; name: string | null; text: string; sent_at: string; state: string };
 type Thread = { conversation: Conversation; messages: Message[]; broadcasts: BroadcastMessage[]; revision: number; through_seq: number; before_seq: number | null };
 // From GET /broadcasts/templates: the API derives which values each template needs.
 type Template = {
-  id: number; name: string; language: string; category: string; sendable: boolean; reason: string | null;
+  id: string; name: string; language: string; category: string; sendable: boolean; reason: string | null;
   components: TemplateComponents | null;
   variables: { header: { tokens: string[]; media: boolean; location: boolean }; body: { tokens: string[] }; buttons: { index: number; label: string }[] };
 };
@@ -232,7 +232,7 @@ function Inbox() {
       const body: Record<string, unknown> = reaction !== undefined
         ? { type: "reaction", reply_to: resend?.id, emoji: reaction }
         : resend ? { ...resend.content.request, resend_of: resend.id }
-        : templateId ? { type: "template", template_id: Number(templateId), variables: values, reply_to: quote?.id }
+        : templateId ? { type: "template", template_id: templateId, variables: values, reply_to: quote?.id }
         : asset ? { type: asset.kind, asset_id: asset.id, text: draft, reply_to: quote?.id }
         : { type: "text", text: draft, reply_to: quote?.id };
       // A FAILED reply never reached Meta, so only UNKNOWN carries duplicate risk.
@@ -477,9 +477,9 @@ function TemplatePicker({ templates, template, values, disabled, required, onPic
 }
 
 // Search saved contacts as you type, then open (or reuse) a conversation with one.
-function StartConversation({ onOpen }: { onOpen: (contactId: number) => Promise<void> }) {
+function StartConversation({ onOpen }: { onOpen: (contactId: string) => Promise<void> }) {
   const [q, setQ] = useState("");
-  const [found, setFound] = useState<{ id: number; name: string; phone: { country_code: string; number: string } }[] | null>(null);
+  const [found, setFound] = useState<{ id: string; name: string; phone: { country_code: string; number: string } }[] | null>(null);
   const [error, setError] = useState("");
   useEffect(() => {
     const timer = setTimeout(() => {

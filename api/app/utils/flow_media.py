@@ -109,7 +109,7 @@ async def check_file(path, mime: str, kind: str, size: int) -> bool:
     return False
 
 
-async def upload(owner_id: int, kind: str, file: UploadFile, service) -> dict:
+async def upload(owner_id: str, kind: str, file: UploadFile, service) -> dict:
     """service: FlowService (imported there; it imports this module)."""
     if kind not in LIMITS:
         raise HTTPException(422, "Unknown file kind")
@@ -156,7 +156,7 @@ def file_response(media: FlowMedia) -> FileResponse:
                                  "Content-Security-Policy": "sandbox"})
 
 
-def file_refs(node: dict) -> list[tuple[int, str]]:
+def file_refs(node: dict) -> list[tuple[str, str]]:
     """(media id, expected kind) for each library file a step sends."""
     props, out = node["properties"], []
     if node["type"] in MEDIA_NODES and props.get("source") == "file" and props.get("media_id"):

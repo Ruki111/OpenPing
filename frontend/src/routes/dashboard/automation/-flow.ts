@@ -9,7 +9,7 @@ export type FlowEdge = { id: string; source: string; source_port: string; target
 export type Graph = { nodes: FlowNode[]; edges: FlowEdge[] }
 export type Problem = { node_id: string | null; message: string }
 export type Flow = {
-  id: number
+  id: string
   name: string
   status: "draft" | "live"
   graph: Graph
@@ -46,7 +46,7 @@ export type KeywordProps = {
 export type TemplateType = "STANDARD" | "AUTHENTICATION" | "CAROUSEL" | "LIMITED_TIME_OFFER" | "CATALOG" | "MPM" | "SPM" | "CALL_PERMISSION_REQUEST"
 /** What fills one {{token}} of the template's text. */
 export type TemplateValue = { token: string; value: string }
-export type TemplateMedia = { format: "image" | "video" | "document"; source: "file" | "url"; media_id: number | null; url: string; filename: string }
+export type TemplateMedia = { format: "image" | "video" | "document"; source: "file" | "url"; media_id: string | null; url: string; filename: string }
 export type TemplateLocation = { latitude: string; longitude: string; name: string; address: string }
 /** A button that takes a value when sent; index is its place among the template's buttons. */
 export type TemplateButton = { index: number; type: "quick_reply" | "url" | "copy_code"; label: string; value: string }
@@ -93,7 +93,7 @@ export type SessionProps = {
 export type TextProps = SessionProps & { text: string; preview_url: boolean }
 export type MediaProps = SessionProps & {
   source: "file" | "url"
-  media_id: number | null
+  media_id: string | null
   url: string
   caption?: string
   filename?: string
@@ -121,7 +121,7 @@ export type WaitTimeout = "30m" | "1h" | "4h" | "23h"
 export type WaitingProps = SessionProps & { wait_for_reply: boolean; reply_timeout: WaitTimeout; save_as: string }
 export type QuestionProps = WaitingProps & { text: string }
 export type HeaderType = "none" | "text" | "image" | "video" | "document"
-export type InteractiveHeader = { type: HeaderType; text: string; source: "file" | "url"; media_id: number | null; url: string }
+export type InteractiveHeader = { type: HeaderType; text: string; source: "file" | "url"; media_id: string | null; url: string }
 export type ReplyButton = { key: string; title: string; id: string }
 export type ButtonsProps = WaitingProps & { header: InteractiveHeader; body: string; footer: string; buttons: ReplyButton[] }
 export type ListRow = { key: string; section: string; title: string; description: string; id: string }
@@ -216,7 +216,7 @@ export function portLabel(n: FlowNode, port: string): string {
 
 export type MediaKind = "image" | "video" | "audio" | "document" | "sticker"
 /** A file in the flow media library (GET /flows/media). */
-export type Media = { id: number; kind: MediaKind; mime: string; filename: string; size: number; animated: boolean; created_at: string }
+export type Media = { id: string; kind: MediaKind; mime: string; filename: string; size: number; animated: boolean; created_at: string }
 
 export const MEDIA_NODES: Record<string, MediaKind> = {
   send_image: "image",
@@ -270,7 +270,7 @@ export function isSession(catalog: Catalog, type: string) {
   return catalog[type]?.window === "session"
 }
 export type Template = {
-  id: number
+  id: string
   name: string
   category: string
   language: string

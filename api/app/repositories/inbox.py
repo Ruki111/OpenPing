@@ -160,13 +160,13 @@ class InboxRepository:
 
     # Broadcasts, read by table so inbox never imports the broadcasts module above it.
 
-    async def broadcast(self, broadcast_id: int):
+    async def broadcast(self, broadcast_id: str):
         """(owner_id, name, waba_id), or None."""
         return (await self.session.execute(text(
-            "SELECT owner_id, name, waba_id FROM broadcasts WHERE id = :id"), {"id": broadcast_id})).first()
+            "SELECT owner_id::text, name, waba_id FROM broadcasts WHERE id = :id"), {"id": broadcast_id})).first()
 
     async def recent_broadcasts(self, waba: str, number: str, limit: int) -> list:
         """(id, owner_id, name), newest first."""
         return list((await self.session.execute(text(
-            "SELECT id, owner_id, name FROM broadcasts WHERE waba_id = :waba AND phone_number_id = :number "
-            "ORDER BY id DESC LIMIT :limit"), {"waba": waba, "number": number, "limit": limit})).all())
+            "SELECT id::text, owner_id::text, name FROM broadcasts WHERE waba_id = :waba AND phone_number_id = :number "
+            "ORDER BY created_at DESC, id DESC LIMIT :limit"), {"waba": waba, "number": number, "limit": limit})).all())

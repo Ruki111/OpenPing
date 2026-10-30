@@ -17,6 +17,7 @@ from app.repositories.contacts import ContactRepository
 from app.services.contacts import ContactService
 from app.core.settings import settings
 from app.repositories import inbox_storage as storage
+from app.repositories import reports
 from app.models.inbox import Conversation, MediaAsset, MessageKey
 from app.repositories.inbox import InboxRepository
 from app.repositories.users import UserRepository
@@ -231,12 +232,12 @@ async def hydrate(session, c, keys, actor=None):
                 try:
                     sent = await clickhouse.execute(
                         "SELECT broadcast_id, anyIf(text, text IS NOT NULL) AS text FROM message_events "
-                        "WHERE message_id = {m:String} AND phone_number_id = {p:String} AND broadcast_id > 0 "
+                        "WHERE message_id = {m:String} AND phone_number_id = {p:String} AND broadcast_id != '' "
                         "GROUP BY broadcast_id LIMIT 1 FORMAT JSONEachRow", params={"m": quote_id, "p": c.phone_number_id})
                 except (httpx.HTTPError, RuntimeError):
                     sent = ""  # The thread still loads; the quote keeps the generic label.
                 found = json.loads(sent) if sent.strip() else None
-                broadcast = found and await repo.broadcast(int(found["broadcast_id"]))
+                broadcast = found and await repo.broadcast(found["broadcast_id"])
                 if broadcast and broadcast.owner_id == actor and broadcast.waba_id == c.waba_id:
                     quote["text"] = f"Broadcast {broadcast.name}: {found['text']}" if found["text"] \
                         else f"Reply to broadcast: {broadcast.name}. Original sent text is unavailable."
@@ -256,7 +257,7 @@ _BROADCAST_SENT = f"""
     SELECT broadcast_id, argMaxIf(text, event_ts, isNotNull(text)) AS sent_text,
            minIf(event_ts, isNotNull(text)) AS sent_at, max({clickhouse.STATE}) AS state
     FROM message_events
-    WHERE broadcast_id IN {{ids:Array(UInt64)}} AND contact_id = {{contact:UInt64}}
+    WHERE broadcast_id IN {{ids:Array(String)}} AND contact_id = {{contact:String}}
     GROUP BY broadcast_id HAVING countIf(isNotNull(text)) > 0
     ORDER BY sent_at DESC LIMIT {_BROADCAST_MESSAGES}
     FORMAT JSONEachRow
@@ -274,15 +275,15 @@ async def broadcast_messages(session, c, actor) -> list[dict]:
     if not campaigns:
         return []
     try:
-        rows = await clickhouse.execute(_BROADCAST_SENT, params={"ids": repr(list(campaigns)), "contact": c.contact_id})
+        rows = await clickhouse.execute(_BROADCAST_SENT, params={"ids": reports._ids(campaigns), "contact": c.contact_id})
     except (httpx.HTTPError, RuntimeError) as error:
         raise HTTPException(503, "Message history is temporarily unavailable") from error
     result = []
     for row in map(json.loads, rows.splitlines()):
-        owner, name = campaigns[int(row["broadcast_id"])]
+        owner, name = campaigns[row["broadcast_id"]]
         state = clickhouse.STATES[row["state"]]
         result.append({
-            "broadcast_id": int(row["broadcast_id"]),
+            "broadcast_id": row["broadcast_id"],
             "name": name if owner == actor else None,
             "text": row["sent_text"],
             "sent_at": row["sent_at"].replace(" ", "T") + "Z",

@@ -15,7 +15,7 @@ export const Route = createFileRoute("/dashboard/templates/")({
 });
 
 type Template = {
-  id: number;
+  id: string;
   channel: string;
   name: string;
   category: string;
@@ -95,7 +95,7 @@ function TemplatesPage() {
     return () => window.removeEventListener(TEMPLATES_CHANGED, reload);
   }, []);
 
-  async function onDelete(id: number) {
+  async function onDelete(id: string) {
     try {
       const res = await fetch(`${API}/templates/${id}`, {
         method: "DELETE",

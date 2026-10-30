@@ -42,7 +42,7 @@ async def list_flows(request: Request, service: FlowService) -> list[dict]:
     return [await _out(service, flow) for flow in await service.list_owned(current_user_id(request))]
 
 
-async def get_flow(request: Request, service: FlowService, flow_id: int) -> dict:
+async def get_flow(request: Request, service: FlowService, flow_id: str) -> dict:
     return await _out(service, await service.get_owned(current_user_id(request), flow_id))
 
 
@@ -50,11 +50,11 @@ async def create_flow(request: Request, body: FlowWorkflowCreate, service: FlowS
     return await _out(service, await service.create(current_user_id(request), body))
 
 
-async def update_flow(request: Request, flow_id: int, body: FlowWorkflowUpdate, service: FlowService) -> dict:
+async def update_flow(request: Request, flow_id: str, body: FlowWorkflowUpdate, service: FlowService) -> dict:
     return await _out(service, await service.update(current_user_id(request), flow_id, body))
 
 
-async def delete_flow(request: Request, flow_id: int, service: FlowService) -> None:
+async def delete_flow(request: Request, flow_id: str, service: FlowService) -> None:
     await service.delete(current_user_id(request), flow_id)
 
 
@@ -66,7 +66,7 @@ async def upload_media(request: Request, kind: str, file: UploadFile, service: F
     return await media.upload(current_user_id(request), kind, file, service)
 
 
-async def media_file(request: Request, media_id: int, service: FlowService) -> FileResponse:
+async def media_file(request: Request, media_id: str, service: FlowService) -> FileResponse:
     return media.file_response(await service.owned_media(current_user_id(request), media_id))
 
 

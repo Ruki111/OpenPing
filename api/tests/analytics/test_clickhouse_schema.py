@@ -7,8 +7,11 @@ from app.core import clickhouse
 from app.repositories import reports
 from app.core.settings import settings
 
+# IDs: a broadcast and its contacts.
+B, C3, C4, C5 = (f"00000000-0000-7000-8000-{n:012d}" for n in (2, 3, 4, 5))
+
 ROW = {
-    "broadcast_id": 2, "contact_id": 3, "phone_number_id": "pnid",
+    "broadcast_id": B, "contact_id": C3, "phone_number_id": "pnid",
     "message_id": "wamid.test", "status": "DELIVERED", "status_rank": 3, "source": "webhook",
     "event_ts": "2026-10-19 10:00:00.000", "received_ts": "2026-10-19 10:00:01.000",
     "error_code": None, "error": None, "pricing_category": None,
@@ -60,23 +63,23 @@ async def main() -> None:
     later = {**ROW, "status": "READ", "status_rank": 4, "event_ts": "2026-10-19 10:05:00.000"}
     late_sent = {**ROW, "status": "SENT", "status_rank": 1, "event_ts": "2026-10-19 09:59:00.000"}
     await clickhouse.insert("message_events", [later, late_sent])
-    assert await reports.counts([2]) == {2: {"READ": 1}}
+    assert await reports.counts([B]) == {B: {"READ": 1}}
     # An UNKNOWN never outranks anything, and is counted when it's all there is.
-    unknown = {**ROW, "contact_id": 4, "status": "UNKNOWN", "status_rank": 0, "message_id": None}
+    unknown = {**ROW, "contact_id": C4, "status": "UNKNOWN", "status_rank": 0, "message_id": None}
     await clickhouse.insert("message_events", [unknown, {**ROW, "status": "UNKNOWN", "status_rank": 0}])
-    assert await reports.counts([2]) == {2: {"READ": 1, "IN_FLIGHT": 1}}
-    assert await reports.unknown_contacts(2, limit=10) == [4]
+    assert await reports.counts([B]) == {B: {"READ": 1, "IN_FLIGHT": 1}}
+    assert await reports.unknown_contacts(B, limit=10) == [C4]
     # An ancient Meta timestamp must not expire the row: retention is by
     # receive time.
-    await clickhouse.insert("message_events", [{**ROW, "contact_id": 5, "event_ts": "1970-01-01 00:00:01.000"}])
-    assert await scalar("SELECT count() FROM message_events WHERE contact_id = 5") == "1"
+    await clickhouse.insert("message_events", [{**ROW, "contact_id": C5, "event_ts": "1970-01-01 00:00:01.000"}])
+    assert await scalar(f"SELECT count() FROM message_events WHERE contact_id = '{C5}'") == "1"
 
-    # Statuses without callback data share broadcast 0: different messages
+    # Statuses without callback data share broadcast "": different messages
     # with the same status and time must stay apart.
-    stray = {**ROW, "broadcast_id": 0, "contact_id": 0}
+    stray = {**ROW, "broadcast_id": "", "contact_id": ""}
     await clickhouse.insert("message_events", [stray, {**stray, "message_id": "wamid.other"}])
     await clickhouse.execute("OPTIMIZE TABLE message_events FINAL")
-    assert await scalar("SELECT count() FROM message_events WHERE broadcast_id = 0") == "2"
+    assert await scalar("SELECT count() FROM message_events WHERE broadcast_id = ''") == "2"
 
     # ClickHouse down must not stop the API from starting.
     real_url = settings.clickhouse_url

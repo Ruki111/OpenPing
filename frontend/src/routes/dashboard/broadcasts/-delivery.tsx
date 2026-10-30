@@ -3,7 +3,7 @@
 export type Counts = Record<string, number>;
 
 export type Broadcast = {
-  id: number;
+  id: string;
   name: string;
   template_name: string;
   category: string;

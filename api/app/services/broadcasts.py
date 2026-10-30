@@ -91,7 +91,7 @@ def delivery_outcome(counts: dict[str, int]) -> str:
     return "SKIPPED" if counts.get("SKIPPED") else "PENDING"
 
 
-async def dashboard_counts(broadcasts: list[Broadcast]) -> dict[int, dict]:
+async def dashboard_counts(broadcasts: list[Broadcast]) -> dict[str, dict]:
     """Derive recipient counts from strongest ClickHouse events; return empty counts during an
     outage."""
     if not broadcasts:
@@ -105,7 +105,7 @@ async def dashboard_counts(broadcasts: list[Broadcast]) -> dict[int, dict]:
 
 
 @asynccontextmanager
-async def clickhouse_or_503(broadcast_id: int):
+async def clickhouse_or_503(broadcast_id: str):
     try:
         yield
     except (httpx.HTTPError, RuntimeError) as error:
@@ -170,11 +170,11 @@ class BroadcastService:
         self.uploads = uploads
         self.messages = messages
 
-    async def scopes(self, ids: set[int]) -> dict[int, tuple]:
+    async def scopes(self, ids: set[str]) -> dict[str, tuple]:
         """broadcast id -> (waba_id, phone_number_id), for matching webhook statuses."""
         return await self.repo.scopes(ids) if ids else {}
 
-    async def owned(self, broadcast_id: int, owner_id: int) -> Broadcast:
+    async def owned(self, broadcast_id: str, owner_id: str) -> Broadcast:
         """Fetch a user-owned broadcast; another user's broadcast returns 404."""
         broadcast = await self.repo.get(broadcast_id)
         if broadcast is None or broadcast.owner_id != owner_id:
@@ -234,7 +234,7 @@ class BroadcastService:
         }
 
     async def _sendable_template(
-        self, template_id: int, waba_id: str | None, variables: dict, columns=()
+        self, template_id: str, waba_id: str | None, variables: dict, columns=()
     ) -> Template:
         """Validate sendability and variables for both real and test sends; raise 4xx on rejection."""
         template = await self.templates.get_scoped(template_id, waba_id)
@@ -260,7 +260,7 @@ class BroadcastService:
             )
         return template
 
-    async def _created_by(self, owner_id: int, key: str) -> dict | None:
+    async def _created_by(self, owner_id: str, key: str) -> dict | None:
         """The broadcast an earlier request with this Idempotency-Key created."""
         broadcast = await self.repo.find_by_request_key(owner_id, key)
         if broadcast is None:
@@ -273,7 +273,7 @@ class BroadcastService:
             "skipped": 0,
         }
 
-    async def _opted_out_count(self, waba_id: str, upload_id: int | None, contact_ids: list[int],
+    async def _opted_out_count(self, waba_id: str, upload_id: str | None, contact_ids: list[str],
                                *, marketing: bool) -> int:
         """How many of the upload's contacts (or of `contact_ids`) opted out."""
         opted = await self.contacts.opted_out_contact_ids(waba_id, marketing=marketing)
@@ -281,7 +281,7 @@ class BroadcastService:
             return len(set(opted) & set(contact_ids))
         return sum([len(await audience.members(upload_id, opted[i:i + 10_000])) for i in range(0, len(opted), 10_000)])
 
-    async def _selection_upload(self, owner_id: int, contact_ids: list[int]) -> tuple[Upload, list[Contact]]:
+    async def _selection_upload(self, owner_id: str, contact_ids: list[str]) -> tuple[Upload, list[Contact]]:
         """Represent hand-picked contacts as an upload, preserving contact.name; write its audience
         after creation is assured."""
         contacts = [c for c in await self.contacts.get_many(contact_ids) if phone_digits(c.phone)]
@@ -296,7 +296,7 @@ class BroadcastService:
         ))
         return upload, contacts
 
-    async def create(self, owner_id: int, body: BroadcastCreate, key: str | None) -> dict:
+    async def create(self, owner_id: str, body: BroadcastCreate, key: str | None) -> dict:
         if key and len(key) > 200:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Idempotency-Key is too long")
         if key and (earlier := await self._created_by(owner_id, key)):
@@ -484,11 +484,11 @@ class BroadcastService:
             )
         return {"message": f"Test sent to {contact.name}", "message_id": message_id}
 
-    async def list_page(self, owner_id: int, offset: int, limit: int) -> tuple[list[Broadcast], int]:
+    async def list_page(self, owner_id: str, offset: int, limit: int) -> tuple[list[Broadcast], int]:
         return await self.repo.list_page(owner_id, offset, limit)
 
     async def recipients(
-        self, broadcast: Broadcast, *, limit: int, offset: int = 0, after_id: int = 0
+        self, broadcast: Broadcast, *, limit: int, offset: int = 0, after_id: str = ""
     ) -> list[dict]:
         """A page of the broadcast's contacts, in send order, each with its status
         from ClickHouse. Contacts with no row yet are PENDING."""
@@ -522,7 +522,7 @@ class BroadcastService:
             for fields, contact in page
         ]
 
-    async def _set_status(self, owner_id: int, broadcast_id: int, new_status: str, allowed: tuple[str, ...]) -> dict:
+    async def _set_status(self, owner_id: str, broadcast_id: str, new_status: str, allowed: tuple[str, ...]) -> dict:
         """Conditionally pause/cancel, then tell the broadcast's workflow; sending stops after the
         current chunk."""
         broadcast = await self.owned(broadcast_id, owner_id)
@@ -539,13 +539,13 @@ class BroadcastService:
         await signal_broadcast(broadcast_id, "pause" if new_status == "PAUSED" else "cancel")
         return {"message": f"Broadcast {new_status.lower()}", "status": new_status}
 
-    async def pause(self, owner_id: int, broadcast_id: int) -> dict:
+    async def pause(self, owner_id: str, broadcast_id: str) -> dict:
         return await self._set_status(owner_id, broadcast_id, "PAUSED", _PAUSABLE)
 
-    async def cancel(self, owner_id: int, broadcast_id: int) -> dict:
+    async def cancel(self, owner_id: str, broadcast_id: str) -> dict:
         return await self._set_status(owner_id, broadcast_id, "CANCELLED", _CANCELLABLE)
 
-    async def retry(self, owner_id: int, broadcast_id: int, include_unknown: bool = False) -> dict:
+    async def retry(self, owner_id: str, broadcast_id: str, include_unknown: bool = False) -> dict:
         """Resume retries and untaken contacts; only include_unknown explicitly permits resending
         uncertain outcomes."""
         broadcast = await self.owned(broadcast_id, owner_id)

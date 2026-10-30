@@ -211,7 +211,7 @@ resume endpoints just before they signal it.
 | --- | --- |
 | Temporal (its own PostgreSQL, `temporal-postgres`) | The workflow: its timers, where it is in the loop, pause/cancel flags, step retries |
 | `broadcasts.status`, `run_after`, `completed_at` | What the UI shows |
-| `broadcasts.taken_through` | The last contact ID taken from the upload |
+| `broadcasts.taken_through` | The last contact ID taken from the upload; an upload is sent in contact ID (UUID) order, `""` before the first |
 | `broadcasts.in_flight` | The chunk being sent; whatever a crash leaves here becomes UNKNOWN, never resent |
 | `broadcasts.retry` | Contacts to send again first: rate-limited, refused for an account reason, or cut off by shutdown |
 

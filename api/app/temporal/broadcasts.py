@@ -9,7 +9,7 @@ from app.temporal.client import FLOW_TASK_QUEUE, get_client
 logger = logging.getLogger(__name__)
 
 
-async def start_broadcast(broadcast_id: int, *, resume: bool = False) -> bool:
+async def start_broadcast(broadcast_id: str, *, resume: bool = False) -> bool:
     """Start the broadcast's workflow; a no-op while it runs, unless resume wakes it. Never raises:
     the worker's sweep starts every unfinished broadcast, so one that missed this still runs."""
     try:
@@ -24,7 +24,7 @@ async def start_broadcast(broadcast_id: int, *, resume: bool = False) -> bool:
         return False
 
 
-async def signal_broadcast(broadcast_id: int, signal: str) -> bool:
+async def signal_broadcast(broadcast_id: str, signal: str) -> bool:
     """Send pause/cancel to a running broadcast. False if it has no running workflow."""
     try:
         client = await get_client()

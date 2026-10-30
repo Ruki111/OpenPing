@@ -110,7 +110,7 @@ class _Run:
     semaphore: asyncio.Semaphore
     limiter: pacing.RateLimiter
     # Contacts whose request reached the network: Meta may have them.
-    started: set[int] = field(default_factory=set)
+    started: set[str] = field(default_factory=set)
 
 
 def _marketing(run: _Run) -> bool:
@@ -128,7 +128,7 @@ def _is_unknown_outcome(error: "whatsapp.MetaApiError") -> bool:
     return error.code is None or error.status_code in _UNKNOWN_OUTCOME_HTTP
 
 
-def _event(broadcast: Broadcast, contact_id: int, status: str, *, message_id=None,
+def _event(broadcast: Broadcast, contact_id: str, status: str, *, message_id=None,
            error_code=None, error=None, text=None) -> dict:
     """A message_events row for something the sender did."""
     now = utcnow()
@@ -208,7 +208,7 @@ async def _send_one(run: _Run, target: _Target) -> None:
     )
 
 
-async def _queue_reminder(session: AsyncSession, parent_id: int) -> None:
+async def _queue_reminder(session: AsyncSession, parent_id: str) -> None:
     """Queue the parent's reminder as its own broadcast, REMINDER_DELAY from now, to the same
     upload. Its sender skips whoever replied or never got the first message."""
     repo = BroadcastRepository(session)
@@ -285,7 +285,7 @@ async def _record(rows: list[dict], *, patience: timedelta | None = None) -> boo
             delay = min(delay * 2, 60)
 
 
-async def _load(session: AsyncSession, upload_id: int, *, after: int = 0, ids: list[int] | None = None, limit: int = _CHUNK):
+async def _load(session: AsyncSession, upload_id: str, *, after: str = "", ids: list[str] | None = None, limit: int = _CHUNK):
     """Load the next limit contacts after after, or exact ids, joining Redis upload fields with
     PostgreSQL contacts."""
     if ids is None:
@@ -337,7 +337,7 @@ async def _send_and_record(run: _Run, targets: list[_Target]) -> bool:
 async def _skip_rest(session: AsyncSession, broadcast: Broadcast) -> bool:
     """Record everyone not yet sent as SKIPPED: over Meta's daily limit. False if ClickHouse
     fails; stops quietly if the broadcast was paused or cancelled."""
-    def skipped(ids: list[int]) -> list[dict]:
+    def skipped(ids: list[str]) -> list[dict]:
         return [_event(broadcast, i, "SKIPPED", error="Not sent: over Meta's daily messaging limit") for i in ids]
 
     repo = BroadcastRepository(session)
@@ -376,7 +376,7 @@ async def _recover(session: AsyncSession, broadcast: Broadcast) -> bool:
     return True
 
 
-async def _hand_back(broadcast: Broadcast, targets: list[_Target], ids: list[int], started: set[int]) -> None:
+async def _hand_back(broadcast: Broadcast, targets: list[_Target], ids: list[str], started: set[str]) -> None:
     """A chunk cut off by shutdown: keep known results, retry unstarted sends, and mark interrupted
     requests UNKNOWN. The step is retried on the next worker."""
     rows, again = [], []
@@ -400,14 +400,14 @@ async def _hand_back(broadcast: Broadcast, targets: list[_Target], ids: list[int
 _TERMINAL = ("COMPLETED", "FAILED", "CANCELLED")
 
 
-async def due_in(broadcast_id: int) -> float:
+async def due_in(broadcast_id: str) -> float:
     """Seconds until the broadcast may start (its schedule, or a reminder's delay); 0 if due."""
     async with AsyncSession(engine) as session:
         broadcast = await BroadcastRepository(session).get(broadcast_id)
     return max(0.0, (broadcast.run_after - utcnow()).total_seconds()) if broadcast else 0.0
 
 
-async def prepare(broadcast_id: int) -> str | None:
+async def prepare(broadcast_id: str) -> str | None:
     """Why the broadcast can't send, or None. Checked on every (re)start, not only at create: a
     scheduled broadcast can outlive its template's approval or the connection. Raises while
     ClickHouse or Redis is down, so Temporal retries."""
@@ -450,7 +450,7 @@ async def prepare(broadcast_id: int) -> str | None:
     return None
 
 
-async def check_allowance(broadcast_id: int) -> tuple[str, int | None]:
+async def check_allowance(broadcast_id: str) -> tuple[str, int | None]:
     """("ok", budget) to send, budget None meaning no cap; ("wait", None) until today's allowance
     has room; ("over", None) if the broadcast exceeds Meta's full daily limit."""
     async with AsyncSession(engine) as session:
@@ -472,7 +472,7 @@ async def check_allowance(broadcast_id: int) -> tuple[str, int | None]:
     return "ok", None
 
 
-async def send_chunk(broadcast_id: int, budget: int | None) -> tuple:
+async def send_chunk(broadcast_id: str, budget: int | None) -> tuple:
     """Send the next chunk under the number's sender turn. Returns (outcome, counted), plus the
     pause reason for "account": outcome is "more", "done", "busy" (the number is held),
     "throttled", "account", or "paused"/"cancelled" when the row says an operator stopped it;
@@ -497,7 +497,7 @@ async def send_chunk(broadcast_id: int, budget: int | None) -> tuple:
             return await _send_chunk(session, broadcast_id, number, budget)
 
 
-async def _send_chunk(session: AsyncSession, broadcast_id: int, number: str, budget: int | None) -> tuple:
+async def _send_chunk(session: AsyncSession, broadcast_id: str, number: str, budget: int | None) -> tuple:
     repo = BroadcastRepository(session)
     broadcast = await repo.get(broadcast_id)
     if broadcast.in_flight:
@@ -552,7 +552,7 @@ async def _send_chunk(session: AsyncSession, broadcast_id: int, number: str, bud
         raise
 
 
-async def _send_taken(session: AsyncSession, run: _Run, targets: list[_Target], ids: list[int], number: str) -> tuple:
+async def _send_taken(session: AsyncSession, run: _Run, targets: list[_Target], ids: list[str], number: str) -> tuple:
     broadcast, broadcast_id = run.broadcast, run.broadcast.id
     repo = BroadcastRepository(session)
     # Checked per chunk, not only at create: a scheduled broadcast can sit for days, and a STOP in
@@ -606,7 +606,7 @@ async def _stopped(session: AsyncSession, broadcast: Broadcast) -> str | None:
     return broadcast.status.lower() if broadcast.status in ("PAUSED", "CANCELLED") else None
 
 
-async def save_status(broadcast_id: int, status: str, reason: str | None = None, wait: float | None = None) -> None:
+async def save_status(broadcast_id: str, status: str, reason: str | None = None, wait: float | None = None) -> None:
     """The workflow's status and why, for the UI. wait: seconds until a WAITING broadcast retries. A
     cancelled broadcast stays cancelled, and an in-progress status never replaces a pause: Resume
     sets QUEUED before it wakes the workflow."""
@@ -622,7 +622,7 @@ async def save_status(broadcast_id: int, status: str, reason: str | None = None,
         await BroadcastRepository(session).set_status_unless(broadcast_id, keep, values)
 
 
-async def complete(broadcast_id: int) -> int | None:
+async def complete(broadcast_id: str) -> str | None:
     """Mark the broadcast COMPLETED and queue its reminder in the same transaction. Returns the
     reminder's id while it is still waiting to start, for its workflow."""
     async with AsyncSession(engine) as session:

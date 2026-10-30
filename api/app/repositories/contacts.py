@@ -13,7 +13,7 @@ _SORTABLE = {"id": Contact.id, "name": Contact.name}
 # Contacts opted out of this WABA's broadcasts. ponytail: all of them, then
 # checked against the upload; fine while opt-outs number in the thousands.
 _OPTED_OUT_IDS = text("""
-    SELECT c.id FROM opt_outs o JOIN contacts c ON c.phone_digits = o.phone
+    SELECT c.id::text FROM opt_outs o JOIN contacts c ON c.phone_digits = o.phone
     WHERE o.waba_id = :waba AND (o.suppressed OR (:marketing AND o.marketing_stopped))
 """)
 
@@ -25,7 +25,7 @@ class ContactRepository:
     async def commit(self) -> None:
         await self.session.commit()
 
-    async def get(self, contact_id: int) -> Contact | None:
+    async def get(self, contact_id: str) -> Contact | None:
         return await self.session.get(Contact, contact_id)
 
     async def get_by_phone_digits(self, digits: str) -> Contact:
@@ -34,7 +34,7 @@ class ContactRepository:
     async def find_by_phone_digits(self, digits: str) -> Contact | None:
         return (await self.session.exec(select(Contact).where(Contact.phone_digits == digits))).first()
 
-    async def insert_phone_if_absent(self, name: str, phone: dict, created_by: int) -> None:
+    async def insert_phone_if_absent(self, name: str, phone: dict, created_by: str) -> None:
         await self.session.execute(
             insert(Contact).values(name=name, phone=phone, created_by=created_by).on_conflict_do_nothing()
         )
@@ -54,7 +54,7 @@ class ContactRepository:
     def add_opt_out(self, row: OptOut) -> None:
         self.session.add(row)
 
-    async def get_many(self, ids: list[int]) -> list[Contact]:
+    async def get_many(self, ids: list[str]) -> list[Contact]:
         return list((await self.session.exec(select(Contact).where(Contact.id.in_(ids)).order_by(Contact.id))).all())
 
     async def opted_out(self, waba_id: str | None, phones: list[str], *, marketing: bool) -> dict[str, bool]:
@@ -64,10 +64,10 @@ class ContactRepository:
                 OptOut.waba_id == waba_id, OptOut.phone.in_(phones), blocks(marketing))
         )).all())
 
-    async def opted_out_contact_ids(self, waba_id: str | None, *, marketing: bool) -> list[int]:
+    async def opted_out_contact_ids(self, waba_id: str | None, *, marketing: bool) -> list[str]:
         return list((await self.session.execute(_OPTED_OUT_IDS, {"waba": waba_id, "marketing": marketing})).scalars().all())
 
-    async def ids_by_phone_digits(self, digits: set[str]) -> dict[str, int]:
+    async def ids_by_phone_digits(self, digits: set[str]) -> dict[str, str]:
         return dict(
             (await self.session.execute(
                 select(Contact.phone_digits, Contact.id).where(Contact.phone_digits.in_(digits))
@@ -133,7 +133,7 @@ class ContactRepository:
             .values(suppressed=False)
         )
 
-    async def insert_new(self, rows: list[dict], created_by: int) -> list[int]:
+    async def insert_new(self, rows: list[dict], created_by: str) -> list[str]:
         """Return IDs of newly inserted numbers; preserve existing contacts and sort inserts to
         prevent concurrent deadlocks."""
         rows = sorted(rows, key=lambda row: phone_digits(row["phone"]))

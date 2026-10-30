@@ -18,7 +18,7 @@ _TIER = re.compile(r"TIER_(\d+)(K?)")
 _USED = """
     SELECT uniqExact(identity) FROM (
         SELECT concat('contact:', toString(contact_id)) AS identity FROM message_events
-        WHERE status = 'ACCEPTED' AND broadcast_id != 0 AND received_ts > now64(3) - INTERVAL 24 HOUR
+        WHERE status = 'ACCEPTED' AND broadcast_id != '' AND received_ts > now64(3) - INTERVAL 24 HOUR
         UNION ALL
         SELECT if(isNotNull(contact_id), concat('contact:', toString(assumeNotNull(contact_id))), concat('phone:', destination)) AS identity
         FROM inbox_template_usage WHERE waba_id = {waba:String} AND created_at > now64(3) - INTERVAL 24 HOUR

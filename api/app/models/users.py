@@ -4,6 +4,8 @@ from sqlalchemy import Column
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
 
+from app.models.ids import id_field, ref
+
 
 class Address(SQLModel):
     country: str
@@ -20,7 +22,7 @@ class PhoneNumber(SQLModel):
 class User(SQLModel, table=True):
     __tablename__ = "users"
 
-    id: Optional[int] = Field(default=None, primary_key=True)
+    id: str = id_field()
     first_name: str
     last_name: str
     # JSON as stored ({country_code, number} and Address's fields): rows load these as dicts, and
@@ -31,8 +33,6 @@ class User(SQLModel, table=True):
     org_website: Optional[str] = None
     email: str = Field(unique=True, index=True)
     password: str
-    aws_credentials_id: Optional[int] = Field(
-        default=None, foreign_key="aws_credentials.id"
-    )
+    aws_credentials_id: Optional[str] = ref("aws_credentials", default=None)
     email_verified: bool = Field(default=False)
     phone_verified: bool = Field(default=False)

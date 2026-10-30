@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, File, Query, Request, UploadFile, status
 from sqlmodel.ext.asyncio.session import AsyncSession
 
+from app.models.ids import Id
 from app.core.db import get_session
 from app.controllers import flows as controller
 from app.utils import flow_media as media
@@ -68,19 +69,19 @@ async def upload_media(
 
 
 @router.get("/media/{media_id}/file")
-async def media_file(request: Request, media_id: int, service: FlowService = Depends(get_flow_service)):
+async def media_file(request: Request, media_id: Id, service: FlowService = Depends(get_flow_service)):
     return await controller.media_file(request, media_id, service)
 
 
 @router.get("/{flow_id}")
-async def get_flow(request: Request, flow_id: int, service: FlowService = Depends(get_flow_service)):
+async def get_flow(request: Request, flow_id: Id, service: FlowService = Depends(get_flow_service)):
     return await controller.get_flow(request, service, flow_id)
 
 
 @router.patch("/{flow_id}")
 async def update_flow(
     request: Request,
-    flow_id: int,
+    flow_id: Id,
     body: FlowWorkflowUpdate,
     service: FlowService = Depends(get_flow_service),
 ):
@@ -88,5 +89,5 @@ async def update_flow(
 
 
 @router.delete("/{flow_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_flow(request: Request, flow_id: int, service: FlowService = Depends(get_flow_service)):
+async def delete_flow(request: Request, flow_id: Id, service: FlowService = Depends(get_flow_service)):
     await controller.delete_flow(request, flow_id, service)

@@ -3,6 +3,7 @@ calls these; controller.py only takes the signed request in."""
 
 import logging
 from datetime import datetime, timezone
+from uuid import UUID
 
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -102,14 +103,14 @@ async def _fetch_components(meta_template_id: str) -> dict | None:
         return None
 
 
-def _callback(entry: dict) -> tuple[int, int]:
+def _callback(entry: dict) -> tuple[str, str]:
     """(broadcast_id, contact_id) from the callback data the sender set, or
-    (0, 0) for a message OpenPing didn't send from a broadcast."""
+    ("", "") for a message OpenPing didn't send from a broadcast."""
     try:
         broadcast_id, contact_id = str(entry["biz_opaque_callback_data"]).split(":")
-        return int(broadcast_id), int(contact_id)
+        return str(UUID(broadcast_id)), str(UUID(contact_id))
     except (KeyError, ValueError):
-        return 0, 0
+        return "", ""
 
 
 def _status_row(entry: dict, raw: str, phone_number_id: str) -> dict:
@@ -158,7 +159,7 @@ def _status_rows(value: dict) -> list[dict]:
 
 
 async def _own_broadcasts(session: AsyncSession, rows: list[dict]) -> list[dict]:
-    """Match callback statuses to the broadcast's WABA; mismatches belong to broadcast 0 despite
+    """Match callback statuses to the broadcast's WABA; mismatches belong to no broadcast ("") despite
     matching callback IDs."""
     owners = await broadcast_service_for(session).scopes({row["broadcast_id"] for row in rows if row["broadcast_id"]})
     checked = []
@@ -167,7 +168,7 @@ async def _own_broadcasts(session: AsyncSession, rows: list[dict]) -> list[dict]
         owner = owners.get(row["broadcast_id"])
         if row["broadcast_id"] and (not owner or owner[0] != (waba or settings.meta_waba_id)
                                     or (owner[1] and owner[1] != row["phone_number_id"])):
-            row = {**row, "broadcast_id": 0, "contact_id": 0}
+            row = {**row, "broadcast_id": "", "contact_id": ""}
         checked.append(row)
     return checked
 

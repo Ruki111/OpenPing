@@ -3,7 +3,7 @@ import { redirect } from "@tanstack/react-router"
 import { API } from "@/lib/api"
 
 export type MeUser = {
-  id: number
+  id: string
   email: string
   first_name?: string
   last_name?: string

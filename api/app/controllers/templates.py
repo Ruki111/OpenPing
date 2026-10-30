@@ -38,12 +38,12 @@ async def sync_templates(service: TemplateService) -> dict:
     }
 
 
-async def delete_template(template_id: int, service: TemplateService) -> dict:
+async def delete_template(template_id: str, service: TemplateService) -> dict:
     deleted = await service.delete(template_id)
     return {"message": "Template deleted" if deleted else "Template is already deleted"}
 
 
-async def update_template(template_id: int, body: TemplateCreate, service: TemplateService) -> dict:
+async def update_template(template_id: str, body: TemplateCreate, service: TemplateService) -> dict:
     template, submitted = await service.update(template_id, body)
     return {
         "message": (

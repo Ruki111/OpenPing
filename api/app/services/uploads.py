@@ -12,12 +12,12 @@ class UploadService:
     def __init__(self, repo: UploadRepository):
         self.repo = repo
 
-    async def create(self, file_name: str, uploaded_by: int, columns: list[str]) -> Upload:
+    async def create(self, file_name: str, uploaded_by: str, columns: list[str]) -> Upload:
         return await self.repo.create(
             Upload(file_name=file_name, uploaded_by=uploaded_by, columns=columns)
         )
 
-    async def get_for_update(self, upload_id: int) -> Upload | None:
+    async def get_for_update(self, upload_id: str) -> Upload | None:
         """Row-locked until the caller's transaction ends."""
         return await self.repo.get_for_update(upload_id)
 
@@ -33,7 +33,7 @@ class UploadService:
         """Every upload, newest first. Shared by all users, like contacts."""
         return await self.repo.list_uploads(offset, limit)
 
-    async def get(self, upload_id: int) -> Upload | None:
+    async def get(self, upload_id: str) -> Upload | None:
         return await self.repo.get(upload_id)
 
 

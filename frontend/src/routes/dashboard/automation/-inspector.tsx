@@ -20,7 +20,7 @@ type Props = {
   catalog: Catalog
   templates: Template[]
   problems: Map<string, string>
-  media: Map<number, Media>
+  media: Map<string, Media>
   onMedia: (files: Media[]) => void
   onChange: (properties: Record<string, unknown>) => void
   onDelete: () => void

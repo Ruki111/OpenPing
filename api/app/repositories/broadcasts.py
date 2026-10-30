@@ -53,29 +53,29 @@ class BroadcastRepository:
     def add(self, broadcast: Broadcast) -> None:
         self.session.add(broadcast)
 
-    async def get(self, broadcast_id: int) -> Broadcast | None:
+    async def get(self, broadcast_id: str) -> Broadcast | None:
         return await self.session.get(Broadcast, broadcast_id)
 
-    async def get_fresh(self, broadcast_id: int) -> Broadcast:
+    async def get_fresh(self, broadcast_id: str) -> Broadcast:
         return (await self.session.exec(
             select(Broadcast).where(Broadcast.id == broadcast_id).execution_options(populate_existing=True))).one()
 
-    async def find_by_request_key(self, owner_id: int, key: str) -> Broadcast | None:
+    async def find_by_request_key(self, owner_id: str, key: str) -> Broadcast | None:
         return (await self.session.exec(
             select(Broadcast).where(Broadcast.owner_id == owner_id, Broadcast.request_key == key))).first()
 
-    async def list_page(self, owner_id: int, offset: int, limit: int) -> tuple[list[Broadcast], int]:
+    async def list_page(self, owner_id: str, offset: int, limit: int) -> tuple[list[Broadcast], int]:
         query = select(Broadcast).where(Broadcast.owner_id == owner_id)
         total = (await self.session.exec(select(func.count()).select_from(query.subquery()))).one()
-        rows = (await self.session.exec(query.order_by(Broadcast.id.desc()).offset(offset).limit(limit))).all()
+        rows = (await self.session.exec(query.order_by(Broadcast.created_at.desc(), Broadcast.id.desc()).offset(offset).limit(limit))).all()
         return list(rows), total
 
-    async def scopes(self, ids: set[int]) -> dict[int, tuple]:
+    async def scopes(self, ids: set[str]) -> dict[str, tuple]:
         """broadcast id -> (waba_id, phone_number_id)."""
         return {bid: (waba, number) for bid, waba, number in (await self.session.exec(
             select(Broadcast.id, Broadcast.waba_id, Broadcast.phone_number_id).where(Broadcast.id.in_(ids)))).all()}
 
-    async def unfinished_ids(self) -> list[int]:
+    async def unfinished_ids(self) -> list[str]:
         return list((await self.session.exec(
             select(Broadcast.id).where(Broadcast.status.in_(("QUEUED", "SENDING", "WAITING"))))).all())
 
@@ -88,20 +88,20 @@ class BroadcastRepository:
             ).distinct()
         )).all())
 
-    async def set_status_if(self, broadcast_id: int, allowed: tuple[str, ...], values: dict) -> bool:
+    async def set_status_if(self, broadcast_id: str, allowed: tuple[str, ...], values: dict) -> bool:
         """Commits. False if the broadcast wasn't in an allowed status."""
         result = await self.session.execute(
             update(Broadcast).where(Broadcast.id == broadcast_id, Broadcast.status.in_(allowed)).values(**values))
         await self.session.commit()
         return bool(result.rowcount)
 
-    async def set_status_unless(self, broadcast_id: int, keep: tuple[str, ...], values: dict) -> None:
+    async def set_status_unless(self, broadcast_id: str, keep: tuple[str, ...], values: dict) -> None:
         """Commits. Leaves a broadcast in a `keep` status alone."""
         await self.session.execute(
             update(Broadcast).where(Broadcast.id == broadcast_id, Broadcast.status.not_in(keep)).values(**values))
         await self.session.commit()
 
-    async def complete(self, broadcast_id: int) -> bool:
+    async def complete(self, broadcast_id: str) -> bool:
         """COMPLETED unless cancelled; uncommitted. False if it was cancelled."""
         return (await self.session.execute(
             update(Broadcast)
@@ -110,7 +110,7 @@ class BroadcastRepository:
             .returning(Broadcast.id)
         )).first() is not None
 
-    async def release_for_retry(self, broadcast_id: int, contact_ids: list[int]) -> None:
+    async def release_for_retry(self, broadcast_id: str, contact_ids: list[str]) -> None:
         await self.session.execute(
             text("UPDATE broadcasts SET retry = retry || CAST(:ids AS jsonb) WHERE id = :id AND status <> 'SENDING'"),
             {"ids": json.dumps(contact_ids), "id": broadcast_id},
@@ -118,18 +118,18 @@ class BroadcastRepository:
 
     # Reminders
 
-    async def has_reminder(self, parent_id: int) -> bool:
+    async def has_reminder(self, parent_id: str) -> bool:
         return (await self.session.exec(select(Broadcast.id).where(Broadcast.reminder_of == parent_id))).first() is not None
 
-    async def postpone_unstarted_reminder(self, parent_id: int, run_after: datetime) -> None:
+    async def postpone_unstarted_reminder(self, parent_id: str, run_after: datetime) -> None:
         await self.session.execute(
             update(Broadcast)
             .where(Broadcast.reminder_of == parent_id, Broadcast.status == "QUEUED",
-                   Broadcast.taken_through == 0, Broadcast.retry == [])
+                   Broadcast.taken_through == "", Broadcast.retry == [])
             .values(run_after=run_after, updated_at=utcnow())
         )
 
-    async def queued_reminder_id(self, parent_id: int) -> int | None:
+    async def queued_reminder_id(self, parent_id: str) -> str | None:
         return (await self.session.exec(select(Broadcast.id).where(
             Broadcast.reminder_of == parent_id, Broadcast.status == "QUEUED"))).first()
 
@@ -141,17 +141,17 @@ class BroadcastRepository:
         await self.session.commit()
         return bool(result.rowcount)
 
-    async def take_next(self, broadcast_id: int, old: int, new: int, ids: list[int]) -> bool:
+    async def take_next(self, broadcast_id: str, old: str, new: str, ids: list[str]) -> bool:
         return await self._cas(_TAKE_NEXT, id=broadcast_id, old=old, new=new, ids=ids)
 
-    async def take_retry(self, broadcast_id: int, ids: list[int]) -> bool:
+    async def take_retry(self, broadcast_id: str, ids: list[str]) -> bool:
         return await self._cas(_TAKE_RETRY, id=broadcast_id, ids=ids)
 
-    async def recorded(self, broadcast_id: int, ids: list[int], again: list[int]) -> bool:
+    async def recorded(self, broadcast_id: str, ids: list[str], again: list[str]) -> bool:
         return await self._cas(_RECORDED, id=broadcast_id, ids=ids, again=again)
 
-    async def skip_retry(self, broadcast_id: int, ids: list[int]) -> bool:
+    async def skip_retry(self, broadcast_id: str, ids: list[str]) -> bool:
         return await self._cas(_SKIP_RETRY, id=broadcast_id, ids=ids)
 
-    async def skip_next(self, broadcast_id: int, old: int, new: int) -> bool:
+    async def skip_next(self, broadcast_id: str, old: str, new: str) -> bool:
         return await self._cas(_SKIP_NEXT, id=broadcast_id, old=old, new=new)

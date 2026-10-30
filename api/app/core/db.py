@@ -64,9 +64,9 @@ _COLUMN_ADDITIONS = (
     # Replaced by status_reason, which the workflow writes with each status.
     "ALTER TABLE broadcasts DROP COLUMN IF EXISTS error",
     "ALTER TABLE broadcasts ADD COLUMN IF NOT EXISTS status_reason VARCHAR",
-    "ALTER TABLE broadcasts ADD COLUMN IF NOT EXISTS upload_id INTEGER REFERENCES uploads (id)",
+    "ALTER TABLE broadcasts ADD COLUMN IF NOT EXISTS upload_id UUID REFERENCES uploads (id)",
     "CREATE INDEX IF NOT EXISTS ix_broadcasts_upload_id ON broadcasts (upload_id)",
-    "ALTER TABLE broadcasts ADD COLUMN IF NOT EXISTS taken_through INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE broadcasts ADD COLUMN IF NOT EXISTS taken_through VARCHAR NOT NULL DEFAULT ''",
     "ALTER TABLE broadcasts ADD COLUMN IF NOT EXISTS in_flight JSONB NOT NULL DEFAULT '[]'",
     "ALTER TABLE broadcasts ADD COLUMN IF NOT EXISTS retry JSONB NOT NULL DEFAULT '[]'",
     "ALTER TABLE uploads ADD COLUMN IF NOT EXISTS columns JSONB NOT NULL DEFAULT '[]'",
@@ -99,7 +99,7 @@ _COLUMN_ADDITIONS = (
     # the oldest contact, which is kept exactly as it is.
     """
     WITH keep AS (
-        SELECT id, min(id) OVER (PARTITION BY phone_digits) AS kept
+        SELECT id, first_value(id) OVER (PARTITION BY phone_digits ORDER BY id) AS kept
         FROM contacts WHERE phone_digits <> ''
     )
     DELETE FROM contacts c USING keep WHERE c.id = keep.id AND keep.id <> keep.kept
@@ -124,9 +124,9 @@ _COLUMN_ADDITIONS = (
     # subtransaction for the same reason as uq_templates_meta_template_id below.
     "ALTER TABLE broadcasts ADD COLUMN IF NOT EXISTS request_key VARCHAR",
     # Reminder broadcasts: the parent names a follow-up template; the follow-up points back.
-    "ALTER TABLE broadcasts ADD COLUMN IF NOT EXISTS reminder_template_id INTEGER REFERENCES templates (id)",
+    "ALTER TABLE broadcasts ADD COLUMN IF NOT EXISTS reminder_template_id UUID REFERENCES templates (id)",
     "ALTER TABLE broadcasts ADD COLUMN IF NOT EXISTS reminder_variables JSONB",
-    "ALTER TABLE broadcasts ADD COLUMN IF NOT EXISTS reminder_of INTEGER REFERENCES broadcasts (id)",
+    "ALTER TABLE broadcasts ADD COLUMN IF NOT EXISTS reminder_of UUID REFERENCES broadcasts (id)",
     "CREATE INDEX IF NOT EXISTS ix_broadcasts_reminder_of ON broadcasts (reminder_of)",
     # A reminder looks up who replied by phone, a chunk at a time.
     "CREATE INDEX IF NOT EXISTS ix_inbox_conversation_phone ON inbox_conversations (waba_id, phone_number_id, phone)",
@@ -205,6 +205,10 @@ async def init_db() -> None:
     async with engine.begin() as conn:
         # Serialize create_all across processes; its existence check races.
         await conn.execute(text("SELECT pg_advisory_xact_lock(711946205)"))
+        # IDs became UUIDs with no migration: a database from before can't be upgraded in place.
+        if await conn.scalar(text("SELECT data_type FROM information_schema.columns "
+                                  "WHERE table_name = 'users' AND column_name = 'id'")) == "integer":
+            raise RuntimeError("This database has integer IDs; IDs are UUIDs now. Recreate it (and ClickHouse's tables).")
         await conn.run_sync(SQLModel.metadata.create_all)
         for statement in _COLUMN_ADDITIONS:
             await conn.execute(text(statement))

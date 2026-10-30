@@ -14,7 +14,7 @@ class ContactService:
     def __init__(self, repo: ContactRepository):
         self.repo = repo
 
-    async def get(self, contact_id: int) -> Contact | None:
+    async def get(self, contact_id: str) -> Contact | None:
         return await self.repo.get(contact_id)
 
     async def list_contacts(
@@ -52,12 +52,12 @@ class ContactService:
         await self.repo.commit()
         return True
 
-    async def insert_new(self, rows: list[dict], created_by: int) -> list[int]:
+    async def insert_new(self, rows: list[dict], created_by: str) -> list[str]:
         ids = await self.repo.insert_new(rows, created_by)
         await self.repo.commit()
         return ids
 
-    async def get_many(self, ids: list[int]) -> list[Contact]:
+    async def get_many(self, ids: list[str]) -> list[Contact]:
         """Ordered by id."""
         return await self.repo.get_many(ids)
 
@@ -65,16 +65,16 @@ class ContactService:
         """phone -> True if suppressed, False if only marketing-stopped; phones free to send are absent."""
         return await self.repo.opted_out(waba_id, phones, marketing=marketing)
 
-    async def opted_out_contact_ids(self, waba_id: str | None, *, marketing: bool) -> list[int]:
+    async def opted_out_contact_ids(self, waba_id: str | None, *, marketing: bool) -> list[str]:
         return await self.repo.opted_out_contact_ids(waba_id, marketing=marketing)
 
-    async def ids_by_phone_digits(self, digits: set[str]) -> dict[str, int]:
+    async def ids_by_phone_digits(self, digits: set[str]) -> dict[str, str]:
         return await self.repo.ids_by_phone_digits(digits)
 
     async def find_by_phone(self, digits: str) -> Contact | None:
         return await self.repo.find_by_phone_digits(digits)
 
-    async def get_or_create_by_phone(self, phone: str, name: str, actor: int | None) -> Contact | None:
+    async def get_or_create_by_phone(self, phone: str, name: str, actor: str | None) -> Contact | None:
         """The shared contact for these digits, created under actor if missing (None without one)."""
         contact = await self.repo.find_by_phone_digits(phone)
         if contact is None and actor:
@@ -128,7 +128,7 @@ class ContactService:
         row.marketing_stopped, row.marketing_at = stop, when
         self.repo.add_opt_out(row)
 
-    async def create(self, fields: dict, created_by: int) -> tuple[Contact, bool]:
+    async def create(self, fields: dict, created_by: str) -> tuple[Contact, bool]:
         created = await self.repo.insert_new([fields], created_by)
         await self.repo.commit()
         contact = await self.repo.get_by_phone_digits(phone_digits(fields["phone"]))

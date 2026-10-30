@@ -7,7 +7,7 @@ import { formatError } from "@/lib/api-error";
 import { Chip, Avatar, card, confirmAction } from "@/components/op";
 
 type Contact = {
-  id: number;
+  id: string;
   name: string;
   phone: { country_code: string; number: string };
   instagram_username: string | null;
@@ -114,7 +114,7 @@ export function ContactsTable({ refreshKey, initialSearch = "" }: { refreshKey?:
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(0);
   const [sortAsc, setSortAsc] = useState<boolean | null>(null);
-  const [picked, setPicked] = useState<Set<number>>(new Set());
+  const [picked, setPicked] = useState<Set<string>>(new Set());
   const [search, setSearch] = useState(initialSearch);
   const [debouncedSearch, setDebouncedSearch] = useState(initialSearch);
 

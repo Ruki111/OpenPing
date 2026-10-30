@@ -5,6 +5,8 @@ from sqlalchemy import Column, DateTime
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
 
+from app.models.ids import id_field, ref
+
 
 def utcnow() -> datetime:
     """Aware UTC. Every timestamp column here is TIMESTAMPTZ and would reject
@@ -15,14 +17,10 @@ def utcnow() -> datetime:
 class Template(SQLModel, table=True):
     __tablename__ = "templates"
 
-    id: Optional[int] = Field(default=None, primary_key=True)
+    id: str = id_field()
     # Metadata only — visibility is scoped by waba_id, not by owner. NULL for
     # templates imported from Meta, which have no local creator.
-    owner_id: Optional[int] = Field(
-        default=None,
-        foreign_key="users.id",
-        description="The user who submitted this template, if it originated here.",
-    )
+    owner_id: Optional[str] = ref("users", default=None, description="The user who submitted this template, if it originated here.")
     channel: str = Field(default="whatsapp", index=True)
     name: str = Field(index=True)
     category: str

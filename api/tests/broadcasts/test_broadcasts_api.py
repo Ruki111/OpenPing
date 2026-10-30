@@ -29,6 +29,7 @@ from sqlalchemy import text as sql_text
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.core.security import hash_password
+from app.models.ids import new_id
 from app.models.contacts import Contact
 from app.core.settings import settings
 from app.models.templates import Template, utcnow
@@ -1129,7 +1130,7 @@ async def reminder_flow(client, stub, template_id, fail) -> None:
 
     response = await client.post("/broadcasts", json={
         "name": "Reminder", "template_id": template_id, "contact_ids": SEEDED, "variables": VARIABLES,
-        "reminder_template_id": 999999999, "reminder_variables": VARIABLES})
+        "reminder_template_id": new_id(), "reminder_variables": VARIABLES})
     if response.status_code != 404:
         fail(f"an unknown reminder template should be 404, got {response.status_code}")
 

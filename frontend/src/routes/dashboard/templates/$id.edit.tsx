@@ -27,7 +27,7 @@ function EditTemplatePage() {
         const data = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error(formatError(data.detail, "Could not load template"));
         const template = (data.templates ?? []).find(
-          (t: { id: number }) => String(t.id) === id,
+          (t: { id: string }) => String(t.id) === id,
         ) as StoredTemplate | undefined;
         if (!template) throw new Error("Template not found");
         hydrate(template);
