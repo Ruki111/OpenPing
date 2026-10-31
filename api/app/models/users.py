@@ -33,6 +33,5 @@ class User(SQLModel, table=True):
     org_website: Optional[str] = None
     email: str = Field(unique=True, index=True)
     password: str
-    aws_credentials_id: Optional[str] = ref("aws_credentials", default=None)
     email_verified: bool = Field(default=False)
     phone_verified: bool = Field(default=False)
