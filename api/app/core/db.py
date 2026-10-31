@@ -142,6 +142,9 @@ _COLUMN_ADDITIONS = (
     # No roles: every user is the workspace admin. Dropping the column drops its foreign key.
     "ALTER TABLE users DROP COLUMN IF EXISTS role_id",
     "DROP TABLE IF EXISTS roles",
+    # AWS credentials were never used. Dropping the column drops its foreign key.
+    "ALTER TABLE users DROP COLUMN IF EXISTS aws_credentials_id",
+    "DROP TABLE IF EXISTS aws_credentials",
     # Delivery statuses live only in ClickHouse now.
     "DROP TABLE IF EXISTS delivery_receipts",
     # Templates imported from Meta have no local creator, and visibility is
@@ -188,7 +191,6 @@ _COLUMN_ADDITIONS = (
 def load_models() -> None:
     """Register every table with SQLModel.metadata. Needed before create_all, and in any process
     that inserts rows, so foreign keys to tables it never imports (users) resolve."""
-    from app.models import aws_credentials as aws_credentials_model  # noqa: F401
     from app.models import broadcasts as broadcasts_model  # noqa: F401
     from app.models import contacts as contacts_model  # noqa: F401
     from app.models import flows as flow_workflow_model  # noqa: F401
