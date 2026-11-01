@@ -76,8 +76,9 @@ function Attachment({ media }: { media: NonNullable<Message["media"]> }) {
   const [error, setError] = useState("");
   const url = `${API}/inbox/media/${media.id}`;
   if (media.state !== "READY") return <div className="text-xs text-muted-foreground"><p>Attachment: {media.state.toLowerCase()}</p>{media.state === "FAILED" && <button className="underline" onClick={() => { void api(`/inbox/media/${media.id}/retry`, { method: "POST" }).catch((e: Error) => setError(e.message)); }}>Retry download</button>}{error && <p role="alert">{error}</p>}</div>;
+  if (media.kind === "sticker") return <img src={url} alt="Sticker" className="block max-h-40 max-w-40 rounded-lg" loading="lazy" />;
   return <div className="mt-2">
-    {(media.kind === "image" || media.kind === "sticker") && <img src={url} alt={media.filename} className="max-h-64 max-w-full rounded" loading="lazy" />}
+    {media.kind === "image" && <img src={url} alt={media.filename} className="max-h-64 max-w-full rounded" loading="lazy" />}
     {media.kind === "audio" && <audio controls src={url} className="max-w-full" />}
     {media.kind === "video" && <video controls src={url} className="max-h-64 max-w-full rounded" preload="metadata" />}
     <a href={url} target="_blank" rel="noreferrer" className="text-xs underline">Download {media.filename}</a>
@@ -336,10 +337,10 @@ function Inbox() {
             </article>
             <Meta at={m.sent_at} who="Campaign" state={m.state} />
           </div> : <div className={`group flex max-w-[74%] flex-col gap-1 ${m.direction === "OUT" ? "items-end self-end" : "items-start self-start"} ${last ? "" : "-mb-1.5"}`}>
-            <article className={m.direction === "OUT" ? "rounded-[20px_20px_6px_20px] bg-[linear-gradient(150deg,#C8470B,var(--op-rust))] px-3.5 py-2.5 leading-[1.45] text-white" : "rounded-[20px_20px_20px_6px] bg-[var(--op-bubble)] px-3.5 py-2.5 leading-[1.45]"}>
+            <article className={m.media?.kind === "sticker" && m.media.state === "READY" ? "" : m.direction === "OUT" ? "rounded-[20px_20px_6px_20px] bg-[linear-gradient(150deg,#C8470B,var(--op-rust))] px-3.5 py-2.5 leading-[1.45] text-white" : "rounded-[20px_20px_20px_6px] bg-[var(--op-bubble)] px-3.5 py-2.5 leading-[1.45]"}>
               {m.quote && <blockquote className="m-0 mb-2 border-l-2 border-current/40 pl-2 text-xs opacity-80">{m.quote.text}</blockquote>}
               {m.content.reply_to && !m.quote && <p className="m-0 mb-1 text-xs opacity-75">Quoted reply</p>}
-              <p className="m-0 break-words whitespace-pre-wrap">{m.content.text || `[${m.content.type}]`}</p>
+              {!(m.media?.kind === "sticker" && m.media.state === "READY") && <p className="m-0 break-words whitespace-pre-wrap">{m.content.text || `[${m.content.type}]`}</p>}
               {m.media && <Attachment media={m.media} />}
               {m.reaction?.emoji && <span className="mt-1 inline-block rounded-full border border-[var(--op-line)] bg-[var(--op-card)] px-2 py-0.5 text-sm">{m.reaction.emoji}</span>}
             </article>

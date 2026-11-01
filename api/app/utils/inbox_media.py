@@ -14,7 +14,10 @@ from app.core.whatsapp_connection import active_scope
 from app.core.settings import settings
 from app.core import whatsapp_client as whatsapp
 
-LIMITS = {"image": 5 * 1024**2, "audio": 16 * 1024**2, "video": 16 * 1024**2, "document": 100 * 1024**2, "sticker": 100 * 1024}
+# WhatsApp's sticker limits: 500 KB animated, 100 KB static.
+STATIC_STICKER = 100 * 1024
+ANIMATED_STICKER = 500 * 1024
+LIMITS = {"image": 5 * 1024**2, "audio": 16 * 1024**2, "video": 16 * 1024**2, "document": 100 * 1024**2, "sticker": ANIMATED_STICKER}
 MIMES = {
     "image": {"image/jpeg", "image/png"}, "audio": {"audio/aac", "audio/amr", "audio/mpeg", "audio/mp4", "audio/ogg"},
     "video": {"video/mp4", "video/3gpp"}, "sticker": {"image/webp"},
@@ -52,7 +55,7 @@ def validate_type(path, mime, kind, size):
         head = file.read(4096)
     signatures = {
         "image/jpeg": head.startswith(b"\xff\xd8\xff"), "image/png": head.startswith(b"\x89PNG\r\n\x1a\n"),
-        "image/webp": head.startswith(b"RIFF") and head[8:12] == b"WEBP" and b"ANIM" not in head and not (head[12:16] == b"VP8X" and len(head) > 20 and head[20] & 2),
+        "image/webp": head.startswith(b"RIFF") and head[8:12] == b"WEBP",
         "application/pdf": head.startswith(b"%PDF-"), "audio/ogg": head.startswith(b"OggS") and b"OpusHead" in head,
         "audio/amr": head.startswith(b"#!AMR"), "audio/aac": head.startswith(b"ADIF") or head[:1] == b"\xff",
         "audio/mpeg": head.startswith(b"ID3") or head[:1] == b"\xff",
@@ -67,6 +70,29 @@ def validate_type(path, mime, kind, size):
         valid = signatures.get(mime, False)
     if not valid:
         raise ValueError("File bytes do not match a supported attachment format")
+    if kind == "sticker" and not webp_info(head)[0] and size > STATIC_STICKER:
+        raise ValueError("Static stickers can be up to 100 KB")
+
+
+def header(path, size=64):
+    with open(path, "rb") as file:
+        return file.read(size)
+
+
+def webp_info(head: bytes) -> tuple[bool, int, int]:
+    """(animated, width, height) from a WebP file's first chunk header."""
+    if not (head.startswith(b"RIFF") and head[8:12] == b"WEBP") or len(head) < 30:
+        raise ValueError("Stickers must be WebP files")
+    chunk = head[12:16]
+    if chunk == b"VP8X":
+        animated = bool(head[20] & 0x02)
+        return animated, int.from_bytes(head[24:27], "little") + 1, int.from_bytes(head[27:30], "little") + 1
+    if chunk == b"VP8 ":
+        return False, int.from_bytes(head[26:28], "little") & 0x3FFF, int.from_bytes(head[28:30], "little") & 0x3FFF
+    if chunk == b"VP8L":
+        bits = int.from_bytes(head[21:25], "little")
+        return False, (bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1
+    raise ValueError("Unreadable WebP file")
 
 
 def validate_outgoing_image(path, mime):
@@ -105,6 +131,11 @@ def jpeg_frame(data):
 async def validate_codecs(path, kind):
     if kind not in {"audio", "video", "sticker"}:
         return
+    # Read from the header: ffprobe can't size an animated WebP.
+    if kind == "sticker":
+        if webp_info(header(path))[1:] != (512, 512):
+            raise ValueError("WebP stickers must be 512 by 512 pixels")
+        return
     try:
         process = await asyncio.create_subprocess_exec("ffprobe", "-v", "error", "-show_entries", "stream=codec_name,codec_type,width,height", "-of", "json", str(path),
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
@@ -121,8 +152,6 @@ async def validate_codecs(path, kind):
     audio = [s for s in streams if s.get("codec_type") == "audio"]
     if kind == "video" and (len(video) != 1 or video[0].get("codec_name") != "h264" or len(audio) > 1 or any(s.get("codec_name") != "aac" for s in audio)):
         raise ValueError("Video requires H.264 and at most one AAC audio stream")
-    if kind == "sticker" and (len(video) != 1 or video[0].get("codec_name") != "webp" or video[0].get("width") != 512 or video[0].get("height") != 512 or audio):
-        raise ValueError("Static WebP stickers must be 512 by 512 pixels")
     if kind == "audio" and (video or not audio or any(s.get("codec_name") not in {"aac", "amr_nb", "amr_wb", "mp3", "opus"} for s in audio)):
         raise ValueError("Unsupported audio codec")
 
@@ -165,7 +194,9 @@ async def retrieve(asset):
         if metadata.get("file_size") and int(metadata["file_size"]) != size:
             raise ValueError("Attachment size does not match provider metadata")
         validate_type(temporary, mime, asset.kind, size)
-        await validate_codecs(temporary, asset.kind)
+        # Meta's 512 x 512 rule is for stickers sent through the API; received ones come in any size.
+        if asset.kind != "sticker":
+            await validate_codecs(temporary, asset.kind)
         objects.commit(temporary, asset.object_key)
     finally:
         if fd is not None:

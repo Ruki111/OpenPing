@@ -22,16 +22,17 @@ from app.models.flows import FlowMedia
 from app.utils.node_catalog import MEDIA_NODES, NODE_CATALOG, MediaKind  # noqa: F401  (route imports MediaKind from here)
 from app.utils.inbox_media import LIMITS as INBOX_LIMITS
 from app.utils.inbox_media import (
+    ANIMATED_STICKER,
     MIMES,
+    STATIC_STICKER,
     LocalObjects,
     validate_codecs,
     validate_outgoing_image,
     validate_type,
+    webp_info,
 )
 from app.models.templates import utcnow
 
-STATIC_STICKER = 100 * 1024
-ANIMATED_STICKER = 500 * 1024
 LIMITS = {**INBOX_LIMITS, "sticker": ANIMATED_STICKER}
 REUSE_FOR = timedelta(days=25)
 
@@ -60,22 +61,6 @@ class FlowObjects(LocalObjects):
 def media_json(m: FlowMedia) -> dict:
     return {"id": m.id, "kind": m.kind, "mime": m.mime, "filename": m.filename, "size": m.size,
             "animated": m.animated, "created_at": m.created_at}
-
-
-def webp_info(head: bytes) -> tuple[bool, int, int]:
-    """(animated, width, height) from a WebP file's first chunk header."""
-    if not (head.startswith(b"RIFF") and head[8:12] == b"WEBP") or len(head) < 30:
-        raise ValueError("Stickers must be WebP files")
-    chunk = head[12:16]
-    if chunk == b"VP8X":
-        animated = bool(head[20] & 0x02)
-        return animated, int.from_bytes(head[24:27], "little") + 1, int.from_bytes(head[27:30], "little") + 1
-    if chunk == b"VP8 ":
-        return False, int.from_bytes(head[26:28], "little") & 0x3FFF, int.from_bytes(head[28:30], "little") & 0x3FFF
-    if chunk == b"VP8L":
-        bits = int.from_bytes(head[21:25], "little")
-        return False, (bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1
-    raise ValueError("Unreadable WebP file")
 
 
 async def audio_channels(path) -> int | None:
