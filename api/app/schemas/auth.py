@@ -1,3 +1,4 @@
+import re
 from typing import Optional
 
 from pydantic import field_validator
@@ -26,6 +27,62 @@ class SignupRequest(SQLModel):
                 "(non-ASCII characters count for more than one)"
             )
         return value
+
+
+_EMAIL = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
+# "+91 98765 43210": the country code, a separator, then the number.
+_PHONE = re.compile(r"^(\+\d{1,3})[\s.-]+(\d[\d\s.-]*)$")
+
+
+class UpdateProfileRequest(SQLModel):
+    first_name: str
+    last_name: str = ""
+    email: str
+    phone: str
+
+    @field_validator("first_name", "last_name", mode="before")
+    @classmethod
+    def _name(cls, value):
+        return " ".join(str(value or "").split())
+
+    @field_validator("first_name")
+    @classmethod
+    def _first_name_required(cls, value: str) -> str:
+        if not value:
+            raise ValueError("Enter your first name")
+        if len(value) > 120:
+            raise ValueError("Use 120 characters or fewer")
+        return value
+
+    @field_validator("last_name")
+    @classmethod
+    def _last_name_length(cls, value: str) -> str:
+        if len(value) > 120:
+            raise ValueError("Use 120 characters or fewer")
+        return value
+
+    @field_validator("email", mode="before")
+    @classmethod
+    def _email(cls, value):
+        value = str(value or "").strip()
+        if not _EMAIL.match(value) or len(value) > 254:
+            raise ValueError("Enter an email like name@business.com")
+        return value
+
+    @field_validator("phone", mode="before")
+    @classmethod
+    def _phone(cls, value) -> str:
+        value = " ".join(str(value or "").split())
+        match = _PHONE.match(value)
+        digits = re.sub(r"\D", "", value)
+        if not match or not 7 <= len(digits) <= 15:
+            raise ValueError("Enter a phone number with its country code, like +91 98765 43210")
+        return value
+
+    def phone_number(self) -> PhoneNumber:
+        code, number = _PHONE.match(self.phone).groups()  # type: ignore[union-attr]
+        # Digits only, as signup stores it.
+        return PhoneNumber(country_code=code.lstrip("+"), number=number.strip())
 
 
 class LoginRequest(SQLModel):

@@ -4,10 +4,13 @@ from app.schemas.auth import (
     LoginRequest,
     ResendVerificationRequest,
     SignupRequest,
+    UpdateProfileRequest,
     VerifyEmailRequest,
 )
 from app.services.auth import AuthService
-from app.dependencies import current_user
+from app.dependencies import current_user, current_user_id
+from app.core.settings import settings
+from app.models.users import User
 
 
 async def admin_signup(request: SignupRequest, service: AuthService) -> dict:
@@ -35,14 +38,27 @@ async def resend_verification(request: ResendVerificationRequest, service: AuthS
     return {"message": "If that account needs verification, an email is on its way."}
 
 
-def me(request: Request) -> dict:
-    # Use the validated middleware user; list fields explicitly to avoid exposing future User
-    # columns.
-    user = current_user(request)
+def profile(user: User) -> dict:
+    # List fields explicitly to avoid exposing future User columns.
     return {
         "id": user.id,
         "email": user.email,
         "first_name": user.first_name,
         "last_name": user.last_name,
         "org_name": user.org_name,
+        "phone": user.phone,
+        "email_verified": user.email_verified,
+        "phone_verified": user.phone_verified,
+        "pending_email": user.pending_email,
+        "email_change_needs_confirmation": settings.resolved_email_verification_required,
+        "created_at": user.created_at,
     }
+
+
+def me(request: Request) -> dict:
+    # Use the validated middleware user rather than a second lookup.
+    return profile(current_user(request))
+
+
+async def update_profile(request: Request, body: UpdateProfileRequest, service: AuthService) -> dict:
+    return profile(await service.update_profile(current_user_id(request), body))

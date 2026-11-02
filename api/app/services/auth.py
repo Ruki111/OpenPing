@@ -1,10 +1,12 @@
+import re
+
 from fastapi import Depends, HTTPException, status
 from jwt import InvalidTokenError
 from sqlmodel.ext.asyncio.session import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
 from app.core.email import send_verification_email
-from app.schemas.auth import SignupRequest
+from app.schemas.auth import SignupRequest, UpdateProfileRequest
 from app.core.security import (
     create_access_token,
     decode_email_verification_token,
@@ -15,6 +17,11 @@ from app.core.db import get_session
 from app.core.settings import settings
 from app.models.users import User
 from app.repositories.users import UserRepository
+
+
+def _digits(phone: dict) -> tuple[str, str]:
+    """The number itself, ignoring "+" and spacing, so an unchanged phone isn't a change."""
+    return tuple(re.sub(r"\D", "", str(phone.get(key, ""))) for key in ("country_code", "number"))  # type: ignore[return-value]
 
 
 class AuthService:
@@ -81,7 +88,20 @@ class AuthService:
             raise invalid from None
 
         user = await self.users.get(user_id)
-        if user is None or user.email != email:
+        if user is None:
+            raise invalid
+
+        if user.pending_email is not None and user.pending_email == email:
+            # Confirming a new sign-in address from Settings.
+            holder = await self.users.get_by_email(email)
+            if holder is not None and holder.id != user.id:
+                raise invalid
+            user.email, user.pending_email, user.email_verified = email, None, True
+            user = await self.users.save(user)
+            assert user.id is not None
+            return user, create_access_token(user.id)
+
+        if user.email != email:
             raise invalid
 
         if user.email_verified:
@@ -95,6 +115,37 @@ class AuthService:
         user = await self.users.save(user)
         assert user.id is not None
         return user, create_access_token(user.id)
+
+    async def update_profile(self, user_id: str, request: UpdateProfileRequest) -> User:
+        user = await self.users.get(user_id)
+        assert user is not None
+        phone = request.phone_number().model_dump()
+
+        email_changing = request.email != user.email
+        if email_changing:
+            holder = await self.users.get_by_email(request.email)
+            if holder is not None and holder.id != user.id:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="That email is already in use",
+                )
+            if settings.resolved_email_verification_required:
+                # Sent before anything is saved, so a mail failure leaves the profile untouched.
+                if not await send_verification_email(
+                    user_id, request.email, request.first_name, changing=True
+                ):
+                    raise HTTPException(
+                        status_code=status.HTTP_502_BAD_GATEWAY,
+                        detail="We couldn't send the confirmation email. Try again in a moment.",
+                    )
+                user.pending_email = request.email
+            else:
+                user.email, user.pending_email, user.email_verified = request.email, None, True
+
+        if _digits(phone) != _digits(user.phone):
+            user.phone, user.phone_verified = phone, False
+        user.first_name, user.last_name = request.first_name, request.last_name
+        return await self.users.save(user)
 
     async def resend_verification(self, email: str) -> None:
         user = await self.users.get_by_email(email)

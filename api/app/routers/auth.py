@@ -6,6 +6,7 @@ from app.schemas.auth import (
     LoginRequest,
     ResendVerificationRequest,
     SignupRequest,
+    UpdateProfileRequest,
     VerifyEmailRequest,
 )
 from app.services.auth import AuthService, get_auth_service
@@ -57,3 +58,12 @@ async def logout(response: Response):
 @router.get("/me")
 async def me(request: Request):
     return controller.me(request)
+
+
+@router.patch("/me")
+async def update_me(
+    request: Request,
+    body: UpdateProfileRequest,
+    service: AuthService = Depends(get_auth_service),
+):
+    return await controller.update_profile(request, body, service)

@@ -1,6 +1,7 @@
+from datetime import datetime, timezone
 from typing import Optional
 
-from sqlalchemy import Column
+from sqlalchemy import Column, DateTime
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
 
@@ -19,6 +20,10 @@ class PhoneNumber(SQLModel):
     number: str
 
 
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
 class User(SQLModel, table=True):
     __tablename__ = "users"
 
@@ -35,3 +40,9 @@ class User(SQLModel, table=True):
     password: str
     email_verified: bool = Field(default=False)
     phone_verified: bool = Field(default=False)
+    # A new address waits here until its link is clicked; the sign-in email stays unchanged until then.
+    pending_email: Optional[str] = None
+    created_at: datetime = Field(
+        default_factory=utcnow,
+        sa_column=Column(DateTime(timezone=True), nullable=False),
+    )

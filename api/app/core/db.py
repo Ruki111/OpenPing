@@ -147,6 +147,20 @@ _COLUMN_ADDITIONS = (
     "DROP TABLE IF EXISTS aws_credentials",
     # Delivery statuses live only in ClickHouse now.
     "DROP TABLE IF EXISTS delivery_receipts",
+    # Settings shows when the account was created and an email change waiting for its link.
+    "ALTER TABLE users ADD COLUMN IF NOT EXISTS pending_email VARCHAR",
+    # An existing account's join date is the time inside its UUIDv7 ID (the first 48 bits, in ms).
+    """
+    DO $$
+    BEGIN
+        IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+                       WHERE table_name = 'users' AND column_name = 'created_at') THEN
+            ALTER TABLE users ADD COLUMN created_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+            UPDATE users SET created_at = to_timestamp(
+                ('x' || substr(replace(id::text, '-', ''), 1, 12))::bit(48)::bigint / 1000.0);
+        END IF;
+    END $$;
+    """,
     # Templates imported from Meta have no local creator, and visibility is
     # scoped by waba_id rather than by owner. Naturally idempotent.
     "ALTER TABLE templates ALTER COLUMN owner_id DROP NOT NULL",
