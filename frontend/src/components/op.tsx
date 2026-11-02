@@ -126,17 +126,18 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, te
 }
 
 // In-app stand-in for window.confirm. Resolves true only when the action button is pressed;
-// Escape, a backdrop click or "Go back" resolve false.
-export function confirmAction(title: string, body: string, action: string): Promise<boolean> {
-  const dialog = el("dialog", `op-app ${card} m-auto w-[min(420px,calc(100vw-32px))] p-0 text-[var(--op-ink)] shadow-[0_24px_60px_rgba(0,0,0,0.35)] backdrop:bg-black/50`)
+// Escape, a backdrop click or the cancel button resolve false.
+export function confirmAction(title: string, body: string, action: string, options: { cancel?: string; danger?: boolean } = {}): Promise<boolean> {
+  // pointer-events-auto: a Radix sheet underneath turns them off for the whole page.
+  const dialog = el("dialog", `op-app ${card} pointer-events-auto m-auto w-[min(420px,calc(100vw-32px))] p-0 text-[var(--op-ink)] shadow-[0_24px_60px_rgba(0,0,0,0.35)] backdrop:bg-black/50`)
   // Padding sits on the form so a click on the dialog element itself can only be the backdrop.
   const form = el("form", "m-0 flex flex-col gap-2 p-6")
   form.method = "dialog"
   const buttons = el("div", "mt-4 flex justify-end gap-2")
-  const back = el("button", `${dialogBtn} border border-[var(--op-line-3)] bg-[var(--op-card)] text-[var(--op-ink)]`, "Go back")
+  const back = el("button", `${dialogBtn} border border-[var(--op-line-3)] bg-[var(--op-card)] text-[var(--op-ink)]`, options.cancel ?? "Go back")
   back.value = "back"
   back.autofocus = true // a stray Enter must not confirm a destructive action
-  const confirm = el("button", `${dialogBtn} border-0 bg-[#C2410C] text-white`, action)
+  const confirm = el("button", `${dialogBtn} border-0 ${options.danger ? "bg-[#A12A2A]" : "bg-[#C2410C]"} text-white`, action)
   confirm.value = "ok"
   buttons.append(back, confirm)
   const heading = el("h2", "op-display m-0 text-lg font-semibold", title)

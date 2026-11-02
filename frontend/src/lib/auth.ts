@@ -8,6 +8,12 @@ export type MeUser = {
   first_name?: string
   last_name?: string
   org_name?: string
+  phone?: { country_code: string; number: string }
+  email_verified?: boolean
+  phone_verified?: boolean
+  pending_email?: string | null
+  email_change_needs_confirmation?: boolean
+  created_at?: string
 }
 
 // Resolve the HTTP-only session through the API; failures count as signed out.

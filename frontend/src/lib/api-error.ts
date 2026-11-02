@@ -4,7 +4,8 @@ export function formatError(detail: unknown, fallback = "Something went wrong"):
 
   if (Array.isArray(detail)) {
     return detail
-      .map((d) => (typeof d === "object" && d && "msg" in d ? String(d.msg) : String(d)))
+      // Pydantic prefixes our own messages with "Value error, ".
+      .map((d) => (typeof d === "object" && d && "msg" in d ? String(d.msg).replace(/^Value error, /, "") : String(d)))
       .join("; ");
   }
 
