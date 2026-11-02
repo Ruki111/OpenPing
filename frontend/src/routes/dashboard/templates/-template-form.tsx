@@ -1,1032 +1,325 @@
+import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 
-import { API } from "@/lib/api";
-import type { TemplateComponents } from "@/lib/template-preview";
+import { card } from "@/components/op";
 import { TemplatePreview } from "@/components/template-preview";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import type { PreviewValues, TemplateComponents } from "@/lib/template-preview";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { Textarea } from "@/components/ui/textarea";
-import {
-  BUTTON_TYPE_LIMITS,
-  ButtonType,
-  CardHeaderFormat,
-  HeaderFormat,
-  OtpType,
-  ParameterFormat,
-  TEMPLATE_TYPE_HINTS,
-  TEMPLATE_TYPE_LABELS,
-  TemplateCategory,
-  TemplateType,
+  type ParameterFormat,
+  type TemplateCategory,
+  type TemplateType,
   TYPE_RULES,
-  nextVariable,
+  cleanTemplateName,
   useTemplateBuilder,
   variableTokens,
 } from "@/stores/template-builder";
 
-const SAMPLE_ACCEPT: Record<string, string> = {
-  IMAGE: "image/jpeg,image/png",
-  VIDEO: "video/mp4,video/3gpp",
-  DOCUMENT: "application/pdf",
-};
+import { Icon, Note, Section, Segmented, Required, field, hintCls, labelCls } from "./-form-parts";
+import { LANGUAGES, languageLabel } from "./-template-meta";
+import { SEND_ICON } from "./-template-parts";
+import { templateChecks } from "./-template-checks";
+import {
+  AuthenticationFields,
+  BodyFields,
+  ButtonFields,
+  CarouselFields,
+  FooterField,
+  HeaderFields,
+  OfferFields,
+} from "./-template-fields";
 
-// Upload the sample asset to obtain the handle Meta requires for template review.
-function SampleUpload({
-  format,
-  onHandle,
-}: {
-  format: string;
-  onHandle: (handle: string) => void;
-}) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+const KINDS: { type: TemplateType; label: string; sub: string; icon: string; note?: string }[] = [
+  { type: "STANDARD", label: "Standard", sub: "Text, image or file, with buttons", icon: "M6.5 4h11A2.5 2.5 0 0 1 20 6.5v8a2.5 2.5 0 0 1-2.5 2.5H12l-4.5 3.5V17h-1A2.5 2.5 0 0 1 4 14.5v-8A2.5 2.5 0 0 1 6.5 4z" },
+  { type: "AUTHENTICATION", label: "One-time code", sub: "Login and verification codes", icon: "M7 10.5V8a5 5 0 0 1 10 0v2.5M5.5 10.5h13v9h-13zM12 14v2" },
+  { type: "CAROUSEL", label: "Carousel", sub: "2 to 10 cards people swipe", icon: "M3.5 7h4v10h-4zM10 5h4v14h-4zM16.5 7h4v10h-4z", note: "Add 2 to 10 cards below the message, each with an image or video, text and up to 2 buttons." },
+  { type: "LIMITED_TIME_OFFER", label: "Limited-time offer", sub: "A deal with a countdown", icon: "M12 3.5a8.5 8.5 0 1 1 0 17 8.5 8.5 0 0 1 0-17zM12 7.5V12l3 2", note: "You set when the offer ends each time you send it. WhatsApp shows a live countdown, plus a copy-code button if you add one." },
+  { type: "CATALOG", label: "Catalog", sub: "Opens your WhatsApp shop", icon: "M4.5 9.5 6 4.5h12l1.5 5M4.5 9.5h15M5.5 12v7.5h13V12", note: "Adds a “View catalog” button that opens your WhatsApp shop. Your catalog must be connected in Meta." },
+  { type: "MPM", label: "Several products", sub: "Products you pick when sending", icon: "M4 5h7v7H4zM13 5h7v7h-7zM4 14h7v6H4zM13 14h7v6h-7z", note: "You pick up to 30 products each time you send. Here you only write the intro. Meta adds a “View items” button." },
+  { type: "SPM", label: "One product", sub: "A single product card", icon: "M6 4h12v16H6zM9 15h6", note: "You pick the product when you send. Here you only write the text around it. Meta adds a “View” button." },
+  { type: "CALL_PERMISSION_REQUEST", label: "Call permission", sub: "Asks if you may call them", icon: "M5 4.5h4l1.5 4-2.5 1.5a11 11 0 0 0 6 6l1.5-2.5 4 1.5v4A1.5 1.5 0 0 1 18 20.5 15.5 15.5 0 0 1 3.5 6 1.5 1.5 0 0 1 5 4.5z", note: "Asks the person for permission to call them on WhatsApp. If they agree, your team can call." },
+];
 
-  async function upload(file: File) {
-    setBusy(true);
-    setError(null);
-    try {
-      const form = new FormData();
-      form.append("file", file);
-      const res = await fetch(`${API}/templates/media`, {
-        method: "POST",
-        credentials: "include",
-        body: form,
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        const detail = data?.detail;
-        throw new Error(
-          typeof detail === "string"
-            ? detail
-            : (detail?.message ?? "Upload failed"),
-        );
-      }
-      onHandle(data.handle);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Upload failed");
-    } finally {
-      setBusy(false);
-    }
-  }
+const CATEGORIES: { id: TemplateCategory; label: string; hint: string }[] = [
+  { id: "MARKETING", label: "Marketing", hint: "Offers, news and reminders to come back. Costs the most per message." },
+  { id: "UTILITY", label: "Utility", hint: "Updates about something they did, like an order or booking. Cheaper, and sent faster." },
+  { id: "AUTHENTICATION", label: "Authentication", hint: "One-time codes only. Picked for you by this kind of message." },
+];
 
-  return (
-    <div className="flex flex-col gap-1">
-      <input
-        type="file"
-        disabled={busy}
-        accept={SAMPLE_ACCEPT[format] ?? ""}
-        className="text-xs"
-        onChange={(e) => {
-          const file = e.target.files?.[0];
-          if (file) void upload(file);
-          e.target.value = "";
-        }}
-      />
-      {busy && <span className="text-xs text-muted-foreground">Uploading…</span>}
-      {error && <span className="text-xs text-destructive">{error}</span>}
-    </div>
-  );
-}
-
-const BUTTON_TYPE_LABELS: Record<ButtonType, string> = {
-  QUICK_REPLY: "Quick reply",
-  URL: "Website link",
-  PHONE_NUMBER: "Call phone number",
-  COPY_CODE: "Copy offer code",
-  FLOW: "WhatsApp Flow",
-  VOICE_CALL: "Voice call",
-};
-
-const CATEGORY_LABELS: Record<TemplateCategory, string> = {
-  MARKETING: "Marketing",
-  UTILITY: "Utility",
-  AUTHENTICATION: "Authentication",
-};
-
-const HEADER_LABELS: Record<HeaderFormat, string> = {
-  NONE: "None",
-  TEXT: "Text",
-  IMAGE: "Image",
-  VIDEO: "Video",
-  DOCUMENT: "Document",
-  LOCATION: "Location",
-};
-
-const OTP_LABELS: Record<OtpType, string> = {
-  COPY_CODE: "Copy code — works everywhere",
-  ONE_TAP: "One-tap autofill — Android only",
-  ZERO_TAP: "Zero-tap — Android only, no user action",
-};
-
-// Meta labels these itself; the business never gets to change the wording.
-const FIXED_BUTTON_TEXT: Partial<Record<TemplateType, string>> = {
-  CATALOG: "View catalog",
-  MPM: "View items",
-  SPM: "View",
-};
-
-const TEMPLATE_TYPES = Object.keys(TEMPLATE_TYPE_LABELS) as TemplateType[];
+const NEXT_STEPS = [
+  "Meta reviews it, usually within minutes. Sometimes it takes a few hours.",
+  "You'll see it's approved or rejected on the Templates page. If it's rejected, we explain why in plain words.",
+  "Once approved, pick it in a campaign or an automation.",
+];
 
 export interface TemplateFormProps {
+  title: string;
+  subtitle: React.ReactNode;
+  /** Shown next to the title, like "Not submitted". */
+  badge?: React.ReactNode;
   submitLabel: string;
   saving: boolean;
   error: string;
   /** Name and language are immutable once a template exists on Meta. */
   lockIdentity?: boolean;
   notice?: string;
-  /** Extra fields shown first in the Basics card (the channel picker on New template). */
-  leading?: React.ReactNode;
+  /** Names already used in this language, so the form can warn before Meta does. */
+  takenNames?: Set<string>;
   onSubmit: () => void;
 }
 
-// One titled white card per part of the template, like the other dashboard pages.
-function Section({ title, sub, children }: { title: string; sub: string; children: React.ReactNode }) {
-  return (
-    <section className="flex min-w-0 flex-col gap-5 rounded-[22px] border border-[var(--op-line)] bg-[var(--op-card)] p-5 sm:p-6">
-      <div className="border-b border-[var(--op-line-2)] pb-4">
-        <h2 className="m-0 text-[17px] font-semibold tracking-[-0.01em]">{title}</h2>
-        <p className="m-0 mt-1 text-[13px] text-[var(--op-muted)]">{sub}</p>
-      </div>
-      {children}
-    </section>
-  );
-}
-
-export function TemplateForm({
-  submitLabel,
-  saving,
-  error,
-  lockIdentity = false,
-  notice,
-  leading,
-  onSubmit,
-}: TemplateFormProps) {
+export function TemplateForm({ title, subtitle, badge, submitLabel, saving, error, lockIdentity = false, notice, takenNames, onSubmit }: TemplateFormProps) {
   const s = useTemplateBuilder();
+  const [showExamples, setShowExamples] = useState(true);
   const rules = TYPE_RULES[s.templateType];
-
   const isAuth = s.templateType === "AUTHENTICATION";
-  const bodyTokens = variableTokens(s.bodyText);
-  const missingRequired =
-    !s.name.trim() ||
-    (!isAuth && !s.bodyText.trim()) ||
-    (rules.headerRequired && !s.headerText.trim()) ||
-    (s.templateType === "LIMITED_TIME_OFFER" && !s.offerText.trim());
+
+  const clean = cleanTemplateName(s.name);
+  const taken = !lockIdentity && !!takenNames?.has(`${clean}:${s.language}`);
+  const checks = templateChecks(s, taken);
+  const failing = checks.filter((c) => !c.ok);
+  const ready = failing.length === 0 && !saving;
+  const kind = KINDS.find((k) => k.type === s.templateType);
+  const languages = LANGUAGES.includes(s.language) ? LANGUAGES : [s.language, ...LANGUAGES];
+
+  const payload = s.buildPayload() as Omit<TemplateComponents, "type"> & { template_type: TemplateType };
+  const headerToken = s.headerFormat === "TEXT" ? variableTokens(s.headerText)[0] : undefined;
+  const values: PreviewValues | undefined = showExamples
+    ? {
+        header: headerToken ? { [headerToken]: s.headerExample } : undefined,
+        body: isAuth ? { "1": "482913" } : Object.fromEntries(variableTokens(s.bodyText).map((token, i) => [token, s.bodyExamples[i] ?? ""])),
+      }
+    : undefined;
 
   return (
-    <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[1fr_340px]">
-      <div className="flex min-w-0 flex-col gap-4">
-        <Section title="Basics" sub="What kind of template this is, and how Meta files it.">
-        {leading}
-        <div className="flex flex-col gap-2">
-          <Label htmlFor="template-type">Template type</Label>
-          <Select
-            value={s.templateType}
-            onValueChange={(v) => s.setTemplateType(v as TemplateType)}
-          >
-            <SelectTrigger id="template-type" className="w-full sm:w-80">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {TEMPLATE_TYPES.map((type) => (
-                <SelectItem key={type} value={type}>
-                  {TEMPLATE_TYPE_LABELS[type]}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <p className="text-xs text-muted-foreground">
-            {TEMPLATE_TYPE_HINTS[s.templateType]}
-          </p>
-        </div>
+    <>
+      <Link to="/dashboard/templates" className="flex min-h-[30px] items-center gap-1 self-start rounded-full bg-[var(--op-field)] pr-3 pl-2 text-[13px] font-semibold text-[var(--op-ink-2)] no-underline">
+        <Icon d="m15 6-6 6 6 6" width={2.2} />
+        Templates
+      </Link>
 
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <div className="flex flex-col gap-2">
-            <Label htmlFor="name">Template name</Label>
-            <Input
-              id="name"
-              value={s.name}
-              disabled={lockIdentity}
-              onChange={(e) => s.setName(e.target.value)}
-              placeholder="order_confirmation"
-            />
-            <p className="text-xs text-muted-foreground">
-              {lockIdentity
-                ? "Fixed once the template exists — save it under a new name to change it."
-                : "Lowercase letters, numbers, and underscores only."}
-            </p>
+      <header className="-mt-1 flex flex-wrap items-end justify-between gap-4">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="op-display m-0 text-[34px] leading-tight font-bold tracking-[0.011em]">{title}</h1>
+            {badge}
           </div>
-          <div className="flex flex-col gap-2">
-            <Label htmlFor="category">Category</Label>
-            <Select
-              value={s.category}
-              onValueChange={(v) => s.setCategory(v as TemplateCategory)}
-            >
-              <SelectTrigger id="category" className="w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {rules.categories.map((category) => (
-                  <SelectItem key={category} value={category}>
-                    {CATEGORY_LABELS[category]}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <p className="text-xs text-muted-foreground">
-              Meta can recategorize a template after approval; the list follows it.
-            </p>
-          </div>
-          <div className="flex flex-col gap-2">
-            <Label htmlFor="language">Language</Label>
-            <Input
-              id="language"
-              value={s.language}
-              disabled={lockIdentity}
-              onChange={(e) => s.setLanguage(e.target.value)}
-              placeholder="en_US"
-              className="w-full sm:w-40"
-            />
-          </div>
-          {!isAuth && (
-            <div className="flex flex-col gap-2">
-              <Label htmlFor="parameter-format">Variable style</Label>
-              <Select
-                value={s.parameterFormat}
-                onValueChange={(v) => s.setParameterFormat(v as ParameterFormat)}
-              >
-                <SelectTrigger id="parameter-format" className="w-full sm:w-56">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="POSITIONAL">Numbered — {"{{1}}"}</SelectItem>
-                  <SelectItem value="NAMED">Named — {"{{first_name}}"}</SelectItem>
-                </SelectContent>
-              </Select>
-              <p className="text-xs text-muted-foreground">
-                One style per template — Meta rejects a mix of the two.
-              </p>
-            </div>
-          )}
-          {s.category === "UTILITY" && (
-            <div className="flex flex-col gap-2">
-              <Label htmlFor="sub-category">Sub-category (optional)</Label>
-              <Select
-                value={s.subCategory || "NONE"}
-                onValueChange={(v) => s.setSubCategory(v === "NONE" ? "" : v)}
-              >
-                <SelectTrigger id="sub-category" className="w-full sm:w-56">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="NONE">None</SelectItem>
-                  <SelectItem value="ORDER_DETAILS">Order details</SelectItem>
-                  <SelectItem value="ORDER_STATUS">Order status</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-          )}
-          <div className="flex flex-col gap-2">
-            <Label htmlFor="ttl">Send time-to-live (optional)</Label>
-            <Input
-              id="ttl"
-              value={s.ttlSeconds}
-              inputMode="numeric"
-              onChange={(e) => s.setTtlSeconds(e.target.value.replace(/\D/g, ""))}
-              placeholder="Seconds, e.g. 600"
-              className="w-full sm:w-56"
-            />
-            <p className="text-xs text-muted-foreground">
-              How long Meta keeps retrying delivery before giving up.
-            </p>
-          </div>
+          <div className="mt-1.5 text-[15px] text-[var(--op-muted)]">{subtitle}</div>
         </div>
-        </Section>
+        <button
+          type="button"
+          onClick={onSubmit}
+          disabled={!ready}
+          className={`flex min-h-[46px] items-center gap-2.5 rounded-full border-0 pr-[22px] pl-2 text-[15px] font-semibold ${ready ? "cursor-pointer bg-[#C2410C] text-white shadow-[0_1px_2px_rgba(124,45,18,0.2)]" : "cursor-not-allowed bg-[var(--op-field)] text-[var(--op-muted-2)]"}`}
+        >
+          <span className={`flex size-8 items-center justify-center rounded-full ${ready ? "bg-white/18" : "bg-[var(--op-line-4)]"}`}>
+            <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d={SEND_ICON} /></svg>
+          </span>
+          {saving ? "Sending…" : submitLabel}
+        </button>
+      </header>
 
-        {isAuth ? (
-          <Section title="Code message" sub="Meta writes the text; you choose the extras and the copy button.">
-            <AuthenticationFields />
-          </Section>
-        ) : (
-          <>
-            <Section title="Message" sub="Header, body and footer. Every variable needs an example for Meta's review.">
-            {rules.headers.length > 0 && <HeaderFields />}
-            <BodyFields tokens={bodyTokens} />
-            {rules.footer && (
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="footer">Footer (optional)</Label>
-                <Input
-                  id="footer"
-                  value={s.footerText}
-                  maxLength={60}
-                  onChange={(e) => s.setFooterText(e.target.value)}
-                  placeholder="Reply STOP to unsubscribe"
-                />
-              </div>
-            )}
-            {s.templateType === "LIMITED_TIME_OFFER" && <OfferFields />}
-            {s.templateType === "CAROUSEL" && <CarouselFields />}
-            </Section>
-            {(rules.buttons.length > 0 || FIXED_BUTTON_TEXT[s.templateType]) && (
-              <Section title="Buttons" sub="Optional actions shown under the message, up to 10.">
-                {rules.buttons.length > 0 && <ButtonFields allowed={rules.buttons} />}
-                {FIXED_BUTTON_TEXT[s.templateType] && (
-                  <p className="m-0 text-sm text-muted-foreground">
-                    Meta adds a fixed “{FIXED_BUTTON_TEXT[s.templateType]}” button to
-                    this template. The products themselves are chosen when you send it.
-                  </p>
-                )}
-              </Section>
-            )}
-          </>
-        )}
-      </div>
-
-      {/* Preview and the save button stay in view while the form scrolls. */}
-      <aside className="flex flex-col gap-4 lg:sticky lg:top-4">
-        <div className="rounded-[22px] border border-[var(--op-line)] bg-[var(--op-card)] p-5">
-          <BuilderPreview />
-        </div>
-        <div className="flex flex-col gap-3 rounded-[22px] border border-[var(--op-line)] bg-[var(--op-card)] p-5">
-          {notice && <p className="m-0 text-[13px] leading-relaxed text-[var(--op-muted)]">{notice}</p>}
-          {error && <p role="alert" className="m-0 rounded-xl bg-[var(--op-bad-bg)] px-3 py-2 text-[13px] text-[var(--op-bad)]">{error}</p>}
-          {missingRequired && !saving && (
-            <p className="m-0 text-[13px] text-[var(--op-warn)]">Fill in the name{isAuth ? "" : " and body"} to continue.</p>
-          )}
-          <button
-            type="button"
-            onClick={onSubmit}
-            disabled={saving || missingRequired}
-            className="flex min-h-12 w-full cursor-pointer items-center justify-center rounded-full border-0 bg-[#C2410C] px-6 text-[15px] font-semibold text-white disabled:cursor-default disabled:opacity-50"
-          >
-            {saving ? "Saving…" : submitLabel}
-          </button>
-        </div>
-      </aside>
-    </div>
-  );
-}
-
-function HeaderFields() {
-  const s = useTemplateBuilder();
-  const rules = TYPE_RULES[s.templateType];
-  const isMedia = ["IMAGE", "VIDEO", "DOCUMENT"].includes(s.headerFormat);
-
-  return (
-    <div className="flex flex-col gap-2">
-      <Label htmlFor="header-format">
-        Header{rules.headerRequired ? "" : " (optional)"}
-      </Label>
-      <Select
-        value={s.headerFormat}
-        onValueChange={(v) => s.setHeaderFormat(v as HeaderFormat)}
-      >
-        <SelectTrigger id="header-format" className="w-full sm:w-64">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          {rules.headers.map((format) => (
-            <SelectItem key={format} value={format}>
-              {HEADER_LABELS[format]}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-
-      {s.headerFormat === "TEXT" && (
-        <div className="flex flex-col gap-1.5">
-          <Input
-            value={s.headerText}
-            maxLength={60}
-            onChange={(e) => s.setHeaderText(e.target.value)}
-            placeholder="Your order is on its way"
-          />
-          <div className="flex items-center justify-between">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={variableTokens(s.headerText).length >= 1}
-              onClick={() =>
-                s.setHeaderText(
-                  `${s.headerText}${s.headerText ? " " : ""}${nextVariable(
-                    s.headerText,
-                    s.parameterFormat,
-                  )}`,
-                )
-              }
-            >
-              Insert variable
-            </Button>
-            <span className="text-xs text-muted-foreground">
-              {s.headerText.length}/60
-            </span>
-          </div>
-          {variableTokens(s.headerText).length > 0 && (
-            <Input
-              value={s.headerExample}
-              onChange={(e) => s.setHeaderExample(e.target.value)}
-              placeholder="Example value for the header variable"
-            />
-          )}
-        </div>
-      )}
-
-      {isMedia && (
-        <div className="flex flex-col gap-1.5">
-          <Input
-            value={s.headerExample}
-            onChange={(e) => s.setHeaderExample(e.target.value)}
-            placeholder="Sample media handle, e.g. 4:aW1hZ2U..."
-          />
-          <SampleUpload
-            format={s.headerFormat}
-            onHandle={(handle) => s.setHeaderExample(handle)}
-          />
-          <p className="text-xs text-muted-foreground">
-            Meta reviews a sample asset. Upload it with the Resumable Upload API
-            and paste the handle it returns — the real{" "}
-            {s.headerFormat.toLowerCase()} is attached when you send.
-          </p>
-        </div>
-      )}
-
-      {s.headerFormat === "LOCATION" && (
-        <p className="text-xs text-muted-foreground">
-          Latitude, longitude, name, and address are provided when the template
-          is sent.
+      {error && (
+        <p role="alert" className="m-0 rounded-xl bg-[var(--op-bad-bg)] px-3.5 py-2.5 text-[13px] text-[var(--op-bad)]">
+          {error}
         </p>
       )}
-    </div>
-  );
-}
+      {notice && <Note>{notice}</Note>}
 
-function BodyFields({ tokens }: { tokens: string[] }) {
-  const s = useTemplateBuilder();
-  const max = TYPE_RULES[s.templateType].bodyMax;
-
-  return (
-    <div className="flex flex-col gap-1.5">
-      <Label htmlFor="body">Body</Label>
-      <Textarea
-        id="body"
-        value={s.bodyText}
-        maxLength={max}
-        rows={5}
-        onChange={(e) => s.setBodyText(e.target.value)}
-        placeholder={
-          s.parameterFormat === "NAMED"
-            ? "Hi {{first_name}}, your order {{order_id}} has shipped."
-            : "Hi {{1}}, your order {{2}} has shipped."
-        }
-      />
-      <div className="flex items-center justify-between">
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() =>
-            s.setBodyText(
-              `${s.bodyText}${s.bodyText ? " " : ""}${nextVariable(
-                s.bodyText,
-                s.parameterFormat,
-              )}`,
-            )
-          }
-        >
-          Insert variable
-        </Button>
-        <span className="text-xs text-muted-foreground">
-          {s.bodyText.length}/{max}
-        </span>
-      </div>
-
-      {tokens.length > 0 && (
-        <div className="mt-2 flex flex-col gap-2 border p-3">
-          <p className="text-xs text-muted-foreground">
-            Meta reviews the template with real-looking values. Every variable
-            needs one.
-          </p>
-          {tokens.map((token, index) => (
-            <div key={token} className="flex items-center gap-2">
-              <Badge variant="outline" className="shrink-0 font-mono">
-                {`{{${token}}}`}
-              </Badge>
-              <Input
-                value={s.bodyExamples[index] ?? ""}
-                onChange={(e) => s.setBodyExample(index, e.target.value)}
-                placeholder="Example value"
-              />
+      <div className="flex flex-wrap items-start gap-3.5">
+        <div className="flex min-w-0 flex-[1.6_1_560px] flex-col gap-3.5">
+          <Section n={1} title="What kind of message?" sub="Most messages are Standard. Pick another kind only if you need what it does.">
+            <div role="radiogroup" aria-label="Kind of message" className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {KINDS.map((k) => {
+                const on = s.templateType === k.type;
+                return (
+                  <button
+                    key={k.type}
+                    type="button"
+                    role="radio"
+                    aria-checked={on}
+                    onClick={() => s.setTemplateType(k.type)}
+                    className={`flex cursor-pointer flex-col items-start gap-1.5 rounded-[14px] border-0 p-3 text-left text-[var(--op-ink)] ${on ? "bg-[var(--op-peach-4)] shadow-[inset_0_0_0_1.5px_#E2560F]" : "bg-[var(--op-card)] shadow-[inset_0_0_0_1px_var(--op-line)]"}`}
+                  >
+                    <span className={`flex size-7 items-center justify-center rounded-[9px] ${on ? "bg-[#C2410C] text-white" : "bg-[var(--op-chip)] text-[var(--op-ink-2)]"}`}>
+                      <Icon d={k.icon} size={15} width={1.9} />
+                    </span>
+                    <span className="text-[13px] font-semibold">{k.label}</span>
+                    <span className="text-[11px] leading-snug text-[var(--op-muted)]">{k.sub}</span>
+                  </button>
+                );
+              })}
             </div>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
+          </Section>
 
-function ButtonFields({ allowed }: { allowed: ButtonType[] }) {
-  const s = useTemplateBuilder();
+          <Section n={2} title="Basics">
+            <label className="flex flex-col gap-1.5">
+              <span className={labelCls}>Name <Required /></span>
+              <input
+                value={s.name}
+                disabled={lockIdentity}
+                maxLength={80}
+                onChange={(e) => s.setName(e.target.value)}
+                placeholder="e.g. monsoon_sale_2026"
+                className={`${field} font-mono text-[13px] disabled:opacity-60`}
+              />
+              <span className={`text-xs ${taken ? "text-[var(--op-bad)]" : "text-[var(--op-muted)]"}`}>
+                {lockIdentity
+                  ? "Fixed once the template exists. Save it under a new name to change it."
+                  : !clean
+                    ? "Only lowercase letters, numbers and underscores. We'll convert it for you."
+                    : taken
+                      ? `${clean} is already used. Pick another name.`
+                      : `Saved as ${clean}. You can't change it after you submit.`}
+              </span>
+            </label>
 
-  return (
-    <div className="flex flex-col gap-3">
-      {s.buttons.map((button, index) => (
-        <div
-          key={index}
-          className="flex flex-col gap-2 border p-3 sm:flex-row sm:items-start"
-        >
-          <Badge variant="outline" className="mt-1.5 shrink-0">
-            {BUTTON_TYPE_LABELS[button.type]}
-          </Badge>
-          <div className="flex flex-1 flex-col gap-2 sm:flex-row">
-            {button.type !== "COPY_CODE" && (
-              <Input
-                value={button.text}
-                maxLength={25}
-                placeholder="Button label"
-                onChange={(e) => s.updateButton(index, { text: e.target.value })}
+            <div className="flex flex-col gap-1.5">
+              <span className={labelCls}>Category</span>
+              <Segmented
+                grid
+                label="Category"
+                value={s.category}
+                onChange={s.setCategory}
+                options={CATEGORIES.map((c) => ({ id: c.id, label: c.label, off: !rules.categories.includes(c.id) }))}
               />
-            )}
-            {button.type === "URL" && (
-              <Input
-                value={button.url ?? ""}
-                maxLength={2000}
-                placeholder="https://example.com/{{1}}"
-                onChange={(e) => s.updateButton(index, { url: e.target.value })}
+              <span className={hintCls}>{CATEGORIES.find((c) => c.id === s.category)?.hint} Meta can recategorize a template after approval; the list follows it.</span>
+            </div>
+
+            <label className="flex max-w-sm flex-col gap-1.5">
+              <span className={labelCls}>Language</span>
+              <input
+                list="template-languages"
+                value={s.language}
+                disabled={lockIdentity}
+                onChange={(e) => s.setLanguage(e.target.value.trim())}
+                placeholder="e.g. en_US"
+                spellCheck={false}
+                autoComplete="off"
+                className={`${field} font-mono text-[13px] disabled:opacity-60`}
               />
-            )}
-            {button.type === "URL" && variableTokens(button.url ?? "").length > 0 && (
-              <Input
-                value={button.example ?? ""}
-                placeholder="Full example URL"
-                onChange={(e) => s.updateButton(index, { example: e.target.value })}
-              />
-            )}
-            {button.type === "PHONE_NUMBER" && (
-              <Input
-                value={button.phone_number ?? ""}
-                maxLength={20}
-                placeholder="+1 555 0100"
-                onChange={(e) =>
-                  s.updateButton(index, { phone_number: e.target.value })
-                }
-              />
-            )}
-            {button.type === "FLOW" && (
-              <>
-                <Input
-                  value={button.flow_id ?? ""}
-                  placeholder="Flow ID"
-                  onChange={(e) => s.updateButton(index, { flow_id: e.target.value })}
-                />
-                <select
-                  className="h-9 rounded-md border bg-transparent px-2 text-sm"
-                  value={button.flow_action ?? "NAVIGATE"}
-                  onChange={(e) =>
-                    s.updateButton(index, {
-                      flow_action: e.target.value as "NAVIGATE" | "DATA_EXCHANGE",
-                    })
-                  }
-                >
-                  <option value="NAVIGATE">Navigate to screen</option>
-                  <option value="DATA_EXCHANGE">Data exchange</option>
-                </select>
-                {(button.flow_action ?? "NAVIGATE") === "NAVIGATE" && (
-                  <Input
-                    value={button.navigate_screen ?? ""}
-                    placeholder="First screen ID"
-                    onChange={(e) =>
-                      s.updateButton(index, { navigate_screen: e.target.value })
-                    }
-                  />
+              <datalist id="template-languages">
+                {languages.map((code) => (
+                  <option key={code} value={code}>{languageLabel(code, true)}</option>
+                ))}
+              </datalist>
+              <span className={hintCls}>
+                {lockIdentity
+                  ? "Fixed once the template exists."
+                  : "Pick a common one, or type any Meta language code — for example nl, th, vi or es_MX."}
+              </span>
+            </label>
+
+            <span className="flex flex-wrap items-center gap-2 text-xs text-[var(--op-muted)]">
+              Channel: <b className="font-semibold text-[var(--op-ink)]">WhatsApp</b>
+              <span className="rounded-md bg-[var(--op-chip)] px-[7px] py-0.5 text-[11px] font-semibold text-[var(--op-ink-3)]">Instagram soon</span>
+              <span className="rounded-md bg-[var(--op-chip)] px-[7px] py-0.5 text-[11px] font-semibold text-[var(--op-ink-3)]">Facebook soon</span>
+            </span>
+
+            <details>
+              <summary className="cursor-pointer text-xs font-semibold text-[var(--op-rust)]">More options</summary>
+              <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {!isAuth && (
+                  <label className="flex flex-col gap-1.5">
+                    <span className={labelCls}>Variable style</span>
+                    <select value={s.parameterFormat} onChange={(e) => s.setParameterFormat(e.target.value as ParameterFormat)} className={field}>
+                      <option value="POSITIONAL">Numbered: {"{{1}}"}</option>
+                      <option value="NAMED">Named: {"{{first_name}}"}</option>
+                    </select>
+                    <span className={hintCls}>One style per template. Meta rejects a mix of the two.</span>
+                  </label>
                 )}
+                {s.category === "UTILITY" && (
+                  <label className="flex flex-col gap-1.5">
+                    <span className={labelCls}>Sub-category <span className="font-medium text-[var(--op-muted)]">optional</span></span>
+                    <select value={s.subCategory || "NONE"} onChange={(e) => s.setSubCategory(e.target.value === "NONE" ? "" : e.target.value)} className={field}>
+                      <option value="NONE">None</option>
+                      <option value="ORDER_DETAILS">Order details</option>
+                      <option value="ORDER_STATUS">Order status</option>
+                    </select>
+                  </label>
+                )}
+                <label className="flex flex-col gap-1.5">
+                  <span className={labelCls}>Send time-to-live <span className="font-medium text-[var(--op-muted)]">optional</span></span>
+                  <input value={s.ttlSeconds} inputMode="numeric" onChange={(e) => s.setTtlSeconds(e.target.value.replace(/\D/g, ""))} placeholder="Seconds, e.g. 600" className={field} />
+                  <span className={hintCls}>How long Meta keeps retrying delivery before giving up.</span>
+                </label>
+              </div>
+            </details>
+          </Section>
+
+          <Section n={3} title="Message" sub={isAuth ? "Meta writes this one. You choose the extras." : "What people read. Keep it short, personal and clear."}>
+            {isAuth ? (
+              <AuthenticationFields />
+            ) : (
+              <>
+                {rules.headers.length > 0 && <HeaderFields />}
+                <BodyFields />
+                {rules.footer && <FooterField />}
+                {s.templateType === "LIMITED_TIME_OFFER" && <OfferFields />}
+                {s.templateType === "CAROUSEL" && <CarouselFields />}
               </>
             )}
-            {button.type === "COPY_CODE" && (
-              <Input
-                value={button.example ?? ""}
-                maxLength={15}
-                placeholder="Sample code, e.g. SAVE20"
-                onChange={(e) => s.updateButton(index, { example: e.target.value })}
-              />
-            )}
-          </div>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={() => s.removeButton(index)}
-          >
-            Remove
-          </Button>
-        </div>
-      ))}
+            {kind?.note && <Note>{kind.note}</Note>}
+          </Section>
 
-      <div className="flex flex-wrap gap-2">
-        {allowed.map((type) => {
-          const count = s.buttons.filter((b) => b.type === type).length;
-          const atLimit = count >= BUTTON_TYPE_LIMITS[type] || s.buttons.length >= 10;
-          return (
-            <Button
-              key={type}
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={atLimit}
-              onClick={() => s.addButton(type)}
-            >
-              + {BUTTON_TYPE_LABELS[type]}
-            </Button>
-          );
-        })}
-      </div>
-
-      {s.buttons.length >= 4 && (
-        <p className="text-xs text-amber-600">
-          Templates with four or more buttons cannot be opened on WhatsApp
-          desktop — those recipients are asked to switch to their phone.
-        </p>
-      )}
-    </div>
-  );
-}
-
-function AuthenticationFields() {
-  const s = useTemplateBuilder();
-  const auth = s.authentication;
-  const autofill = auth.otpType !== "COPY_CODE";
-
-  return (
-    <div className="flex flex-col gap-4">
-      <p className="text-sm text-muted-foreground">
-        Meta writes the message for authentication templates. You choose how the
-        code reaches the app and which two optional lines are added.
-      </p>
-
-      <div className="flex flex-col gap-2">
-        <Label htmlFor="otp-type">Code delivery</Label>
-        <Select
-          value={auth.otpType}
-          onValueChange={(v) => s.setAuthentication({ otpType: v as OtpType })}
-        >
-          <SelectTrigger id="otp-type" className="w-full sm:w-80">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {(Object.keys(OTP_LABELS) as OtpType[]).map((type) => (
-              <SelectItem key={type} value={type}>
-                {OTP_LABELS[type]}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        {auth.otpType === "ZERO_TAP" && (
-          <p className="text-xs text-amber-600">
-            Zero-tap&apos;s PendingIntent handshake is deprecated on 15 October
-            2026 — apps must move to Meta&apos;s OTP Android SDK before then.
-          </p>
-        )}
-      </div>
-
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <div className="flex flex-col gap-2">
-          <Label htmlFor="otp-button-text">Button label (optional)</Label>
-          <Input
-            id="otp-button-text"
-            value={auth.buttonText}
-            maxLength={25}
-            onChange={(e) => s.setAuthentication({ buttonText: e.target.value })}
-            placeholder="Copy code"
-          />
-        </div>
-        {autofill && (
-          <div className="flex flex-col gap-2">
-            <Label htmlFor="otp-autofill-text">Autofill label (optional)</Label>
-            <Input
-              id="otp-autofill-text"
-              value={auth.autofillText}
-              maxLength={25}
-              onChange={(e) => s.setAuthentication({ autofillText: e.target.value })}
-              placeholder="Autofill"
-            />
-          </div>
-        )}
-        <div className="flex flex-col gap-2">
-          <Label htmlFor="otp-expiry">Code expiry (optional)</Label>
-          <Input
-            id="otp-expiry"
-            value={auth.codeExpirationMinutes}
-            inputMode="numeric"
-            onChange={(e) =>
-              s.setAuthentication({
-                codeExpirationMinutes: e.target.value.replace(/\D/g, ""),
-              })
-            }
-            placeholder="1–90 minutes"
-          />
-          <p className="text-xs text-muted-foreground">
-            Adds “This code expires in N minutes.” as the footer.
-          </p>
-        </div>
-      </div>
-
-      <label className="flex items-start gap-2 text-sm">
-        <Checkbox
-          checked={auth.addSecurityRecommendation}
-          onCheckedChange={(checked) =>
-            s.setAuthentication({ addSecurityRecommendation: checked === true })
-          }
-        />
-        <span>
-          Add Meta&apos;s security line — “For your security, do not share this
-          code.”
-        </span>
-      </label>
-
-      {autofill && (
-        <div className="flex flex-col gap-3 border p-3">
-          <div className="flex items-center justify-between">
-            <Label>Android apps allowed to receive the code</Label>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={auth.supportedApps.length >= 5}
-              onClick={s.addSupportedApp}
-            >
-              + Add app
-            </Button>
-          </div>
-          <p className="text-xs text-muted-foreground">
-            Up to 5 builds. The signature hash is exactly 11 characters, from
-            Google&apos;s app-signing tooling or Meta&apos;s
-            sms_retriever_hash_v9.sh.
-          </p>
-          {auth.supportedApps.length === 0 && (
-            <p className="text-xs text-destructive">
-              {auth.otpType} needs at least one registered app.
-            </p>
+          {rules.buttons.length > 0 && (
+            <Section n={4} title="Buttons" optional sub="Up to 10. Quick replies always go after the others, as Meta requires. We order them for you.">
+              <ButtonFields allowed={rules.buttons} />
+            </Section>
           )}
-          {auth.supportedApps.map((app, index) => (
-            <div key={index} className="flex flex-col gap-2 sm:flex-row">
-              <Input
-                value={app.package_name}
-                placeholder="com.example.myapp"
-                onChange={(e) =>
-                  s.updateSupportedApp(index, { package_name: e.target.value })
-                }
-              />
-              <Input
-                value={app.signature_hash}
-                maxLength={11}
-                placeholder="11-char hash"
-                onChange={(e) =>
-                  s.updateSupportedApp(index, { signature_hash: e.target.value })
-                }
-              />
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => s.removeSupportedApp(index)}
-              >
-                Remove
-              </Button>
-            </div>
-          ))}
         </div>
-      )}
 
-      {auth.otpType === "ZERO_TAP" && (
-        <label className="flex items-start gap-2 text-sm">
-          <Checkbox
-            checked={auth.zeroTapTermsAccepted}
-            onCheckedChange={(checked) =>
-              s.setAuthentication({ zeroTapTermsAccepted: checked === true })
-            }
-          />
-          <span>
-            I accept that the WhatsApp Business Terms apply to delivering codes
-            with no user action. Meta requires this before zero-tap works.
-          </span>
-        </label>
-      )}
-    </div>
-  );
-}
-
-function OfferFields() {
-  const s = useTemplateBuilder();
-  return (
-    <div className="flex flex-col gap-2">
-      <Label htmlFor="offer-text">Offer label</Label>
-      <Input
-        id="offer-text"
-        value={s.offerText}
-        maxLength={16}
-        onChange={(e) => s.setOfferText(e.target.value)}
-        placeholder="Expiring offer!"
-      />
-      <div className="flex items-center justify-between">
-        <label className="flex items-center gap-2 text-sm">
-          <Checkbox
-            checked={s.offerHasExpiration}
-            onCheckedChange={(checked) => s.setOfferHasExpiration(checked === true)}
-          />
-          <span>Show a live countdown</span>
-        </label>
-        <span className="text-xs text-muted-foreground">{s.offerText.length}/16</span>
-      </div>
-      <p className="text-xs text-muted-foreground">
-        The expiry timestamp is supplied when you send. Limited-time offers do
-        not render on WhatsApp web or desktop.
-      </p>
-    </div>
-  );
-}
-
-function CarouselFields() {
-  const s = useTemplateBuilder();
-  const cardFormat = s.cards[0]?.headerFormat ?? "IMAGE";
-
-  return (
-    <div className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <Label>Cards ({s.cards.length}/10)</Label>
-        <div className="flex items-center gap-2">
-          <Select
-            value={cardFormat}
-            onValueChange={(v) =>
-              s.cards.forEach((_, index) =>
-                s.updateCard(index, { headerFormat: v as CardHeaderFormat }),
-              )
-            }
-          >
-            <SelectTrigger className="w-44">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="IMAGE">Image cards</SelectItem>
-              <SelectItem value="VIDEO">Video cards</SelectItem>
-              <SelectItem value="PRODUCT">Product cards</SelectItem>
-            </SelectContent>
-          </Select>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={s.cards.length >= 10}
-            onClick={s.addCard}
-          >
-            + Add card
-          </Button>
-        </div>
-      </div>
-      <p className="text-xs text-muted-foreground">
-        Every card must carry the same components — same media type, all or none
-        with body text, and the same buttons in the same order.
-      </p>
-
-      {s.cards.map((card, index) => (
-        <div key={index} className="flex flex-col gap-2 border p-3">
-          <div className="flex items-center justify-between">
-            <Badge variant="outline">Card {index + 1}</Badge>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              disabled={s.cards.length <= 2}
-              onClick={() => s.removeCard(index)}
-            >
-              Remove
-            </Button>
-          </div>
-
-          {card.headerFormat === "PRODUCT" ? (
-            <p className="text-xs text-muted-foreground">
-              The image, title, and price come from the catalog product you pick
-              when you send.
-            </p>
-          ) : (
-            <>
-              <Input
-                value={card.headerExample}
-                placeholder={`Sample ${card.headerFormat.toLowerCase()} handle`}
-                onChange={(e) => s.updateCard(index, { headerExample: e.target.value })}
+        <aside className="flex min-w-0 flex-[1_1_340px] flex-col gap-3.5">
+          <section aria-label="Preview" className={`${card} flex flex-col gap-3 px-5 py-[18px]`}>
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="m-0 text-[17px] font-semibold tracking-[-0.01em]">Preview</h2>
+              <Segmented
+                label="Show"
+                value={showExamples ? "examples" : "vars"}
+                onChange={(id) => setShowExamples(id === "examples")}
+                options={[
+                  { id: "examples", label: "With examples" },
+                  { id: "vars", label: "With variables" },
+                ]}
+                compact
               />
-              <SampleUpload
-                format={card.headerFormat}
-                onHandle={(handle) => s.updateCard(index, { headerExample: handle })}
-              />
-              <Textarea
-                value={card.bodyText}
-                maxLength={160}
-                rows={2}
-                placeholder="Card text (optional, 160 characters)"
-                onChange={(e) => s.updateCard(index, { bodyText: e.target.value })}
-              />
-              {variableTokens(card.bodyText).map((token, tokenIndex) => (
-                <div key={token} className="flex items-center gap-2">
-                  <Badge variant="outline" className="shrink-0 font-mono">
-                    {`{{${token}}}`}
-                  </Badge>
-                  <Input
-                    value={card.bodyExamples[tokenIndex] ?? ""}
-                    placeholder="Example value"
-                    onChange={(e) => {
-                      const bodyExamples = [...card.bodyExamples];
-                      bodyExamples[tokenIndex] = e.target.value;
-                      s.updateCard(index, { bodyExamples });
-                    }}
-                  />
-                </div>
-              ))}
-            </>
-          )}
-
-          {card.buttons.map((button, buttonIndex) => (
-            <div key={buttonIndex} className="flex flex-col gap-2 sm:flex-row">
-              <Badge variant="outline" className="mt-1.5 shrink-0">
-                {BUTTON_TYPE_LABELS[button.type]}
-              </Badge>
-              <Input
-                value={button.text}
-                maxLength={25}
-                placeholder="Button label"
-                onChange={(e) =>
-                  s.updateCardButton(index, buttonIndex, { text: e.target.value })
-                }
-              />
-              {button.type === "URL" && (
-                <Input
-                  value={button.url ?? ""}
-                  placeholder="https://example.com"
-                  onChange={(e) =>
-                    s.updateCardButton(index, buttonIndex, { url: e.target.value })
-                  }
-                />
-              )}
-              {button.type === "PHONE_NUMBER" && (
-                <Input
-                  value={button.phone_number ?? ""}
-                  maxLength={20}
-                  placeholder="+1 555 0100"
-                  onChange={(e) =>
-                    s.updateCardButton(index, buttonIndex, {
-                      phone_number: e.target.value,
-                    })
-                  }
-                />
-              )}
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => s.removeCardButton(index, buttonIndex)}
-              >
-                Remove
-              </Button>
             </div>
-          ))}
+            <div className="op-tpl-preview rounded-2xl">
+              <TemplatePreview components={{ ...payload, type: payload.template_type }} values={values} draft />
+            </div>
+          </section>
 
-          <div className="flex flex-wrap gap-2">
-            {(["QUICK_REPLY", "URL", "PHONE_NUMBER"] as ButtonType[]).map((type) => (
-              <Button
-                key={type}
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={
-                  card.buttons.length >= (card.headerFormat === "PRODUCT" ? 1 : 2)
-                }
-                onClick={() => s.addCardButton(index, type)}
-              >
-                + {BUTTON_TYPE_LABELS[type]}
-              </Button>
+          <section aria-label="Before you submit" className={`${card} flex flex-col gap-0.5 px-5 pt-[18px] pb-2.5`}>
+            <div className="flex items-center justify-between pb-1.5">
+              <h2 className="m-0 text-[17px] font-semibold tracking-[-0.01em]">Before you submit</h2>
+              <span className={`rounded-full px-[9px] py-0.5 text-xs font-bold ${failing.length ? "bg-[var(--op-warn-bg)] text-[var(--op-warn)]" : "bg-[var(--op-ok-bg)] text-[var(--op-ok)]"}`}>
+                {failing.length ? `${failing.length} to fix` : "Ready"}
+              </span>
+            </div>
+            {checks.map((c) => (
+              <div key={c.label} className="flex items-start gap-2.5 py-[7px]">
+                <span className={`flex size-[22px] flex-none items-center justify-center rounded-full ${c.ok ? "bg-[var(--op-ok-bg)] text-[var(--op-ok)]" : "bg-[var(--op-warn-bg)] text-[var(--op-warn)]"}`}>
+                  <Icon d={c.ok ? "m5 12.5 4.5 4.5L19 7.5" : "M12 7v6M12 16.5v.5"} size={12} width={3} />
+                </span>
+                <span className="flex flex-col gap-px">
+                  <span className={`text-[13px] font-semibold ${c.ok ? "text-[var(--op-ink-2)]" : ""}`}>{c.label}</span>
+                  {!c.ok && <span className="text-xs leading-snug text-[var(--op-muted)]">{c.why}</span>}
+                </span>
+              </div>
             ))}
-          </div>
-        </div>
-      ))}
-    </div>
-  );
-}
+          </section>
 
-// Built from the same payload the form saves, so the preview is exactly what the list shows later.
-function BuilderPreview() {
-  const s = useTemplateBuilder();
-  const payload = s.buildPayload() as Omit<TemplateComponents, "type"> & { template_type: TemplateType };
-  return (
-    <div className="flex flex-col gap-3">
-      <p className="m-0 text-sm font-medium">Preview</p>
-      <TemplatePreview components={{ ...payload, type: payload.template_type }} draft frame="phone" />
-    </div>
+          <section aria-label="What happens next" className="flex flex-col gap-2 rounded-[22px] bg-[var(--op-chip)] px-5 py-[18px]">
+            <h2 className="m-0 text-[15px] font-semibold text-[var(--op-ink-2)]">What happens next</h2>
+            {NEXT_STEPS.map((step, i) => (
+              <span key={step} className="flex gap-2 text-xs leading-[1.45] text-[var(--op-ink-2)]">
+                <span className="flex size-[18px] flex-none items-center justify-center rounded-full bg-[var(--op-card)] text-[10px] font-bold text-[var(--op-rust)]">{i + 1}</span>
+                {step}
+              </span>
+            ))}
+          </section>
+        </aside>
+      </div>
+    </>
   );
 }

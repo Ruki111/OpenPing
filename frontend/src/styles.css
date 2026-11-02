@@ -479,3 +479,10 @@ body {
   font-size: 12px;
   font-weight: 600;
 }
+
+/* Template previews on the templates pages use the design's warm chat background and blue actions;
+   dark mode keeps WhatsApp's own colours. */
+.op-tpl-preview .op-wa {
+  --wa-chat: #F3EEE6;
+  --wa-action: #0A7CFF;
+}
