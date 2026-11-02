@@ -80,17 +80,6 @@ export const TEMPLATE_TYPE_LABELS: Record<TemplateType, string> = {
   CALL_PERMISSION_REQUEST: "Call permission request",
 };
 
-export const TEMPLATE_TYPE_HINTS: Record<TemplateType, string> = {
-  STANDARD: "Header, body, footer, and up to 10 buttons.",
-  AUTHENTICATION: "One-time passcode. Meta writes the copy; you pick delivery.",
-  CAROUSEL: "2–10 scrollable cards under one message.",
-  LIMITED_TIME_OFFER: "Body with a countdown. No footer, no desktop support.",
-  CATALOG: "Links to your WhatsApp catalog with a fixed “View catalog” button.",
-  MPM: "Up to 30 products across 10 sections, picked when you send.",
-  SPM: "One product card pulled from your catalog.",
-  CALL_PERMISSION_REQUEST: "Asks permission to call. No other buttons allowed.",
-};
-
 // Limit form fields to each type's components; the API enforces these rules too.
 export const TYPE_RULES: Record<
   TemplateType,
@@ -161,6 +150,15 @@ export const TYPE_RULES: Record<
     buttons: [],
   },
 };
+
+/** What people type becomes what Meta accepts: lowercase letters, numbers and underscores. */
+export const cleanTemplateName = (name: string) =>
+  name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 512);
 
 const VARIABLE_PATTERN = /\{\{\s*([A-Za-z0-9_]+)\s*\}\}/g;
 
@@ -331,7 +329,7 @@ function payloadFor(state: TemplateBuilderState): Record<string, unknown> {
   const rules = TYPE_RULES[type];
 
   const base: Record<string, unknown> = {
-    name: state.name.trim(),
+    name: cleanTemplateName(state.name),
     category: state.category,
     language: state.language.trim(),
     template_type: type,

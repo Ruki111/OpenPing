@@ -1,36 +1,57 @@
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { BackHeader, BackIcon, backBtn } from "@/components/op";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
+import { toast } from "sonner";
 
 import { API } from "@/lib/api";
 import { formatError } from "@/lib/api-error";
-import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { useTemplateBuilder, cleanTemplateName } from "@/stores/template-builder";
+
+import { STARTERS } from "./-starters";
 import { TemplateForm } from "./-template-form";
-import { useTemplateBuilder } from "@/stores/template-builder";
+import type { Template } from "./-template-meta";
 
 export const Route = createFileRoute("/dashboard/templates/new")({
+  // A starter id from the templates list, or the id of a template to copy.
+  validateSearch: (search: Record<string, unknown>): { starter?: string; from?: string } => ({
+    starter: typeof search.starter === "string" ? search.starter : undefined,
+    from: typeof search.from === "string" ? search.from : undefined,
+  }),
   component: NewTemplatePage,
 });
 
-type Channel = "whatsapp" | "instagram" | "facebook";
-
 function NewTemplatePage() {
   const navigate = useNavigate();
-  const [channel, setChannel] = useState<Channel>("whatsapp");
+  const { starter, from } = Route.useSearch();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [taken, setTaken] = useState<Set<string>>(new Set());
 
-  const { buildPayload, reset } = useTemplateBuilder();
+  const { buildPayload, hydrate, reset } = useTemplateBuilder();
 
-  // Clear the global builder store so a previous edit cannot leak into a new template.
-  useEffect(() => reset(), [reset]);
+  useEffect(() => {
+    // Clear the global builder store so a previous edit cannot leak into a new template.
+    reset();
+    const head = STARTERS.find((s) => s.id === starter);
+    if (head) hydrate(head.template);
+
+    // Templates have no detail GET endpoint; the list also tells us which names are taken.
+    fetch(`${API}/templates?limit=200`, { credentials: "include" })
+      .then((r) => r.json())
+      .then((data) => {
+        const list: Template[] = data.templates ?? [];
+        const used = new Set(list.map((t) => `${t.name}:${t.language}`));
+        setTaken(used);
+        // A starter keeps its name unless that is already taken; then it gets the next free number.
+        if (head) {
+          let name = head.template.name;
+          for (let n = 2; used.has(`${name}:${head.template.language}`); n++) name = `${head.template.name}_${n}`;
+          useTemplateBuilder.getState().setName(name);
+        }
+        const source = from ? list.find((t) => String(t.id) === from) : undefined;
+        if (source) hydrate({ ...source, name: `${source.name}_copy` });
+      })
+      .catch(() => {});
+  }, [reset, hydrate, starter, from]);
 
   async function onSave() {
     setError("");
@@ -47,6 +68,8 @@ function NewTemplatePage() {
         setError(formatError(data.detail, "Could not save template"));
         return;
       }
+      const name = cleanTemplateName(useTemplateBuilder.getState().name);
+      toast.success(data.submitted_to_meta ? `Sent ${name} to Meta. It's now in review.` : `Saved ${name} as a draft. Connect WhatsApp to send it to Meta.`);
       reset();
       navigate({ to: "/dashboard/templates" });
     } catch {
@@ -57,36 +80,16 @@ function NewTemplatePage() {
   }
 
   return (
-    <div className="flex flex-1 flex-col gap-4 px-6 pt-[26px] pb-6">
-      <BackHeader
-        back={<Link to="/dashboard/templates" aria-label="Back to templates" className={backBtn}><BackIcon /></Link>}
-        title="New template"
-        subtitle="Pick a channel, then build the template with no code. Meta reviews it before you can send it."
-      />
+    <div className="flex flex-1 flex-col gap-4 px-6 pt-[22px] pb-6">
       <TemplateForm
-        submitLabel="Save template"
+        title="New template"
+        badge={<span className="rounded-md bg-[var(--op-chip)] px-[9px] py-[3px] text-xs font-semibold text-[var(--op-ink-3)] shadow-[inset_0_0_0_1px_var(--op-line-4)]">Not submitted</span>}
+        subtitle="Write it, check the preview, then send it to Meta. Approval usually takes minutes."
+        submitLabel="Submit to Meta"
         saving={saving}
         error={error}
+        takenNames={taken}
         onSubmit={onSave}
-        leading={
-          <div className="flex flex-col gap-2">
-            <Label htmlFor="channel">Channel</Label>
-            <Select value={channel} onValueChange={(v) => setChannel(v as Channel)}>
-              <SelectTrigger id="channel" className="w-full sm:w-64">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="whatsapp">WhatsApp</SelectItem>
-                <SelectItem value="facebook" disabled>
-                  Facebook — coming soon
-                </SelectItem>
-                <SelectItem value="instagram" disabled>
-                  Instagram — coming soon
-                </SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-        }
       />
     </div>
   );
