@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, Request, Response
 
 from app.controllers import auth as controller
+from app.models.ids import Id
 from app.utils.cookies import clear_access_token_cookie, set_access_token_cookie
 from app.schemas.auth import (
     ChangePasswordRequest,
@@ -11,6 +12,7 @@ from app.schemas.auth import (
     VerifyEmailRequest,
 )
 from app.services.auth import AuthService, get_auth_service
+from app.services.sessions import SessionService, get_session_service
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -23,10 +25,11 @@ async def admin_signup(request: SignupRequest, service: AuthService = Depends(ge
 @router.post("/login")
 async def login(
     request: LoginRequest,
+    http: Request,
     response: Response,
     service: AuthService = Depends(get_auth_service),
 ):
-    user, access_token = await controller.login(request, service)
+    user, access_token = await controller.login(request, http, service)
     set_access_token_cookie(response, access_token)
     return {"message": "Login successful", "user": user}
 
@@ -34,10 +37,11 @@ async def login(
 @router.post("/verify-email")
 async def verify_email(
     request: VerifyEmailRequest,
+    http: Request,
     response: Response,
     service: AuthService = Depends(get_auth_service),
 ):
-    user, access_token = await controller.verify_email(request, service)
+    user, access_token = await controller.verify_email(request, http, service)
     set_access_token_cookie(response, access_token)
     return {"message": "Email verified", "user": user}
 
@@ -51,7 +55,8 @@ async def resend_verification(
 
 
 @router.post("/logout")
-async def logout(response: Response):
+async def logout(request: Request, response: Response, service: SessionService = Depends(get_session_service)):
+    await controller.logout(request, service)
     clear_access_token_cookie(response)
     return {"message": "Logged out"}
 
@@ -77,3 +82,18 @@ async def change_password(
     service: AuthService = Depends(get_auth_service),
 ):
     return await controller.change_password(request, body, service)
+
+
+@router.get("/sessions")
+async def sessions(request: Request, service: SessionService = Depends(get_session_service)):
+    return await controller.sessions(request, service)
+
+
+@router.delete("/sessions")
+async def revoke_other_sessions(request: Request, service: SessionService = Depends(get_session_service)):
+    return await controller.revoke_other_sessions(request, service)
+
+
+@router.delete("/sessions/{session_id}")
+async def revoke_session(session_id: Id, request: Request, service: SessionService = Depends(get_session_service)):
+    return await controller.revoke_session(request, session_id, service)

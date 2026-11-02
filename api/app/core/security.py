@@ -27,9 +27,11 @@ def verify_password(password: str, hashed_password: str) -> bool:
         return False
 
 
-def create_access_token(user_id: str) -> str:
+def create_access_token(user_id: str, session_id: str | None = None) -> str:
     expire = datetime.now(UTC) + timedelta(minutes=settings.jwt_expire_minutes)
     payload = {"sub": str(user_id), "exp": expire}
+    if session_id is not None:
+        payload["sid"] = str(session_id)
     return jwt.encode(
         payload,
         settings.jwt_secret_key,
@@ -37,7 +39,8 @@ def create_access_token(user_id: str) -> str:
     )
 
 
-def decode_access_token(token: str) -> str:
+def decode_access_token(token: str) -> tuple[str, str | None]:
+    """Returns (user_id, session_id). Tokens issued before sessions were tracked have no session."""
     payload = jwt.decode(
         token,
         settings.jwt_secret_key,
@@ -51,9 +54,10 @@ def decode_access_token(token: str) -> str:
     if sub is None:
         raise InvalidTokenError("Missing subject")
     try:
-        return str(UUID(sub))
+        sid = payload.get("sid")
+        return str(UUID(sub)), None if sid is None else str(UUID(sid))
     except (TypeError, ValueError, AttributeError) as error:
-        # A token we signed always carries a UUID subject, so this means a
+        # A token we signed always carries UUID claims, so this means a
         # forged or corrupted one — an auth failure, not a crash.
         raise InvalidTokenError("Invalid subject") from error
 

@@ -17,7 +17,9 @@ from app.core.security import (
 from app.core.db import get_session
 from app.core.settings import settings
 from app.models.users import User
+from app.repositories.sessions import SessionRepository
 from app.repositories.users import UserRepository
+from app.utils.devices import describe_device
 
 
 def _digits(phone: dict) -> tuple[str, str]:
@@ -26,8 +28,20 @@ def _digits(phone: dict) -> tuple[str, str]:
 
 
 class AuthService:
-    def __init__(self, users: UserRepository):
+    def __init__(self, users: UserRepository, sessions: SessionRepository):
         self.users = users
+        self.sessions = sessions
+
+    async def _sign_in(self, user: User, user_agent: str | None) -> tuple[User, str]:
+        """Record this device as signed in; returns the user and the cookie that proves it."""
+        user_id = user.id
+        assert user_id is not None
+        device, kind = describe_device(user_agent)
+        row = await self.sessions.create(user_id, device, kind)
+        # The commit expired the user; load it again for the caller.
+        user = await self.users.get(user_id)
+        assert user is not None
+        return user, create_access_token(user_id, row.id)
 
     async def admin_signup(self, request: SignupRequest) -> User:
         # Public signup bootstraps the first admin only. Further accounts require invites to
@@ -58,7 +72,7 @@ class AuthService:
             await send_verification_email(user.id, user.email, user.first_name)
         return user
 
-    async def login(self, email: str, password: str) -> tuple[User, str]:
+    async def login(self, email: str, password: str, user_agent: str | None) -> tuple[User, str]:
         user = await self.users.get_by_email(email)
         if not user or not await run_in_threadpool(verify_password, password, user.password):
             raise HTTPException(
@@ -74,10 +88,9 @@ class AuthService:
                 detail="Email not verified. Check your inbox for the verification link.",
             )
 
-        assert user.id is not None
-        return user, create_access_token(user.id)
+        return await self._sign_in(user, user_agent)
 
-    async def verify_email(self, token: str) -> tuple[User, str]:
+    async def verify_email(self, token: str, user_agent: str | None) -> tuple[User, str]:
         """Consume a magic link: mark the address verified and sign the user in."""
         invalid = HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -99,8 +112,7 @@ class AuthService:
                 raise invalid
             user.email, user.pending_email, user.email_verified = email, None, True
             user = await self.users.save(user)
-            assert user.id is not None
-            return user, create_access_token(user.id)
+            return await self._sign_in(user, user_agent)
 
         if user.email != email:
             raise invalid
@@ -114,8 +126,7 @@ class AuthService:
 
         user.email_verified = True
         user = await self.users.save(user)
-        assert user.id is not None
-        return user, create_access_token(user.id)
+        return await self._sign_in(user, user_agent)
 
     async def update_profile(self, user_id: str, request: UpdateProfileRequest) -> User:
         user = await self.users.get(user_id)
@@ -177,4 +188,4 @@ class AuthService:
 
 
 def get_auth_service(session: AsyncSession = Depends(get_session)) -> AuthService:
-    return AuthService(UserRepository(session))
+    return AuthService(UserRepository(session), SessionRepository(session))

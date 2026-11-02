@@ -209,6 +209,7 @@ def load_models() -> None:
     from app.models import broadcasts as broadcasts_model  # noqa: F401
     from app.models import contacts as contacts_model  # noqa: F401
     from app.models import flows as flow_workflow_model  # noqa: F401
+    from app.models import sessions as sessions_model  # noqa: F401
     from app.models import templates as templates_model  # noqa: F401
     from app.models import uploads as uploads_model  # noqa: F401
     from app.models import users as model  # noqa: F401
