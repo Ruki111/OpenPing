@@ -33,6 +33,11 @@ export function templateChecks(s: State, nameTaken: boolean): Check[] {
     if (auth.otpType === "ZERO_TAP") {
       checks.push({ ok: auth.zeroTapTermsAccepted, label: "Zero-tap terms accepted", why: "Meta requires you to accept the terms for zero-tap." });
     }
+    if (auth.codeExpirationEnabled) {
+      // Blank would submit with no expiry while the switch is on; the API takes 1–90.
+      const minutes = Number(auth.codeExpirationMinutes);
+      checks.push({ ok: minutes >= 1 && minutes <= 90, label: "Code expiry is set", why: "Enter 1 to 90 minutes, or turn code expiry off." });
+    }
     return checks;
   }
 
