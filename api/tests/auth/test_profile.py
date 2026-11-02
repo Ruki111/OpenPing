@@ -141,6 +141,9 @@ async def checks(client: httpx.AsyncClient, ids: list[str], fail) -> None:
     confirmed = await client.post("/auth/verify-email", json={"token": create_email_verification_token(ids[0], pending)})
     if confirmed.status_code != 200 or confirmed.json()["user"]["email"] != pending:
         fail(f"confirming the new email: {confirmed.status_code} {confirmed.text[:200]}")
+    # Whoever holds the new inbox may not be the account owner (a typo), so the link must not sign in.
+    if confirmed.json().get("signed_in") is not False or "set-cookie" in confirmed.headers:
+        fail(f"confirming a changed email should not sign in: {confirmed.headers.get('set-cookie')}")
     after = (await client.get("/auth/me")).json()
     if after["email"] != pending or after["pending_email"] is not None or after["email_verified"] is not True:
         fail(f"the confirmed email should be the sign-in address now: {after}")

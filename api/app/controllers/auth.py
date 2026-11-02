@@ -32,7 +32,7 @@ async def login(request: LoginRequest, http: Request, service: AuthService) -> t
     return user.model_dump(exclude={"password"}), access_token
 
 
-async def verify_email(request: VerifyEmailRequest, http: Request, service: AuthService) -> tuple[dict, str]:
+async def verify_email(request: VerifyEmailRequest, http: Request, service: AuthService) -> tuple[dict, str | None]:
     user, access_token = await service.verify_email(request.token, http.headers.get("user-agent"))
     return user.model_dump(exclude={"password"}), access_token
 

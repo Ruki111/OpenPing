@@ -43,8 +43,10 @@ async def verify_email(
     service: AuthService = Depends(get_auth_service),
 ):
     user, access_token = await controller.verify_email(request, http, service)
+    if access_token is None:
+        return {"message": "Email changed", "user": user, "signed_in": False}
     set_access_token_cookie(response, access_token)
-    return {"message": "Email verified", "user": user}
+    return {"message": "Email verified", "user": user, "signed_in": True}
 
 
 @router.post("/resend-verification")

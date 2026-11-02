@@ -90,7 +90,7 @@ class AuthService:
 
         return await self._sign_in(user, user_agent)
 
-    async def verify_email(self, token: str, user_agent: str | None) -> tuple[User, str]:
+    async def verify_email(self, token: str, user_agent: str | None) -> tuple[User, str | None]:
         """Consume a magic link: mark the address verified and sign the user in."""
         invalid = HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -111,8 +111,8 @@ class AuthService:
             if holder is not None and holder.id != user.id:
                 raise invalid
             user.email, user.pending_email, user.email_verified = email, None, True
-            user = await self.users.save(user)
-            return await self._sign_in(user, user_agent)
+            # No sign-in: whoever owns a mistyped address would get the account without its password.
+            return await self.users.save(user), None
 
         if user.email != email:
             raise invalid
