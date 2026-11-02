@@ -5,6 +5,7 @@ import { API } from "@/lib/api"
 import { Avatar, PageHeader, confirmAction, primaryBtn } from "@/components/op"
 
 import { Badge, ICON, Icon, Panel, SettingRow, ghostBtn } from "./-parts"
+import { DevicesSheet, devicesText, type Device } from "./-devices-sheet"
 import { PasswordSheet } from "./-password-sheet"
 import { ProfileSheet, phoneText } from "./-profile-sheet"
 import { WhatsAppSheet, type Connection } from "./-whatsapp-sheet"
@@ -12,7 +13,7 @@ import { WhatsAppSheet, type Connection } from "./-whatsapp-sheet"
 export const Route = createFileRoute("/dashboard/settings/")({ component: Settings })
 
 type Allowance = { known: boolean; unlimited: boolean; limit: number | null; used: number }
-type Sheet = "profile" | "password" | "whatsapp" | null
+type Sheet = "profile" | "password" | "devices" | "whatsapp" | null
 
 const joined = (iso?: string) => (iso ? new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "")
 
@@ -33,6 +34,7 @@ function Settings() {
   const [sheet, setSheet] = useState<Sheet>(null)
   const [conn, setConn] = useState<Connection | null>(null)
   const [room, setRoom] = useState<Allowance | null>(null)
+  const [devices, setDevices] = useState<Device[] | null>(null)
 
   const loadConnection = () =>
     fetch(`${API}/whatsapp/connection`, { credentials: "include" })
@@ -40,8 +42,15 @@ function Settings() {
       .then((c) => c && setConn(c))
       .catch(() => {})
 
+  const loadDevices = () =>
+    fetch(`${API}/auth/sessions`, { credentials: "include" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => d && setDevices(d.sessions))
+      .catch(() => {})
+
   useEffect(() => {
     loadConnection()
+    loadDevices()
     fetch(`${API}/broadcasts/allowance`, { credentials: "include" }).then((r) => (r.ok ? r.json() : null)).then(setRoom).catch(() => {})
   }, [])
 
@@ -108,6 +117,13 @@ function Settings() {
             action="Change"
             onClick={() => setSheet("password")}
           />
+          <SettingRow
+            icon={ICON.devices}
+            title="Signed in on"
+            value={devices ? `${devicesText(Math.max(devices.length, 1))} · including this one` : "Checking…"}
+            action={devices && devices.length > 1 ? "Manage" : undefined}
+            onClick={() => setSheet("devices")}
+          />
         </Panel>
 
         <section aria-label="WhatsApp" className={`relative flex min-w-0 flex-[1_1_300px] flex-col gap-3 overflow-hidden rounded-[22px] px-[22px] py-5 text-white ${!conn || !problem ? "op-flame" : ""}`} style={conn && problem ? { background: "linear-gradient(150deg, #8A8A8E 0%, #57575B 100%)" } : undefined}>
@@ -171,6 +187,7 @@ function Settings() {
 
       {sheet === "profile" && <ProfileSheet user={user} onClose={() => setSheet(null)} />}
       {sheet === "password" && <PasswordSheet onClose={() => setSheet(null)} />}
+      {sheet === "devices" && devices && <DevicesSheet devices={devices} onChanged={loadDevices} onClose={() => setSheet(null)} />}
       {sheet === "whatsapp" && conn && <WhatsAppSheet conn={conn} onClose={() => setSheet(null)} onChanged={loadConnection} />}
     </div>
   )
