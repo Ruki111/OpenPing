@@ -12,6 +12,7 @@ export type MeUser = {
   email_verified?: boolean
   phone_verified?: boolean
   pending_email?: string | null
+  password_changed_at?: string | null
   email_change_needs_confirmation?: boolean
   created_at?: string
 }

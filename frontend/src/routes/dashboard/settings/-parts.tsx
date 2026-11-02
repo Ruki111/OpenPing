@@ -6,6 +6,7 @@ import { Dialog } from "radix-ui"
 export const ICON = {
   mail: "M4 6.5h16v11H4zM4.5 7l7.5 6 7.5-6",
   phone: "M8 3.5h8v17H8zM11 17.5h2",
+  lock: "M7 10.5V8a5 5 0 0 1 10 0v2.5M5.5 10.5h13v9h-13zM12 14v2",
   pencil: "M14.5 5.5l4 4L9 19H5v-4z",
   close: "m6 6 12 12M18 6 6 18",
   padlock: "M7 10.5V8a5 5 0 0 1 10 0v2.5M5.5 10.5h13v9h-13z",

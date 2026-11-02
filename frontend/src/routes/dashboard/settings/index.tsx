@@ -5,15 +5,27 @@ import { API } from "@/lib/api"
 import { Avatar, PageHeader, confirmAction, primaryBtn } from "@/components/op"
 
 import { Badge, ICON, Icon, Panel, SettingRow, ghostBtn } from "./-parts"
+import { PasswordSheet } from "./-password-sheet"
 import { ProfileSheet, phoneText } from "./-profile-sheet"
 import { WhatsAppSheet, type Connection } from "./-whatsapp-sheet"
 
 export const Route = createFileRoute("/dashboard/settings/")({ component: Settings })
 
 type Allowance = { known: boolean; unlimited: boolean; limit: number | null; used: number }
-type Sheet = "profile" | "whatsapp" | null
+type Sheet = "profile" | "password" | "whatsapp" | null
 
 const joined = (iso?: string) => (iso ? new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "")
+
+function ago(iso: string) {
+  const minutes = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000))
+  if (minutes < 1) return "just now"
+  const unit = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"} ago`
+  if (minutes < 60) return unit(minutes, "minute")
+  if (minutes < 60 * 24) return unit(Math.round(minutes / 60), "hour")
+  if (minutes < 60 * 24 * 30) return unit(Math.round(minutes / (60 * 24)), "day")
+  if (minutes < 60 * 24 * 365) return unit(Math.round(minutes / (60 * 24 * 30)), "month")
+  return unit(Math.round(minutes / (60 * 24 * 365)), "year")
+}
 
 function Settings() {
   const navigate = useNavigate()
@@ -89,6 +101,13 @@ function Settings() {
             onClick={() => setSheet("profile")}
           />
           <SettingRow icon={ICON.phone} title="Phone" value={phoneText(user.phone) || "Not added"} onClick={() => setSheet("profile")} />
+          <SettingRow
+            icon={ICON.lock}
+            title="Password"
+            value={user.password_changed_at ? `Changed ${ago(user.password_changed_at)}` : "Set when you signed up"}
+            action="Change"
+            onClick={() => setSheet("password")}
+          />
         </Panel>
 
         <section aria-label="WhatsApp" className={`relative flex min-w-0 flex-[1_1_300px] flex-col gap-3 overflow-hidden rounded-[22px] px-[22px] py-5 text-white ${!conn || !problem ? "op-flame" : ""}`} style={conn && problem ? { background: "linear-gradient(150deg, #8A8A8E 0%, #57575B 100%)" } : undefined}>
@@ -151,6 +170,7 @@ function Settings() {
       </div>
 
       {sheet === "profile" && <ProfileSheet user={user} onClose={() => setSheet(null)} />}
+      {sheet === "password" && <PasswordSheet onClose={() => setSheet(null)} />}
       {sheet === "whatsapp" && conn && <WhatsAppSheet conn={conn} onClose={() => setSheet(null)} onChanged={loadConnection} />}
     </div>
   )
