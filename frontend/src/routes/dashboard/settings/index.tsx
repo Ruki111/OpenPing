@@ -4,8 +4,9 @@ import { useEffect, useRef, useState } from "react"
 import { API } from "@/lib/api"
 import { Avatar, PageHeader, confirmAction, primaryBtn } from "@/components/op"
 
-import { Badge, ICON, Icon, Panel, SettingRow, ghostBtn } from "./-parts"
+import { Badge, ICON, Icon, Panel, PanelHead, SettingRow, ghostBtn } from "./-parts"
 import { DevicesSheet, devicesText, type Device } from "./-devices-sheet"
+import { BusinessSheet, addressText, zoneLabel } from "./-business-sheet"
 import { PasswordSheet } from "./-password-sheet"
 import { ProfileSheet, phoneText } from "./-profile-sheet"
 import { WhatsAppSheet, type Connection } from "./-whatsapp-sheet"
@@ -13,7 +14,7 @@ import { WhatsAppSheet, type Connection } from "./-whatsapp-sheet"
 export const Route = createFileRoute("/dashboard/settings/")({ component: Settings })
 
 type Allowance = { known: boolean; unlimited: boolean; limit: number | null; used: number }
-type Sheet = "profile" | "password" | "devices" | "whatsapp" | null
+type Sheet = "profile" | "password" | "devices" | "business" | "whatsapp" | null
 
 const joined = (iso?: string) => (iso ? new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "")
 
@@ -167,6 +168,16 @@ function Settings() {
       </div>
 
       <div className="flex flex-wrap items-stretch gap-3.5">
+        <Panel label="Business" className="flex-[1.7_1_520px]">
+          <PanelHead title="Business" sub="Keep it the same as on Meta, so verification goes smoothly.">
+            <button type="button" onClick={() => setSheet("business")} className={ghostBtn}>Edit</button>
+          </PanelHead>
+          <SettingRow icon={ICON.store} title="Business name" value={user.org_name || "Not added"} onClick={() => setSheet("business")} />
+          <SettingRow icon={ICON.globe} title="Website" value={user.org_website || "Not added"} onClick={() => setSheet("business")} />
+          <SettingRow icon={ICON.pin} title="Address" value={addressText(user.address) || "Not added"} onClick={() => setSheet("business")} />
+          <SettingRow icon={ICON.clock} title="Time zone" value={user.timezone ? zoneLabel(user.timezone) : "Not set"} onClick={() => setSheet("business")} />
+        </Panel>
+
         <section aria-label="Account" className="flex min-w-0 flex-[1_1_300px] flex-col rounded-[22px] bg-[var(--op-chip)] px-[22px] pt-5 pb-2">
           <h2 className="m-0 pb-1.5 text-[17px] font-semibold tracking-[-0.01em]">Account</h2>
           <button type="button" onClick={logout} className="flex cursor-pointer items-center gap-3 border-0 border-t border-[var(--op-line-4)] bg-transparent py-2.5 text-left font-[inherit]">
@@ -187,6 +198,7 @@ function Settings() {
 
       {sheet === "profile" && <ProfileSheet user={user} onClose={() => setSheet(null)} />}
       {sheet === "password" && <PasswordSheet onClose={() => setSheet(null)} />}
+      {sheet === "business" && <BusinessSheet user={user} onClose={() => setSheet(null)} />}
       {sheet === "devices" && devices && <DevicesSheet devices={devices} onChanged={loadDevices} onClose={() => setSheet(null)} />}
       {sheet === "whatsapp" && conn && <WhatsAppSheet conn={conn} onClose={() => setSheet(null)} onChanged={loadConnection} />}
     </div>
