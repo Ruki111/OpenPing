@@ -27,6 +27,9 @@ import {
 } from "./-template-meta";
 
 export const Route = createFileRoute("/dashboard/templates/")({
+  validateSearch: (search: Record<string, unknown>): { t?: string } => ({
+    t: typeof search.t === "string" ? search.t : undefined,
+  }),
   component: TemplatesPage,
 });
 
@@ -52,6 +55,14 @@ function TemplatesPage() {
   const [sort, setSort] = useState<Sort>("changed");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [sheetId, setSheetId] = useState<string | null>(null);
+  const { t: linked } = Route.useSearch();
+
+  // The top-bar search links straight to one template; clear filters so it is in the list.
+  useEffect(() => {
+    if (!linked) return;
+    clearFilters();
+    pick({ id: linked } as Template);
+  }, [linked]);
 
   // Refreshes after a delete or sync keep the current rows on screen until the new list lands.
   useEffect(() => {

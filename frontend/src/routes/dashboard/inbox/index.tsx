@@ -92,6 +92,9 @@ function Inbox() {
   const [onlyUnread, setOnlyUnread] = useState(false);
   const { c: initial } = Route.useSearch();
   const [selected, setSelected] = useState<string | null>(initial ?? null);
+  // A new ?c= link (top-bar search) while the Inbox is already open.
+  const [linked, setLinked] = useState(initial);
+  if (initial !== linked) { setLinked(initial); if (initial) setSelected(initial); }
   const [thread, setThread] = useState<Thread | null>(null);
   const [listError, setListError] = useState("");
   const [threadError, setThreadError] = useState("");
