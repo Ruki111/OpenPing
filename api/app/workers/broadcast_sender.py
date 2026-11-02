@@ -615,7 +615,12 @@ async def held_back(broadcast_id: str) -> float | None:
     async with AsyncSession(engine) as session:
         repo = BroadcastRepository(session)
         broadcast = await repo.get(broadcast_id)
-        if broadcast is None or not broadcast.retry_held_back:
+        if broadcast is None:
+            return None
+        # Queued by an earlier attempt whose result was lost: send them rather than complete.
+        if broadcast.retry:
+            return 0.0
+        if not broadcast.retry_held_back:
             return None
         # ponytail: a 131049 webhook arriving after the last chunk finishes is missed if no other
         # contact was held back; wait a few minutes before this check if that shows up.
