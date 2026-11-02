@@ -55,18 +55,25 @@ function TemplatesPage() {
 
   // Refreshes after a delete or sync keep the current rows on screen until the new list lands.
   useEffect(() => {
+    // The open-time sync refetches while the first load may still be running; a late older answer must not win.
+    let current = true;
     fetch(`${API}/templates?limit=200`, { credentials: "include" })
       .then(async (r) => {
         const d = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error(formatError(d.detail, "Could not load templates"));
+        if (!current) return;
         setTemplates(d.templates ?? []);
         setLoadError("");
       })
       .catch((e) => {
+        if (!current) return;
         setTemplates([]);
         setLoadError(e instanceof Error ? e.message : "Could not load templates");
       })
-      .finally(() => setLoading(false));
+      .finally(() => current && setLoading(false));
+    return () => {
+      current = false;
+    };
   }, [refreshKey]);
 
   // Templates live on Meta, so pull them in on open instead of waiting for a Sync click.
