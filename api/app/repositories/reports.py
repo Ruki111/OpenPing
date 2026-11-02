@@ -1,6 +1,7 @@
 """Broadcast reports use each contact's strongest message_events status (clickhouse.STATE)."""
 
 import json
+from datetime import datetime, timezone
 from uuid import UUID
 
 from app.core import clickhouse
@@ -37,6 +38,16 @@ _UNKNOWN = f"""
     ORDER BY contact_id
     LIMIT {{limit:UInt64}}
 """
+
+# Contacts whose strongest row is a 131049 failure (Meta's per-person marketing limit), with the
+# time of their latest row.
+_HELD_BACK = f"""
+    SELECT contact_id, max(event_ts) FROM message_events
+    WHERE broadcast_id = {{broadcast:String}}
+    GROUP BY contact_id
+    HAVING max({clickhouse.STATE}) = 8 AND argMax(error_code, tuple({clickhouse.STATE}, event_ts)) = 131049
+"""
+_LAST_SENT = "SELECT max(event_ts) FROM message_events WHERE broadcast_id = {broadcast:String} AND source = 'api'"
 
 
 def _ids(values) -> str:
@@ -94,6 +105,19 @@ async def unknown_contacts(broadcast_id: str, limit: int) -> list[str]:
     died and never confirmed by Meta."""
     rows = await clickhouse.execute(_UNKNOWN, params={"broadcast": broadcast_id, "limit": limit}, timeout=60)
     return rows.split()
+
+
+async def held_back(broadcast_id: str) -> dict[str, datetime]:
+    """Contacts Meta held back for its marketing limit, and when they failed."""
+    rows = await clickhouse.execute(_HELD_BACK, params={"broadcast": broadcast_id}, timeout=60)
+    return {contact_id: datetime.fromisoformat(at).replace(tzinfo=timezone.utc)
+            for contact_id, at in (line.split("\t") for line in rows.splitlines())}
+
+
+async def last_sent(broadcast_id: str) -> datetime:
+    """When the sender last recorded a row for the broadcast; 1970 if never."""
+    at = await clickhouse.execute(_LAST_SENT, params={"broadcast": broadcast_id}, timeout=60)
+    return datetime.fromisoformat(at.strip()).replace(tzinfo=timezone.utc)
 
 
 _CONTACT_IDS = """

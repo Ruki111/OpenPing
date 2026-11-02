@@ -373,6 +373,8 @@ class BroadcastService:
             run_after=body.scheduled_at or utcnow(),
             upload_id=upload.id,
             on_limit=body.on_limit,
+            # Meta only holds back marketing messages.
+            retry_held_back=body.retry_held_back and template.category == "MARKETING",
             total=total,
             request_key=key,
             reminder_template_id=body.reminder_template_id,
@@ -413,6 +415,8 @@ class BroadcastService:
             message += f" ({skipped} will be skipped: opted out)"
         if body.reminder_template_id is not None:
             message += ". A reminder follows 24 hours after it finishes, to anyone who hasn't replied"
+        if broadcast.retry_held_back:
+            message += ". Anyone Meta holds back for its marketing limit gets it once more 24 hours later"
         if room.status in ("wait", "over") and body.on_limit == "skip":
             message += (f". Meta's daily limit has room for {room.available:,} now; "
                         "the rest will be skipped")

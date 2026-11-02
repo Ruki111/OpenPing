@@ -28,6 +28,8 @@ class BroadcastCreate(TemplateVariables):
     # Optional follow-up for whoever hasn't replied 24 hours after sending; see model.Broadcast.
     reminder_template_id: Optional[Id] = None
     reminder_variables: dict = Field(default_factory=dict)
+    # Send once more, 24 hours later, to whoever Meta held back for its marketing limit (131049).
+    retry_held_back: bool = False
 
     @field_validator("reminder_variables")
     @classmethod

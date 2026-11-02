@@ -26,6 +26,12 @@ class Chunk:
     reason: str | None = None  # why an "account" outcome paused, shown on the broadcast
 
 
+@dataclass
+class HeldBack:
+    wait: float  # seconds before sending again; 0: contacts are queued now
+    reason: str | None = None  # shown as WAITING while it waits; None leaves the status alone
+
+
 @activity.defn
 async def broadcast_due_in(broadcast_id: str) -> float:
     return await sender.due_in(broadcast_id)
@@ -64,6 +70,11 @@ async def broadcast_save_status(broadcast_id: str, status: str, reason: str | No
 
 
 @activity.defn
+async def broadcast_held_back(broadcast_id: str) -> HeldBack | None:
+    return HeldBack(*held) if (held := await sender.held_back(broadcast_id)) else None
+
+
+@activity.defn
 async def broadcast_complete(broadcast_id: str) -> None:
     from app.temporal.broadcasts import start_broadcast
     if reminder_id := await sender.complete(broadcast_id):
@@ -71,4 +82,4 @@ async def broadcast_complete(broadcast_id: str) -> None:
 
 
 ACTIVITIES = [broadcast_due_in, broadcast_prepare, broadcast_check_allowance, broadcast_send_chunk,
-              broadcast_save_status, broadcast_complete]
+              broadcast_save_status, broadcast_held_back, broadcast_complete]

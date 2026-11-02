@@ -219,6 +219,8 @@ function NewBroadcastPage() {
   const [consent, setConsent] = useState(false);
   // More contacts than Meta's daily limit has room for: wait for room, or send what fits and skip the rest.
   const [onLimit, setOnLimit] = useState<"wait" | "skip">("wait");
+  // Marketing only: Meta holds some messages back (131049) and says to try again a day later.
+  const [retryHeldBack, setRetryHeldBack] = useState(false);
   const [reminderId, setReminderId] = useState(NO_REMINDER);
   const [reminderValues, setReminderValues] = useState<Values>({ header: {}, body: {}, buttons: {} });
   const [testContact, setTestContact] = useState("");
@@ -419,6 +421,7 @@ function NewBroadcastPage() {
           // toISOString carries the offset (Z), which the API insists on.
           scheduled_at: scheduledDate ? scheduledDate.toISOString() : null,
           on_limit: overAllowance ? onLimit : "wait",
+          retry_held_back: template.category === "MARKETING" && retryHeldBack,
           ...(reminder
             ? { reminder_template_id: reminder.id, reminder_variables: reminderValues }
             : {}),
@@ -927,6 +930,22 @@ function NewBroadcastPage() {
                 : "Your local time. Leave empty to send now. A scheduled broadcast can be cancelled until it starts."}
             </p>
           </div>
+
+          {template?.category === "MARKETING" ? (
+            <label className="flex items-start gap-2 text-sm">
+              <Checkbox
+                checked={retryHeldBack}
+                onCheckedChange={(checked) => setRetryHeldBack(checked === true)}
+              />
+              <span>
+                Do you want to retry after 24 hours?
+                <span className="block text-xs text-muted-foreground">
+                  Meta sometimes holds a marketing message back when a person has had
+                  a lot of them. Those people get it once more 24 hours later.
+                </span>
+              </span>
+            </label>
+          ) : null}
 
           {marketing ? (
             <label className="flex items-start gap-2 text-sm">

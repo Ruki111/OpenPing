@@ -14,9 +14,11 @@ with workflow.unsafe.imports_passed_through():
     from app.temporal.activities.broadcast import (
         Allowance,
         Chunk,
+        HeldBack,
         broadcast_check_allowance,
         broadcast_complete,
         broadcast_due_in,
+        broadcast_held_back,
         broadcast_prepare,
         broadcast_save_status,
         broadcast_send_chunk,
@@ -99,7 +101,15 @@ class BroadcastWorkflow:
                     budget -= chunk.counted
                 busy = min(busy + 1, 6) if chunk.outcome == "busy" else 0  # 2 ** 5 already passes BUSY_MAX
                 if chunk.outcome == "done":
-                    return await self._act(broadcast_complete, self.id)
+                    held: HeldBack | None = await self._act(broadcast_held_back, self.id)
+                    if held is None:
+                        return await self._act(broadcast_complete, self.id)
+                    if held.reason:
+                        await self._save("WAITING", held.reason, held.wait)
+                    if held.wait:
+                        await self._wait(held.wait)
+                    # Back through prepare and the daily limit, which send the queued contacts.
+                    break
                 if chunk.outcome == "account":
                     await self._pause(chunk.reason or ACCOUNT_REASON)
                 elif chunk.outcome == "paused" and not self.woken:

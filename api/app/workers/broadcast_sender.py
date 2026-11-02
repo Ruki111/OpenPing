@@ -43,6 +43,13 @@ CLICKHOUSE_RETRY = timedelta(minutes=5)
 # A reminder broadcast starts this long after its parent completes, so everyone has had at least
 # this long to reply.
 REMINDER_DELAY = timedelta(hours=24)
+# Meta's guidance for 131049 (its per-person marketing limit): sooner will likely fail again.
+HELD_BACK_DELAY = timedelta(hours=24)
+# 131049 comes in a status webhook seconds after the send; give it this long before deciding
+# nobody was held back.
+HELD_BACK_SETTLE = timedelta(minutes=5)
+HELD_BACK_REASON = ("Meta held some messages back to limit marketing to those people. They're sent once more "
+                    "24 hours after that.")
 # A single send is one small POST; the 30s default is for template CRUD.
 _SEND_TIMEOUT = httpx.Timeout(15.0)
 
@@ -367,6 +374,9 @@ async def _recover(session: AsyncSession, broadcast: Broadcast) -> bool:
     rows = [
         _event(broadcast, contact_id, "UNKNOWN",
                error="The send was interrupted; Meta may or may not have this message. Check before resending.")
+        # ponytail: a held-back contact's old 131049 row counts as recorded, so a crash mid-retry
+        # leaves it FAILED, not UNKNOWN; its webhooks still raise it to DELIVERED. Compare rows to
+        # the take time if that display gap matters.
         for contact_id in ids if contact_id not in recorded
     ]
     if not await _record(rows):
@@ -522,7 +532,8 @@ async def _send_chunk(session: AsyncSession, broadcast_id: str, number: str, bud
     # Take the contacts before sending them. Retries first: they were due before anyone after
     # taken_through.
     # ponytail: retries are taken whole, so they can overshoot a budget; they only exist after a
-    # throttle, and the next check counts them.
+    # throttle or a held-back retry, and the next check counts them. Take them in _CHUNK slices if
+    # a big held-back list ever outlasts the chunk's 10 minute timeout.
     if broadcast.retry:
         # Compared as stored: a JSON array's order matters.
         ids = list(broadcast.retry)
@@ -604,6 +615,33 @@ async def _stopped(session: AsyncSession, broadcast: Broadcast) -> str | None:
     """"paused" or "cancelled" if an operator stopped the broadcast, even if their signal was lost."""
     await BroadcastRepository(session).refresh(broadcast)
     return broadcast.status.lower() if broadcast.status in ("PAUSED", "CANCELLED") else None
+
+
+async def held_back(broadcast_id: str) -> tuple[float, str | None] | None:
+    """Once everyone has been sent to: None to complete, or (seconds to wait, the WAITING reason if
+    any) before sending again; 0 seconds means contacts are queued to send now. Raises while
+    ClickHouse is down, so Temporal retries."""
+    async with AsyncSession(engine) as session:
+        repo = BroadcastRepository(session)
+        broadcast = await repo.get(broadcast_id)
+        if broadcast is None:
+            return None
+        # Queued by an earlier attempt whose result was lost: send them rather than complete.
+        if broadcast.retry:
+            return 0.0, None
+        if not broadcast.retry_held_back:
+            return None
+        if not (held := await reports.held_back(broadcast_id)):
+            # ponytail: a 131049 later than HELD_BACK_SETTLE after the last send is missed.
+            settle = (await reports.last_sent(broadcast_id) + HELD_BACK_SETTLE - utcnow()).total_seconds()
+            return (settle, None) if settle > 0 else None
+        wait = (max(held.values()) + HELD_BACK_DELAY - utcnow()).total_seconds()
+        if wait > 0:
+            return wait, HELD_BACK_REASON
+        await repo.queue_held_back(broadcast_id, list(held))
+        await repo.commit()
+        logger.info("Broadcast %s: sending once more to %d contacts Meta held back", broadcast_id, len(held))
+        return 0.0, None
 
 
 async def save_status(broadcast_id: str, status: str, reason: str | None = None, wait: float | None = None) -> None:
