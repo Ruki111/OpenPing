@@ -196,6 +196,8 @@ interface Authentication {
   buttonText: string;
   autofillText: string;
   addSecurityRecommendation: boolean;
+  /** Separate from the minutes text so clearing the field doesn't turn the switch off. */
+  codeExpirationEnabled: boolean;
   codeExpirationMinutes: string;
   supportedApps: SupportedApp[];
   zeroTapTermsAccepted: boolean;
@@ -269,6 +271,7 @@ const initialAuthentication: Authentication = {
   buttonText: "",
   autofillText: "",
   addSecurityRecommendation: false,
+  codeExpirationEnabled: false,
   codeExpirationMinutes: "",
   supportedApps: [],
   zeroTapTermsAccepted: false,
@@ -349,9 +352,10 @@ function payloadFor(state: TemplateBuilderState): Record<string, unknown> {
         button_text: auth.buttonText.trim() || null,
         autofill_text: autofill ? auth.autofillText.trim() || null : null,
         add_security_recommendation: auth.addSecurityRecommendation,
-        code_expiration_minutes: auth.codeExpirationMinutes
-          ? Number(auth.codeExpirationMinutes)
-          : null,
+        code_expiration_minutes:
+          auth.codeExpirationEnabled && auth.codeExpirationMinutes
+            ? Number(auth.codeExpirationMinutes)
+            : null,
         supported_apps: autofill ? auth.supportedApps : [],
         zero_tap_terms_accepted:
           auth.otpType === "ZERO_TAP" && auth.zeroTapTermsAccepted,
@@ -438,6 +442,7 @@ function stateFor(template: StoredTemplate) {
           buttonText: auth.button_text ?? "",
           autofillText: auth.autofill_text ?? "",
           addSecurityRecommendation: auth.add_security_recommendation ?? false,
+          codeExpirationEnabled: auth.code_expiration_minutes != null,
           codeExpirationMinutes:
             auth.code_expiration_minutes != null
               ? String(auth.code_expiration_minutes)

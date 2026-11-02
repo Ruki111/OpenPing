@@ -340,9 +340,6 @@ export function AuthenticationFields() {
   const s = useTemplateBuilder();
   const auth = s.authentication;
   const autofill = auth.otpType !== "COPY_CODE";
-  // Derive from the store so hydrate/reset can't leave the switch disagreeing with the payload.
-  const expires = auth.codeExpirationMinutes !== "";
-
   return (
     <>
       <Well className="gap-3">
@@ -374,10 +371,15 @@ export function AuthenticationFields() {
         <OptionRow
           title="Say when the code expires"
           sub={`“This code expires in ${auth.codeExpirationMinutes || 10} minutes.”`}
-          on={expires}
-          onChange={(on) => s.setAuthentication({ codeExpirationMinutes: on ? auth.codeExpirationMinutes || "10" : "" })}
+          on={auth.codeExpirationEnabled}
+          onChange={(on) =>
+            s.setAuthentication({
+              codeExpirationEnabled: on,
+              codeExpirationMinutes: on ? auth.codeExpirationMinutes || "10" : auth.codeExpirationMinutes,
+            })
+          }
         />
-        {expires && (
+        {auth.codeExpirationEnabled && (
           <label className="flex items-center gap-2.5">
             <span className="text-xs font-semibold text-[var(--op-ink-2)]">Minutes</span>
             <input

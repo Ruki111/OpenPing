@@ -48,8 +48,8 @@ function NewTemplatePage() {
         const list: Template[] = data.templates ?? [];
         const used = new Set(list.map((t) => `${t.name}:${t.language}`));
         setTaken(used);
-        // A starter keeps its name unless that is already taken; then it gets the next free number.
-        if (head) {
+        // Only rename if the user hasn't already changed the starter name while the list loaded.
+        if (head && useTemplateBuilder.getState().name === head.template.name) {
           let name = head.template.name;
           for (let n = 2; used.has(`${name}:${head.template.language}`); n++) name = `${head.template.name}_${n}`;
           useTemplateBuilder.getState().setName(name);
