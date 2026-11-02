@@ -369,6 +369,9 @@ async def _recover(session: AsyncSession, broadcast: Broadcast) -> bool:
     rows = [
         _event(broadcast, contact_id, "UNKNOWN",
                error="The send was interrupted; Meta may or may not have this message. Check before resending.")
+        # ponytail: a held-back contact's old 131049 row counts as recorded, so a crash mid-retry
+        # leaves it FAILED, not UNKNOWN; its webhooks still raise it to DELIVERED. Compare rows to
+        # the take time if that display gap matters.
         for contact_id in ids if contact_id not in recorded
     ]
     if not await _record(rows):
