@@ -112,8 +112,15 @@ async def checks(client: httpx.AsyncClient, ids: list[str], fail) -> None:
     if sent[-1] != (pending, True):
         fail(f"the confirmation should go to the new address, worded as a change: {sent}")
 
+    before_keep = len(sent)
+    kept = await client.patch("/auth/me", json=edit(email=pending, first_name="Sid", last_name="Rao Jr"))
+    if kept.status_code != 200 or kept.json().get("pending_email") != pending or kept.json().get("first_name") != "Sid":
+        fail(f"saving other details should not drop a waiting email change: {kept.text[:200]}")
+    if len(sent) != before_keep:
+        fail("keeping a waiting address should not send another confirmation email")
+
     waiting = create_email_verification_token(ids[0], pending)
-    cancelled = await client.patch("/auth/me", json=edit(email=changed, first_name=current["first_name"]))
+    cancelled = await client.patch("/auth/me", json=edit(email=changed, first_name="Sid", last_name="Rao Jr"))
     if cancelled.status_code != 200 or cancelled.json().get("pending_email") is not None:
         fail(f"saving the current email again should cancel the waiting change: {cancelled.text[:200]}")
     dead = await client.post("/auth/verify-email", json={"token": waiting})
@@ -123,7 +130,7 @@ async def checks(client: httpx.AsyncClient, ids: list[str], fail) -> None:
         fail("cancelling should leave the sign-in address alone")
 
     # Start again so the confirm path below still runs.
-    response = await client.patch("/auth/me", json=edit(email=pending, first_name=current["first_name"]))
+    response = await client.patch("/auth/me", json=edit(email=pending, first_name="Sid", last_name="Rao Jr"))
     if response.status_code != 200 or response.json().get("pending_email") != pending:
         fail(f"starting a new email change: {response.status_code} {response.text[:200]}")
 

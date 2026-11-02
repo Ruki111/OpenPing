@@ -133,8 +133,14 @@ class AuthService:
         assert user is not None
         phone = request.phone_number().model_dump()
 
-        email_changing = request.email != user.email
-        if email_changing:
+        if request.email == user.email:
+            if user.pending_email is not None:
+                # Explicit cancel: the form was set back to the address they sign in with.
+                user.pending_email = None
+        elif request.email == user.pending_email:
+            # Other fields changed; leave the waiting confirmation alone.
+            pass
+        else:
             holder = await self.users.get_by_email(request.email)
             if holder is not None and holder.id != user.id:
                 raise HTTPException(
@@ -153,9 +159,6 @@ class AuthService:
                 user.pending_email = request.email
             else:
                 user.email, user.pending_email, user.email_verified = request.email, None, True
-        elif user.pending_email is not None:
-            # Saving the current address again cancels a waiting change, so its link dies.
-            user.pending_email = None
 
         if _digits(phone) != _digits(user.phone):
             user.phone, user.phone_verified = phone, False

@@ -212,7 +212,7 @@ function Settings() {
       </div>
 
       {sheet === "profile" && <ProfileSheet user={user} onClose={() => setSheet(null)} />}
-      {sheet === "password" && <PasswordSheet onClose={() => setSheet(null)} />}
+      {sheet === "password" && <PasswordSheet onClose={() => setSheet(null)} onChanged={loadDevices} />}
       {sheet === "business" && <BusinessSheet user={user} onClose={() => setSheet(null)} />}
       {sheet === "devices" && devices && <DevicesSheet devices={devices} onChanged={loadDevices} onClose={() => setSheet(null)} />}
       {sheet === "whatsapp" && conn && <WhatsAppSheet conn={conn} onClose={() => setSheet(null)} onChanged={loadConnection} />}

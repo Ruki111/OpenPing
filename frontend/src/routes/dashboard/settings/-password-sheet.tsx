@@ -14,7 +14,7 @@ const strength = (p: string) => (!p ? 0 : Number(p.length >= 8) + Number(p.lengt
 const BAR = ["#E0A100", "#E0A100", "#E2560F", "#22A04B"]
 const WORD = ["", "Weak", "Okay", "Good", "Strong"]
 
-export function PasswordSheet({ onClose }: { onClose: () => void }) {
+export function PasswordSheet({ onClose, onChanged }: { onClose: () => void; onChanged?: () => void }) {
   const router = useRouter()
   const [current, setCurrent] = useState("")
   const [next, setNext] = useState("")
@@ -66,6 +66,7 @@ export function PasswordSheet({ onClose }: { onClose: () => void }) {
       }
       toast.success("Password changed.")
       await router.invalidate()
+      onChanged?.()
       onClose()
     } catch {
       setError("Could not reach the server")
