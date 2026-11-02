@@ -165,7 +165,7 @@ const SHORTCUTS: { label: string; sub: string; words: string; to: string; hash?:
   { label: "New campaign", sub: "Campaigns", words: "create broadcast send bulk", to: "/dashboard/broadcasts/new" },
 ]
 
-type Hit = { group: string; label: string; sub?: string; go: () => void }
+type Hit = { id: string; group: string; label: string; sub?: string; go: () => void }
 type Named = { id: string; name: string }
 
 const matches = (text: string, q: string) => q.toLowerCase().split(/\s+/).every((w) => text.toLowerCase().includes(w))
@@ -177,7 +177,8 @@ function GlobalSearch() {
   const [query, setQuery] = useState("")
   const [open, setOpen] = useState(false)
   const [found, setFound] = useState<{ q: string; hits: Hit[] }>({ q: "", hits: [] })
-  const [active, setActive] = useState(0)
+  // Tracked by id, not position: records arriving later would shift a highlighted row.
+  const [activeId, setActiveId] = useState("")
   // Templates, campaigns and flows have no server search; their lists load once per focus and filter here.
   const lists = useRef<Promise<[{ templates?: Named[] } | null, { broadcasts?: (Named & { template_name: string })[] } | null, Named[] | null]> | null>(null)
 
@@ -205,22 +206,22 @@ function GlobalSearch() {
       const top = <T,>(rows: T[] | undefined, keep: (r: T) => boolean = () => true) => (rows ?? []).filter(keep).slice(0, 5)
       setFound({ q, hits: [
         ...top<{ id: string; profile_name: string; phone: string | null }>(inbox?.conversations).map((c) => ({
-          group: "Conversations", label: c.profile_name || c.phone || "Unknown", sub: c.phone ?? undefined,
+          id: `c:${c.id}`, group: "Conversations", label: c.profile_name || c.phone || "Unknown", sub: c.phone ?? undefined,
           go: () => navigate({ to: "/dashboard/inbox", search: { c: c.id } }),
         })),
-        ...top<{ name: string; phone: { country_code: string; number: string } }>(contacts?.contacts).map((c) => ({
-          group: "Contacts", label: c.name, sub: `+${c.phone.country_code} ${c.phone.number}`,
+        ...top<{ id: string; name: string; phone: { country_code: string; number: string } }>(contacts?.contacts).map((c) => ({
+          id: `p:${c.id}`, group: "Contacts", label: c.name, sub: `+${c.phone.country_code} ${c.phone.number}`,
           // Contacts search matches stored digits, and a saved number may hold spaces or dashes.
           go: () => navigate({ to: "/dashboard/contacts", search: { q: `${c.phone.country_code}${c.phone.number}`.replace(/\D/g, "") } }),
         })),
         ...top(templates?.templates, (t) => matches(t.name, q)).map((t) => ({
-          group: "Templates", label: t.name, go: () => navigate({ to: "/dashboard/templates", search: { t: t.id } }),
+          id: `t:${t.id}`, group: "Templates", label: t.name, go: () => navigate({ to: "/dashboard/templates", search: { t: t.id } }),
         })),
         ...top(campaigns?.broadcasts, (b) => matches(`${b.name} ${b.template_name}`, q)).map((b) => ({
-          group: "Campaigns", label: b.name, sub: b.template_name, go: () => navigate({ to: "/dashboard/broadcasts/$id", params: { id: b.id } }),
+          id: `b:${b.id}`, group: "Campaigns", label: b.name, sub: b.template_name, go: () => navigate({ to: "/dashboard/broadcasts/$id", params: { id: b.id } }),
         })),
         ...top(flows ?? undefined, (f) => matches(f.name, q)).map((f) => ({
-          group: "Automation", label: f.name, go: () => navigate({ to: "/dashboard/automation/$id", params: { id: f.id } }),
+          id: `f:${f.id}`, group: "Automation", label: f.name, go: () => navigate({ to: "/dashboard/automation/$id", params: { id: f.id } }),
         })),
       ] })
     }, 300)
@@ -236,13 +237,14 @@ function GlobalSearch() {
   const hits: Hit[] = q
     ? [
         ...SHORTCUTS.filter((s) => matches(`${s.label} ${s.sub} ${s.words}`, q)).slice(0, 6).map((s) => ({
-          group: "Pages & settings", label: s.label, sub: s.sub, go: () => navigate({ to: s.to, hash: s.hash }),
+          id: `s:${s.label}`, group: "Pages & settings", label: s.label, sub: s.sub, go: () => navigate({ to: s.to, hash: s.hash }),
         })),
         ...records,
         // Always there, so Enter works before records arrive and the full filtered list stays one step away.
-        { group: "More", label: `All contacts matching “${q}”`, go: () => navigate({ to: "/dashboard/contacts", search: { q } }) },
+        { id: "all", group: "More", label: `All contacts matching “${q}”`, go: () => navigate({ to: "/dashboard/contacts", search: { q } }) },
       ]
     : []
+  const active = Math.max(0, hits.findIndex((h) => h.id === activeId))
 
   function pick(hit: Hit | undefined) {
     if (!hit) return
@@ -256,7 +258,7 @@ function GlobalSearch() {
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault()
       setOpen(true)
-      if (hits.length) setActive((i) => (i + (e.key === "ArrowDown" ? 1 : hits.length - 1)) % hits.length)
+      if (hits.length) setActiveId(hits[(active + (e.key === "ArrowDown" ? 1 : hits.length - 1)) % hits.length].id)
     } else if (e.key === "Escape") {
       setOpen(false)
       input.current?.blur()
@@ -287,7 +289,7 @@ function GlobalSearch() {
           value={query}
           onChange={(e) => {
             setQuery(e.target.value)
-            setActive(0)
+            setActiveId("")
             setOpen(true)
           }}
           onFocus={() => {
@@ -310,13 +312,13 @@ function GlobalSearch() {
           className="absolute top-[calc(100%+8px)] right-0 left-0 z-40 max-h-[70vh] md:right-auto md:w-[420px] overflow-y-auto rounded-2xl bg-[var(--op-card)] p-1.5 shadow-[0_18px_40px_rgba(20,20,20,0.14),0_0_0_1px_rgba(20,20,20,0.05)]"
         >
           {hits.map((h, i) => (
-            <div key={`${h.group}-${i}`}>
+            <div key={h.id}>
               {h.group !== hits[i - 1]?.group && <div className="px-2.5 pt-2 pb-1 text-[11px] font-semibold text-[var(--op-muted)]">{h.group}</div>}
               <div
                 id={`global-search-${i}`}
                 role="option"
                 aria-selected={i === active}
-                onMouseEnter={() => setActive(i)}
+                onMouseEnter={() => setActiveId(h.id)}
                 onClick={() => pick(h)}
                 className={`flex cursor-pointer items-center justify-between gap-3 rounded-xl px-2.5 py-2 text-[13px] ${i === active ? "bg-[var(--op-peach-2)]" : ""}`}
               >
