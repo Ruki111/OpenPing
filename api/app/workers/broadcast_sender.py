@@ -43,6 +43,8 @@ CLICKHOUSE_RETRY = timedelta(minutes=5)
 # A reminder broadcast starts this long after its parent completes, so everyone has had at least
 # this long to reply.
 REMINDER_DELAY = timedelta(hours=24)
+# Meta's guidance for 131049 (its per-person marketing limit): sooner will likely fail again.
+HELD_BACK_DELAY = timedelta(hours=24)
 # A single send is one small POST; the 30s default is for template CRUD.
 _SEND_TIMEOUT = httpx.Timeout(15.0)
 
@@ -522,7 +524,8 @@ async def _send_chunk(session: AsyncSession, broadcast_id: str, number: str, bud
     # Take the contacts before sending them. Retries first: they were due before anyone after
     # taken_through.
     # ponytail: retries are taken whole, so they can overshoot a budget; they only exist after a
-    # throttle, and the next check counts them.
+    # throttle or a held-back retry, and the next check counts them. Take them in _CHUNK slices if
+    # a big held-back list ever outlasts the chunk's 10 minute timeout.
     if broadcast.retry:
         # Compared as stored: a JSON array's order matters.
         ids = list(broadcast.retry)
@@ -604,6 +607,28 @@ async def _stopped(session: AsyncSession, broadcast: Broadcast) -> str | None:
     """"paused" or "cancelled" if an operator stopped the broadcast, even if their signal was lost."""
     await BroadcastRepository(session).refresh(broadcast)
     return broadcast.status.lower() if broadcast.status in ("PAUSED", "CANCELLED") else None
+
+
+async def held_back(broadcast_id: str) -> float | None:
+    """Seconds until the contacts Meta held back (131049) may be sent once more, or 0 once they're
+    queued for it. None: nothing to retry. Raises while ClickHouse is down, so Temporal retries."""
+    async with AsyncSession(engine) as session:
+        repo = BroadcastRepository(session)
+        broadcast = await repo.get(broadcast_id)
+        if broadcast is None or not broadcast.retry_held_back:
+            return None
+        # ponytail: a 131049 webhook arriving after the last chunk finishes is missed if no other
+        # contact was held back; wait a few minutes before this check if that shows up.
+        held = await reports.held_back(broadcast_id)
+        if not held:
+            return None
+        wait = (max(held.values()) + HELD_BACK_DELAY - utcnow()).total_seconds()
+        if wait > 0:
+            return wait
+        await repo.queue_held_back(broadcast_id, list(held))
+        await repo.commit()
+        logger.info("Broadcast %s: sending once more to %d contacts Meta held back", broadcast_id, len(held))
+        return 0.0
 
 
 async def save_status(broadcast_id: str, status: str, reason: str | None = None, wait: float | None = None) -> None:

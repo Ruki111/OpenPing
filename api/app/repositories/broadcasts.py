@@ -144,6 +144,14 @@ class BroadcastRepository:
     async def take_next(self, broadcast_id: str, old: str, new: str, ids: list[str]) -> bool:
         return await self._cas(_TAKE_NEXT, id=broadcast_id, old=old, new=new, ids=ids)
 
+    async def queue_held_back(self, broadcast_id: str, contact_ids: list[str]) -> bool:
+        """Add contacts to retry and clear retry_held_back, once; uncommitted. False if already done."""
+        return (await self.session.execute(
+            text("UPDATE broadcasts SET retry = retry || CAST(:ids AS jsonb), retry_held_back = FALSE, "
+                 "updated_at = now() WHERE id = :id AND retry_held_back RETURNING id"),
+            {"ids": json.dumps(contact_ids), "id": broadcast_id},
+        )).first() is not None
+
     async def take_retry(self, broadcast_id: str, ids: list[str]) -> bool:
         return await self._cas(_TAKE_RETRY, id=broadcast_id, ids=ids)
 

@@ -54,6 +54,9 @@ class Broadcast(SQLModel, table=True):
     # Over Meta's daily limit: "wait" until there is room for everyone, or "skip": send to as many
     # as fit now and mark the rest SKIPPED.
     on_limit: str = "wait"
+    # Marketing only: contacts Meta held back for its per-person marketing limit (131049) get one
+    # more try 24 hours later. Cleared once they're queued, so there's never a second retry.
+    retry_held_back: bool = False
     total: int = Field(default=0)
 
     # Last contact ID taken; compare-and-set progress prevents workers taking the same contact

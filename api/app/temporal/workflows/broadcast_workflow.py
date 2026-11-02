@@ -17,6 +17,7 @@ with workflow.unsafe.imports_passed_through():
         broadcast_check_allowance,
         broadcast_complete,
         broadcast_due_in,
+        broadcast_held_back,
         broadcast_prepare,
         broadcast_save_status,
         broadcast_send_chunk,
@@ -32,6 +33,10 @@ RETRY = RetryPolicy(maximum_interval=timedelta(minutes=1), maximum_attempts=15)
 FAILED_REASON = "The send stopped part way through. Nobody was messaged twice — press Resume to continue."
 OVER_LIMIT_REASON = ("More recipients than Meta's daily limit for this number allows. Split the list or wait "
                      "for a higher limit, then press Resume.")
+HELD_BACK_REASON = ("Meta held some messages back to limit marketing to those people. They're sent once more "
+                    "24 hours after that.")
+# Runs from before this patch complete without checking for held-back contacts.
+HELD_BACK = "retry-held-back"
 # For histories recorded before chunks carried their own reason.
 ACCOUNT_REASON = ("Meta refused the send: the account or the template has a problem (for example, the "
                   "template was paused). Fix it in Meta, then press Resume.")
@@ -99,6 +104,12 @@ class BroadcastWorkflow:
                     budget -= chunk.counted
                 busy = min(busy + 1, 6) if chunk.outcome == "busy" else 0  # 2 ** 5 already passes BUSY_MAX
                 if chunk.outcome == "done":
+                    if workflow.patched(HELD_BACK) and (wait := await self._act(broadcast_held_back, self.id)) is not None:
+                        if wait:
+                            await self._save("WAITING", HELD_BACK_REASON, wait)
+                            await self._wait(wait)
+                        # Back through prepare and the daily limit, which send the queued contacts.
+                        break
                     return await self._act(broadcast_complete, self.id)
                 if chunk.outcome == "account":
                     await self._pause(chunk.reason or ACCOUNT_REASON)

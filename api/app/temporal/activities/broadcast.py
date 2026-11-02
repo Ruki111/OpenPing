@@ -64,6 +64,11 @@ async def broadcast_save_status(broadcast_id: str, status: str, reason: str | No
 
 
 @activity.defn
+async def broadcast_held_back(broadcast_id: str) -> float | None:
+    return await sender.held_back(broadcast_id)
+
+
+@activity.defn
 async def broadcast_complete(broadcast_id: str) -> None:
     from app.temporal.broadcasts import start_broadcast
     if reminder_id := await sender.complete(broadcast_id):
@@ -71,4 +76,4 @@ async def broadcast_complete(broadcast_id: str) -> None:
 
 
 ACTIVITIES = [broadcast_due_in, broadcast_prepare, broadcast_check_allowance, broadcast_send_chunk,
-              broadcast_save_status, broadcast_complete]
+              broadcast_save_status, broadcast_held_back, broadcast_complete]

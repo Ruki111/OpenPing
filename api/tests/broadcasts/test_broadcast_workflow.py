@@ -35,8 +35,8 @@ def check(label: str, ok: bool) -> None:
 class Stub:
     """Scripted activity results, and a log of what the workflow did."""
 
-    def __init__(self, *, due=(0,), allowance=("ok",), chunks=("done",), broken=False, chunk_seconds=0.05):
-        self.due, self.allowance, self.chunks = list(due), list(allowance), list(chunks)
+    def __init__(self, *, due=(0,), allowance=("ok",), chunks=("done",), held=(None,), broken=False, chunk_seconds=0.05):
+        self.due, self.allowance, self.chunks, self.held = list(due), list(allowance), list(chunks), list(held)
         self.broken, self.chunk_seconds = broken, chunk_seconds
         self.log: list[str] = []
         self.statuses: list[str] = []
@@ -72,11 +72,16 @@ class Stub:
             self.statuses.append(status)
             self.reasons.append(reason)
 
+        @activity.defn(name="broadcast_held_back")
+        async def held_back(broadcast_id: str) -> float | None:
+            self.log.append("held_back")
+            return self.held.pop(0) if len(self.held) > 1 else self.held[0]
+
         @activity.defn(name="broadcast_complete")
         async def complete(broadcast_id: str) -> None:
             self.log.append("complete")
 
-        return [due_in, prepare, check_allowance, send_chunk, save_status, complete]
+        return [due_in, prepare, check_allowance, send_chunk, save_status, held_back, complete]
 
 
 async def start(env: WorkflowEnvironment, queue: str) -> WorkflowHandle:
@@ -127,7 +132,8 @@ async def main() -> int:
         await run(env, stub, "scheduled")
         waited = await env.get_current_time() - before
         check("scheduled: waited for its start time", waited >= timedelta(hours=2))
-        check("scheduled: sent every chunk, then completed", stub.log == ["prepare", "chunk", "chunk", "chunk", "complete"])
+        check("scheduled: sent every chunk, then completed",
+              stub.log == ["prepare", "chunk", "chunk", "chunk", "held_back", "complete"])
         check("scheduled: shown SENDING while sending", stub.statuses == ["SENDING"])
 
         # 2. Throttled: WAITING, a 2 minute backoff, then validated and sending again.
@@ -208,7 +214,7 @@ async def main() -> int:
         stub = Stub(allowance=("wait", "ok"))
         await run(env, stub, "allowance_wait")
         check("allowance wait: WAITING, rechecked, then sent", stub.statuses == ["WAITING", "SENDING"]
-              and stub.log == ["prepare", "prepare", "chunk", "complete"])
+              and stub.log == ["prepare", "prepare", "chunk", "held_back", "complete"])
         stub = Stub(allowance=("over",))
 
         async def over(env, handle):
@@ -230,6 +236,27 @@ async def main() -> int:
             await handle.signal(BroadcastWorkflow.cancel)
 
         await run(env, stub, "account", account)
+
+        # 8. Meta held some back (131049): WAITING a day, then they're queued and sent, then done.
+        stub = Stub(held=(86400, 0, None))
+        before = await env.get_current_time()
+        await run(env, stub, "held_back")
+        waited = await env.get_current_time() - before
+        check("held back: waited the 24 hours before sending again", waited >= timedelta(hours=24))
+        check("held back: WAITING, then sent once more, then completed",
+              stub.statuses == ["SENDING", "WAITING", "SENDING", "SENDING"]
+              and stub.log.count("chunk") == 3 and stub.log[-2:] == ["held_back", "complete"])
+
+        # 8b. Cancelled while waiting to retry: CANCELLED, nothing sent again.
+        stub = Stub(held=(86400,))
+
+        async def cancel_held(env, handle):
+            await asyncio.sleep(0.5)
+            await handle.signal(BroadcastWorkflow.cancel)
+
+        await run(env, stub, "held_back_cancelled", cancel_held)
+        check("held back, then cancelled: CANCELLED, no second send",
+              stub.statuses[-1] == "CANCELLED" and stub.log.count("chunk") == 1 and "complete" not in stub.log)
 
     await replay_saved_histories()
     print(f"\n{len(failures)} failed" if failures else "\nall checks passed")
