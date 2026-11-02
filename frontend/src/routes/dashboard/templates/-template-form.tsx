@@ -187,11 +187,26 @@ export function TemplateForm({ title, subtitle, badge, submitLabel, saving, erro
 
             <label className="flex max-w-sm flex-col gap-1.5">
               <span className={labelCls}>Language</span>
-              <select value={s.language} disabled={lockIdentity} onChange={(e) => s.setLanguage(e.target.value)} className={`${field} disabled:opacity-60`}>
+              <input
+                list="template-languages"
+                value={s.language}
+                disabled={lockIdentity}
+                onChange={(e) => s.setLanguage(e.target.value.trim())}
+                placeholder="e.g. en_US"
+                spellCheck={false}
+                autoComplete="off"
+                className={`${field} font-mono text-[13px] disabled:opacity-60`}
+              />
+              <datalist id="template-languages">
                 {languages.map((code) => (
                   <option key={code} value={code}>{languageLabel(code, true)}</option>
                 ))}
-              </select>
+              </datalist>
+              <span className={hintCls}>
+                {lockIdentity
+                  ? "Fixed once the template exists."
+                  : "Pick a common one, or type any Meta language code — for example nl, th, vi or es_MX."}
+              </span>
             </label>
 
             <span className="flex flex-wrap items-center gap-2 text-xs text-[var(--op-muted)]">

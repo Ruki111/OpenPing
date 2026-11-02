@@ -55,7 +55,11 @@ function EditTemplatePage() {
         setError(formatError(data.detail, "Could not save template"));
         return;
       }
-      toast.success(`${name} was sent back to Meta for review.`);
+      toast.success(
+        data.submitted_to_meta
+          ? `${name} was sent back to Meta for review.`
+          : `Saved ${name} as a draft. Connect WhatsApp to send it to Meta.`,
+      );
       navigate({ to: "/dashboard/templates" });
     } catch {
       setError("Could not reach the server");

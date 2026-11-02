@@ -44,6 +44,8 @@ export const statusLook = (status: string) =>
 
 export const canFix = (t: Template) => EDITABLE.has(t.status) && t.status !== "APPROVED";
 export const canUse = (t: Template) => t.status === "APPROVED" && t.channel === "whatsapp";
+/** Synced templates can carry Meta parts the builder can't model; copying would drop them. */
+export const canDuplicate = (t: Template) => !t.components?.unsupported?.length;
 export const fixLabel = (t: Template) =>
   t.status === "DRAFT" ? "Finish and submit" : t.status === "PAUSED" ? "Edit message" : "Fix and resubmit";
 
@@ -239,7 +241,7 @@ export function look(t: Pick<Template, "name" | "category" | "components">) {
   const name = t.name.toLowerCase();
   const icon = ICONS[BY_TYPE[type] ?? BY_NAME.find(([re]) => re.test(name))?.[1] ?? "chat"];
   if (t.category === "AUTHENTICATION") return { icon, tile: "bg-[var(--op-solid)]", ink: "#FFB27A" };
-  if (t.category === "UTILITY") return { icon, tile: "op-hatch", ink: "var(--op-rust)" };
+  if (t.category === "UTILITY") return { icon, tile: "bg-[var(--op-peach-2)] shadow-[inset_0_0_0_1px_var(--op-peach-line-2)]", ink: "var(--op-rust)" };
   return { icon, tile: "bg-[var(--op-peach)]", ink: "var(--op-rust)" };
 }
 

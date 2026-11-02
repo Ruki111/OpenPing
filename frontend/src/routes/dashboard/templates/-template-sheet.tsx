@@ -4,7 +4,7 @@ import { Dialog } from "radix-ui";
 import { TemplatePreview } from "@/components/template-preview";
 
 import { SEND_ICON, StatusChip, TemplateTile, btnLight, metaLine } from "./-template-parts";
-import { EDITABLE, QUALITY, QUALITY_UNRATED, canFix, canUse, explain, fixLabel, historyOf, type Template } from "./-template-meta";
+import { EDITABLE, QUALITY, QUALITY_UNRATED, canDuplicate, canFix, canUse, explain, fixLabel, historyOf, type Template } from "./-template-meta";
 
 // A delete confirm is a native <dialog> outside this sheet; clicks on it are not "outside" clicks.
 const inConfirm = (e: Event) => (e.target as HTMLElement | null)?.closest?.("dialog") != null;
@@ -92,9 +92,15 @@ export function TemplateSheet({
             </section>
 
             <div className="flex flex-wrap gap-2">
-              <Link to="/dashboard/templates/new" search={{ from: String(t.id) }} className={btnLight} onClick={onClose}>
-                Duplicate
-              </Link>
+              {canDuplicate(t) ? (
+                <Link to="/dashboard/templates/new" search={{ from: String(t.id) }} className={btnLight} onClick={onClose}>
+                  Duplicate
+                </Link>
+              ) : (
+                <span title="This template has parts OpenPing can't copy yet" className={`${btnLight} cursor-not-allowed opacity-50`}>
+                  Duplicate
+                </span>
+              )}
               {t.status === "APPROVED" && (
                 <Link to="/dashboard/templates/$id/edit" params={{ id: String(t.id) }} className={btnLight}>
                   Edit
