@@ -8,6 +8,7 @@ from app.schemas.auth import (
     LoginRequest,
     ResendVerificationRequest,
     SignupRequest,
+    UpdateBusinessRequest,
     UpdateProfileRequest,
     VerifyEmailRequest,
 )
@@ -73,6 +74,15 @@ async def update_me(
     service: AuthService = Depends(get_auth_service),
 ):
     return await controller.update_profile(request, body, service)
+
+
+@router.patch("/business")
+async def update_business(
+    request: Request,
+    body: UpdateBusinessRequest,
+    service: AuthService = Depends(get_auth_service),
+):
+    return await controller.update_business(request, body, service)
 
 
 @router.post("/change-password")

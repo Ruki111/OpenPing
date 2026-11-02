@@ -1,5 +1,6 @@
 import re
 from typing import Optional
+from zoneinfo import available_timezones
 
 from pydantic import field_validator
 from sqlmodel import SQLModel
@@ -83,6 +84,54 @@ class UpdateProfileRequest(SQLModel):
         code, number = _PHONE.match(self.phone).groups()  # type: ignore[union-attr]
         # Digits only, as signup stores it.
         return PhoneNumber(country_code=code.lstrip("+"), number=number.strip())
+
+
+# A bare domain or a full address; it only has to look like one.
+_WEBSITE = re.compile(r"^(https?://)?[^\s/$.?#]+\.[^\s]{2,}$", re.IGNORECASE)
+
+
+class UpdateBusinessRequest(SQLModel):
+    org_name: str
+    org_website: str = ""
+    address_line_1: str = ""
+    city: str = ""
+    state: str = ""
+    postal_code: str = ""
+    country: str = ""
+    timezone: str = ""
+
+    @field_validator("*", mode="before")
+    @classmethod
+    def _tidy(cls, value):
+        return " ".join(str(value or "").split())
+
+    @field_validator("org_name")
+    @classmethod
+    def _org_name(cls, value: str) -> str:
+        if len(value) < 2:
+            raise ValueError("Enter your business name")
+        return value
+
+    @field_validator("org_name", "address_line_1", "city", "state", "postal_code", "country")
+    @classmethod
+    def _length(cls, value: str) -> str:
+        if len(value) > 120:
+            raise ValueError("Use 120 characters or fewer")
+        return value
+
+    @field_validator("org_website")
+    @classmethod
+    def _website(cls, value: str) -> str:
+        if value and (len(value) > 200 or not _WEBSITE.match(value)):
+            raise ValueError("Enter a website like yourbusiness.com")
+        return value
+
+    @field_validator("timezone")
+    @classmethod
+    def _timezone(cls, value: str) -> str:
+        if value and value not in available_timezones():
+            raise ValueError("Choose a time zone from the list")
+        return value
 
 
 class ChangePasswordRequest(SQLModel):

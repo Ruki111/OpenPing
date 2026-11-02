@@ -7,7 +7,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
 from app.core.email import send_verification_email
-from app.schemas.auth import SignupRequest, UpdateProfileRequest
+from app.schemas.auth import SignupRequest, UpdateBusinessRequest, UpdateProfileRequest
 from app.core.security import (
     create_access_token,
     decode_email_verification_token,
@@ -157,6 +157,23 @@ class AuthService:
         if _digits(phone) != _digits(user.phone):
             user.phone, user.phone_verified = phone, False
         user.first_name, user.last_name = request.first_name, request.last_name
+        return await self.users.save(user)
+
+    async def update_business(self, user_id: str, request: UpdateBusinessRequest) -> User:
+        user = await self.users.get(user_id)
+        assert user is not None
+        user.org_name = request.org_name
+        user.org_website = request.org_website or None
+        user.timezone = request.timezone or None
+        # Keeps what Settings doesn't edit (the second address line).
+        user.address = {
+            **user.address,
+            "address_line_1": request.address_line_1,
+            "city": request.city,
+            "state": request.state,
+            "postal_code": request.postal_code,
+            "country": request.country,
+        }
         return await self.users.save(user)
 
     async def change_password(self, user_id: str, current_password: str, new_password: str) -> User:

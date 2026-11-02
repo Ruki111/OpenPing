@@ -6,6 +6,7 @@ from app.schemas.auth import (
     LoginRequest,
     ResendVerificationRequest,
     SignupRequest,
+    UpdateBusinessRequest,
     UpdateProfileRequest,
     VerifyEmailRequest,
 )
@@ -50,6 +51,9 @@ def profile(user: User) -> dict:
         "first_name": user.first_name,
         "last_name": user.last_name,
         "org_name": user.org_name,
+        "org_website": user.org_website,
+        "address": user.address,
+        "timezone": user.timezone,
         "phone": user.phone,
         "email_verified": user.email_verified,
         "phone_verified": user.phone_verified,
@@ -67,6 +71,10 @@ def me(request: Request) -> dict:
 
 async def update_profile(request: Request, body: UpdateProfileRequest, service: AuthService) -> dict:
     return profile(await service.update_profile(current_user_id(request), body))
+
+
+async def update_business(request: Request, body: UpdateBusinessRequest, service: AuthService) -> dict:
+    return profile(await service.update_business(current_user_id(request), body))
 
 
 async def change_password(request: Request, body: ChangePasswordRequest, service: AuthService) -> dict:

@@ -13,6 +13,8 @@ class Address(SQLModel):
     postal_code: str
     address_line_1: str
     address_line_2: Optional[str] = None
+    city: Optional[str] = None
+    state: Optional[str] = None
 
 
 class PhoneNumber(SQLModel):
@@ -36,6 +38,8 @@ class User(SQLModel, table=True):
     org_name: str
     address: dict = Field(sa_column=Column(JSONB, nullable=False))
     org_website: Optional[str] = None
+    # An IANA name like "Asia/Kolkata"; unset until chosen in Settings.
+    timezone: Optional[str] = None
     email: str = Field(unique=True, index=True)
     password: str
     email_verified: bool = Field(default=False)

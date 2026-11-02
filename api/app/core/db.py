@@ -147,9 +147,10 @@ _COLUMN_ADDITIONS = (
     "DROP TABLE IF EXISTS aws_credentials",
     # Delivery statuses live only in ClickHouse now.
     "DROP TABLE IF EXISTS delivery_receipts",
-    # Settings shows when the account was created and an email change waiting for its link.
+    # Settings shows when the account was created, an email change waiting for its link, and the business time zone.
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS pending_email VARCHAR",
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS password_changed_at TIMESTAMPTZ",
+    "ALTER TABLE users ADD COLUMN IF NOT EXISTS timezone VARCHAR",
     # An existing account's join date is the time inside its UUIDv7 ID (the first 48 bits, in ms).
     """
     DO $$
