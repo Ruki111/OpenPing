@@ -1,4 +1,5 @@
 import re
+from datetime import UTC, datetime
 
 from fastapi import Depends, HTTPException, status
 from jwt import InvalidTokenError
@@ -145,6 +146,23 @@ class AuthService:
         if _digits(phone) != _digits(user.phone):
             user.phone, user.phone_verified = phone, False
         user.first_name, user.last_name = request.first_name, request.last_name
+        return await self.users.save(user)
+
+    async def change_password(self, user_id: str, current_password: str, new_password: str) -> User:
+        user = await self.users.get(user_id)
+        assert user is not None
+        if not await run_in_threadpool(verify_password, current_password, user.password):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Your current password isn't right",
+            )
+        if current_password == new_password:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Pick a password you haven't used here",
+            )
+        user.password = await run_in_threadpool(hash_password, new_password)
+        user.password_changed_at = datetime.now(UTC)
         return await self.users.save(user)
 
     async def resend_verification(self, email: str) -> None:

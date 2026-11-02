@@ -3,6 +3,7 @@ from fastapi import APIRouter, Depends, Request, Response
 from app.controllers import auth as controller
 from app.utils.cookies import clear_access_token_cookie, set_access_token_cookie
 from app.schemas.auth import (
+    ChangePasswordRequest,
     LoginRequest,
     ResendVerificationRequest,
     SignupRequest,
@@ -67,3 +68,12 @@ async def update_me(
     service: AuthService = Depends(get_auth_service),
 ):
     return await controller.update_profile(request, body, service)
+
+
+@router.post("/change-password")
+async def change_password(
+    request: Request,
+    body: ChangePasswordRequest,
+    service: AuthService = Depends(get_auth_service),
+):
+    return await controller.change_password(request, body, service)

@@ -42,6 +42,9 @@ class User(SQLModel, table=True):
     phone_verified: bool = Field(default=False)
     # A new address waits here until its link is clicked; the sign-in email stays unchanged until then.
     pending_email: Optional[str] = None
+    password_changed_at: Optional[datetime] = Field(
+        default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
+    )
     created_at: datetime = Field(
         default_factory=utcnow,
         sa_column=Column(DateTime(timezone=True), nullable=False),

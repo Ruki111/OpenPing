@@ -12,63 +12,22 @@ Skips with exit 0 only if the database is unreachable.
 """
 
 import asyncio
-import secrets
 import sys
-from uuid import uuid4
 
 import httpx
-from sqlalchemy import text as sql_text
-from sqlmodel.ext.asyncio.session import AsyncSession
 
-from app.core.security import create_email_verification_token, hash_password
+from app.core.security import create_email_verification_token
 from app.core.settings import settings
-from app.models.users import User
+from tests.auth import accounts
 
-RUN = uuid4().hex[:8]
-PASSWORD = secrets.token_urlsafe(24)
-ME = f"profile-me-{RUN}@openping.local"
-OTHER = f"profile-other-{RUN}@openping.local"
-
-
-def account(email: str) -> User:
-    return User(
-        first_name="Siddhant",
-        last_name="Rao",
-        phone={"country_code": "91", "number": "98765 43210"},
-        org_name="Acme Store",
-        address={"country": "IN", "postal_code": "560038", "address_line_1": "42 2nd Cross"},
-        email=email,
-        password=hash_password(PASSWORD),
-        email_verified=True,
-        phone_verified=True,
-    )
+ME = accounts.email("me", "profile")
+OTHER = accounts.email("other", "profile")
+PASSWORD = accounts.PASSWORD
+RUN = accounts.RUN
 
 
 def edit(**changes) -> dict:
     return {"first_name": "Siddhant", "last_name": "Rao", "email": ME, "phone": "+91 98765 43210", **changes}
-
-
-async def create_accounts() -> list[str]:
-    from app.core.db import engine
-
-    ids = []
-    async with AsyncSession(engine) as session:
-        for email in (ME, OTHER):
-            user = account(email)
-            session.add(user)
-            await session.commit()
-            await session.refresh(user)
-            ids.append(user.id)
-    return ids
-
-
-async def cleanup() -> None:
-    from app.core.db import engine
-
-    async with engine.begin() as conn:
-        await conn.execute(
-            sql_text("DELETE FROM users WHERE email LIKE :prefix"), {"prefix": f"profile-%-{RUN}@openping.local"}
-        )
 
 
 async def checks(client: httpx.AsyncClient, ids: list[str], fail) -> None:
@@ -192,7 +151,7 @@ async def run() -> int:
         return 0
 
     failures: list[str] = []
-    ids = await create_accounts()
+    ids = await accounts.create(ME, OTHER)
     previous = settings.email_verification_required
     try:
         transport = httpx.ASGITransport(app=main.app)
@@ -204,7 +163,7 @@ async def run() -> int:
                 await checks(client, ids, failures.append)
     finally:
         settings.email_verification_required = previous
-        await cleanup()
+        await accounts.remove("profile")
 
     for line in failures:
         print("FAIL", line)

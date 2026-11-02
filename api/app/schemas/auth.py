@@ -4,7 +4,7 @@ from typing import Optional
 from pydantic import field_validator
 from sqlmodel import SQLModel
 
-from app.core.security import PASSWORD_MAX_BYTES
+from app.core.security import PASSWORD_MAX_BYTES, PASSWORD_MIN_LENGTH
 from app.models.users import Address, PhoneNumber
 
 
@@ -83,6 +83,23 @@ class UpdateProfileRequest(SQLModel):
         code, number = _PHONE.match(self.phone).groups()  # type: ignore[union-attr]
         # Digits only, as signup stores it.
         return PhoneNumber(country_code=code.lstrip("+"), number=number.strip())
+
+
+class ChangePasswordRequest(SQLModel):
+    current_password: str
+    new_password: str
+
+    @field_validator("new_password")
+    @classmethod
+    def _validate_new_password(cls, value: str) -> str:
+        if len(value) < PASSWORD_MIN_LENGTH:
+            raise ValueError(f"Use at least {PASSWORD_MIN_LENGTH} characters")
+        if len(value.encode()) > PASSWORD_MAX_BYTES:
+            raise ValueError(
+                f"Password must be at most {PASSWORD_MAX_BYTES} bytes "
+                "(non-ASCII characters count for more than one)"
+            )
+        return value
 
 
 class LoginRequest(SQLModel):

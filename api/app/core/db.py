@@ -149,6 +149,7 @@ _COLUMN_ADDITIONS = (
     "DROP TABLE IF EXISTS delivery_receipts",
     # Settings shows when the account was created and an email change waiting for its link.
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS pending_email VARCHAR",
+    "ALTER TABLE users ADD COLUMN IF NOT EXISTS password_changed_at TIMESTAMPTZ",
     # An existing account's join date is the time inside its UUIDv7 ID (the first 48 bits, in ms).
     """
     DO $$

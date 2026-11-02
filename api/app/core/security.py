@@ -10,6 +10,8 @@ from app.core.settings import settings
 # bcrypt rejects passwords over 72 bytes, including multibyte characters; enforce this before
 # hashing.
 PASSWORD_MAX_BYTES = 72
+# Enforced when choosing a new password; signup predates it.
+PASSWORD_MIN_LENGTH = 8
 
 
 def hash_password(password: str) -> str:

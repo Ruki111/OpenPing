@@ -1,6 +1,7 @@
 from fastapi import Request
 
 from app.schemas.auth import (
+    ChangePasswordRequest,
     LoginRequest,
     ResendVerificationRequest,
     SignupRequest,
@@ -50,6 +51,7 @@ def profile(user: User) -> dict:
         "email_verified": user.email_verified,
         "phone_verified": user.phone_verified,
         "pending_email": user.pending_email,
+        "password_changed_at": user.password_changed_at,
         "email_change_needs_confirmation": settings.resolved_email_verification_required,
         "created_at": user.created_at,
     }
@@ -62,3 +64,8 @@ def me(request: Request) -> dict:
 
 async def update_profile(request: Request, body: UpdateProfileRequest, service: AuthService) -> dict:
     return profile(await service.update_profile(current_user_id(request), body))
+
+
+async def change_password(request: Request, body: ChangePasswordRequest, service: AuthService) -> dict:
+    await service.change_password(current_user_id(request), body.current_password, body.new_password)
+    return {"message": "Password changed"}
