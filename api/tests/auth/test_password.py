@@ -48,6 +48,13 @@ async def checks(client: httpx.AsyncClient, fail) -> None:
     if (await client.get("/auth/me")).json().get("password_changed_at") is not None:
         fail("a refused change should leave the account as it was")
 
+    # Already signed in elsewhere; a successful change must kick that device out.
+    other = httpx.AsyncClient(transport=client._transport, base_url="http://tests")
+    if (await other.post("/auth/login", json={"email": ME, "password": accounts.PASSWORD})).status_code != 200:
+        fail("could not sign in on a second device")
+    if (await other.get("/auth/me")).status_code != 200:
+        fail("the second device should be signed in before the change")
+
     done = await change()
     if done.status_code != 200:
         fail(f"changing the password: {done.status_code} {done.text[:200]}")
@@ -57,12 +64,15 @@ async def checks(client: httpx.AsyncClient, fail) -> None:
         fail("the change should be recorded")
     if (await client.get("/auth/me")).status_code != 200:
         fail("changing the password should not sign this device out")
+    if (await other.get("/auth/me")).status_code != 401:
+        fail("every other device should be signed out when the password changes")
+    await other.aclose()
 
-    async with httpx.AsyncClient(transport=client._transport, base_url="http://tests") as other:
-        old = await other.post("/auth/login", json={"email": ME, "password": accounts.PASSWORD})
+    async with httpx.AsyncClient(transport=client._transport, base_url="http://tests") as fresh:
+        old = await fresh.post("/auth/login", json={"email": ME, "password": accounts.PASSWORD})
         if old.status_code != 401:
             fail(f"the old password should stop working, got {old.status_code}")
-        new = await other.post("/auth/login", json={"email": ME, "password": NEW})
+        new = await fresh.post("/auth/login", json={"email": ME, "password": NEW})
         if new.status_code != 200:
             fail(f"the new password should sign in, got {new.status_code}")
 

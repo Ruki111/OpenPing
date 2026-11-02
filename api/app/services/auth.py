@@ -153,6 +153,9 @@ class AuthService:
                 user.pending_email = request.email
             else:
                 user.email, user.pending_email, user.email_verified = request.email, None, True
+        elif user.pending_email is not None:
+            # Saving the current address again cancels a waiting change, so its link dies.
+            user.pending_email = None
 
         if _digits(phone) != _digits(user.phone):
             user.phone, user.phone_verified = phone, False
@@ -176,7 +179,9 @@ class AuthService:
         }
         return await self.users.save(user)
 
-    async def change_password(self, user_id: str, current_password: str, new_password: str) -> User:
+    async def change_password(
+        self, user_id: str, current_password: str, new_password: str, keep_session: str | None
+    ) -> User:
         user = await self.users.get(user_id)
         assert user is not None
         if not await run_in_threadpool(verify_password, current_password, user.password):
@@ -191,7 +196,10 @@ class AuthService:
             )
         user.password = await run_in_threadpool(hash_password, new_password)
         user.password_changed_at = datetime.now(UTC)
-        return await self.users.save(user)
+        user = await self.users.save(user)
+        # A password change usually means another device shouldn't stay in.
+        await self.sessions.delete_except(user_id, keep_session)
+        return user
 
     async def resend_verification(self, email: str) -> None:
         user = await self.users.get_by_email(email)

@@ -78,7 +78,9 @@ async def update_business(request: Request, body: UpdateBusinessRequest, service
 
 
 async def change_password(request: Request, body: ChangePasswordRequest, service: AuthService) -> dict:
-    await service.change_password(current_user_id(request), body.current_password, body.new_password)
+    await service.change_password(
+        current_user_id(request), body.current_password, body.new_password, request.state.session_id
+    )
     return {"message": "Password changed"}
 
 

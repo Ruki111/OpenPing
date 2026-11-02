@@ -39,7 +39,7 @@ export function PasswordSheet({ onClose }: { onClose: () => void }) {
         ? "Pick a password you haven’t used here."
         : next
           ? `${WORD[score]} password.`
-          : "Your other devices stay signed in."
+          : "Your other devices will be signed out."
 
   async function close() {
     if (!dirty || (await confirmAction("Discard your changes?", "You made changes but didn’t save them.", "Discard", { cancel: "Keep editing" }))) onClose()

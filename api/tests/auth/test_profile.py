@@ -112,9 +112,20 @@ async def checks(client: httpx.AsyncClient, ids: list[str], fail) -> None:
     if sent[-1] != (pending, True):
         fail(f"the confirmation should go to the new address, worded as a change: {sent}")
 
-    response = await client.patch("/auth/me", json=edit(email=changed))
-    if response.json().get("pending_email") != pending:
-        fail("saving other details should not drop a waiting email change")
+    waiting = create_email_verification_token(ids[0], pending)
+    cancelled = await client.patch("/auth/me", json=edit(email=changed, first_name=current["first_name"]))
+    if cancelled.status_code != 200 or cancelled.json().get("pending_email") is not None:
+        fail(f"saving the current email again should cancel the waiting change: {cancelled.text[:200]}")
+    dead = await client.post("/auth/verify-email", json={"token": waiting})
+    if dead.status_code != 400:
+        fail(f"a cancelled change's link should stop working, got {dead.status_code}")
+    if (await client.get("/auth/me")).json()["email"] != changed:
+        fail("cancelling should leave the sign-in address alone")
+
+    # Start again so the confirm path below still runs.
+    response = await client.patch("/auth/me", json=edit(email=pending, first_name=current["first_name"]))
+    if response.status_code != 200 or response.json().get("pending_email") != pending:
+        fail(f"starting a new email change: {response.status_code} {response.text[:200]}")
 
     stale = await client.post("/auth/verify-email", json={"token": create_email_verification_token(ids[0], f"nobody-{RUN}@openping.local")})
     if stale.status_code != 400:
