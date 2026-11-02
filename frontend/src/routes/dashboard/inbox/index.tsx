@@ -1,4 +1,4 @@
-import { Link, createFileRoute } from "@tanstack/react-router";
+import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { ArrowDown, Check, CheckCheck, LoaderCircle, MessageCircle, Paperclip, Reply, Search, Send, X } from "lucide-react";
 import { API } from "@/lib/api";
@@ -91,6 +91,7 @@ function Inbox() {
   const [query, setQuery] = useState("");
   const [onlyUnread, setOnlyUnread] = useState(false);
   const { c: initial } = Route.useSearch();
+  const navigate = useNavigate();
   const [selected, setSelected] = useState<string | null>(initial ?? null);
   const [thread, setThread] = useState<Thread | null>(null);
   const [listError, setListError] = useState("");
@@ -209,6 +210,13 @@ function Inbox() {
     setDraft(cid ? drafts.current.get(cid) ?? "" : "");
     setSelected(cid);
   }
+
+  // A ?c= link (top-bar search, Message button) switches like a click, then leaves the URL so the same link works again.
+  useEffect(() => {
+    if (!initial) return;
+    if (initial !== selectedRef.current) selectConversation(initial);
+    void navigate({ to: "/dashboard/inbox", search: {}, replace: true });
+  }, [initial, navigate]);
 
   async function markRead() {
     const current = threadRef.current;

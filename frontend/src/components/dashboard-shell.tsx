@@ -147,12 +147,198 @@ function Sidebar() {
   )
 }
 
+// Pages, settings and actions the top-bar search jumps to; `words` are extra terms that also match.
+const SHORTCUTS: { label: string; sub: string; words: string; to: string; hash?: string }[] = [
+  { label: "Overview", sub: "Page", words: "home dashboard stats", to: "/dashboard" },
+  { label: "Inbox", sub: "Page", words: "conversations chats messages replies", to: "/dashboard/inbox" },
+  { label: "Contacts", sub: "Page", words: "people customers audience", to: "/dashboard/contacts" },
+  { label: "Automation", sub: "Page", words: "flows chatbot bot workflows", to: "/dashboard/automation" },
+  { label: "Campaigns", sub: "Page", words: "broadcasts bulk send", to: "/dashboard/broadcasts" },
+  { label: "Templates", sub: "Page", words: "message templates meta", to: "/dashboard/templates" },
+  { label: "Settings", sub: "Page", words: "account preferences", to: "/dashboard/settings" },
+  { label: "Profile", sub: "Settings", words: "name email phone account edit", to: "/dashboard/settings", hash: "profile" },
+  { label: "Password", sub: "Settings", words: "change security login", to: "/dashboard/settings", hash: "password" },
+  { label: "Signed-in devices", sub: "Settings", words: "sessions log out logout security", to: "/dashboard/settings", hash: "devices" },
+  { label: "Business details", sub: "Settings", words: "company organisation organization website address time zone timezone", to: "/dashboard/settings", hash: "business" },
+  { label: "WhatsApp connection", sub: "Settings", words: "number token meta waba connect", to: "/dashboard/settings", hash: "whatsapp" },
+  { label: "New template", sub: "Templates", words: "create add", to: "/dashboard/templates/new" },
+  { label: "New campaign", sub: "Campaigns", words: "create broadcast send bulk", to: "/dashboard/broadcasts/new" },
+]
+
+type Hit = { id: string; group: string; label: string; sub?: string; go: () => void }
+type Named = { id: string; name: string }
+
+const matches = (text: string, q: string) => q.toLowerCase().split(/\s+/).every((w) => text.toLowerCase().includes(w))
+const get = (path: string) => fetch(`${API}${path}`, { credentials: "include" }).then((r) => (r.ok ? r.json() : null)).catch(() => null)
+
+function GlobalSearch() {
+  const navigate = useNavigate()
+  const input = useRef<HTMLInputElement>(null)
+  const [query, setQuery] = useState("")
+  const [open, setOpen] = useState(false)
+  const [found, setFound] = useState<{ q: string; hits: Hit[] }>({ q: "", hits: [] })
+  // Tracked by id, not position: records arriving later would shift a highlighted row.
+  const [activeId, setActiveId] = useState("")
+  // Templates, campaigns and flows have no server search; their lists load once per focus and filter here.
+  const lists = useRef<Promise<[{ templates?: Named[] } | null, { broadcasts?: (Named & { template_name: string })[] } | null, Named[] | null]> | null>(null)
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault()
+        input.current?.focus()
+      }
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [])
+
+  const q = query.trim()
+  // Records are searched once typing pauses.
+  useEffect(() => {
+    if (!q) return
+    let live = true
+    const timer = setTimeout(async () => {
+      const enc = encodeURIComponent(q)
+      lists.current ??= Promise.all([get("/templates?limit=200"), get("/broadcasts?limit=200"), get("/flows")])
+      const [contacts, inbox, [templates, campaigns, flows]] = await Promise.all([get(`/contacts?limit=5&q=${enc}`), get(`/inbox/conversations?q=${enc}`), lists.current])
+      if (!live) return
+      const top = <T,>(rows: T[] | undefined, keep: (r: T) => boolean = () => true) => (rows ?? []).filter(keep).slice(0, 5)
+      setFound({ q, hits: [
+        ...top<{ id: string; profile_name: string; phone: string | null }>(inbox?.conversations).map((c) => ({
+          id: `c:${c.id}`, group: "Conversations", label: c.profile_name || c.phone || "Unknown", sub: c.phone ?? undefined,
+          go: () => navigate({ to: "/dashboard/inbox", search: { c: c.id } }),
+        })),
+        ...top<{ id: string; name: string; phone: { country_code: string; number: string } }>(contacts?.contacts).map((c) => ({
+          id: `p:${c.id}`, group: "Contacts", label: c.name, sub: `+${c.phone.country_code} ${c.phone.number}`,
+          // Contacts search matches stored digits, and a saved number may hold spaces or dashes.
+          go: () => navigate({ to: "/dashboard/contacts", search: { q: `${c.phone.country_code}${c.phone.number}`.replace(/\D/g, "") } }),
+        })),
+        ...top(templates?.templates, (t) => matches(t.name, q)).map((t) => ({
+          id: `t:${t.id}`, group: "Templates", label: t.name, go: () => navigate({ to: "/dashboard/templates", search: { t: t.id } }),
+        })),
+        ...top(campaigns?.broadcasts, (b) => matches(`${b.name} ${b.template_name}`, q)).map((b) => ({
+          id: `b:${b.id}`, group: "Campaigns", label: b.name, sub: b.template_name, go: () => navigate({ to: "/dashboard/broadcasts/$id", params: { id: b.id } }),
+        })),
+        ...top(flows ?? undefined, (f) => matches(f.name, q)).map((f) => ({
+          id: `f:${f.id}`, group: "Automation", label: f.name, go: () => navigate({ to: "/dashboard/automation/$id", params: { id: f.id } }),
+        })),
+      ] })
+    }, 300)
+    return () => {
+      live = false
+      clearTimeout(timer)
+    }
+  }, [q, navigate])
+
+  // Results are kept with the query they answer, so stale ones never show for newer text.
+  const pending = !!q && found.q !== q
+  const records = pending ? [] : found.hits
+  const hits: Hit[] = q
+    ? [
+        ...SHORTCUTS.filter((s) => matches(`${s.label} ${s.sub} ${s.words}`, q)).slice(0, 6).map((s) => ({
+          id: `s:${s.label}`, group: "Pages & settings", label: s.label, sub: s.sub, go: () => navigate({ to: s.to, hash: s.hash }),
+        })),
+        ...records,
+        // Always there, so Enter works before records arrive and the full filtered list stays one step away.
+        { id: "all", group: "More", label: `All contacts matching “${q}”`, go: () => navigate({ to: "/dashboard/contacts", search: { q } }) },
+      ]
+    : []
+  const active = Math.max(0, hits.findIndex((h) => h.id === activeId))
+
+  function pick(hit: Hit | undefined) {
+    if (!hit) return
+    hit.go()
+    setQuery("")
+    setOpen(false)
+    input.current?.blur()
+  }
+
+  function onKeyDown(e: React.KeyboardEvent) {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault()
+      setOpen(true)
+      if (hits.length) setActiveId(hits[(active + (e.key === "ArrowDown" ? 1 : hits.length - 1)) % hits.length].id)
+    } else if (e.key === "Escape") {
+      setOpen(false)
+      input.current?.blur()
+    }
+  }
+
+  return (
+    <form
+      role="search"
+      className="relative min-w-0 flex-1 md:flex-[0_1_230px]"
+      onSubmit={(e) => {
+        e.preventDefault()
+        pick(hits[active])
+      }}
+    >
+      <label className="flex min-h-8 items-center gap-[7px] rounded-full bg-[var(--op-field)] pr-[5px] pl-3 text-[13px] shadow-[inset_0_1px_2px_rgba(20,20,20,0.07),inset_0_0_0_1px_rgba(20,20,20,0.03)] transition-[background,box-shadow] duration-200 focus-within:bg-[var(--op-card)] focus-within:shadow-[0_0_0_1px_#E8A57E,0_0_0_4px_rgba(226,86,15,0.12),0_4px_14px_rgba(124,45,18,0.08)] hover:bg-[var(--op-field-hover)]">
+        <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--op-muted)" strokeWidth="1.7" strokeLinecap="round"><circle cx="11" cy="11" r="6.5" /><path d="m20 20-4-4" /></svg>
+        <span className="sr-only">Search pages, settings, contacts, templates and campaigns</span>
+        <input
+          ref={input}
+          type="search"
+          role="combobox"
+          aria-expanded={open && !!q}
+          aria-controls="global-search-results"
+          aria-activedescendant={open && hits[active] ? `global-search-${active}` : undefined}
+          autoComplete="off"
+          placeholder="Search everything"
+          value={query}
+          onChange={(e) => {
+            setQuery(e.target.value)
+            setActiveId("")
+            setOpen(true)
+          }}
+          onFocus={() => {
+            lists.current = null
+            setOpen(true)
+          }}
+          onBlur={() => setOpen(false)}
+          onKeyDown={onKeyDown}
+          className="min-w-0 flex-1 border-0 bg-transparent text-[var(--op-ink)] outline-none"
+        />
+        <kbd className="hidden rounded-md bg-[var(--op-card)] px-1.5 py-0.5 font-sans text-[11px] font-semibold text-[var(--op-ink-3)] shadow-[0_1px_1.5px_rgba(20,20,20,0.14),0_0_0_0.5px_rgba(20,20,20,0.06)] sm:block">⌘K</kbd>
+      </label>
+      {open && q && (
+        <div
+          id="global-search-results"
+          role="listbox"
+          aria-label="Search results"
+          // Keeps focus in the input so a click lands before the blur closes the list.
+          onMouseDown={(e) => e.preventDefault()}
+          className="absolute top-[calc(100%+8px)] right-0 left-0 z-40 max-h-[70vh] md:right-auto md:w-[420px] overflow-y-auto rounded-2xl bg-[var(--op-card)] p-1.5 shadow-[0_18px_40px_rgba(20,20,20,0.14),0_0_0_1px_rgba(20,20,20,0.05)]"
+        >
+          {hits.map((h, i) => (
+            <div key={h.id}>
+              {h.group !== hits[i - 1]?.group && <div className="px-2.5 pt-2 pb-1 text-[11px] font-semibold text-[var(--op-muted)]">{h.group}</div>}
+              <div
+                id={`global-search-${i}`}
+                role="option"
+                aria-selected={i === active}
+                onMouseEnter={() => setActiveId(h.id)}
+                onClick={() => pick(h)}
+                className={`flex cursor-pointer items-center justify-between gap-3 rounded-xl px-2.5 py-2 text-[13px] ${i === active ? "bg-[var(--op-peach-2)]" : ""}`}
+              >
+                <span className="truncate font-medium text-[var(--op-ink)]">{h.label}</span>
+                {h.sub && <span className="flex-none truncate text-xs text-[var(--op-muted)]">{h.sub}</span>}
+              </div>
+            </div>
+          ))}
+          {pending && <div className="px-2.5 py-2 text-[13px] text-[var(--op-muted)]">Searching…</div>}
+        </div>
+      )}
+    </form>
+  )
+}
+
 function TopBar() {
   const navigate = useNavigate()
   const { user } = useRouteContext({ from: "/dashboard" })
   const name = `${user.first_name ?? ""} ${user.last_name ?? ""}`.trim() || user.email
   const sub = user.org_name ?? ""
-  const search = useRef<HTMLInputElement>(null)
   const [unread, setUnread] = useState(false)
 
   // ponytail: checked once per page load; the Inbox itself has the live list.
@@ -161,18 +347,6 @@ function TopBar() {
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => setUnread(!!d?.conversations?.length))
       .catch(() => {})
-  }, [])
-
-  // ⌘K / Ctrl+K focuses search, like the design's shortcut hint.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
-        e.preventDefault()
-        search.current?.focus()
-      }
-    }
-    window.addEventListener("keydown", onKey)
-    return () => window.removeEventListener("keydown", onKey)
   }, [])
 
   async function logout() {
@@ -186,21 +360,7 @@ function TopBar() {
   return (
     <div className="flex items-center justify-between gap-2.5 rounded-[20px] bg-[var(--op-panel)] py-2 pr-3 pl-2.5">
       <Link to="/dashboard" className="md:hidden" aria-label="Overview"><Logo size={30} /></Link>
-      <form
-        role="search"
-        className="min-w-0 flex-1 md:flex-[0_1_230px]"
-        onSubmit={(e) => {
-          e.preventDefault()
-          navigate({ to: "/dashboard/contacts", search: { q: search.current?.value.trim() || undefined } })
-        }}
-      >
-        <label className="flex min-h-8 items-center gap-[7px] rounded-full bg-[var(--op-field)] pr-[5px] pl-3 text-[13px] shadow-[inset_0_1px_2px_rgba(20,20,20,0.07),inset_0_0_0_1px_rgba(20,20,20,0.03)] transition-[background,box-shadow] duration-200 focus-within:bg-[var(--op-card)] focus-within:shadow-[0_0_0_1px_#E8A57E,0_0_0_4px_rgba(226,86,15,0.12),0_4px_14px_rgba(124,45,18,0.08)] hover:bg-[var(--op-field-hover)]">
-          <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--op-muted)" strokeWidth="1.7" strokeLinecap="round"><circle cx="11" cy="11" r="6.5" /><path d="m20 20-4-4" /></svg>
-          <span className="sr-only">Search contacts</span>
-          <input ref={search} type="search" placeholder="Search contacts" className="min-w-0 flex-1 border-0 bg-transparent text-[var(--op-ink)] outline-none" />
-          <kbd className="hidden rounded-md bg-[var(--op-card)] px-1.5 py-0.5 font-sans text-[11px] font-semibold text-[var(--op-ink-3)] shadow-[0_1px_1.5px_rgba(20,20,20,0.14),0_0_0_0.5px_rgba(20,20,20,0.06)] sm:block">⌘K</kbd>
-        </label>
-      </form>
+      <GlobalSearch />
       <div className="flex items-center gap-2.5">
         <ThemeToggle />
         <Link

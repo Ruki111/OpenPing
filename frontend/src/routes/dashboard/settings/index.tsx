@@ -1,5 +1,5 @@
 import { Link, createFileRoute, useNavigate, useRouteContext, useRouterState } from "@tanstack/react-router"
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useState } from "react"
 
 import { API } from "@/lib/api"
 import { Avatar, PageHeader, confirmAction, primaryBtn } from "@/components/op"
@@ -14,6 +14,7 @@ import { WhatsAppSheet, problemOf, type Connection } from "./-whatsapp-sheet"
 export const Route = createFileRoute("/dashboard/settings/")({ component: Settings })
 
 type Allowance = { known: boolean; unlimited: boolean; limit: number | null; used: number }
+const SHEETS = ["profile", "password", "devices", "business"]
 type Sheet = "profile" | "password" | "devices" | "business" | "whatsapp" | null
 
 const joined = (iso?: string) => (iso ? new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "")
@@ -55,15 +56,19 @@ function Settings() {
     fetch(`${API}/broadcasts/allowance`, { credentials: "include" }).then((r) => (r.ok ? r.json() : null)).then(setRoom).catch(() => {})
   }, [])
 
-  // Other pages link straight to #whatsapp; open it once, when there is a connection to show.
+  // Other pages and the top-bar search link straight to a sheet (#password); #whatsapp waits for a connection to show.
   const hash = useRouterState({ select: (s) => s.location.hash })
-  const fromLink = useRef(false)
-  useEffect(() => {
-    if (hash === "whatsapp" && conn?.connected && !fromLink.current) {
-      fromLink.current = true
-      setSheet("whatsapp")
-    }
-  }, [hash, conn])
+  const linked = (hash === "whatsapp" ? conn?.connected : SHEETS.includes(hash)) ? hash : ""
+  const [opened, setOpened] = useState("")
+  if (linked !== opened) {
+    setOpened(linked)
+    if (linked) setSheet(linked as Sheet)
+  }
+  // Dropping the hash on close lets the same link open the sheet again.
+  const close = () => {
+    setSheet(null)
+    if (hash) navigate({ to: "/dashboard/settings", hash: "", replace: true })
+  }
 
   const name = `${user.first_name ?? ""} ${user.last_name ?? ""}`.trim() || user.email
   const org = user.org_name || "your business"
@@ -211,11 +216,11 @@ function Settings() {
         </div>
       </div>
 
-      {sheet === "profile" && <ProfileSheet user={user} onClose={() => setSheet(null)} />}
-      {sheet === "password" && <PasswordSheet onClose={() => setSheet(null)} onChanged={loadDevices} />}
-      {sheet === "business" && <BusinessSheet user={user} onClose={() => setSheet(null)} />}
-      {sheet === "devices" && devices && <DevicesSheet devices={devices} onChanged={loadDevices} onClose={() => setSheet(null)} />}
-      {sheet === "whatsapp" && conn && <WhatsAppSheet conn={conn} onClose={() => setSheet(null)} onChanged={loadConnection} />}
+      {sheet === "profile" && <ProfileSheet user={user} onClose={close} />}
+      {sheet === "password" && <PasswordSheet onClose={close} onChanged={loadDevices} />}
+      {sheet === "business" && <BusinessSheet user={user} onClose={close} />}
+      {sheet === "devices" && devices && <DevicesSheet devices={devices} onChanged={loadDevices} onClose={close} />}
+      {sheet === "whatsapp" && conn && <WhatsAppSheet conn={conn} onClose={close} onChanged={loadConnection} />}
     </div>
   )
 }
