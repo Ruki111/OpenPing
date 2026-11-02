@@ -239,6 +239,8 @@ function GlobalSearch() {
           group: "Pages & settings", label: s.label, sub: s.sub, go: () => navigate({ to: s.to, hash: s.hash }),
         })),
         ...records,
+        // Always there, so Enter works before records arrive and the full filtered list stays one step away.
+        { group: "More", label: `All contacts matching “${q}”`, go: () => navigate({ to: "/dashboard/contacts", search: { q } }) },
       ]
     : []
 
@@ -324,7 +326,6 @@ function GlobalSearch() {
             </div>
           ))}
           {pending && <div className="px-2.5 py-2 text-[13px] text-[var(--op-muted)]">Searching…</div>}
-          {!pending && !hits.length && <div className="px-2.5 py-2 text-[13px] text-[var(--op-muted)]">No results for “{q}”</div>}
         </div>
       )}
     </form>

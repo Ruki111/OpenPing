@@ -1,4 +1,4 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 
 import { API } from "@/lib/api";
@@ -88,6 +88,17 @@ function ContactsPage() {
   const [result, setResult] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
   const { q } = Route.useSearch();
+  const navigate = useNavigate();
+  // A ?q= link filters the table once, then leaves the URL so the same link filters it again.
+  const [linked, setLinked] = useState<string | undefined>();
+  const [filter, setFilter] = useState({ q: "", n: 0 });
+  if (q !== linked) {
+    setLinked(q);
+    if (q !== undefined) setFilter((f) => ({ q, n: f.n + 1 }));
+  }
+  useEffect(() => {
+    if (q !== undefined) void navigate({ to: "/dashboard/contacts", search: {}, replace: true });
+  }, [q, navigate]);
   const [panel, setPanel] = useState<"add" | "import" | null>(null);
   const [total, setTotal] = useState<number | null>(null);
 
@@ -287,7 +298,7 @@ function ContactsPage() {
       </section>
 
       <div className="flex flex-wrap items-start gap-3.5">
-        <ContactsTable key={q} initialSearch={q} refreshKey={refreshKey} />
+        <ContactsTable key={filter.n} initialSearch={filter.q} refreshKey={refreshKey} />
 
         <div className="flex min-w-0 flex-[1_1_260px] flex-col gap-3.5">
           <RecentImports refreshKey={refreshKey} onImport={() => setPanel("import")} />
