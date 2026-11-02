@@ -9,7 +9,9 @@ import type { MeUser } from "@/lib/auth"
 
 import { Badge, Field, FormCard, Sheet, SheetSave, field, sheetCancelBtn } from "./-parts"
 
-export const phoneText = (phone: MeUser["phone"]) => (phone ? `+${phone.country_code.replace(/^\+/, "")} ${phone.number}` : "")
+// Signup took the number as free text; drop what PHONE rejects ("(555)") so a name-only save still validates.
+export const phoneText = (phone: MeUser["phone"]) =>
+  phone ? `+${phone.country_code.replace(/^\+/, "")} ${phone.number.replace(/[^\d\s.-]/g, " ").split(/\s+/).filter(Boolean).join(" ")}` : ""
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const PHONE = /^\+\d{1,3}[\s.-]+\d[\d\s.-]*$/
