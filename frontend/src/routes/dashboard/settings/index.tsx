@@ -1,197 +1,79 @@
 import { Link, createFileRoute, useNavigate, useRouteContext, useRouterState } from "@tanstack/react-router"
-import { useEffect, useState } from "react"
-import { toast } from "sonner"
+import { useEffect, useRef, useState } from "react"
 
 import { API } from "@/lib/api"
-import { formatError } from "@/lib/api-error"
-import { Arrow, Avatar, PageHeader, Soon, card, confirmAction } from "@/components/op"
+import { Avatar, PageHeader, confirmAction, primaryBtn } from "@/components/op"
+
+import { Badge, ICON, Icon, Panel, PanelHead, SettingRow, ghostBtn } from "./-parts"
+import { DevicesSheet, devicesText, type Device } from "./-devices-sheet"
+import { BusinessSheet, addressText, zoneLabel } from "./-business-sheet"
+import { PasswordSheet } from "./-password-sheet"
+import { ProfileSheet, phoneText } from "./-profile-sheet"
+import { WhatsAppSheet, problemOf, type Connection } from "./-whatsapp-sheet"
 
 export const Route = createFileRoute("/dashboard/settings/")({ component: Settings })
 
-type Connection = {
-  connected: boolean
-  source?: "environment" | "database"
-  waba_id?: string
-  phone_number_id?: string
-  display_phone_number?: string | null
-  verified_name?: string | null
-  token_hint?: string
-  webhook_url?: string
-  webhook_verify_token?: string
-  configuration_error?: string | null
-  sending_ready?: boolean
-}
 type Allowance = { known: boolean; unlimited: boolean; limit: number | null; used: number }
+type Sheet = "profile" | "password" | "devices" | "business" | "whatsapp" | null
 
-// One section at a time; the hash (#whatsapp) picks the tab so other pages can link straight to it.
-const TABS = [
-  { id: "profile", label: "Profile" },
-  { id: "whatsapp", label: "WhatsApp" },
-  { id: "account", label: "Account" },
-] as const
-type Tab = (typeof TABS)[number]["id"]
+const joined = (iso?: string) => (iso ? new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "")
 
-const btn = "inline-flex min-h-9 cursor-pointer items-center justify-center rounded-full px-4 text-[13px] font-semibold no-underline disabled:opacity-50"
-
-function Row({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="flex items-center justify-between gap-4 border-b border-[var(--op-line-2)] py-3.5">
-      <span className="flex-none text-[14px] text-[var(--op-muted)]">{label}</span>
-      <span className="min-w-0 truncate text-right text-[14px] font-medium">{children}</span>
-    </div>
-  )
-}
-
-function CardHead({ title, sub, children }: { title: string; sub: string; children?: React.ReactNode }) {
-  return (
-    <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--op-line-2)] pb-4">
-      <div>
-        <h2 className="m-0 text-[17px] font-semibold tracking-[-0.01em]">{title}</h2>
-        <p className="m-0 mt-1 text-[13px] text-[var(--op-muted)]">{sub}</p>
-      </div>
-      {children}
-    </div>
-  )
-}
-
-function Heading({ children }: { children: React.ReactNode }) {
-  return <h2 className="m-0 mt-6 mb-1 text-[13px] font-semibold text-[var(--op-muted)]">{children}</h2>
-}
-
-function CopyRow({ label, value }: { label: string; value: string }) {
-  const [copied, setCopied] = useState(false)
-  return (
-    <Row label={label}>
-      <span className="flex items-center justify-end gap-3">
-        <span className="truncate font-mono text-[12px]" title={value}>{value}</span>
-        <button
-          type="button"
-          onClick={() => navigator.clipboard.writeText(value).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500) })}
-          className="flex-none cursor-pointer border-0 bg-transparent p-0 text-[13px] font-semibold text-[#C2410C] hover:underline"
-        >
-          {copied ? "Copied" : "Copy"}
-        </button>
-      </span>
-    </Row>
-  )
-}
-
-const field = "min-h-10 w-full rounded-xl border border-[var(--op-line-3)] bg-[var(--op-card)] px-3 text-sm outline-none focus:border-[#E8A57E] focus:shadow-[0_0_0_4px_rgba(226,86,15,0.12)]"
-
-function EditConnection({ conn, onDone }: { conn: Connection; onDone: (saved: boolean) => void }) {
-  const [form, setForm] = useState({
-    access_token: "",
-    app_secret: "",
-    waba_id: conn.waba_id ?? "",
-    phone_number_id: conn.phone_number_id ?? "",
-    webhook_verify_token: conn.webhook_verify_token ?? "",
-  })
-  const [saving, setSaving] = useState(false)
-  const [error, setError] = useState("")
-  const set = (key: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) => setForm((f) => ({ ...f, [key]: e.target.value }))
-
-  async function save(e: React.FormEvent) {
-    e.preventDefault()
-    setError("")
-    setSaving(true)
-    try {
-      const res = await fetch(`${API}/whatsapp/connection`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify(form),
-      })
-      const data = await res.json().catch(() => ({}))
-      if (!res.ok) {
-        setError(formatError(data.detail, "Could not save the connection"))
-        return
-      }
-      toast.success("WhatsApp connection updated")
-      onDone(true)
-    } catch {
-      setError("Could not reach the server")
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  const input = (key: keyof typeof form, label: string, extra: React.ComponentProps<"input"> & { hint?: string } = {}) => {
-    const { hint, ...props } = extra
-    return (
-      <label className="flex flex-col gap-1.5 text-[13px] font-medium text-[var(--op-ink-2)]">
-        {label}
-        <input value={form[key]} onChange={set(key)} autoComplete="off" spellCheck={false} className={`${field} font-mono`} {...props} />
-        {hint && <span className="text-[12px] font-normal text-[var(--op-muted)]">{hint}</span>}
-      </label>
-    )
-  }
-
-  return (
-    <form onSubmit={save} className="mt-4 flex flex-col gap-4">
-      <div className="grid gap-4 md:grid-cols-2">
-        {input("access_token", "Access token", { type: "password", placeholder: `Leave blank to keep ${conn.token_hint ?? "the current one"}` })}
-        {input("app_secret", "App secret", { type: "password", placeholder: "Leave blank to keep the current one" })}
-        {input("waba_id", "Business Account ID", { required: true, inputMode: "numeric" })}
-        {input("phone_number_id", "Phone number ID", { required: true, inputMode: "numeric" })}
-        {input("webhook_verify_token", "Webhook verify token", { hint: "If you change this, paste the new one into Meta's webhook settings too." })}
-      </div>
-      {error && <p role="alert" className="m-0 rounded-2xl bg-[var(--op-bad-bg)] px-4 py-3 text-[13px] text-[var(--op-bad)]">{error}</p>}
-      <div className="flex gap-2">
-        <button type="submit" disabled={saving} className={`${btn} bg-[#C2410C] text-white`}>{saving ? "Verifying with Meta…" : "Save"}</button>
-        <button type="button" disabled={saving} onClick={() => onDone(false)} className={`${btn} border border-[var(--op-line-3)] bg-[var(--op-card)] text-[var(--op-ink)]`}>Cancel</button>
-      </div>
-    </form>
-  )
+function ago(iso: string) {
+  const minutes = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000))
+  if (minutes < 1) return "just now"
+  const unit = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"} ago`
+  if (minutes < 60) return unit(minutes, "minute")
+  if (minutes < 60 * 24) return unit(Math.round(minutes / 60), "hour")
+  if (minutes < 60 * 24 * 30) return unit(Math.round(minutes / (60 * 24)), "day")
+  if (minutes < 60 * 24 * 365) return unit(Math.round(minutes / (60 * 24 * 30)), "month")
+  return unit(Math.round(minutes / (60 * 24 * 365)), "year")
 }
 
 function Settings() {
   const navigate = useNavigate()
   const { user } = useRouteContext({ from: "/dashboard" })
-  const hash = useRouterState({ select: (s) => s.location.hash })
-  const tab: Tab = TABS.some((t) => t.id === hash) ? (hash as Tab) : "profile"
+  const [sheet, setSheet] = useState<Sheet>(null)
   const [conn, setConn] = useState<Connection | null>(null)
   const [room, setRoom] = useState<Allowance | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [editing, setEditing] = useState(false)
+  const [devices, setDevices] = useState<Device[] | null>(null)
 
-  // Resolves false when the connection could not be read, so a caller can say so.
   const loadConnection = () =>
     fetch(`${API}/whatsapp/connection`, { credentials: "include" })
-      .then(async (r) => {
-        if (!r.ok) return false
-        setConn(await r.json())
-        return true
-      })
-      .catch(() => false)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((c) => c && setConn(c))
+      .catch(() => {})
+
+  const loadDevices = () =>
+    fetch(`${API}/auth/sessions`, { credentials: "include" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => d && setDevices(d.sessions))
+      .catch(() => {})
 
   useEffect(() => {
     loadConnection()
+    loadDevices()
     fetch(`${API}/broadcasts/allowance`, { credentials: "include" }).then((r) => (r.ok ? r.json() : null)).then(setRoom).catch(() => {})
   }, [])
 
-  const name = `${user.first_name ?? ""} ${user.last_name ?? ""}`.trim() || user.email
-  const problem = conn && (!conn.connected ? "Not connected" : conn.configuration_error || (conn.sending_ready === false ? "Sending isn't ready" : ""))
-  const short = problem && /expired/i.test(problem) ? "Access token expired" : problem
-
-  async function disconnect() {
-    if (!(await confirmAction("Disconnect WhatsApp?", "Campaigns and inbox replies stop until you connect again. Your contacts, templates and history are kept.", "Disconnect"))) return
-    setBusy(true)
-    try {
-      const res = await fetch(`${API}/whatsapp/connection`, { method: "DELETE", credentials: "include" })
-      const data = await res.json().catch(() => ({}))
-      if (!res.ok) toast.error(formatError(data.detail, "Could not disconnect"))
-      else {
-        toast.success("WhatsApp disconnected")
-        setConn({ connected: false, source: conn?.source })
-      }
-    } catch {
-      toast.error("Could not reach the server")
-    } finally {
-      setBusy(false)
+  // Other pages link straight to #whatsapp; open it once, when there is a connection to show.
+  const hash = useRouterState({ select: (s) => s.location.hash })
+  const fromLink = useRef(false)
+  useEffect(() => {
+    if (hash === "whatsapp" && conn?.connected && !fromLink.current) {
+      fromLink.current = true
+      setSheet("whatsapp")
     }
-  }
+  }, [hash, conn])
+
+  const name = `${user.first_name ?? ""} ${user.last_name ?? ""}`.trim() || user.email
+  const org = user.org_name || "your business"
+  const problem = problemOf(conn)
+  const expired = !!problem && /expired/i.test(problem)
+  const note = !conn ? "Checking…" : problem ? (expired ? "Access token expired" : problem) : "Ready to send"
+  const capped = !!room?.known && !room.unlimited && !!room.limit
 
   async function logout() {
+    if (!(await confirmAction("Log out of this device?", "You’ll need your email and password to sign in again.", "Log out"))) return
     try {
       await fetch(`${API}/auth/logout`, { method: "POST", credentials: "include" })
     } finally {
@@ -200,155 +82,140 @@ function Settings() {
   }
 
   return (
-    <div className="flex flex-1 flex-col gap-5 px-6 pt-[26px] pb-6">
-      <PageHeader title="Settings" subtitle="Your profile, WhatsApp connection and account." />
+    <div className="flex flex-1 flex-col gap-4 px-6 pt-[26px] pb-6 max-sm:px-4 max-sm:pt-5">
+      <PageHeader title="Settings" subtitle={`Everything about you, ${org} and its WhatsApp connection, on one page.`}>
+        <button type="button" onClick={() => setSheet("profile")} className={primaryBtn}>
+          <span className="flex size-8 items-center justify-center rounded-full bg-white/18"><Icon d={ICON.pencil} size={15} width={2.1} /></span>
+          Edit profile
+        </button>
+      </PageHeader>
 
-      <section aria-label="At a glance" className="grid grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-3.5">
-        <Link to="/dashboard/settings" hash="profile" className="op-flame flex flex-col gap-3 rounded-[22px] px-5 pt-5 pb-[18px] text-white no-underline">
-          <div className="flex items-center justify-between">
-            <span className="text-base font-semibold">Profile</span>
-            <span className="flex size-9 items-center justify-center rounded-full bg-[var(--op-card)]"><Arrow light /></span>
-          </div>
-          <div className="flex items-center gap-3">
-            <span className="rounded-full ring-2 ring-white/30"><Avatar name={name} size={44} /></span>
-            <span className="min-w-0">
-              <span className="op-display block truncate text-[22px] leading-tight font-semibold tracking-[-0.02em]">{name}</span>
-              <span className="block truncate text-[13px] text-[var(--op-peach)]">{user.org_name || "—"}</span>
+      <div className="flex flex-wrap items-stretch gap-3.5">
+        <Panel label="You" className="flex-[1.7_1_520px]">
+          <div className="flex items-center gap-3.5 pb-3">
+            <Avatar name={name} size={56} />
+            <span className="flex min-w-0 flex-1 flex-col gap-[3px]">
+              <span className="flex flex-wrap items-center gap-2">
+                <span className="op-display truncate text-[22px] font-semibold tracking-[-0.02em]">{name}</span>
+                <Badge tone="brand">Admin</Badge>
+              </span>
+              <span className="text-[13px] text-[var(--op-muted)]">{[user.org_name, user.created_at && `joined ${joined(user.created_at)}`].filter(Boolean).join(" · ")}</span>
             </span>
+            <button type="button" onClick={() => setSheet("profile")} className={ghostBtn}>Edit</button>
           </div>
-        </Link>
-        <Link to="/dashboard/settings" hash="whatsapp" className={`${card} flex flex-col gap-3 px-5 pt-5 pb-[18px] text-[var(--op-ink)] no-underline`}>
+          <SettingRow
+            icon={ICON.mail}
+            title="Email"
+            value={user.pending_email ?? user.email}
+            badge={user.pending_email ? <Badge tone="warn">Check your inbox</Badge> : user.email_verified ? <Badge tone="ok">Verified</Badge> : undefined}
+            onClick={() => setSheet("profile")}
+          />
+          <SettingRow icon={ICON.phone} title="Phone" value={phoneText(user.phone) || "Not added"} onClick={() => setSheet("profile")} />
+          <SettingRow
+            icon={ICON.lock}
+            title="Password"
+            value={user.password_changed_at ? `Changed ${ago(user.password_changed_at)}` : "Set when you signed up"}
+            action="Change"
+            onClick={() => setSheet("password")}
+          />
+          <SettingRow
+            icon={ICON.devices}
+            title="Signed in on"
+            value={devices ? `${devicesText(Math.max(devices.length, 1))} · including this one` : "Checking…"}
+            action={devices && devices.length > 1 ? "Manage" : undefined}
+            onClick={() => setSheet("devices")}
+          />
+        </Panel>
+
+        <section aria-label="WhatsApp" className={`relative flex min-w-0 flex-[1_1_300px] flex-col gap-3 overflow-hidden rounded-[22px] px-[22px] py-5 text-white ${!conn || !problem ? "op-flame" : ""}`} style={conn && problem ? { background: "linear-gradient(150deg, #8A8A8E 0%, #57575B 100%)" } : undefined}>
           <div className="flex items-center justify-between">
             <span className="text-base font-semibold">WhatsApp</span>
-            <span className="flex size-9 items-center justify-center rounded-full border border-[var(--op-line-3)]"><Arrow /></span>
-          </div>
-          <div className={`op-display text-[40px] leading-none font-semibold tracking-[-0.04em] ${problem ? "text-[var(--op-bad)]" : ""}`}>
-            {!conn ? "–" : problem ? (short === "Access token expired" ? "Expired" : "Off") : "Live"}
-          </div>
-          <div className="flex items-center gap-2 text-[13px] text-[var(--op-rust)]">
-            <span className={`size-2 rounded-full ${!conn ? "bg-[var(--op-line-3)]" : problem ? "bg-[#C0262D]" : "bg-[#22A04B]"}`} />
-            {!conn ? "Checking…" : problem ? short : "Ready to send"}
-          </div>
-        </Link>
-        <div className={`${card} flex flex-col gap-3 px-5 pt-5 pb-[18px]`}>
-          <span className="text-base font-semibold">Daily limit</span>
-          <div className="op-display text-[40px] leading-none font-semibold tracking-[-0.04em]">
-            {!room || !room.known ? "–" : room.unlimited ? "∞" : room.used.toLocaleString()}
-          </div>
-          <div className="text-[13px] text-[var(--op-rust)]">
-            {!room || !room.known ? "Unavailable right now" : room.unlimited ? "No daily cap" : `of ${room.limit?.toLocaleString()} people in 24h`}
-          </div>
-        </div>
-      </section>
-
-      <div className="flex w-full flex-col gap-4">
-        <nav aria-label="Settings" className="flex w-fit gap-1 rounded-full bg-[var(--op-field)] p-1">
-          {TABS.map((t) => (
-            <Link
-              key={t.id}
-              to="/dashboard/settings"
-              hash={t.id}
-              aria-current={tab === t.id ? "page" : undefined}
-              className={`rounded-full px-4 py-2 text-[14px] font-semibold no-underline ${tab === t.id ? "bg-[var(--op-card)] text-[var(--op-ink)] shadow-[0_1px_2px_rgba(20,20,20,0.08)]" : "text-[var(--op-muted)] hover:text-[var(--op-ink)]"}`}
-            >
-              {t.label}
-            </Link>
-          ))}
-        </nav>
-
-        <section className={`${card} px-6 py-5 sm:px-7 sm:py-6`}>
-          {tab === "profile" && (
-            <>
-              <CardHead title="Profile" sub="How you appear to your team.">
-                <span className="flex items-center gap-2 text-[13px] text-[var(--op-muted)]">Editing <Soon /></span>
-              </CardHead>
-              <div className="grid gap-x-10 md:grid-cols-2">
-                <Row label="First name">{user.first_name || "—"}</Row>
-                <Row label="Last name">{user.last_name || "—"}</Row>
-                <Row label="Email">{user.email}</Row>
-                <Row label="Organization">{user.org_name || "—"}</Row>
-              </div>
-            </>
-          )}
-
-          {tab === "whatsapp" &&
-            (!conn ? (
-              <p className="m-0 py-2 text-[14px] text-[var(--op-muted)]">Loading…</p>
+            {conn?.connected ? (
+              <button type="button" onClick={() => setSheet("whatsapp")} aria-label="WhatsApp connection details" className="flex size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-white text-[#7C2D12]">
+                <Icon d="M7 17 17 7M8 7h9v9" width={2} />
+              </button>
             ) : (
-              <>
-                <CardHead title="WhatsApp connection" sub="The number OpenPing sends from, and where Meta posts updates.">
-                  {conn.source !== "environment" && !editing && (
-                    <span className="flex gap-2">
-                      {conn.connected ? (
-                        <button type="button" onClick={() => setEditing(true)} className={`${btn} bg-[#C2410C] text-white`}>Edit</button>
-                      ) : (
-                        <Link to="/onboarding" className={`${btn} bg-[#C2410C] text-white`}>Connect</Link>
-                      )}
-                      {conn.connected && (
-                        <button type="button" onClick={disconnect} disabled={busy} className={`${btn} border border-[var(--op-line-3)] bg-[var(--op-card)] text-[var(--op-bad)]`}>
-                          {busy ? "…" : "Disconnect"}
-                        </button>
-                      )}
-                    </span>
-                  )}
-                </CardHead>
-                {problem && !editing && <p className="m-0 mt-4 rounded-2xl bg-[var(--op-bad-bg)] px-4 py-3 text-[13px] leading-relaxed text-[var(--op-bad)]">{problem}</p>}
-
-                {editing && (
-                  <EditConnection
-                    conn={conn}
-                    onDone={(saved) => {
-                      setEditing(false)
-                      if (saved) loadConnection().then((ok) => ok || toast.error("Saved, but the new details didn't load. Refresh the page to see them."))
-                    }}
-                  />
-                )}
-
-                {conn.connected && !editing && (
-                  <>
-                    <Heading>Number</Heading>
-                    <div className="grid gap-x-10 md:grid-cols-2">
-                    <Row label="Phone number">{conn.display_phone_number || "—"}</Row>
-                    <Row label="Business name">{conn.verified_name || "—"}</Row>
-                    <Row label="Phone number ID"><span className="font-mono text-[13px]">{conn.phone_number_id}</span></Row>
-                    <Row label="Business Account ID"><span className="font-mono text-[13px]">{conn.waba_id}</span></Row>
-                    <Row label="Access token"><span className="font-mono text-[13px]">{conn.token_hint}</span></Row>
-                    <Row label="Daily limit">
-                      {!room || !room.known ? "Unavailable" : room.unlimited ? "Unlimited" : `${room.used.toLocaleString()} of ${room.limit?.toLocaleString()} in 24h`}
-                    </Row>
-                    </div>
-                  </>
-                )}
-
-                {conn.webhook_url && !editing && (
-                  <>
-                    <Heading>Webhook</Heading>
-                    <CopyRow label="Callback URL" value={conn.webhook_url} />
-                    {conn.webhook_verify_token && <CopyRow label="Verify token" value={conn.webhook_verify_token} />}
-                  </>
-                )}
-
-                {conn.source === "environment" && (
-                  <p className="m-0 mt-4 text-[13px] leading-relaxed text-[var(--op-muted)]">
-                    Managed in <code className="font-mono">api/.env</code>. Change the <code className="font-mono">META_*</code> values there and restart the API.
-                  </p>
-                )}
-              </>
-            ))}
-
-          {tab === "account" && (
-            <>
-              <CardHead title="Account" sub="Sign-in and the people in your workspace." />
-              <Row label="Password"><Soon /></Row>
-              <Row label="Team members"><Soon /></Row>
-              <div className="flex items-center justify-between gap-4 pt-4">
-                <span className="text-[14px] text-[var(--op-muted)]">Sign out on this device</span>
-                <button type="button" onClick={logout} className={`${btn} border-[1.5px] border-[var(--op-rust)] bg-transparent text-[var(--op-rust)]`}>Log out</button>
-              </div>
-            </>
+              <Link to="/onboarding" aria-label="Connect WhatsApp" className="flex size-9 items-center justify-center rounded-full bg-white text-[#7C2D12]">
+                <Icon d="M7 17 17 7M8 7h9v9" width={2} />
+              </Link>
+            )}
+          </div>
+          <div className="op-display text-[50px] leading-none font-semibold tracking-[-0.04em]">{!conn ? "–" : problem ? (expired ? "Expired" : "Off") : "Live"}</div>
+          <div className="flex items-center gap-2 text-[13px] text-[#FFE6D5]">
+            {conn?.connected && <span className="rounded-md border border-[rgba(255,230,213,0.6)] px-[5px] py-px text-[11px] font-bold">{problem ? "0/1" : "1/1"}</span>}
+            {note}
+          </div>
+          <div className="mt-1 flex flex-col gap-1.5">
+            <div className="flex justify-between text-xs text-[#FFE6D5]">
+              <span>Daily limit used</span>
+              <span className="tabular-nums">{!room?.known ? "Unavailable" : room.unlimited ? `${room.used.toLocaleString()} · no daily cap` : `${room.used.toLocaleString()} of ${room.limit?.toLocaleString()}`}</span>
+            </div>
+            {capped && (
+              <span className="h-2 overflow-hidden rounded-full bg-white/22">
+                <span className="block h-full rounded-full bg-white" style={{ width: `${Math.min(100, Math.round((100 * room!.used) / room!.limit!))}%` }} />
+              </span>
+            )}
+          </div>
+          <div className="flex-1" />
+          {conn && problem && (
+            conn.connected ? (
+              <button type="button" onClick={() => setSheet("whatsapp")} className="flex min-h-11 cursor-pointer items-center justify-center rounded-full border-0 bg-white text-sm font-semibold text-[#7C2D12]">Fix connection</button>
+            ) : (
+              <Link to="/onboarding" className="flex min-h-11 items-center justify-center rounded-full bg-white text-sm font-semibold text-[#7C2D12] no-underline">Connect WhatsApp</Link>
+            )
           )}
         </section>
       </div>
+
+      <div className="flex flex-wrap items-stretch gap-3.5">
+        <Panel label="Business" className="flex-[1.7_1_520px]">
+          <PanelHead title="Business" sub="Keep it the same as on Meta, so verification goes smoothly.">
+            <button type="button" onClick={() => setSheet("business")} className={ghostBtn}>Edit</button>
+          </PanelHead>
+          <SettingRow icon={ICON.store} title="Business name" value={user.org_name || "Not added"} onClick={() => setSheet("business")} />
+          <SettingRow icon={ICON.globe} title="Website" value={user.org_website || "Not added"} onClick={() => setSheet("business")} />
+          <SettingRow icon={ICON.pin} title="Address" value={addressText(user.address) || "Not added"} onClick={() => setSheet("business")} />
+          <SettingRow icon={ICON.clock} title="Time zone" value={user.timezone ? zoneLabel(user.timezone) : "Not set"} onClick={() => setSheet("business")} />
+        </Panel>
+
+        <div className="flex min-w-0 flex-[1_1_300px] flex-col gap-3.5">
+          <Panel label="Workspace">
+            <PanelHead title="Workspace" sub="What OpenPing sends and receives through." />
+            <SettingRow
+              stack
+              icon={ICON.wa}
+              title="WhatsApp account"
+              value={!conn ? "Checking…" : conn.connected ? [conn.display_phone_number, conn.verified_name].filter(Boolean).join(" · ") || "Connected" : "Not connected"}
+              badge={problem && conn?.connected ? <Badge tone="warn">{expired ? "Token expired" : "Needs fixing"}</Badge> : undefined}
+              action={conn && !conn.connected ? "Connect" : undefined}
+              onClick={() => (conn?.connected ? setSheet("whatsapp") : navigate({ to: "/onboarding" }))}
+            />
+          </Panel>
+
+          <section aria-label="Account" className="flex min-w-0 flex-col rounded-[22px] bg-[var(--op-chip)] px-[22px] pt-5 pb-2">
+            <h2 className="m-0 pb-1.5 text-[17px] font-semibold tracking-[-0.01em]">Account</h2>
+            <button type="button" onClick={logout} className="flex cursor-pointer items-center gap-3 border-0 border-t border-[var(--op-line-4)] bg-transparent py-2.5 text-left font-[inherit]">
+              <span className="flex flex-1 flex-col gap-0.5">
+                <span className="text-sm font-semibold text-[#D70015]">Log out</span>
+                <span className="text-xs text-[var(--op-muted)]">Of this device only</span>
+              </span>
+            </button>
+            <div className="flex items-center gap-3 border-t border-[var(--op-line-4)] py-2.5">
+              <span className="flex flex-1 flex-col gap-0.5">
+                <span className="text-sm font-semibold text-[var(--op-ink-2)]">Export everything</span>
+                <span className="text-xs text-[var(--op-muted)]">Contacts, chats and campaigns as files</span>
+              </span>
+              <span className="rounded-md bg-[var(--op-card)] px-2 py-0.5 text-[11px] font-semibold text-[var(--op-ink-3)]">Soon</span>
+            </div>
+          </section>
+        </div>
+      </div>
+
+      {sheet === "profile" && <ProfileSheet user={user} onClose={() => setSheet(null)} />}
+      {sheet === "password" && <PasswordSheet onClose={() => setSheet(null)} onChanged={loadDevices} />}
+      {sheet === "business" && <BusinessSheet user={user} onClose={() => setSheet(null)} />}
+      {sheet === "devices" && devices && <DevicesSheet devices={devices} onChanged={loadDevices} onClose={() => setSheet(null)} />}
+      {sheet === "whatsapp" && conn && <WhatsAppSheet conn={conn} onClose={() => setSheet(null)} onChanged={loadConnection} />}
     </div>
   )
 }

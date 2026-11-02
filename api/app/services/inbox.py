@@ -20,6 +20,7 @@ from app.repositories import inbox_storage as storage
 from app.repositories import reports
 from app.models.inbox import Conversation, MediaAsset, MessageKey
 from app.repositories.inbox import InboxRepository
+from app.repositories.sessions import SessionRepository
 from app.repositories.users import UserRepository
 from app.models.templates import utcnow
 from app.core.whatsapp_connection import active_scope, get_connection, uses_environment
@@ -370,10 +371,12 @@ async def last_inbound(session, waba, number, phones):
 
 
 async def authorized_scope(token):
-    user_id = decode_access_token(token)
+    user_id, session_id = decode_access_token(token)
     async with AsyncSession(engine) as session:
         if not await UserRepository(session).get(user_id):
             raise InvalidTokenError("Account no longer exists")
+        if session_id is not None and not await SessionRepository(session).get(session_id, user_id):
+            raise InvalidTokenError("Signed out")
         waba, number, _ = await active_scope(session)
         if not waba or not number:
             raise InvalidTokenError("WhatsApp is not connected")

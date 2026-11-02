@@ -1,4 +1,4 @@
-"""Outgoing email. Only the verification magic link is sent today."""
+"""Outgoing email. Only verification magic links are sent today."""
 
 import logging
 import smtplib
@@ -30,22 +30,31 @@ def verification_link(user_id: str, email: str) -> str:
     return f"{base}/verify-email?token={quote(token)}"
 
 
-async def send_verification_email(user_id: str, email: str, first_name: str) -> bool:
+async def send_verification_email(user_id: str, email: str, first_name: str, *, changing: bool = False) -> bool:
     """Return SMTP acceptance; never raise after signup has persisted the user, so callers can
-    offer a resend."""
+    offer a resend. `changing` words it for someone switching the address they sign in with."""
     link = verification_link(user_id, email)
 
     message = EmailMessage()
-    message["Subject"] = "Verify your email for OpenPing"
+    message["Subject"] = "Confirm your new email for OpenPing" if changing else "Verify your email for OpenPing"
     message["From"] = settings.smtp_from
     message["To"] = email
-    message.set_content(
-        f"Hi {first_name},\n\n"
-        "Confirm your email address and sign in to OpenPing:\n\n"
-        f"{link}\n\n"
-        "This link works once and expires in one hour. If you did not create "
-        "an OpenPing account, ignore this email.\n"
-    )
+    if changing:
+        message.set_content(
+            f"Hi {first_name},\n\n"
+            "Confirm this address to use it for your OpenPing account:\n\n"
+            f"{link}\n\n"
+            "Until you do, you keep signing in with your current email. This link works once "
+            "and expires in one hour. If you did not ask for this, ignore this email.\n"
+        )
+    else:
+        message.set_content(
+            f"Hi {first_name},\n\n"
+            "Confirm your email address and sign in to OpenPing:\n\n"
+            f"{link}\n\n"
+            "This link works once and expires in one hour. If you did not create "
+            "an OpenPing account, ignore this email.\n"
+        )
 
     try:
         await run_in_threadpool(_send, message)

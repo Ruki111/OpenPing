@@ -57,6 +57,7 @@ pnpm-debug.log*
 # Test and coverage outputs
 coverage/
 playwright-report/
+.playwright-mcp/
 test-results/
 
 # Docker / local runtime
