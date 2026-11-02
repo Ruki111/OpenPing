@@ -45,6 +45,11 @@ CLICKHOUSE_RETRY = timedelta(minutes=5)
 REMINDER_DELAY = timedelta(hours=24)
 # Meta's guidance for 131049 (its per-person marketing limit): sooner will likely fail again.
 HELD_BACK_DELAY = timedelta(hours=24)
+# 131049 comes in a status webhook seconds after the send; give it this long before deciding
+# nobody was held back.
+HELD_BACK_SETTLE = timedelta(minutes=5)
+HELD_BACK_REASON = ("Meta held some messages back to limit marketing to those people. They're sent once more "
+                    "24 hours after that.")
 # A single send is one small POST; the 30s default is for template CRUD.
 _SEND_TIMEOUT = httpx.Timeout(15.0)
 
@@ -612,9 +617,10 @@ async def _stopped(session: AsyncSession, broadcast: Broadcast) -> str | None:
     return broadcast.status.lower() if broadcast.status in ("PAUSED", "CANCELLED") else None
 
 
-async def held_back(broadcast_id: str) -> float | None:
-    """Seconds until the contacts Meta held back (131049) may be sent once more, or 0 once they're
-    queued for it. None: nothing to retry. Raises while ClickHouse is down, so Temporal retries."""
+async def held_back(broadcast_id: str) -> tuple[float, str | None] | None:
+    """Once everyone has been sent to: None to complete, or (seconds to wait, the WAITING reason if
+    any) before sending again; 0 seconds means contacts are queued to send now. Raises while
+    ClickHouse is down, so Temporal retries."""
     async with AsyncSession(engine) as session:
         repo = BroadcastRepository(session)
         broadcast = await repo.get(broadcast_id)
@@ -622,21 +628,20 @@ async def held_back(broadcast_id: str) -> float | None:
             return None
         # Queued by an earlier attempt whose result was lost: send them rather than complete.
         if broadcast.retry:
-            return 0.0
+            return 0.0, None
         if not broadcast.retry_held_back:
             return None
-        # ponytail: a 131049 webhook arriving after the last chunk finishes is missed if no other
-        # contact was held back; wait a few minutes before this check if that shows up.
-        held = await reports.held_back(broadcast_id)
-        if not held:
-            return None
+        if not (held := await reports.held_back(broadcast_id)):
+            # ponytail: a 131049 later than HELD_BACK_SETTLE after the last send is missed.
+            settle = (await reports.last_sent(broadcast_id) + HELD_BACK_SETTLE - utcnow()).total_seconds()
+            return (settle, None) if settle > 0 else None
         wait = (max(held.values()) + HELD_BACK_DELAY - utcnow()).total_seconds()
         if wait > 0:
-            return wait
+            return wait, HELD_BACK_REASON
         await repo.queue_held_back(broadcast_id, list(held))
         await repo.commit()
         logger.info("Broadcast %s: sending once more to %d contacts Meta held back", broadcast_id, len(held))
-        return 0.0
+        return 0.0, None
 
 
 async def save_status(broadcast_id: str, status: str, reason: str | None = None, wait: float | None = None) -> None:

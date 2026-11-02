@@ -19,7 +19,7 @@ from temporalio.exceptions import ApplicationError
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Replayer, Worker
 
-from app.temporal.activities.broadcast import Allowance, Chunk
+from app.temporal.activities.broadcast import Allowance, Chunk, HeldBack
 from app.temporal.workflows.broadcast_workflow import BroadcastWorkflow
 
 failures: list[str] = []
@@ -73,7 +73,7 @@ class Stub:
             self.reasons.append(reason)
 
         @activity.defn(name="broadcast_held_back")
-        async def held_back(broadcast_id: str) -> float | None:
+        async def held_back(broadcast_id: str) -> HeldBack | None:
             self.log.append("held_back")
             return self.held.pop(0) if len(self.held) > 1 else self.held[0]
 
@@ -238,7 +238,7 @@ async def main() -> int:
         await run(env, stub, "account", account)
 
         # 8. Meta held some back (131049): WAITING a day, then they're queued and sent, then done.
-        stub = Stub(held=(86400, 0, None))
+        stub = Stub(held=(HeldBack(86400, "Held back"), HeldBack(0), None))
         before = await env.get_current_time()
         await run(env, stub, "held_back")
         waited = await env.get_current_time() - before
@@ -248,7 +248,7 @@ async def main() -> int:
               and stub.log.count("chunk") == 3 and stub.log[-2:] == ["held_back", "complete"])
 
         # 8b. Cancelled while waiting to retry: CANCELLED, nothing sent again.
-        stub = Stub(held=(86400,))
+        stub = Stub(held=(HeldBack(86400, "Held back"),))
 
         async def cancel_held(env, handle):
             await asyncio.sleep(0.5)
@@ -257,6 +257,14 @@ async def main() -> int:
         await run(env, stub, "held_back_cancelled", cancel_held)
         check("held back, then cancelled: CANCELLED, no second send",
               stub.statuses[-1] == "CANCELLED" and stub.log.count("chunk") == 1 and "complete" not in stub.log)
+
+        # 8c. Just sent: waits a few minutes for 131049 webhooks, still SENDING, then completes.
+        stub = Stub(held=(HeldBack(300), None))
+        before = await env.get_current_time()
+        await run(env, stub, "held_back_settle")
+        waited = await env.get_current_time() - before
+        check("held back settle: waited for late webhooks without showing WAITING",
+              waited >= timedelta(minutes=5) and "WAITING" not in stub.statuses and stub.log[-1] == "complete")
 
     await replay_saved_histories()
     print(f"\n{len(failures)} failed" if failures else "\nall checks passed")
