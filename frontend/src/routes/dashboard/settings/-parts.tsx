@@ -10,6 +10,7 @@ export const ICON = {
   devices: "M3.5 6h12v9h-12zM2 18h15M17.5 9h4v10h-4z",
   laptop: "M4.5 6h15v10h-15zM2.5 19h19",
   tablet: "M5.5 3.5h13v17h-13zM11 17.5h2",
+  wa: "M12 3.5a8.5 8.5 0 0 1 7.4 12.7l1.1 4.3-4.4-1.1A8.5 8.5 0 1 1 12 3.5z",
   store: "M4.5 9.5 6 4.5h12l1.5 5M4.5 9.5h15M5.5 12v7.5h13V12M10 19.5v-4h4v4",
   globe: "M12 3.5a8.5 8.5 0 1 1 0 17 8.5 8.5 0 0 1 0-17zM3.5 12h17M12 3.5c2.3 2.4 3.5 5.2 3.5 8.5s-1.2 6.1-3.5 8.5c-2.3-2.4-3.5-5.2-3.5-8.5s1.2-6.1 3.5-8.5z",
   pin: "M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11zM12 7.5a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5z",
@@ -66,9 +67,11 @@ export function Icon({ d, size = 16, width = 1.9 }: { d: string; size?: number; 
 }
 
 // One line of a card: icon tile, title, current value, optional badge or action word, chevron.
-export function SettingRow({ icon, neutral, title, value, badge, action, onClick }: {
+export function SettingRow({ icon, neutral, stack, title, value, badge, action, onClick }: {
   icon: string
   neutral?: boolean
+  // For a narrow card, where title and value never fit side by side.
+  stack?: boolean
   title: string
   value: string
   badge?: React.ReactNode
@@ -85,9 +88,9 @@ export function SettingRow({ icon, neutral, title, value, badge, action, onClick
         <Icon d={icon} />
       </span>
       {/* Title over value on a phone; side by side once there is room. */}
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5 sm:flex-row sm:items-center sm:gap-3">
-        <span className="text-sm font-semibold sm:flex-[0_0_150px]">{title}</span>
-        <span className="min-w-0 truncate text-[13px] text-[var(--op-muted)] sm:flex-1">{value}</span>
+      <span className={`flex min-w-0 flex-1 flex-col gap-0.5 ${stack ? "" : "sm:flex-row sm:items-center sm:gap-3"}`}>
+        <span className={`text-sm font-semibold ${stack ? "" : "sm:flex-[0_0_150px]"}`}>{title}</span>
+        <span className={`min-w-0 truncate text-[13px] text-[var(--op-muted)] ${stack ? "" : "sm:flex-1"}`}>{value}</span>
       </span>
       {badge}
       {action && <span className="flex-none text-[13px] font-semibold text-[#C2410C]">{action}</span>}

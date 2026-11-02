@@ -9,7 +9,7 @@ import { DevicesSheet, devicesText, type Device } from "./-devices-sheet"
 import { BusinessSheet, addressText, zoneLabel } from "./-business-sheet"
 import { PasswordSheet } from "./-password-sheet"
 import { ProfileSheet, phoneText } from "./-profile-sheet"
-import { WhatsAppSheet, type Connection } from "./-whatsapp-sheet"
+import { WhatsAppSheet, problemOf, type Connection } from "./-whatsapp-sheet"
 
 export const Route = createFileRoute("/dashboard/settings/")({ component: Settings })
 
@@ -67,7 +67,7 @@ function Settings() {
 
   const name = `${user.first_name ?? ""} ${user.last_name ?? ""}`.trim() || user.email
   const org = user.org_name || "your business"
-  const problem = conn && (!conn.connected ? "Not connected" : conn.configuration_error || (conn.sending_ready === false ? "Sending isn't ready" : ""))
+  const problem = problemOf(conn)
   const expired = !!problem && /expired/i.test(problem)
   const note = !conn ? "Checking…" : problem ? (expired ? "Access token expired" : problem) : "Ready to send"
   const capped = !!room?.known && !room.unlimited && !!room.limit
@@ -178,22 +178,37 @@ function Settings() {
           <SettingRow icon={ICON.clock} title="Time zone" value={user.timezone ? zoneLabel(user.timezone) : "Not set"} onClick={() => setSheet("business")} />
         </Panel>
 
-        <section aria-label="Account" className="flex min-w-0 flex-[1_1_300px] flex-col rounded-[22px] bg-[var(--op-chip)] px-[22px] pt-5 pb-2">
-          <h2 className="m-0 pb-1.5 text-[17px] font-semibold tracking-[-0.01em]">Account</h2>
-          <button type="button" onClick={logout} className="flex cursor-pointer items-center gap-3 border-0 border-t border-[var(--op-line-4)] bg-transparent py-2.5 text-left font-[inherit]">
-            <span className="flex flex-1 flex-col gap-0.5">
-              <span className="text-sm font-semibold text-[#D70015]">Log out</span>
-              <span className="text-xs text-[var(--op-muted)]">Of this device only</span>
-            </span>
-          </button>
-          <div className="flex items-center gap-3 border-t border-[var(--op-line-4)] py-2.5">
-            <span className="flex flex-1 flex-col gap-0.5">
-              <span className="text-sm font-semibold text-[var(--op-ink-2)]">Export everything</span>
-              <span className="text-xs text-[var(--op-muted)]">Contacts, chats and campaigns as files</span>
-            </span>
-            <span className="rounded-md bg-[var(--op-card)] px-2 py-0.5 text-[11px] font-semibold text-[var(--op-ink-3)]">Soon</span>
-          </div>
-        </section>
+        <div className="flex min-w-0 flex-[1_1_300px] flex-col gap-3.5">
+          <Panel label="Workspace">
+            <PanelHead title="Workspace" sub="What OpenPing sends and receives through." />
+            <SettingRow
+              stack
+              icon={ICON.wa}
+              title="WhatsApp account"
+              value={!conn ? "Checking…" : conn.connected ? [conn.display_phone_number, conn.verified_name].filter(Boolean).join(" · ") || "Connected" : "Not connected"}
+              badge={problem && conn?.connected ? <Badge tone="warn">{expired ? "Token expired" : "Needs fixing"}</Badge> : undefined}
+              action={conn && !conn.connected ? "Connect" : undefined}
+              onClick={() => (conn?.connected ? setSheet("whatsapp") : navigate({ to: "/onboarding" }))}
+            />
+          </Panel>
+
+          <section aria-label="Account" className="flex min-w-0 flex-col rounded-[22px] bg-[var(--op-chip)] px-[22px] pt-5 pb-2">
+            <h2 className="m-0 pb-1.5 text-[17px] font-semibold tracking-[-0.01em]">Account</h2>
+            <button type="button" onClick={logout} className="flex cursor-pointer items-center gap-3 border-0 border-t border-[var(--op-line-4)] bg-transparent py-2.5 text-left font-[inherit]">
+              <span className="flex flex-1 flex-col gap-0.5">
+                <span className="text-sm font-semibold text-[#D70015]">Log out</span>
+                <span className="text-xs text-[var(--op-muted)]">Of this device only</span>
+              </span>
+            </button>
+            <div className="flex items-center gap-3 border-t border-[var(--op-line-4)] py-2.5">
+              <span className="flex flex-1 flex-col gap-0.5">
+                <span className="text-sm font-semibold text-[var(--op-ink-2)]">Export everything</span>
+                <span className="text-xs text-[var(--op-muted)]">Contacts, chats and campaigns as files</span>
+              </span>
+              <span className="rounded-md bg-[var(--op-card)] px-2 py-0.5 text-[11px] font-semibold text-[var(--op-ink-3)]">Soon</span>
+            </div>
+          </section>
+        </div>
       </div>
 
       {sheet === "profile" && <ProfileSheet user={user} onClose={() => setSheet(null)} />}
