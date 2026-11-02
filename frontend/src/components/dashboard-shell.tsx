@@ -210,7 +210,8 @@ function GlobalSearch() {
         })),
         ...top<{ name: string; phone: { country_code: string; number: string } }>(contacts?.contacts).map((c) => ({
           group: "Contacts", label: c.name, sub: `+${c.phone.country_code} ${c.phone.number}`,
-          go: () => navigate({ to: "/dashboard/contacts", search: { q: c.phone.number } }),
+          // Contacts search matches stored digits, and a saved number may hold spaces or dashes.
+          go: () => navigate({ to: "/dashboard/contacts", search: { q: `${c.phone.country_code}${c.phone.number}`.replace(/\D/g, "") } }),
         })),
         ...top(templates?.templates, (t) => matches(t.name, q)).map((t) => ({
           group: "Templates", label: t.name, go: () => navigate({ to: "/dashboard/templates", search: { t: t.id } }),
@@ -304,7 +305,7 @@ function GlobalSearch() {
           aria-label="Search results"
           // Keeps focus in the input so a click lands before the blur closes the list.
           onMouseDown={(e) => e.preventDefault()}
-          className="absolute top-[calc(100%+8px)] left-0 z-40 max-h-[70vh] w-[min(420px,calc(100vw-24px))] overflow-y-auto rounded-2xl bg-[var(--op-card)] p-1.5 shadow-[0_18px_40px_rgba(20,20,20,0.14),0_0_0_1px_rgba(20,20,20,0.05)]"
+          className="absolute top-[calc(100%+8px)] right-0 left-0 z-40 max-h-[70vh] md:right-auto md:w-[420px] overflow-y-auto rounded-2xl bg-[var(--op-card)] p-1.5 shadow-[0_18px_40px_rgba(20,20,20,0.14),0_0_0_1px_rgba(20,20,20,0.05)]"
         >
           {hits.map((h, i) => (
             <div key={`${h.group}-${i}`}>

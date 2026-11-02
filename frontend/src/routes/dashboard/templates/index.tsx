@@ -1,4 +1,4 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 
@@ -56,13 +56,16 @@ function TemplatesPage() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [sheetId, setSheetId] = useState<string | null>(null);
   const { t: linked } = Route.useSearch();
+  const navigate = useNavigate();
 
-  // The top-bar search links straight to one template; clear filters so it is in the list.
+  // The top-bar search links straight to one template; clear filters so it is in the list,
+  // then drop the link so picking the same template again still works.
   useEffect(() => {
     if (!linked) return;
     clearFilters();
     pick({ id: linked } as Template);
-  }, [linked]);
+    void navigate({ to: "/dashboard/templates", search: {}, replace: true });
+  }, [linked, navigate]);
 
   // Refreshes after a delete or sync keep the current rows on screen until the new list lands.
   useEffect(() => {
