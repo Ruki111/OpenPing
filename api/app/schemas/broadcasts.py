@@ -1,11 +1,11 @@
 from datetime import datetime, timezone
 from typing import Literal, Optional
 
-from pydantic import field_validator, model_validator
+from pydantic import model_validator
 from sqlmodel import Field
 
 from app.models.ids import Id
-from app.utils.message_payload import TemplateVariables, check_variables
+from app.utils.message_payload import TemplateVariables
 
 # Audience size is governed by Meta's account messaging limit, checked separately from request
 # validation.
@@ -25,16 +25,8 @@ class BroadcastCreate(TemplateVariables):
     scheduled_at: Optional[datetime] = None
     # More people than Meta's daily limit has room for: wait, or send what fits and skip the rest.
     on_limit: Literal["wait", "skip"] = "wait"
-    # Optional follow-up for whoever hasn't replied 24 hours after sending; see model.Broadcast.
-    reminder_template_id: Optional[Id] = None
-    reminder_variables: dict = Field(default_factory=dict)
     # Send once more, 24 hours later, to whoever Meta held back for its marketing limit (131049).
     retry_held_back: bool = False
-
-    @field_validator("reminder_variables")
-    @classmethod
-    def _validate_reminder_variables(cls, value: dict) -> dict:
-        return check_variables(value)
 
     @model_validator(mode="after")
     def _validate_audience(self) -> "BroadcastCreate":

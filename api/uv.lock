@@ -253,7 +253,7 @@ requires-dist = [
     { name = "bcrypt", specifier = ">=5.0.0" },
     { name = "fastapi", specifier = ">=0.138.0" },
     { name = "httpx", specifier = ">=0.28.0" },
-    { name = "openping-whatsapp", specifier = ">=0.2.0" },
+    { name = "openping-whatsapp", specifier = ">=0.2.1" },
     { name = "openpyxl", specifier = ">=3.1.5" },
     { name = "py-cord", specifier = ">=2.8.1" },
     { name = "pydantic-settings", specifier = ">=2.0.0" },
@@ -778,14 +778,14 @@ wheels = [
 
 [[package]]
 name = "openping-whatsapp"
-version = "0.2.0"
+version = "0.2.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "httpx" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/2e/29/8865e9c091dae403cbdb685849628c44db492106aa60c483b753c5b64322/openping_whatsapp-0.2.0.tar.gz", hash = "sha256:a5fd569b664f961607706214d77623cc2d51ee9c8ff2101d6618850b9e4b720c", size = 24306, upload-time = "2026-10-27T16:25:22.153Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/5b/9a/cfe179f1a6d2cdf78330245925257ca87bf1171ab8cb400d02df0eefb6a5/openping_whatsapp-0.2.1.tar.gz", hash = "sha256:576b975302e0ecbee0cb0e4fe86525cbb51e41098106487e53a4a0375bcdcf4c", size = 24456, upload-time = "2026-11-03T21:14:46.4Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/41/bc/2cb8f7b489e9f22f41f085724ba4b5e1731e23880f57ec6b6a03fc69cb87/openping_whatsapp-0.2.0-py3-none-any.whl", hash = "sha256:01c5256581c7148b837ef5041713f0357a0413950cb58e3a963460eb9ecc5032", size = 25855, upload-time = "2026-10-27T16:25:21.221Z" },
+    { url = "https://files.pythonhosted.org/packages/1a/b0/eb279487c7cff41f0b3f0cbc964459df88e570f0a47fd4d5baa9d235ff1b/openping_whatsapp-0.2.1-py3-none-any.whl", hash = "sha256:766324554abc7a92991a89b7c86709384017dd01286807229799ca2a3c36f05f", size = 25961, upload-time = "2026-11-03T21:14:45.314Z" },
 ]
 
 [[package]]

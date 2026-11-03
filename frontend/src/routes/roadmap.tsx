@@ -20,7 +20,7 @@ export const Route = createFileRoute("/roadmap")({
 type Item = { icon: IconName; title: string; text: string; tags: string[] }
 
 const SHIPPED: Item[] = [
-  { icon: "campaigns", title: "Campaigns", text: "Template sends to files or picked contacts with per-recipient reports.", tags: ["Scheduling", "Pause / resume", "Reminders", "Daily limit"] },
+  { icon: "campaigns", title: "Campaigns", text: "Template sends to files or picked contacts with per-recipient reports.", tags: ["Scheduling", "Pause / resume", "Daily limit"] },
   { icon: "inbox", title: "Shared inbox", text: "Live conversations with the 24-hour reply window.", tags: ["Text", "Attachments", "Template replies", "Read ticks"] },
   { icon: "contacts", title: "Contacts", text: "One shared list built from your files.", tags: ["CSV / Excel", "De-duplication", "Opt-outs"] },
   { icon: "templates", title: "Templates", text: "No-code builder kept in sync with Meta.", tags: ["Live preview", "Meta review", "Quality"] },

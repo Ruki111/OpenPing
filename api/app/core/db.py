@@ -124,13 +124,23 @@ _COLUMN_ADDITIONS = (
     # Duplicate sends: one create request makes one broadcast. A
     # subtransaction for the same reason as uq_templates_meta_template_id below.
     "ALTER TABLE broadcasts ADD COLUMN IF NOT EXISTS request_key VARCHAR",
-    # Reminder broadcasts: the parent names a follow-up template; the follow-up points back.
-    "ALTER TABLE broadcasts ADD COLUMN IF NOT EXISTS reminder_template_id UUID REFERENCES templates (id)",
-    "ALTER TABLE broadcasts ADD COLUMN IF NOT EXISTS reminder_variables JSONB",
-    "ALTER TABLE broadcasts ADD COLUMN IF NOT EXISTS reminder_of UUID REFERENCES broadcasts (id)",
-    "CREATE INDEX IF NOT EXISTS ix_broadcasts_reminder_of ON broadcasts (reminder_of)",
-    # A reminder looks up who replied by phone, a chunk at a time.
-    "CREATE INDEX IF NOT EXISTS ix_inbox_conversation_phone ON inbox_conversations (waba_id, phone_number_id, phone)",
+    # Reminder broadcasts are gone. One still running would now go to everyone, repliers included:
+    # the next chunk sees CANCELLED and stops. A PAUSED one's workflow only wakes on a signal, so
+    # list those before deploying and terminate broadcast-<id> by hand (see docs/broadcast.md).
+    """
+    DO $$
+    BEGIN
+        IF EXISTS (SELECT 1 FROM information_schema.columns
+                   WHERE table_name = 'broadcasts' AND column_name = 'reminder_of') THEN
+            UPDATE broadcasts SET status = 'CANCELLED', completed_at = NOW()
+            WHERE reminder_of IS NOT NULL AND status IN ('QUEUED', 'SENDING', 'WAITING', 'PAUSED');
+        END IF;
+    END $$;
+    """,
+    "ALTER TABLE broadcasts DROP COLUMN IF EXISTS reminder_of",
+    "ALTER TABLE broadcasts DROP COLUMN IF EXISTS reminder_template_id",
+    "ALTER TABLE broadcasts DROP COLUMN IF EXISTS reminder_variables",
+    "DROP INDEX IF EXISTS ix_inbox_conversation_phone",
     """
     DO $$
     BEGIN

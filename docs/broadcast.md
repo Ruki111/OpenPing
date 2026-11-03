@@ -44,7 +44,7 @@ flowchart TB
 | Store | Owns |
 | --- | --- |
 | PostgreSQL | Contacts, templates, broadcast status (for the UI) and per-contact progress |
-| Temporal | Each broadcast's lifecycle: schedule, sending, backoffs, pause/resume/cancel, reminders |
+| Temporal | Each broadcast's lifecycle: schedule, sending, backoffs, pause/resume/cancel |
 | Redis | Each upload's audience and per-contact file values |
 | RabbitMQ | Import batches, inbox-reply jobs, and confirmed webhook intake |
 | ClickHouse | Message events, webhook archives, and delivery reports |
@@ -128,20 +128,6 @@ Creating a campaign does not send from the HTTP request. If Temporal is down
 when it is created, its saved `QUEUED` row is started by the worker's sweep
 within a minute of Temporal coming back.
 
-### Optional reminder
-
-A broadcast may name a second approved template (`reminder_template_id`,
-`reminder_variables`), validated at create like the first. When the broadcast
-completes, the same transaction queues a reminder broadcast to the same upload
-with `reminder_of` set and `run_after` 24 hours later. At send time the reminder
-skips (`SKIPPED`) anyone whose first message wasn't SENT/DELIVERED/READ, or who
-messaged the number after it was sent (`inbox_conversations.last_inbound_at`).
-A broadcast that completes again (re-sending unknowns) keeps its one reminder,
-pushed back 24 hours if it hasn't started. If ClickHouse is down when replies
-are checked, the chunk goes back as retries, nothing is sent, and the step is
-retried.
-Paused, failed or cancelled broadcasts queue none until they complete.
-
 ## Run the broadcast
 
 Each broadcast is one workflow, `broadcast-<id>`
@@ -160,7 +146,7 @@ flowchart TD
     S -- "number busy" --> Z["wait 1 s, doubling to 30 s"] --> S
     S -- "Meta rate limit" --> W2["WAITING 2 min"] --> B
     S -- "account or template refused" --> P
-    S -- "done" --> D["COMPLETED; queue the reminder<br/>and start its workflow"]
+    S -- "done" --> D["COMPLETED"]
     P -- "Resume" --> B
 ```
 
@@ -197,7 +183,7 @@ resume endpoints just before they signal it.
 
 | Status | Meaning | `run_after` |
 | --- | --- | --- |
-| `QUEUED` | Waiting for its start (a schedule, or a reminder's 24 hours) | When it starts |
+| `QUEUED` | Waiting for its start (a schedule) | When it starts |
 | `SENDING` | Sending chunks | — |
 | `WAITING` | Backing off: Meta rate limit (2 min) or no daily allowance left (1 h) | When it tries again |
 | `PAUSED` | Paused by an operator, over Meta's full daily limit, or Meta refused the account or template | — |
@@ -306,6 +292,19 @@ flowchart TD
 Pause and cancel are also read from the row at every chunk, so they hold even
 if the signal is lost. These actions need the retained audience. Once it
 expires, upload the file again to create another broadcast.
+
+### Upgrading past the reminder removal
+
+Startup cancels every unfinished reminder broadcast, then drops the columns that
+identify them. A running one stops at its next chunk, but a paused one's workflow
+only wakes on a signal. Before deploying, list those:
+
+```sql
+SELECT id FROM broadcasts WHERE reminder_of IS NOT NULL AND status = 'PAUSED';
+```
+
+After deploying, run `temporal workflow terminate --workflow-id broadcast-<id>`
+for each. Left alone they send nothing, but stay open in Temporal.
 
 ## Run it locally
 

@@ -115,7 +115,7 @@ async def replay_saved_histories() -> None:
 
 def models_registered_for_the_worker() -> bool:
     """A fresh process that imports only the broadcast steps, as the worker does, must know every
-    table a broadcast row points at, or inserting a reminder fails."""
+    table a broadcast row points at, or loading one fails."""
     import subprocess
     code = ("import app.temporal.activities.broadcast; from sqlmodel import SQLModel; "
             "t = SQLModel.metadata.tables['broadcasts']; "

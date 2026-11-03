@@ -71,12 +71,6 @@ class InboxRepository:
         return list((await self.session.exec(
             query.order_by(Conversation.last_activity_at.desc(), Conversation.id.desc()).limit(limit + 1))).all())
 
-    async def last_inbound(self, waba: str | None, number: str | None, phones: list[str]) -> dict:
-        """phone -> when they last messaged this number."""
-        return dict((await self.session.exec(select(Conversation.phone, Conversation.last_inbound_at).where(
-            Conversation.waba_id == waba, Conversation.phone_number_id == number,
-            Conversation.phone.in_(phones)))).all())
-
     async def bump_revision(self, cid: str) -> int:
         # UPDATE obtains/holds the row lock and increments the database value even
         # if this Session loaded the conversation before another worker committed.

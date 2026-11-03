@@ -160,6 +160,10 @@ const isUrl = (value: unknown): value is string => typeof value === "string" && 
 
 const MEDIA = new Set<string>(["IMAGE", "VIDEO", "DOCUMENT", "LOCATION", "PRODUCT"])
 
+// An upload handle isn't viewable, so the builder records the picked image against it here.
+// ponytail: object URLs are never revoked and are lost on reload; a page only makes a few.
+export const samplePreviews = new Map<string, string>()
+
 function header(
   raw: { format?: string | null; text?: string | null; example?: string | null } | null | undefined,
   values: PreviewValues | undefined,
@@ -170,11 +174,11 @@ function header(
     return { kind: "text", inline: parseInline(text, values?.header), empty: !text.trim() }
   }
   if (!MEDIA.has(format)) return null
-  // The sample uploaded for Meta's review comes back from sync as a CDN link; an upload handle
-  // isn't viewable, so it falls back to the placeholder.
+  // The sample uploaded for Meta's review comes back from sync as a CDN link; a handle with no
+  // picked image to show falls back to the placeholder.
   const sent = values?.media?.url
   const sample = raw?.example
-  const url = isUrl(sent) ? sent.trim() : isUrl(sample) ? sample.trim() : undefined
+  const url = isUrl(sent) ? sent.trim() : isUrl(sample) ? sample.trim() : samplePreviews.get(sample ?? "")
   return { kind: "media", format: format as MediaFormat, url, name: values?.media?.name?.trim() || undefined }
 }
 

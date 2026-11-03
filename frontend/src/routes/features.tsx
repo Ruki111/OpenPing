@@ -127,7 +127,6 @@ const AREAS: Area[] = [
       { icon: "clip", title: "Media headers", text: "Attach an image, video or document once for the whole send." },
       { icon: "clock", title: "Full control", text: "Schedule for later, then pause, resume or cancel while it runs.", visual: <Chips items={["Schedule", "Pause", "Resume", "Cancel"]} /> },
       { icon: "chart", title: "Per-recipient reports", text: "Every person's status with Meta's own error reasons, and CSV export.", visual: <Bar />, wide: true },
-      { icon: "bell", title: "Follow-up reminders", text: "Optionally message anyone who hasn't replied 24 hours later." },
       { icon: "gauge", title: "Daily limit aware", text: "Wait for room under Meta's limit, or send to as many as fit.", visual: <Meter /> },
     ],
   },

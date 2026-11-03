@@ -190,6 +190,15 @@ def summary(message):
         return str(body.get("emoji") or "Reaction removed")
     if kind == "location" and isinstance(body, dict):
         return str(body.get("name") or f"Location: {body.get('latitude')}, {body.get('longitude')}")
+    if kind == "contacts" and isinstance(body, list) and body and isinstance(body[0], dict):
+        name = body[0].get("name")
+        name = name.get("formatted_name") if isinstance(name, dict) else None
+        return f"Contact: {name}" if name else "Contact card"
+    if kind == "unsupported":
+        # Meta sends no content for these (polls, for one), only the type, on newer API versions.
+        inner = body.get("type") if isinstance(body, dict) else None
+        label = {"poll_creation": "Poll", "poll_update": "Poll vote"}.get(inner) or "Message"
+        return f"{label} (can't be shown here)"
     return {"contacts": "Contact card", "order": "Order", "system": "System update"}.get(kind, f"Unsupported message ({kind})")
 
 
@@ -363,11 +372,6 @@ async def retry_download(session, asset_id):
         c = await repo.lock_conversation(key.conversation_id)
         await changed(session, c, "media", key.id)
     await repo.commit()
-
-
-async def last_inbound(session, waba, number, phones):
-    """phone -> when they last messaged this number; phones that never did are absent."""
-    return await InboxRepository(session).last_inbound(waba, number, phones)
 
 
 async def authorized_scope(token):

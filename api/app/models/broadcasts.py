@@ -27,12 +27,6 @@ class Broadcast(SQLModel, table=True):
     language: str
     category: str
 
-    # Optional follow-up: sent 24 hours after this broadcast completes, to whoever got it and
-    # hasn't replied. It runs as its own broadcast, with reminder_of pointing back here.
-    reminder_template_id: Optional[str] = ref("templates", default=None)
-    reminder_variables: Optional[dict] = Field(default=None, sa_column=Column(JSONB, nullable=True))
-    reminder_of: Optional[str] = ref("broadcasts", default=None, index=True)
-
     # Who to send to. NULL only on rows from before uploads existed.
     upload_id: Optional[str] = ref("uploads", default=None, index=True)
 
@@ -45,7 +39,7 @@ class Broadcast(SQLModel, table=True):
     status: str = Field(default="QUEUED", index=True)
     # Why it is FAILED, PAUSED or WAITING, for the user; any status written without one clears it.
     status_reason: Optional[str] = None
-    # When it starts (a schedule or a reminder's delay), or when a WAITING broadcast retries.
+    # When it starts (a schedule), or when a WAITING broadcast retries.
     run_after: datetime = Field(
         default_factory=utcnow, sa_column=Column(DateTime(timezone=True), nullable=False)
     )

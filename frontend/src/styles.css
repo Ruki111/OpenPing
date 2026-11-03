@@ -486,3 +486,61 @@ body {
   --wa-chat: #F3EEE6;
   --wa-action: #0A7CFF;
 }
+
+/* The inbox thread: WhatsApp's layout in OpenPing's colours. Template previews keep .op-wa's real ones.
+   :root.dark in the selector so this outranks .op-wa's dark values. */
+:root .op-chat,
+:root.dark .op-chat {
+  --wa-chat: var(--op-panel-2);
+  --wa-bar: var(--op-panel);
+  --wa-bubble: var(--op-bubble);
+  --wa-ink: var(--op-ink);
+  --wa-muted: var(--op-muted);
+  --wa-action: #E2560F;
+  --wa-code: rgba(127, 127, 127, 0.16);
+  --wa-out: #C8470B;
+  --wa-input: var(--op-card);
+  --wa-read: #FFFFFF;
+  --wa-send: #C2410C;
+  --wa-dots: rgba(226, 86, 15, 0.07);
+}
+/* Light: the app's near-white surfaces can't separate the wall, bars and bubbles, so the wall goes warm
+   and everything on it goes white. */
+:root:not(.dark) .op-chat {
+  --wa-chat: #F3EDE4;
+  --wa-bar: var(--op-card);
+  --wa-bubble: #FFFFFF;
+  --wa-input: var(--op-field);
+  --wa-dots: rgba(194, 65, 12, 0.09);
+}
+/* An outgoing bubble is solid orange, so whatever sits on it reads white. */
+.op-bubble-out {
+  --wa-ink: #FFFFFF;
+  --wa-muted: rgba(255, 255, 255, 0.8);
+  --wa-action: #FFD9C2;
+  --wa-code: rgba(255, 255, 255, 0.15);
+}
+.op-wa-wall {
+  background-color: var(--wa-chat);
+  background-image: radial-gradient(var(--wa-dots) 1.5px, transparent 1.5px), radial-gradient(var(--wa-dots) 1.5px, transparent 1.5px);
+  background-position: 0 0, 12px 12px;
+  background-size: 24px 24px;
+}
+.op-tail-in::before,
+.op-tail-out::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  width: 8px;
+  height: 13px;
+}
+.op-tail-in::before {
+  left: -8px;
+  background: var(--wa-bubble);
+  clip-path: polygon(0 0, 100% 0, 100% 100%);
+}
+.op-tail-out::after {
+  right: -8px;
+  background: var(--wa-out);
+  clip-path: polygon(0 0, 100% 0, 0 100%);
+}

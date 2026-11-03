@@ -7,6 +7,7 @@ import { API } from "@/lib/api";
 import { formatError } from "@/lib/api-error";
 import type { PreviewValue, TemplateComponents } from "@/lib/template-preview";
 import { TemplatePreview } from "@/components/template-preview";
+import { ImportContacts } from "../contacts/-import-contacts";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -160,8 +161,6 @@ function forPreview(values: Record<string, string>): Record<string, PreviewValue
   );
 }
 
-const NO_REMINDER = "__none__";
-
 // What still needs a value before this template can be sent.
 function missingValues(required: RequiredVariables, { header, body, buttons }: Values): string[] {
   const missing: string[] = [];
@@ -221,8 +220,6 @@ function NewBroadcastPage() {
   const [onLimit, setOnLimit] = useState<"wait" | "skip">("wait");
   // Marketing only: Meta holds some messages back (131049) and says to try again a day later.
   const [retryHeldBack, setRetryHeldBack] = useState(false);
-  const [reminderId, setReminderId] = useState(NO_REMINDER);
-  const [reminderValues, setReminderValues] = useState<Values>({ header: {}, body: {}, buttons: {} });
   const [testContact, setTestContact] = useState("");
   const [testing, setTesting] = useState(false);
 
@@ -244,13 +241,17 @@ function NewBroadcastPage() {
       .catch(() => undefined);
   }, []);
 
-  useEffect(() => {
+  const [importing, setImporting] = useState<File | null>(null);
+  const filePicker = useRef<HTMLInputElement>(null);
+  const loadUploads = () =>
     fetch(`${API}/contacts/uploads?limit=200`, { credentials: "include" })
       .then(async (r) => {
         const d = await r.json().catch(() => ({}));
         if (r.ok) setUploads((d.uploads ?? []).filter((u: Upload) => u.status === "DONE" || u.status === "IMPORTING"));
       })
       .catch(() => undefined);
+  useEffect(() => {
+    void loadUploads();
   }, []);
 
   // Test sends also need contacts when the audience comes from an upload.
@@ -287,26 +288,6 @@ function NewBroadcastPage() {
     );
   }
 
-  const reminder = templates.find((t) => String(t.id) === reminderId) ?? null;
-
-  function pickReminder(next: string) {
-    setReminderId(next);
-    const picked = templates.find((t) => String(t.id) === next);
-    setReminderValues({
-      header: {},
-      body: {},
-      buttons: Object.fromEntries(
-        (picked?.variables.buttons ?? [])
-          .filter((b) => b.default)
-          .map((b) => [String(b.index), b.default as string]),
-      ),
-    });
-  }
-
-  function setReminder(section: keyof Values, key: string, value: string) {
-    setReminderValues((v) => ({ ...v, [section]: { ...v[section], [key]: value } }));
-  }
-
   const required = template?.variables;
   const upload = uploads.find((u) => String(u.id) === uploadId) ?? null;
   const recipientCount = audience === "upload" ? (upload?.contacts ?? 0) : selected.size;
@@ -319,7 +300,6 @@ function NewBroadcastPage() {
 
   const missing = [
     ...(required ? missingValues(required, { header, body, buttons }) : []),
-    ...(reminder ? missingValues(reminder.variables, reminderValues).map((m) => `reminder ${m}`) : []),
   ];
 
   // Over the full daily limit, waiting never helps: only "send what fits" is allowed. Over
@@ -331,7 +311,7 @@ function NewBroadcastPage() {
   const limitChoiceMissing =
     overAllowance && (onLimit === "skip" ? available === 0 : overDailyLimit);
 
-  const marketing = template?.category === "MARKETING" || reminder?.category === "MARKETING";
+  const marketing = template?.category === "MARKETING";
   const scheduledDate = scheduleAt ? new Date(scheduleAt) : null;
   const scheduleInPast = !!scheduledDate && scheduledDate <= new Date();
   const variables = { header, body, buttons };
@@ -345,7 +325,6 @@ function NewBroadcastPage() {
     uploadingMedia ||
     !template ||
     !template.sendable ||
-    (reminder !== null && !reminder.sendable) ||
     !name.trim() ||
     !recipientCount ||
     limitChoiceMissing ||
@@ -422,9 +401,6 @@ function NewBroadcastPage() {
           scheduled_at: scheduledDate ? scheduledDate.toISOString() : null,
           on_limit: overAllowance ? onLimit : "wait",
           retry_held_back: template.category === "MARKETING" && retryHeldBack,
-          ...(reminder
-            ? { reminder_template_id: reminder.id, reminder_variables: reminderValues }
-            : {}),
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -635,70 +611,7 @@ function NewBroadcastPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle className="op-step" data-step={hasValues ? 3 : 2}>Reminder (optional)</CardTitle>
-          <CardDescription>
-            A second template, sent 24 hours after this broadcast finishes to
-            everyone who got it and hasn&rsquo;t replied.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="grid grid-cols-1 gap-4">
-          <Select value={reminderId} onValueChange={pickReminder}>
-            <SelectTrigger>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value={NO_REMINDER}>No reminder</SelectItem>
-              {templates.map((t) => (
-                // ponytail: no attachment or location headers here, so the reminder needs no
-                // second upload flow; add one if reminders need media.
-                <SelectItem
-                  key={t.id}
-                  value={String(t.id)}
-                  disabled={!t.sendable || t.variables.header.media || t.variables.header.location}
-                >
-                  {t.name} · {t.category} · {t.language}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          {reminder?.components?.body?.text ? (
-            <pre className="whitespace-pre-wrap rounded border bg-muted/40 p-3 text-sm">
-              {reminder.components.body.text}
-            </pre>
-          ) : null}
-          {reminder?.variables.header.tokens.map((token) => (
-            <VariableInput
-              key={`rh-${token}`}
-              label={`Header {{${token}}}`}
-              value={reminderValues.header[token] ?? ""}
-              fields={fields}
-              onChange={(next) => setReminder("header", token, next)}
-            />
-          ))}
-          {reminder?.variables.body.tokens.map((token) => (
-            <VariableInput
-              key={`rb-${token}`}
-              label={`Body {{${token}}}`}
-              value={reminderValues.body[token] ?? ""}
-              fields={fields}
-              onChange={(next) => setReminder("body", token, next)}
-            />
-          ))}
-          {reminder?.variables.buttons.map((button) => (
-            <VariableInput
-              key={`rbtn-${button.index}`}
-              label={button.label || `Button ${button.index + 1}`}
-              value={reminderValues.buttons[String(button.index)] ?? ""}
-              fields={fields}
-              onChange={(next) => setReminder("buttons", String(button.index), next)}
-            />
-          ))}
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader>
-          <CardTitle className="op-step" data-step={hasValues ? 4 : 3}>Recipients</CardTitle>
+          <CardTitle className="op-step" data-step={hasValues ? 3 : 2}>Recipients</CardTitle>
           <CardDescription>
             Each number gets one message. People who opted out are skipped automatically.
           </CardDescription>
@@ -733,36 +646,64 @@ function NewBroadcastPage() {
 
           {audience === "upload" ? (
             <div className="grid gap-1.5">
-              <Select value={uploadId} onValueChange={setUploadId}>
-                <SelectTrigger className="w-full sm:w-96">
-                  <SelectValue placeholder="Pick a file" />
-                </SelectTrigger>
-                <SelectContent>
-                  {uploads.length ? (
-                    uploads.map((u) => (
-                      <SelectItem key={u.id} value={String(u.id)} disabled={u.status !== "DONE"}>
-                        {u.file_name} ·{" "}
-                        {u.status === "DONE"
-                          ? `${u.contacts} contacts`
-                          : u.rows_total
-                            ? `importing, ${Math.floor((100 * u.rows_done) / u.rows_total)}%`
-                            : "still being sent"}
-                      </SelectItem>
-                    ))
-                  ) : (
-                    <SelectItem value="__none__" disabled>
-                      No imported files yet
-                    </SelectItem>
-                  )}
-                </SelectContent>
-              </Select>
-              <p className="text-xs text-muted-foreground">
-                Upload files on the{" "}
-                <Link className="underline" to="/dashboard/contacts">
-                  Contacts
-                </Link>{" "}
-                page. Variables can use the file&rsquo;s own columns.
-              </p>
+              <input
+                ref={filePicker}
+                type="file"
+                accept=".csv,.xlsx"
+                hidden
+                onChange={(e) => {
+                  setImporting(e.target.files?.[0] ?? null);
+                  e.target.value = "";
+                }}
+              />
+              {importing ? (
+                <div className="flex flex-col gap-4 rounded-xl border border-[var(--op-line)] p-4">
+                  <ImportContacts
+                    key={`${importing.name}-${importing.lastModified}`}
+                    picked={importing}
+                    onDone={(u) => {
+                      void loadUploads().then(() => setUploadId(String(u.id)));
+                      setImporting(null);
+                    }}
+                  />
+                  <Button type="button" variant="ghost" size="sm" className="self-start" onClick={() => setImporting(null)}>
+                    Cancel
+                  </Button>
+                </div>
+              ) : uploads.length ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <Select value={uploadId} onValueChange={setUploadId}>
+                    <SelectTrigger className="w-full sm:w-96">
+                      <SelectValue placeholder="Pick a file" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {uploads.map((u) => (
+                        <SelectItem key={u.id} value={String(u.id)} disabled={u.status !== "DONE"}>
+                          {u.file_name} ·{" "}
+                          {u.status === "DONE"
+                            ? `${u.contacts} contacts`
+                            : u.rows_total
+                              ? `importing, ${Math.floor((100 * u.rows_done) / u.rows_total)}%`
+                              : "still being sent"}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <Button type="button" variant="outline" size="sm" onClick={() => filePicker.current?.click()}>
+                    Import a new file
+                  </Button>
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-[var(--op-line)] px-4 py-3">
+                  <div>
+                    <div className="text-[14px] font-semibold text-[var(--op-ink)]">No imported files yet</div>
+                    <div className="text-xs text-[var(--op-muted)]">Import a CSV or Excel file to send this campaign to everyone in it.</div>
+                  </div>
+                  <Button type="button" size="sm" onClick={() => filePicker.current?.click()}>
+                    Import a file
+                  </Button>
+                </div>
+              )}
             </div>
           ) : null}
 
@@ -881,7 +822,7 @@ function NewBroadcastPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle className="op-step" data-step={hasValues ? 5 : 4}>Check and send</CardTitle>
+          <CardTitle className="op-step" data-step={hasValues ? 4 : 3}>Check and send</CardTitle>
           <CardDescription>
             Send the real message to one of your contacts first, then send now
             or pick a time.
@@ -978,7 +919,6 @@ function NewBroadcastPage() {
               ["Template", template ? template.name : "—"],
               ["Recipients", recipientCount ? recipientCount.toLocaleString() : "—"],
               ["When", scheduledDate ? scheduledDate.toLocaleString([], { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : "Now"],
-              ["Reminder", reminder ? reminder.name : "None"],
             ].map(([k, v]) => (
               <div key={k} className="flex justify-between gap-3 border-b border-[var(--op-line-2)] py-2 last:border-b-0">
                 <dt className="text-[var(--op-muted)]">{k}</dt>

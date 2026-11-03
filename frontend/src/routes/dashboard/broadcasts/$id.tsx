@@ -22,8 +22,6 @@ export const Route = createFileRoute("/dashboard/broadcasts/$id")({
 
 type Detail = Broadcast & {
   completed_at: string | null;
-  reminder_template_id: string | null;
-  reminder_of: number | null;
 };
 
 type Recipient = {
@@ -195,15 +193,6 @@ function BroadcastPage() {
             {broadcast?.status_reason && (
               <p className={`m-0 mt-1.5 text-[14px] ${broadcast.status === "FAILED" ? "text-[var(--op-bad)]" : "text-[var(--op-warn)]"}`}>{broadcast.status_reason}</p>
             )}
-            {broadcast?.reminder_template_id && <p className="m-0 mt-1 text-[13px] text-[var(--op-muted)]">Reminds anyone who hasn't replied 24 hours after it finishes.</p>}
-            {broadcast?.reminder_of && (
-              <p className="m-0 mt-1 text-[13px] text-[var(--op-muted)]">
-                Reminder for{" "}
-                <Link className="font-semibold text-[#C2410C]" to="/dashboard/broadcasts/$id" params={{ id: String(broadcast.reminder_of) }}>
-                  the first campaign
-                </Link>
-              </p>
-            )}
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -262,9 +251,7 @@ function BroadcastPage() {
             <>
               {" "}
               <strong>Skipped</strong> recipients were not messaged:{" "}
-              {broadcast?.reminder_of
-                ? "they replied to the first campaign, never got it, or opted out."
-                : "they opted out after the campaign was created."}
+              they opted out after the campaign was created.
             </>
           ) : null}
         </p>
