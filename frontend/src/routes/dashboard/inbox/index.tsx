@@ -1,6 +1,6 @@
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
-import { ArrowDown, Check, CheckCheck, ChevronDown, Clock, Download, ExternalLink, FileText, LoaderCircle, MapPin, MessageCircle, Paperclip, Reply, Search, Send, X } from "lucide-react";
+import { ArrowDown, Check, CheckCheck, ChevronDown, CircleAlert, Clock, Download, ExternalLink, FileText, LoaderCircle, Mail, MapPin, MessageCircle, Paperclip, Phone, Reply, Search, Send, X } from "lucide-react";
 import { Dialog, Popover } from "radix-ui";
 import { API } from "@/lib/api";
 import { connectInboxLive, type InboxLiveState } from "@/lib/inbox-live";
@@ -26,7 +26,7 @@ type Message = {
   event?: { error?: unknown; response?: { error?: unknown } };
   resent?: boolean;
   resendable?: boolean;
-  media?: { id: string; kind: string; state: string; filename: string };
+  media?: { id: string; kind: string; state: string; filename: string; size?: number | null };
   quote?: { text: string };
   reaction?: { emoji: string };
 };
@@ -83,11 +83,80 @@ function Attachment({ media }: { media: NonNullable<Message["media"]> }) {
   const url = `${API}/inbox/media/${media.id}`;
   if (media.state !== "READY") return <div className="text-xs text-muted-foreground"><p>Attachment: {media.state.toLowerCase()}</p>{media.state === "FAILED" && <button className="underline" onClick={() => { void api(`/inbox/media/${media.id}/retry`, { method: "POST" }).catch((e: Error) => setError(e.message)); }}>Retry download</button>}{error && <p role="alert">{error}</p>}</div>;
   if (media.kind === "sticker") return <img src={url} alt="Sticker" className="block max-h-40 max-w-40 rounded-lg" loading="lazy" />;
+  if (media.kind === "document") return <FileCard url={url} name={media.filename} size={media.size} />;
   return <div className="mt-2">
     {media.kind === "image" && <ImageViewer url={url} name={media.filename} />}
     {media.kind === "audio" && <audio controls src={url} className="max-w-full" />}
     {media.kind === "video" && <video controls src={url} className="max-h-64 max-w-full rounded" preload="metadata" />}
     <a href={url} target="_blank" rel="noreferrer" className="text-xs underline">Download {media.filename}</a>
+  </div>;
+}
+
+// What a message's bubble says. Meta labels a captionless file with its name or kind, and the
+// attachment already shows that, so only a real caption stays.
+function bubbleText(m: Message) {
+  const { type, text } = m.content;
+  if (m.media?.state !== "READY") return text || `[${type}]`;
+  if (m.media.kind === "sticker" || text === m.media.filename || text.toLowerCase() === m.media.kind) return "";
+  return text;
+}
+
+function fileSize(bytes?: number | null) {
+  if (!bytes) return "";
+  return bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function FileCard({ url, name, size }: { url: string; name: string; size?: number | null }) {
+  const ext = /\.([a-z0-9]{1,8})$/i.exec(name)?.[1].toUpperCase();
+  return <a href={url} download={name} aria-label={`Download ${name}`} className="mt-0.5 flex w-[280px] max-w-full items-center gap-3 rounded-xl bg-black/15 p-2.5 text-current no-underline hover:bg-black/25">
+    <span className="flex size-10 flex-none items-center justify-center rounded-lg bg-white/10"><FileText size={20} /></span>
+    <span className="min-w-0 flex-1">
+      <span className="block truncate text-[13.5px] font-semibold">{name}</span>
+      <span className="block text-xs opacity-75">{[ext, fileSize(size)].filter(Boolean).join(" · ") || "File"}</span>
+    </span>
+    <Download size={18} className="flex-none opacity-80" />
+  </a>;
+}
+
+type SharedContact = {
+  name?: { formatted_name?: string; first_name?: string };
+  org?: { company?: string };
+  phones?: { phone?: string; wa_id?: string; type?: string }[];
+  emails?: { email?: string }[];
+};
+
+function ContactCards({ contacts }: { contacts: SharedContact[] }) {
+  const row = "flex items-center gap-2 text-[13px] text-current no-underline hover:underline";
+  return <div className="flex w-[280px] max-w-full flex-col gap-3">
+    {contacts.map((c, i) => {
+      const name = c.name?.formatted_name || c.name?.first_name || "Contact";
+      return <div key={i} className="flex flex-col gap-2">
+        <div className="flex items-center gap-3">
+          <Avatar name={name} size={40} />
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-[14px] font-semibold">{name}</div>
+            <div className="truncate text-xs opacity-75">{c.org?.company || "Shared contact"}</div>
+          </div>
+        </div>
+        {c.phones?.map((p, j) => p.phone && <a key={j} href={`tel:${p.phone.replace(/[^\d+]/g, "")}`} className={row}><Phone size={14} className="flex-none opacity-75" /><span className="truncate">{p.phone}</span></a>)}
+        {c.emails?.map((e, j) => e.email && <a key={j} href={`mailto:${encodeURIComponent(e.email)}`} className={row}><Mail size={14} className="flex-none opacity-75" /><span className="truncate">{e.email}</span></a>)}
+      </div>;
+    })}
+  </div>;
+}
+
+// WhatsApp's API doesn't deliver these (polls, for one): it only says one arrived, never what it held.
+const UNSUPPORTED: Record<string, string> = { poll_creation: "Poll", poll_update: "Poll vote" };
+
+function UnsupportedNote({ raw }: { raw?: Record<string, unknown> }) {
+  const kind = (raw?.unsupported as { type?: string } | undefined)?.type;
+  const label = kind ? UNSUPPORTED[kind] ?? pretty(kind) : "This message";
+  return <div className="flex max-w-[280px] items-start gap-2.5">
+    <CircleAlert size={18} className="mt-0.5 flex-none opacity-75" />
+    <div className="min-w-0">
+      <div className="text-[13.5px] font-semibold">{label} can't be shown here</div>
+      <div className="text-xs opacity-75">WhatsApp doesn't share this message type with apps. Check it on the phone, or ask them to send it as text.</div>
+    </div>
   </div>;
 }
 
@@ -121,7 +190,7 @@ function LocationCard({ location: { latitude: lat, longitude: lng, name, address
       <div className="min-w-0 flex-1">
         <div className="truncate text-[13.5px] font-semibold">{name || "Shared location"}</div>
         <div className="text-xs opacity-75">{address || `${lat.toFixed(5)}, ${lng.toFixed(5)}`}</div>
-        {url && <a href={url} target="_blank" rel="noreferrer" className="block truncate text-xs underline opacity-75">{url}</a>}
+        {url && /^https?:\/\//i.test(url) && <a href={url} target="_blank" rel="noreferrer" className="block truncate text-xs underline opacity-75">{url}</a>}
       </div>
     </div>
     <a href={open} target="_blank" rel="noreferrer" className="mx-1.5 flex min-h-8 items-center justify-center gap-1.5 rounded-full bg-black/15 text-xs font-semibold text-current no-underline hover:bg-black/25"><ExternalLink size={13} />Open in Google Maps</a>
@@ -418,7 +487,10 @@ function Inbox() {
             <article className={m.media?.kind === "sticker" && m.media.state === "READY" ? "" : m.direction === "OUT" ? "rounded-[20px_20px_6px_20px] bg-[linear-gradient(150deg,#C8470B,var(--op-rust))] px-3.5 py-2.5 leading-[1.45] text-white" : "rounded-[20px_20px_20px_6px] bg-[var(--op-bubble)] px-3.5 py-2.5 leading-[1.45]"}>
               {m.quote && <blockquote className="m-0 mb-2 border-l-2 border-current/40 pl-2 text-xs opacity-80">{m.quote.text}</blockquote>}
               {m.content.reply_to && !m.quote && <p className="m-0 mb-1 text-xs opacity-75">Quoted reply</p>}
-              {m.content.type === "location" && m.content.raw?.location ? <LocationCard location={m.content.raw.location as Place} /> : !(m.media?.kind === "sticker" && m.media.state === "READY") && (m.content.text || m.media?.state !== "READY") && <p className="m-0 break-words whitespace-pre-wrap">{m.content.text || `[${m.content.type}]`}</p>}
+              {m.content.type === "location" && m.content.raw?.location ? <LocationCard location={m.content.raw.location as Place} />
+                : m.content.type === "contacts" && Array.isArray(m.content.raw?.contacts) ? <ContactCards contacts={m.content.raw.contacts as SharedContact[]} />
+                : m.content.type === "unsupported" ? <UnsupportedNote raw={m.content.raw} />
+                : bubbleText(m) && <p className="m-0 break-words whitespace-pre-wrap">{bubbleText(m)}</p>}
               {m.media && <Attachment media={m.media} />}
               {m.reaction?.emoji && <span className="mt-1 inline-block rounded-full border border-[var(--op-line)] bg-[var(--op-card)] px-2 py-0.5 text-sm">{m.reaction.emoji}</span>}
             </article>
