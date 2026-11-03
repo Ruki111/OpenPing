@@ -124,14 +124,16 @@ _COLUMN_ADDITIONS = (
     # Duplicate sends: one create request makes one broadcast. A
     # subtransaction for the same reason as uq_templates_meta_template_id below.
     "ALTER TABLE broadcasts ADD COLUMN IF NOT EXISTS request_key VARCHAR",
-    # Reminder broadcasts are gone. One still waiting would now go to everyone, repliers included.
+    # Reminder broadcasts are gone. One still running would now go to everyone, repliers included:
+    # the next chunk sees CANCELLED and stops. A PAUSED one's workflow only wakes on a signal, so
+    # list those before deploying and terminate broadcast-<id> by hand (see docs/broadcast.md).
     """
     DO $$
     BEGIN
         IF EXISTS (SELECT 1 FROM information_schema.columns
                    WHERE table_name = 'broadcasts' AND column_name = 'reminder_of') THEN
             UPDATE broadcasts SET status = 'CANCELLED', completed_at = NOW()
-            WHERE reminder_of IS NOT NULL AND status IN ('QUEUED', 'WAITING', 'PAUSED');
+            WHERE reminder_of IS NOT NULL AND status IN ('QUEUED', 'SENDING', 'WAITING', 'PAUSED');
         END IF;
     END $$;
     """,

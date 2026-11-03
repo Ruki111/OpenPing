@@ -293,6 +293,19 @@ Pause and cancel are also read from the row at every chunk, so they hold even
 if the signal is lost. These actions need the retained audience. Once it
 expires, upload the file again to create another broadcast.
 
+### Upgrading past the reminder removal
+
+Startup cancels every unfinished reminder broadcast, then drops the columns that
+identify them. A running one stops at its next chunk, but a paused one's workflow
+only wakes on a signal. Before deploying, list those:
+
+```sql
+SELECT id FROM broadcasts WHERE reminder_of IS NOT NULL AND status = 'PAUSED';
+```
+
+After deploying, run `temporal workflow terminate --workflow-id broadcast-<id>`
+for each. Left alone they send nothing, but stay open in Temporal.
+
 ## Run it locally
 
 | Piece | Where |
