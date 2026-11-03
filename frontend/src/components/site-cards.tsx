@@ -57,7 +57,7 @@ export function CampaignsCard({ more = true, bare = false, className = "" }: { m
         ))}
       </div>
       <div className="flex flex-wrap gap-2 text-[12px] font-semibold">
-        {["Schedule", "Pause & resume", "Reminders", "Per-recipient reports"].map((t) => (
+        {["Schedule", "Pause & resume", "Per-recipient reports"].map((t) => (
           <span key={t} className="rounded-full border border-white/35 px-2.5 py-1">{t}</span>
         ))}
       </div>

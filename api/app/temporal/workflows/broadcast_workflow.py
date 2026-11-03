@@ -66,7 +66,7 @@ class BroadcastWorkflow:
             await self._save("FAILED", FAILED_REASON)
 
     async def _run(self) -> None:
-        # Re-read after each timer: a reminder's start can be pushed back while it waits.
+        # Re-read after each timer: the start time can change while it waits.
         while (due := await self._act(broadcast_due_in, self.id)) > 0 and not self.paused:
             if await self._wait(due):
                 return await self._save("CANCELLED")

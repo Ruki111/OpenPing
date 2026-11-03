@@ -161,8 +161,6 @@ function forPreview(values: Record<string, string>): Record<string, PreviewValue
   );
 }
 
-const NO_REMINDER = "__none__";
-
 // What still needs a value before this template can be sent.
 function missingValues(required: RequiredVariables, { header, body, buttons }: Values): string[] {
   const missing: string[] = [];
@@ -222,8 +220,6 @@ function NewBroadcastPage() {
   const [onLimit, setOnLimit] = useState<"wait" | "skip">("wait");
   // Marketing only: Meta holds some messages back (131049) and says to try again a day later.
   const [retryHeldBack, setRetryHeldBack] = useState(false);
-  const [reminderId, setReminderId] = useState(NO_REMINDER);
-  const [reminderValues, setReminderValues] = useState<Values>({ header: {}, body: {}, buttons: {} });
   const [testContact, setTestContact] = useState("");
   const [testing, setTesting] = useState(false);
 
@@ -292,26 +288,6 @@ function NewBroadcastPage() {
     );
   }
 
-  const reminder = templates.find((t) => String(t.id) === reminderId) ?? null;
-
-  function pickReminder(next: string) {
-    setReminderId(next);
-    const picked = templates.find((t) => String(t.id) === next);
-    setReminderValues({
-      header: {},
-      body: {},
-      buttons: Object.fromEntries(
-        (picked?.variables.buttons ?? [])
-          .filter((b) => b.default)
-          .map((b) => [String(b.index), b.default as string]),
-      ),
-    });
-  }
-
-  function setReminder(section: keyof Values, key: string, value: string) {
-    setReminderValues((v) => ({ ...v, [section]: { ...v[section], [key]: value } }));
-  }
-
   const required = template?.variables;
   const upload = uploads.find((u) => String(u.id) === uploadId) ?? null;
   const recipientCount = audience === "upload" ? (upload?.contacts ?? 0) : selected.size;
@@ -324,7 +300,6 @@ function NewBroadcastPage() {
 
   const missing = [
     ...(required ? missingValues(required, { header, body, buttons }) : []),
-    ...(reminder ? missingValues(reminder.variables, reminderValues).map((m) => `reminder ${m}`) : []),
   ];
 
   // Over the full daily limit, waiting never helps: only "send what fits" is allowed. Over
@@ -336,7 +311,7 @@ function NewBroadcastPage() {
   const limitChoiceMissing =
     overAllowance && (onLimit === "skip" ? available === 0 : overDailyLimit);
 
-  const marketing = template?.category === "MARKETING" || reminder?.category === "MARKETING";
+  const marketing = template?.category === "MARKETING";
   const scheduledDate = scheduleAt ? new Date(scheduleAt) : null;
   const scheduleInPast = !!scheduledDate && scheduledDate <= new Date();
   const variables = { header, body, buttons };
@@ -350,7 +325,6 @@ function NewBroadcastPage() {
     uploadingMedia ||
     !template ||
     !template.sendable ||
-    (reminder !== null && !reminder.sendable) ||
     !name.trim() ||
     !recipientCount ||
     limitChoiceMissing ||
@@ -427,9 +401,6 @@ function NewBroadcastPage() {
           scheduled_at: scheduledDate ? scheduledDate.toISOString() : null,
           on_limit: overAllowance ? onLimit : "wait",
           retry_held_back: template.category === "MARKETING" && retryHeldBack,
-          ...(reminder
-            ? { reminder_template_id: reminder.id, reminder_variables: reminderValues }
-            : {}),
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -640,70 +611,7 @@ function NewBroadcastPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle className="op-step" data-step={hasValues ? 3 : 2}>Reminder (optional)</CardTitle>
-          <CardDescription>
-            A second template, sent 24 hours after this broadcast finishes to
-            everyone who got it and hasn&rsquo;t replied.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="grid grid-cols-1 gap-4">
-          <Select value={reminderId} onValueChange={pickReminder}>
-            <SelectTrigger>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value={NO_REMINDER}>No reminder</SelectItem>
-              {templates.map((t) => (
-                // ponytail: no attachment or location headers here, so the reminder needs no
-                // second upload flow; add one if reminders need media.
-                <SelectItem
-                  key={t.id}
-                  value={String(t.id)}
-                  disabled={!t.sendable || t.variables.header.media || t.variables.header.location}
-                >
-                  {t.name} · {t.category} · {t.language}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          {reminder?.components?.body?.text ? (
-            <pre className="whitespace-pre-wrap rounded border bg-muted/40 p-3 text-sm">
-              {reminder.components.body.text}
-            </pre>
-          ) : null}
-          {reminder?.variables.header.tokens.map((token) => (
-            <VariableInput
-              key={`rh-${token}`}
-              label={`Header {{${token}}}`}
-              value={reminderValues.header[token] ?? ""}
-              fields={fields}
-              onChange={(next) => setReminder("header", token, next)}
-            />
-          ))}
-          {reminder?.variables.body.tokens.map((token) => (
-            <VariableInput
-              key={`rb-${token}`}
-              label={`Body {{${token}}}`}
-              value={reminderValues.body[token] ?? ""}
-              fields={fields}
-              onChange={(next) => setReminder("body", token, next)}
-            />
-          ))}
-          {reminder?.variables.buttons.map((button) => (
-            <VariableInput
-              key={`rbtn-${button.index}`}
-              label={button.label || `Button ${button.index + 1}`}
-              value={reminderValues.buttons[String(button.index)] ?? ""}
-              fields={fields}
-              onChange={(next) => setReminder("buttons", String(button.index), next)}
-            />
-          ))}
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader>
-          <CardTitle className="op-step" data-step={hasValues ? 4 : 3}>Recipients</CardTitle>
+          <CardTitle className="op-step" data-step={hasValues ? 3 : 2}>Recipients</CardTitle>
           <CardDescription>
             Each number gets one message. People who opted out are skipped automatically.
           </CardDescription>
@@ -914,7 +822,7 @@ function NewBroadcastPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle className="op-step" data-step={hasValues ? 5 : 4}>Check and send</CardTitle>
+          <CardTitle className="op-step" data-step={hasValues ? 4 : 3}>Check and send</CardTitle>
           <CardDescription>
             Send the real message to one of your contacts first, then send now
             or pick a time.
@@ -1011,7 +919,6 @@ function NewBroadcastPage() {
               ["Template", template ? template.name : "—"],
               ["Recipients", recipientCount ? recipientCount.toLocaleString() : "—"],
               ["When", scheduledDate ? scheduledDate.toLocaleString([], { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : "Now"],
-              ["Reminder", reminder ? reminder.name : "None"],
             ].map(([k, v]) => (
               <div key={k} className="flex justify-between gap-3 border-b border-[var(--op-line-2)] py-2 last:border-b-0">
                 <dt className="text-[var(--op-muted)]">{k}</dt>

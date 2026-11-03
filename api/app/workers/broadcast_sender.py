@@ -4,7 +4,7 @@ each step runs; compare-and-set progress makes a retried step safe."""
 import asyncio
 import logging
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 
 import httpx
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -19,7 +19,6 @@ from app.repositories.contacts import ContactRepository
 from app.services.contacts import ContactService
 from app.core.db import engine
 from app.core.settings import settings
-from app.services.inbox import last_inbound
 from app.utils import allowance, pacing
 from app.core.coordinator import sender_turn
 from app.utils.message_errors import ERROR_LABELS
@@ -40,9 +39,6 @@ logger = logging.getLogger(__name__)
 _CHUNK = settings.broadcast_chunk_size
 # Retry recording outcomes already sent for up to this long before the step fails.
 CLICKHOUSE_RETRY = timedelta(minutes=5)
-# A reminder broadcast starts this long after its parent completes, so everyone has had at least
-# this long to reply.
-REMINDER_DELAY = timedelta(hours=24)
 # Meta's guidance for 131049 (its per-person marketing limit): sooner will likely fail again.
 HELD_BACK_DELAY = timedelta(hours=24)
 # 131049 comes in a status webhook seconds after the send; give it this long before deciding
@@ -215,65 +211,6 @@ async def _send_one(run: _Run, target: _Target) -> None:
     )
 
 
-async def _queue_reminder(session: AsyncSession, parent_id: str) -> None:
-    """Queue the parent's reminder as its own broadcast, REMINDER_DELAY from now, to the same
-    upload. Its sender skips whoever replied or never got the first message."""
-    repo = BroadcastRepository(session)
-    parent = await repo.get_fresh(parent_id)
-    if parent.reminder_template_id is None:
-        return
-    # Re-sending UNKNOWN contacts completes the parent again. Keep one reminder, but push it back if
-    # it hasn't started, so the newly sent also get their full REMINDER_DELAY to reply.
-    if await repo.has_reminder(parent_id):
-        await repo.postpone_unstarted_reminder(parent_id, utcnow() + REMINDER_DELAY)
-        return
-    template = await TemplateService(TemplateRepository(session)).get(parent.reminder_template_id)
-    if template is None:
-        logger.warning("Broadcast %s: its reminder template was deleted; no reminder sent", parent_id)
-        return
-    repo.add(Broadcast(
-        owner_id=parent.owner_id,
-        waba_id=parent.waba_id,
-        phone_number_id=parent.phone_number_id,
-        name=f"{parent.name} (reminder)",
-        template_id=template.id,
-        template_name=template.name,
-        language=template.language,
-        category=template.category,
-        upload_id=parent.upload_id,
-        variables=parent.reminder_variables or {},
-        run_after=utcnow() + REMINDER_DELAY,
-        on_limit=parent.on_limit,
-        total=parent.total,
-        reminder_of=parent_id,
-    ))
-
-
-def reminder_skip(first: dict | None, replied_at: datetime | None) -> str | None:
-    """Why a reminder isn't sent to a contact, given their parent-broadcast state and their last
-    inbound message; None sends it."""
-    if first is None or first["status"] not in ("SENT", "DELIVERED", "READ"):
-        return "Not sent: the first message didn't reach them"
-    sent_at = datetime.fromisoformat(first["sent_at"]).replace(tzinfo=timezone.utc)
-    if replied_at is not None and replied_at >= sent_at:
-        return "Not sent: they replied to the first message"
-    return None
-
-
-async def _skip_answered(session: AsyncSession, broadcast: Broadcast, targets: list["_Target"]) -> None:
-    """For a reminder broadcast, mark SKIPPED whoever replied to the parent or never got it.
-    Raises if ClickHouse is unavailable."""
-    open_targets = [t for t in targets if t.row is None]
-    if not open_targets:
-        return
-    first = await reports.states(broadcast.reminder_of, [t.contact.id for t in open_targets])
-    replied = await last_inbound(session, broadcast.waba_id, broadcast.phone_number_id,
-                                 [t.phone for t in open_targets])
-    for target in open_targets:
-        if why := reminder_skip(first.get(target.contact.id), replied.get(target.phone)):
-            target.row = _event(broadcast, target.contact.id, "SKIPPED", error=why)
-
-
 async def _record(rows: list[dict], *, patience: timedelta | None = None) -> bool:
     """Idempotently insert events with backoff up to patience (defaults to CLICKHOUSE_RETRY at
     call time)."""
@@ -411,7 +348,7 @@ _TERMINAL = ("COMPLETED", "FAILED", "CANCELLED")
 
 
 async def due_in(broadcast_id: str) -> float:
-    """Seconds until the broadcast may start (its schedule, or a reminder's delay); 0 if due."""
+    """Seconds until the broadcast may start (its schedule); 0 if due."""
     async with AsyncSession(engine) as session:
         broadcast = await BroadcastRepository(session).get(broadcast_id)
     return max(0.0, (broadcast.run_after - utcnow()).total_seconds()) if broadcast else 0.0
@@ -578,14 +515,6 @@ async def _send_taken(session: AsyncSession, run: _Run, targets: list[_Target], 
                                 error="Opted out of broadcasts" if opted_out[target.phone] else _STOPPED_MARKETING)
         elif not target.phone:
             target.row = _event(broadcast, target.contact.id, "FAILED", error="No usable phone number")
-    if broadcast.reminder_of:
-        try:
-            await _skip_answered(session, broadcast, targets)
-        except (httpx.HTTPError, RuntimeError):
-            # Nothing sent yet: hand the chunk back as retries, so recovery doesn't mark them UNKNOWN.
-            await repo.recorded(broadcast_id, ids, again=ids)
-            raise
-
     async with httpx.AsyncClient(timeout=_SEND_TIMEOUT) as client:
         run.client = client
         recorded = await _send_and_record(run, targets)
@@ -660,12 +589,9 @@ async def save_status(broadcast_id: str, status: str, reason: str | None = None,
         await BroadcastRepository(session).set_status_unless(broadcast_id, keep, values)
 
 
-async def complete(broadcast_id: str) -> str | None:
-    """Mark the broadcast COMPLETED and queue its reminder in the same transaction. Returns the
-    reminder's id while it is still waiting to start, for its workflow."""
+async def complete(broadcast_id: str) -> None:
+    """Mark the broadcast COMPLETED."""
     async with AsyncSession(engine) as session:
         repo = BroadcastRepository(session)
-        if await repo.complete(broadcast_id):
-            await _queue_reminder(session, broadcast_id)
+        await repo.complete(broadcast_id)
         await repo.commit()
-        return await repo.queued_reminder_id(broadcast_id)

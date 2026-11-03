@@ -1,5 +1,4 @@
 import json
-from datetime import datetime
 
 from sqlalchemy import func, text, update
 from sqlmodel import select
@@ -115,23 +114,6 @@ class BroadcastRepository:
             text("UPDATE broadcasts SET retry = retry || CAST(:ids AS jsonb) WHERE id = :id AND status <> 'SENDING'"),
             {"ids": json.dumps(contact_ids), "id": broadcast_id},
         )
-
-    # Reminders
-
-    async def has_reminder(self, parent_id: str) -> bool:
-        return (await self.session.exec(select(Broadcast.id).where(Broadcast.reminder_of == parent_id))).first() is not None
-
-    async def postpone_unstarted_reminder(self, parent_id: str, run_after: datetime) -> None:
-        await self.session.execute(
-            update(Broadcast)
-            .where(Broadcast.reminder_of == parent_id, Broadcast.status == "QUEUED",
-                   Broadcast.taken_through == "", Broadcast.retry == [])
-            .values(run_after=run_after, updated_at=utcnow())
-        )
-
-    async def queued_reminder_id(self, parent_id: str) -> str | None:
-        return (await self.session.exec(select(Broadcast.id).where(
-            Broadcast.reminder_of == parent_id, Broadcast.status == "QUEUED"))).first()
 
     # Sender compare-and-sets; each commits and returns whether the row matched.
 

@@ -29,7 +29,6 @@ from sqlalchemy import text as sql_text
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.core.security import hash_password
-from app.models.ids import new_id
 from app.models.contacts import Contact
 from app.core.settings import settings
 from app.models.templates import Template, utcnow
@@ -792,7 +791,7 @@ async def broadcast_flow(client, stub, template_id, contact_ids, fail) -> None:
     await upload_flow(client, stub, template_id, fail)
     await lifecycle_flow(client, stub, template_id, contact_ids, fail)
     await opt_out_flow(client, stub, template_id, contact_ids, fail)
-    await reminder_flow(client, stub, template_id, fail)
+    await inbox_thread_flow(client, stub, template_id, fail)
 
     # Sending is refused outright without a phone number to send from.
     phone_number_id, settings.meta_phone_number_id = settings.meta_phone_number_id, ""
@@ -1125,76 +1124,10 @@ async def opt_out_flow(client, stub, template_id, contact_ids, fail) -> None:
         await conn.execute(sql_text("UPDATE opt_outs SET marketing_stopped = FALSE WHERE phone = :p"), {"p": grace})
 
 
-async def reminder_flow(client, stub, template_id, fail) -> None:
-    from app.core.db import engine
-
-    response = await client.post("/broadcasts", json={
-        "name": "Reminder", "template_id": template_id, "contact_ids": SEEDED, "variables": VARIABLES,
-        "reminder_template_id": new_id(), "reminder_variables": VARIABLES})
-    if response.status_code != 404:
-        fail(f"an unknown reminder template should be 404, got {response.status_code}")
-
-    created = await create(client, template_id=template_id, reminder_template_id=template_id,
-                           reminder_variables=VARIABLES)
+async def inbox_thread_flow(client, stub, template_id, fail) -> None:
+    created = await create(client, template_id=template_id)
     parent_id = created["broadcast"]["id"]
-    stub.calls.clear()
     await drain()
-    async with engine.connect() as conn:
-        child = (await conn.execute(sql_text(
-            "SELECT id, status, run_after > NOW() + INTERVAL '23 hours' FROM broadcasts WHERE reminder_of = :id"),
-            {"id": parent_id})).all()
-    if len(child) != 1 or child[0][1] != "QUEUED" or not child[0][2]:
-        fail(f"a completed broadcast should queue one reminder a day later: {child}")
-        return
-    child_id = child[0][0]
-
-    # Re-sending a completed parent's unknowns completes it again: still one reminder, pushed back
-    # a full day so the newly sent get time to reply.
-    from app.workers import broadcast_sender as sender
-    async with engine.begin() as conn:
-        await conn.execute(sql_text("UPDATE broadcasts SET run_after = NOW() + INTERVAL '1 hour' WHERE id = :id"),
-                           {"id": child_id})
-        await conn.execute(sql_text("UPDATE broadcasts SET status = 'SENDING' WHERE id = :id"), {"id": parent_id})
-    await sender.complete(parent_id)
-    async with engine.connect() as conn:
-        rows = (await conn.execute(sql_text(
-            "SELECT run_after > NOW() + INTERVAL '23 hours' FROM broadcasts WHERE reminder_of = :id"),
-            {"id": parent_id})).scalars().all()
-    if rows != [True]:
-        fail(f"completing again should keep one reminder and push it back a day: {rows}")
-
-    # Grace wrote earlier (opt_out_flow), which doesn't count; she now replies. Provider times are
-    # whole seconds, so wait one out to land after the send.
-    await asyncio.sleep(1.1)
-    await post_webhook(client, webhook_reply("919000000001", "Thanks, got it"))
-    async with engine.begin() as conn:
-        await conn.execute(sql_text("UPDATE broadcasts SET run_after = NOW() WHERE id = :id"), {"id": child_id})
-
-    # ClickHouse down when checking replies: nothing sent, the chunk waits as retries, and the step
-    # raises so Temporal retries it.
-    stub.calls.clear()
-    async with engine.begin() as conn:
-        await conn.execute(sql_text("UPDATE broadcasts SET status = 'SENDING' WHERE id = :id"), {"id": child_id})
-    raised = False
-    with patch("app.repositories.reports.states", AsyncMock(side_effect=RuntimeError("down"))):
-        try:
-            await sender.send_chunk(child_id, None)
-        except RuntimeError:
-            raised = True
-    async with engine.connect() as conn:
-        row = (await conn.execute(sql_text(
-            "SELECT jsonb_array_length(retry), in_flight FROM broadcasts WHERE id = :id"),
-            {"id": child_id})).one()
-    if not raised or stub.calls or tuple(row) != (2, []):
-        fail(f"a reminder without ClickHouse should send nothing and retry: {raised} {tuple(row)} {stub.calls}")
-    stub.calls.clear()
-    await drain()
-    detail = (await client.get(f"/broadcasts/{child_id}")).json()
-    if detail["counts"] != {"SENT": 1, "SKIPPED": 1} or [c["to"] for c in stub.calls] != ["919876543210"]:
-        fail(f"the reminder should reach only the contact who didn't reply: {detail['counts']} {stub.calls}")
-    skipped = [r["error"] for r in detail["recipients"] if r["status"] == "SKIPPED"]
-    if skipped != ["Not sent: they replied to the first message"]:
-        fail(f"skipped reminder reason: {skipped}")
 
     # Grace's inbox thread shows the broadcast as sent, by its owner's campaign name.
     listed = (await client.get("/inbox/conversations?q=Grace")).json().get("conversations", [])

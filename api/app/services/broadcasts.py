@@ -323,9 +323,6 @@ class BroadcastService:
         else:
             upload, columns = None, ["name"]
         template = await self._sendable_template(body.template_id, waba_id, body.variables, columns)
-        if body.reminder_template_id is not None:
-            # Checked now so a bad reminder fails here, not silently a day after sending.
-            await self._sendable_template(body.reminder_template_id, waba_id, body.reminder_variables, columns)
         if upload is None:
             upload, selected = await self._selection_upload(owner_id, body.contact_ids)
 
@@ -377,8 +374,6 @@ class BroadcastService:
             retry_held_back=body.retry_held_back and template.category == "MARKETING",
             total=total,
             request_key=key,
-            reminder_template_id=body.reminder_template_id,
-            reminder_variables=body.reminder_variables if body.reminder_template_id is not None else None,
         )
         self.repo.add(broadcast)
         try:
@@ -413,8 +408,6 @@ class BroadcastService:
         )
         if skipped:
             message += f" ({skipped} will be skipped: opted out)"
-        if body.reminder_template_id is not None:
-            message += ". A reminder follows 24 hours after it finishes, to anyone who hasn't replied"
         if broadcast.retry_held_back:
             message += ". Anyone Meta holds back for its marketing limit gets it once more 24 hours later"
         if room.status in ("wait", "over") and body.on_limit == "skip":

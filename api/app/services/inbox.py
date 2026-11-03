@@ -365,11 +365,6 @@ async def retry_download(session, asset_id):
     await repo.commit()
 
 
-async def last_inbound(session, waba, number, phones):
-    """phone -> when they last messaged this number; phones that never did are absent."""
-    return await InboxRepository(session).last_inbound(waba, number, phones)
-
-
 async def authorized_scope(token):
     user_id, session_id = decode_access_token(token)
     async with AsyncSession(engine) as session:

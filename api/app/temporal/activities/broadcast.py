@@ -8,8 +8,8 @@ from temporalio import activity
 from app.workers import broadcast_sender as sender
 from app.core.db import load_models
 
-# These steps insert broadcast rows (reminders) in the worker process, which imports no other
-# models: their foreign keys (users) need every table registered.
+# The worker process imports no other models: a broadcast's foreign keys (users) need every
+# table registered.
 load_models()
 
 
@@ -76,9 +76,7 @@ async def broadcast_held_back(broadcast_id: str) -> HeldBack | None:
 
 @activity.defn
 async def broadcast_complete(broadcast_id: str) -> None:
-    from app.temporal.broadcasts import start_broadcast
-    if reminder_id := await sender.complete(broadcast_id):
-        await start_broadcast(reminder_id)
+    await sender.complete(broadcast_id)
 
 
 ACTIVITIES = [broadcast_due_in, broadcast_prepare, broadcast_check_allowance, broadcast_send_chunk,
