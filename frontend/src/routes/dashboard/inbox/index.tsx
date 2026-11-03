@@ -1,7 +1,7 @@
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
-import { ArrowDown, Check, CheckCheck, ChevronDown, Clock, FileText, LoaderCircle, MessageCircle, Paperclip, Reply, Search, Send, X } from "lucide-react";
-import { Popover } from "radix-ui";
+import { ArrowDown, Check, CheckCheck, ChevronDown, Clock, Download, FileText, LoaderCircle, MessageCircle, Paperclip, Reply, Search, Send, X } from "lucide-react";
+import { Dialog, Popover } from "radix-ui";
 import { API } from "@/lib/api";
 import { connectInboxLive, type InboxLiveState } from "@/lib/inbox-live";
 import type { TemplateComponents } from "@/lib/template-preview";
@@ -84,11 +84,36 @@ function Attachment({ media }: { media: NonNullable<Message["media"]> }) {
   if (media.state !== "READY") return <div className="text-xs text-muted-foreground"><p>Attachment: {media.state.toLowerCase()}</p>{media.state === "FAILED" && <button className="underline" onClick={() => { void api(`/inbox/media/${media.id}/retry`, { method: "POST" }).catch((e: Error) => setError(e.message)); }}>Retry download</button>}{error && <p role="alert">{error}</p>}</div>;
   if (media.kind === "sticker") return <img src={url} alt="Sticker" className="block max-h-40 max-w-40 rounded-lg" loading="lazy" />;
   return <div className="mt-2">
-    {media.kind === "image" && <img src={url} alt={media.filename} className="max-h-64 max-w-full rounded" loading="lazy" />}
+    {media.kind === "image" && <ImageViewer url={url} name={media.filename} />}
     {media.kind === "audio" && <audio controls src={url} className="max-w-full" />}
     {media.kind === "video" && <video controls src={url} className="max-h-64 max-w-full rounded" preload="metadata" />}
     <a href={url} target="_blank" rel="noreferrer" className="text-xs underline">Download {media.filename}</a>
   </div>;
+}
+
+// Click a thumbnail for a full-screen view; Esc, the backdrop or X closes it.
+function ImageViewer({ url, name }: { url: string; name: string }) {
+  const icon = "flex size-10 cursor-pointer items-center justify-center rounded-full border-0 bg-white/10 text-white no-underline hover:bg-white/20";
+  return <Dialog.Root>
+    <Dialog.Trigger className="block cursor-zoom-in border-0 bg-transparent p-0" aria-label={`Open ${name}`}>
+      <img src={url} alt={name} className="block max-h-64 max-w-full rounded-lg" loading="lazy" />
+    </Dialog.Trigger>
+    <Dialog.Portal>
+      <Dialog.Overlay className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm data-[state=open]:animate-in data-[state=open]:fade-in-0" />
+      <Dialog.Content aria-describedby={undefined} className="op-app fixed inset-0 z-50 flex flex-col outline-none">
+        <div className="flex items-center gap-2 px-4 py-3 text-white">
+          <Dialog.Title className="m-0 min-w-0 flex-1 truncate text-sm font-medium">{name}</Dialog.Title>
+          <a href={url} download={name} className={icon} aria-label="Download"><Download size={18} /></a>
+          <Dialog.Close className={icon} aria-label="Close"><X size={20} /></Dialog.Close>
+        </div>
+        <Dialog.Close asChild>
+          <div className="flex min-h-0 flex-1 items-center justify-center p-4 pt-0 sm:p-8 sm:pt-0">
+            <img src={url} alt={name} onClick={(e) => e.stopPropagation()} className="max-h-full max-w-full rounded-lg object-contain shadow-2xl" />
+          </div>
+        </Dialog.Close>
+      </Dialog.Content>
+    </Dialog.Portal>
+  </Dialog.Root>;
 }
 
 function Inbox() {
@@ -356,7 +381,7 @@ function Inbox() {
             <article className={m.media?.kind === "sticker" && m.media.state === "READY" ? "" : m.direction === "OUT" ? "rounded-[20px_20px_6px_20px] bg-[linear-gradient(150deg,#C8470B,var(--op-rust))] px-3.5 py-2.5 leading-[1.45] text-white" : "rounded-[20px_20px_20px_6px] bg-[var(--op-bubble)] px-3.5 py-2.5 leading-[1.45]"}>
               {m.quote && <blockquote className="m-0 mb-2 border-l-2 border-current/40 pl-2 text-xs opacity-80">{m.quote.text}</blockquote>}
               {m.content.reply_to && !m.quote && <p className="m-0 mb-1 text-xs opacity-75">Quoted reply</p>}
-              {!(m.media?.kind === "sticker" && m.media.state === "READY") && <p className="m-0 break-words whitespace-pre-wrap">{m.content.text || `[${m.content.type}]`}</p>}
+              {!(m.media?.kind === "sticker" && m.media.state === "READY") && (m.content.text || m.media?.state !== "READY") && <p className="m-0 break-words whitespace-pre-wrap">{m.content.text || `[${m.content.type}]`}</p>}
               {m.media && <Attachment media={m.media} />}
               {m.reaction?.emoji && <span className="mt-1 inline-block rounded-full border border-[var(--op-line)] bg-[var(--op-card)] px-2 py-0.5 text-sm">{m.reaction.emoji}</span>}
             </article>
