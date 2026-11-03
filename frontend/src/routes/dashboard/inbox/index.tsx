@@ -61,8 +61,13 @@ function withBroadcasts({ messages, broadcasts, before_seq }: Thread): (Message 
   const shown = broadcasts
     .filter((b) => before_seq === null || !messages.length || new Date(b.sent_at).getTime() >= at(messages[0]))
     .sort((a, b) => a.sent_at.localeCompare(b.sent_at));
+  // A reaction arrives as its own message but already shows as a chip on the message it targets;
+  // keep the standalone bubble only when that target isn't in the loaded thread.
+  const loaded = new Set(messages.map((m) => m.wamid));
+  const target = (m: Message) => (m.content.raw?.reaction as { message_id?: string } | undefined)?.message_id;
   const items: (Message | BroadcastMessage)[] = [];
   for (const m of messages) {
+    if (m.content.type === "reaction" && loaded.has(target(m) ?? null)) continue;
     while (shown.length && new Date(shown[0].sent_at).getTime() <= at(m)) items.push(shown.shift()!);
     items.push(m);
   }
