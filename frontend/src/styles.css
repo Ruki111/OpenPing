@@ -504,6 +504,15 @@ body {
   --wa-send: #C2410C;
   --wa-dots: rgba(226, 86, 15, 0.07);
 }
+/* Light: the app's near-white surfaces can't separate the wall, bars and bubbles, so the wall goes warm
+   and everything on it goes white. */
+:root:not(.dark) .op-chat {
+  --wa-chat: #F3EDE4;
+  --wa-bar: var(--op-card);
+  --wa-bubble: #FFFFFF;
+  --wa-input: var(--op-field);
+  --wa-dots: rgba(194, 65, 12, 0.09);
+}
 /* An outgoing bubble is solid orange, so whatever sits on it reads white. */
 .op-bubble-out {
   --wa-ink: #FFFFFF;
