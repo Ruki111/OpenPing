@@ -387,6 +387,11 @@ body {
 /* WhatsApp's own chat colours for template previews (components/template-preview.tsx), light and dark,
    so a preview looks like the message the contact gets. */
 .op-wa {
+  --wa-out: #D9FDD3;
+  --wa-input: #FFFFFF;
+  --wa-read: #53BDEB;
+  --wa-send: #00A884;
+  --wa-dots: rgba(11, 20, 26, 0.05);
   --wa-chat: #EFEAE2;
   --wa-bar: #F0F2F5;
   --wa-bubble: #FFFFFF;
@@ -400,6 +405,9 @@ body {
 }
 
 :root.dark .op-wa {
+  --wa-out: #005C4B;
+  --wa-input: #2A3942;
+  --wa-dots: rgba(233, 237, 239, 0.035);
   --wa-chat: #0B141A;
   --wa-bar: #202C33;
   --wa-bubble: #202C33;
@@ -485,4 +493,30 @@ body {
 .op-tpl-preview .op-wa {
   --wa-chat: #F3EEE6;
   --wa-action: #0A7CFF;
+}
+
+/* The inbox thread: a quiet dotted wall, and a tail on the first bubble of each run. */
+.op-wa-wall {
+  background-color: var(--wa-chat);
+  background-image: radial-gradient(var(--wa-dots) 1.5px, transparent 1.5px), radial-gradient(var(--wa-dots) 1.5px, transparent 1.5px);
+  background-position: 0 0, 12px 12px;
+  background-size: 24px 24px;
+}
+.op-tail-in::before,
+.op-tail-out::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  width: 8px;
+  height: 13px;
+}
+.op-tail-in::before {
+  left: -8px;
+  background: var(--wa-bubble);
+  clip-path: polygon(0 0, 100% 0, 100% 100%);
+}
+.op-tail-out::after {
+  right: -8px;
+  background: var(--wa-out);
+  clip-path: polygon(0 0, 100% 0, 0 100%);
 }
