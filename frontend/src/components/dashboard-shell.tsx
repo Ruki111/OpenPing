@@ -22,9 +22,8 @@ const ICON = {
   automation: "M5.5 3.5h2a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2h-2a2 2 0 0 1-2-2v-2a2 2 0 0 1 2-2zM16.5 14.5h2a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2h-2a2 2 0 0 1-2-2v-2a2 2 0 0 1 2-2zM6.5 9.5v2a3 3 0 0 0 3 3h5M17.5 3.5a3 3 0 1 1 0 6 3 3 0 0 1 0-6z",
   campaigns: "M4 10.5v3A1.5 1.5 0 0 0 5.5 15H8l7 4V5L8 9H5.5A1.5 1.5 0 0 0 4 10.5zM18.5 9.5a3.5 3.5 0 0 1 0 5",
   templates: "M7.5 3.5h9a3 3 0 0 1 3 3v11a3 3 0 0 1-3 3h-9a3 3 0 0 1-3-3v-11a3 3 0 0 1 3-3zM8.5 8.5h7M8.5 12h7M8.5 15.5h4",
-  dev: "m8.5 8-4 4 4 4M15.5 8l4 4-4 4M13.5 5.5l-3 13",
-  mcp: "M9 3.5v4M15 3.5v4M6.5 7.5h11v3a5.5 5.5 0 0 1-11 0zM12 16v4.5",
   settings: "M12 9a3 3 0 1 1 0 6 3 3 0 0 1 0-6zM12 3.5v2M12 18.5v2M3.5 12h2M18.5 12h2M6 6l1.4 1.4M16.6 16.6 18 18M6 18l1.4-1.4M16.6 7.4 18 6",
+  next: "M12 3.5l1.8 5.2 5.2 1.8-5.2 1.8-1.8 5.2-1.8-5.2-5.2-1.8 5.2-1.8zM18.5 15.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z",
 }
 
 type Item = { id: keyof typeof ICON; label: string; to?: string }
@@ -37,10 +36,7 @@ const MENU: Item[] = [
   { id: "campaigns", label: "Campaigns", to: "/dashboard/broadcasts" },
   { id: "templates", label: "Templates", to: "/dashboard/templates" },
 ]
-// No `to` = not built yet; shown with a "Soon" chip instead of a dead link.
-const GENERAL: Item[] = [
-  { id: "dev", label: "Developers" },
-  { id: "mcp", label: "MCP server" },
+const GENERAL: (Item & { to: string })[] = [
   { id: "settings", label: "Settings", to: "/dashboard/settings" },
 ]
 
@@ -101,47 +97,38 @@ function Sidebar() {
         })}
 
         <div className="pt-[22px]">{label("General")}</div>
-        {GENERAL.map((n) =>
-          n.to ? (
-            <Link
-              key={n.id}
-              to={n.to}
-              aria-label={open ? undefined : n.label}
-              title={open ? undefined : n.label}
-              className={`${row} ${isActive(n.to) ? "font-semibold text-[var(--op-ink)]" : "font-medium text-[var(--op-muted)] hover:text-[var(--op-ink)]"}`}
-            >
-              <span className="absolute -left-3 top-[9px] h-6 w-1 rounded-r" style={{ background: isActive(n.to) ? "#E2560F" : "transparent" }} />
-              <Icon d={ICON[n.id]} active={isActive(n.to)} />
-              {open && <span className="flex-1">{n.label}</span>}
-            </Link>
-          ) : (
-          <span key={n.id} aria-label={`${n.label}, coming soon`} title={open ? undefined : `${n.label} (coming soon)`} className={`${row} cursor-default font-medium text-[var(--op-muted)]`}>
-            <Icon d={ICON[n.id]} />
-            {open && (
-              <>
-                <span className="flex-1">{n.label}</span>
-                <span className="rounded-md bg-[var(--op-peach)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--op-rust)]">Soon</span>
-              </>
-            )}
-          </span>
-          ),
-        )}
+        {GENERAL.map((n) => (
+          <Link
+            key={n.id}
+            to={n.to}
+            aria-label={open ? undefined : n.label}
+            title={open ? undefined : n.label}
+            className={`${row} ${isActive(n.to) ? "font-semibold text-[var(--op-ink)]" : "font-medium text-[var(--op-muted)] hover:text-[var(--op-ink)]"}`}
+          >
+            <span className="absolute -left-3 top-[9px] h-6 w-1 rounded-r" style={{ background: isActive(n.to) ? "#E2560F" : "transparent" }} />
+            <Icon d={ICON[n.id]} active={isActive(n.to)} />
+            {open && <span className="flex-1">{n.label}</span>}
+          </Link>
+        ))}
 
         <div className="min-h-5 flex-1" />
-        {open ? (
-          <div className="op-ember flex flex-none flex-col gap-1.5 rounded-[20px] px-4 pt-[18px] pb-4 whitespace-normal">
-            <span className="flex size-[30px] items-center justify-center rounded-full bg-white/12">
-              <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#FFB27A" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={ICON.mcp} /></svg>
-            </span>
-            <div className="op-display mt-1 text-lg leading-tight font-semibold tracking-[-0.02em]">OpenPing MCP<br />server</div>
-            <div className="text-xs leading-snug text-[#D6CCC6]">Let any AI agent run your inbox and flows.</div>
-            <span className="mt-2 flex min-h-[38px] items-center justify-center rounded-full bg-white/12 text-[13px] font-semibold">Coming soon</span>
-          </div>
-        ) : (
-          <span title="MCP server, coming soon" className="op-ember flex size-12 flex-none items-center justify-center self-center rounded-2xl">
-            <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#FFB27A" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={ICON.mcp} /></svg>
+        <Link
+          to="/roadmap"
+          aria-label={open ? undefined : "What's next on the roadmap"}
+          title={open ? undefined : "What's next"}
+          className={`op-ember flex flex-none no-underline ${open ? "flex-col gap-1.5 rounded-[20px] px-4 pt-[18px] pb-4 whitespace-normal" : "size-12 items-center justify-center self-center rounded-2xl"}`}
+        >
+          <span className={`flex items-center justify-center ${open ? "size-[30px] rounded-full bg-white/12" : ""}`}>
+            <svg aria-hidden="true" width={open ? 16 : 18} height={open ? 16 : 18} viewBox="0 0 24 24" fill="none" stroke="#FFB27A" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={ICON.next} /></svg>
           </span>
-        )}
+          {open && (
+            <>
+              <div className="op-display mt-1 text-lg leading-tight font-semibold tracking-[-0.02em]">What's next<br />for OpenPing</div>
+              <div className="text-xs leading-snug text-[#D6CCC6]">See what's shipped and what's coming.</div>
+              <span className="mt-2 flex min-h-[38px] items-center justify-center rounded-full bg-white/12 text-[13px] font-semibold">View roadmap</span>
+            </>
+          )}
+        </Link>
       </nav>
     </div>
   )
@@ -413,7 +400,7 @@ function MobileNav() {
   const path = useRouterState({ select: (s) => s.location.pathname })
   return (
     <nav aria-label="Primary" className="flex gap-1 overflow-x-auto rounded-[20px] bg-[var(--op-panel)] p-1.5 md:hidden">
-      {[...MENU, ...GENERAL.filter((n) => n.to)].map((n) => {
+      {[...MENU, ...GENERAL].map((n) => {
         const on = n.to === "/dashboard" ? path === "/dashboard" || path === "/dashboard/" : path.startsWith(n.to!)
         return (
           <Link key={n.id} to={n.to} className={`flex flex-none items-center gap-2 rounded-xl px-3 py-2 text-sm no-underline ${on ? "bg-[var(--op-card)] font-semibold text-[var(--op-ink)]" : "text-[var(--op-muted)]"}`}>

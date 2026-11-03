@@ -7,6 +7,7 @@ import { API } from "@/lib/api";
 import { formatError } from "@/lib/api-error";
 import type { PreviewValue, TemplateComponents } from "@/lib/template-preview";
 import { TemplatePreview } from "@/components/template-preview";
+import { ImportContacts } from "../contacts/-import-contacts";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -244,13 +245,17 @@ function NewBroadcastPage() {
       .catch(() => undefined);
   }, []);
 
-  useEffect(() => {
+  const [importing, setImporting] = useState<File | null>(null);
+  const filePicker = useRef<HTMLInputElement>(null);
+  const loadUploads = () =>
     fetch(`${API}/contacts/uploads?limit=200`, { credentials: "include" })
       .then(async (r) => {
         const d = await r.json().catch(() => ({}));
         if (r.ok) setUploads((d.uploads ?? []).filter((u: Upload) => u.status === "DONE" || u.status === "IMPORTING"));
       })
       .catch(() => undefined);
+  useEffect(() => {
+    void loadUploads();
   }, []);
 
   // Test sends also need contacts when the audience comes from an upload.
@@ -733,36 +738,64 @@ function NewBroadcastPage() {
 
           {audience === "upload" ? (
             <div className="grid gap-1.5">
-              <Select value={uploadId} onValueChange={setUploadId}>
-                <SelectTrigger className="w-full sm:w-96">
-                  <SelectValue placeholder="Pick a file" />
-                </SelectTrigger>
-                <SelectContent>
-                  {uploads.length ? (
-                    uploads.map((u) => (
-                      <SelectItem key={u.id} value={String(u.id)} disabled={u.status !== "DONE"}>
-                        {u.file_name} ·{" "}
-                        {u.status === "DONE"
-                          ? `${u.contacts} contacts`
-                          : u.rows_total
-                            ? `importing, ${Math.floor((100 * u.rows_done) / u.rows_total)}%`
-                            : "still being sent"}
-                      </SelectItem>
-                    ))
-                  ) : (
-                    <SelectItem value="__none__" disabled>
-                      No imported files yet
-                    </SelectItem>
-                  )}
-                </SelectContent>
-              </Select>
-              <p className="text-xs text-muted-foreground">
-                Upload files on the{" "}
-                <Link className="underline" to="/dashboard/contacts">
-                  Contacts
-                </Link>{" "}
-                page. Variables can use the file&rsquo;s own columns.
-              </p>
+              <input
+                ref={filePicker}
+                type="file"
+                accept=".csv,.xlsx"
+                hidden
+                onChange={(e) => {
+                  setImporting(e.target.files?.[0] ?? null);
+                  e.target.value = "";
+                }}
+              />
+              {importing ? (
+                <div className="flex flex-col gap-4 rounded-xl border border-[var(--op-line)] p-4">
+                  <ImportContacts
+                    key={`${importing.name}-${importing.lastModified}`}
+                    picked={importing}
+                    onDone={(u) => {
+                      void loadUploads().then(() => setUploadId(String(u.id)));
+                      setImporting(null);
+                    }}
+                  />
+                  <Button type="button" variant="ghost" size="sm" className="self-start" onClick={() => setImporting(null)}>
+                    Cancel
+                  </Button>
+                </div>
+              ) : uploads.length ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <Select value={uploadId} onValueChange={setUploadId}>
+                    <SelectTrigger className="w-full sm:w-96">
+                      <SelectValue placeholder="Pick a file" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {uploads.map((u) => (
+                        <SelectItem key={u.id} value={String(u.id)} disabled={u.status !== "DONE"}>
+                          {u.file_name} ·{" "}
+                          {u.status === "DONE"
+                            ? `${u.contacts} contacts`
+                            : u.rows_total
+                              ? `importing, ${Math.floor((100 * u.rows_done) / u.rows_total)}%`
+                              : "still being sent"}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <Button type="button" variant="outline" size="sm" onClick={() => filePicker.current?.click()}>
+                    Import a new file
+                  </Button>
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-[var(--op-line)] px-4 py-3">
+                  <div>
+                    <div className="text-[14px] font-semibold text-[var(--op-ink)]">No imported files yet</div>
+                    <div className="text-xs text-[var(--op-muted)]">Import a CSV or Excel file to send this campaign to everyone in it.</div>
+                  </div>
+                  <Button type="button" size="sm" onClick={() => filePicker.current?.click()}>
+                    Import a file
+                  </Button>
+                </div>
+              )}
             </div>
           ) : null}
 
