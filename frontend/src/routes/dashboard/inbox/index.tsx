@@ -1,6 +1,6 @@
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
-import { ArrowDown, Check, CheckCheck, ChevronDown, Clock, Download, FileText, LoaderCircle, MessageCircle, Paperclip, Reply, Search, Send, X } from "lucide-react";
+import { ArrowDown, Check, CheckCheck, ChevronDown, Clock, Download, ExternalLink, FileText, LoaderCircle, MapPin, MessageCircle, Paperclip, Reply, Search, Send, X } from "lucide-react";
 import { Dialog, Popover } from "radix-ui";
 import { API } from "@/lib/api";
 import { connectInboxLive, type InboxLiveState } from "@/lib/inbox-live";
@@ -88,6 +88,43 @@ function Attachment({ media }: { media: NonNullable<Message["media"]> }) {
     {media.kind === "audio" && <audio controls src={url} className="max-w-full" />}
     {media.kind === "video" && <video controls src={url} className="max-h-64 max-w-full rounded" preload="metadata" />}
     <a href={url} target="_blank" rel="noreferrer" className="text-xs underline">Download {media.filename}</a>
+  </div>;
+}
+
+type Place = { latitude?: number; longitude?: number; name?: string; address?: string; url?: string };
+
+// The OpenStreetMap tiles around a point, as a static map W x H pixels wide centred on it.
+const MAP_W = 280, MAP_H = 160, MAP_ZOOM = 15;
+function mapTiles(lat: number, lng: number) {
+  const world = 256 * 2 ** MAP_ZOOM, r = (lat * Math.PI) / 180;
+  const left = ((lng + 180) / 360) * world - MAP_W / 2;
+  const top = ((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2) * world - MAP_H / 2;
+  const tiles: { key: string; src: string; x: number; y: number }[] = [];
+  for (let tx = Math.floor(left / 256); tx * 256 < left + MAP_W; tx++)
+    for (let ty = Math.floor(top / 256); ty * 256 < top + MAP_H; ty++)
+      tiles.push({ key: `${tx}-${ty}`, src: `https://tile.openstreetmap.org/${MAP_ZOOM}/${tx}/${ty}.png`, x: tx * 256 - left, y: ty * 256 - top });
+  return tiles;
+}
+
+// A shared location: a map of the spot with the place, and a link out to Google Maps.
+function LocationCard({ location: { latitude: lat, longitude: lng, name, address, url } }: { location: Place }) {
+  if (typeof lat !== "number" || typeof lng !== "number") return <p className="m-0">Location unavailable</p>;
+  const open = `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`;
+  return <div className="-mx-1.5 -mt-1 flex w-[280px] max-w-full flex-col gap-2">
+    <a href={open} target="_blank" rel="noreferrer" aria-label="Open in Google Maps" className="relative block overflow-hidden rounded-[14px] bg-[var(--op-chip)]" style={{ height: MAP_H }}>
+      {mapTiles(lat, lng).map((t) => <img key={t.key} src={t.src} alt="" loading="lazy" draggable={false} className="absolute size-64 max-w-none" style={{ left: `calc(50% + ${t.x - MAP_W / 2}px)`, top: t.y }} />)}
+      <MapPin size={34} fill="#E2560F" strokeWidth={1.5} className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-full text-white drop-shadow-md" />
+      <span className="absolute right-0 bottom-0 rounded-tl-md bg-white/80 px-1 text-[9px] text-[#333]">© OpenStreetMap</span>
+    </a>
+    <div className="flex items-start gap-2 px-1.5">
+      <MapPin size={16} className="mt-0.5 flex-none opacity-80" />
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-[13.5px] font-semibold">{name || "Shared location"}</div>
+        <div className="text-xs opacity-75">{address || `${lat.toFixed(5)}, ${lng.toFixed(5)}`}</div>
+        {url && <a href={url} target="_blank" rel="noreferrer" className="block truncate text-xs underline opacity-75">{url}</a>}
+      </div>
+    </div>
+    <a href={open} target="_blank" rel="noreferrer" className="mx-1.5 flex min-h-8 items-center justify-center gap-1.5 rounded-full bg-black/15 text-xs font-semibold text-current no-underline hover:bg-black/25"><ExternalLink size={13} />Open in Google Maps</a>
   </div>;
 }
 
@@ -381,7 +418,7 @@ function Inbox() {
             <article className={m.media?.kind === "sticker" && m.media.state === "READY" ? "" : m.direction === "OUT" ? "rounded-[20px_20px_6px_20px] bg-[linear-gradient(150deg,#C8470B,var(--op-rust))] px-3.5 py-2.5 leading-[1.45] text-white" : "rounded-[20px_20px_20px_6px] bg-[var(--op-bubble)] px-3.5 py-2.5 leading-[1.45]"}>
               {m.quote && <blockquote className="m-0 mb-2 border-l-2 border-current/40 pl-2 text-xs opacity-80">{m.quote.text}</blockquote>}
               {m.content.reply_to && !m.quote && <p className="m-0 mb-1 text-xs opacity-75">Quoted reply</p>}
-              {!(m.media?.kind === "sticker" && m.media.state === "READY") && (m.content.text || m.media?.state !== "READY") && <p className="m-0 break-words whitespace-pre-wrap">{m.content.text || `[${m.content.type}]`}</p>}
+              {m.content.type === "location" && m.content.raw?.location ? <LocationCard location={m.content.raw.location as Place} /> : !(m.media?.kind === "sticker" && m.media.state === "READY") && (m.content.text || m.media?.state !== "READY") && <p className="m-0 break-words whitespace-pre-wrap">{m.content.text || `[${m.content.type}]`}</p>}
               {m.media && <Attachment media={m.media} />}
               {m.reaction?.emoji && <span className="mt-1 inline-block rounded-full border border-[var(--op-line)] bg-[var(--op-card)] px-2 py-0.5 text-sm">{m.reaction.emoji}</span>}
             </article>
