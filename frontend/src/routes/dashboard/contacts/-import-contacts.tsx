@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { API } from "@/lib/api";
 import { formatError } from "@/lib/api-error";
@@ -87,6 +87,16 @@ export function ImportContacts({ onDone, picked }: { onDone: (upload: { id: stri
     setError("");
   }
 
+  // The Contacts panel can close mid-import and still refresh its list when it ends; leaving a
+  // picked file's import means Cancel, so that one must not report back.
+  const cancelled = useRef(false);
+  useEffect(() => {
+    cancelled.current = false;
+    return () => {
+      cancelled.current = !!picked;
+    };
+  }, [picked]);
+
   useEffect(() => {
     if (picked) void pick(picked);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- read the given file once
@@ -134,7 +144,7 @@ export function ImportContacts({ onDone, picked }: { onDone: (upload: { id: stri
         file_name: file.name.slice(0, 255),
         mapping: JSON.stringify(mapping),
       });
-      while (upload.status === "IMPORTING") {
+      while (upload.status === "IMPORTING" && !cancelled.current) {
         setResult(
           `Importing ${file.name} in the background: ${upload.rows_done.toLocaleString()} of ` +
             `${upload.rows_total.toLocaleString()} rows saved. You can leave this page.`,
@@ -143,6 +153,7 @@ export function ImportContacts({ onDone, picked }: { onDone: (upload: { id: stri
         const poll = await fetch(`${API}/contacts/uploads/${upload.id}`, { credentials: "include" });
         if (poll.ok) upload = (await poll.json()).upload;
       }
+      if (cancelled.current) return;
       if (upload.status === "FAILED") {
         setResult("");
         // rows_total is only set once the whole file arrived.
