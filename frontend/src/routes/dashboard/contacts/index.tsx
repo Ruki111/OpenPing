@@ -5,6 +5,8 @@ import { API } from "@/lib/api";
 import { formatError } from "@/lib/api-error";
 import { toast } from "sonner";
 import { PageHeader, PlusDisc, Soon, card, outlineBtn, primaryBtn } from "@/components/op";
+import { CountryPicker } from "@/components/country-picker";
+import { COUNTRIES } from "@/lib/countries";
 import { ContactsTable } from "./-contacts-table";
 import { ImportContacts } from "./-import-contacts";
 
@@ -103,9 +105,11 @@ function ContactsPage() {
   );
 }
 
+const INDIA = COUNTRIES.find((c) => c.iso === "IN")!;
+
 function AddContact({ onAdded, onClose }: { onAdded: () => void; onClose: () => void }) {
   const [name, setName] = useState("");
-  const [countryCode, setCountryCode] = useState("");
+  const [country, setCountry] = useState(INDIA);
   const [number, setNumber] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -119,7 +123,7 @@ function AddContact({ onAdded, onClose }: { onAdded: () => void; onClose: () => 
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: name.trim(), phone: { country_code: countryCode.trim(), number: number.trim() } }),
+        body: JSON.stringify({ name: name.trim(), phone: { country_code: country.dial, number: number.trim() } }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(formatError(data.detail, "Could not add contact"));
@@ -141,10 +145,15 @@ function AddContact({ onAdded, onClose }: { onAdded: () => void; onClose: () => 
         Name
         <input required value={name} onChange={(e) => setName(e.target.value)} className={field} autoFocus />
       </label>
-      <label className="flex w-28 flex-col gap-1.5 text-[13px] font-medium">
-        Country code
-        <input required inputMode="numeric" placeholder="91" value={countryCode} onChange={(e) => setCountryCode(e.target.value)} className={field} />
-      </label>
+      <div className="w-32">
+        <CountryPicker
+          label="Country code"
+          selected={country}
+          onPick={setCountry}
+          input={`${field} w-full`}
+          show={(c) => <><span className="tabular-nums">+{c.dial}</span> <span className="text-[var(--op-muted)]">{c.iso}</span></>}
+        />
+      </div>
       <label className="flex min-w-[180px] flex-[2_1_180px] flex-col gap-1.5 text-[13px] font-medium">
         Phone number
         <input required inputMode="tel" value={number} onChange={(e) => setNumber(e.target.value)} className={field} />
