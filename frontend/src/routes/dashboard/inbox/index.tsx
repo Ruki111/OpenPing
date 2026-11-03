@@ -73,11 +73,11 @@ function withBroadcasts({ messages, broadcasts, before_seq }: Thread): (Message 
   }
   return [...items, ...shown];
 }
-// WhatsApp's ticks: one sent, two delivered, two blue read; a clock until Meta confirms.
+// WhatsApp's ticks: one sent, two delivered, two bright read; a clock until Meta confirms.
 function Delivery({ state }: { state: string | null }) {
   const label = state?.toLowerCase().replaceAll("_", " ") ?? "sending";
   const icon = state === "READ" ? <CheckCheck size={15} className="text-[var(--wa-read)]" />
-    : state === "DELIVERED" ? <CheckCheck size={15} />
+    : state === "DELIVERED" ? <CheckCheck size={15} className="opacity-70" />
     : state === "SENT" ? <Check size={15} />
     : state === "FAILED" || state === "UNKNOWN" ? <CircleAlert size={13} className="text-amber-600 dark:text-amber-400" />
     : <Clock size={12} />;
@@ -446,9 +446,9 @@ function Inbox() {
             {x.can_reply && <span className="absolute right-0 bottom-0 size-3 rounded-full border-2 border-[var(--op-card)] bg-[#22A04B] box-content" />}
           </span>
           <span className="flex min-w-0 flex-1 flex-col gap-[3px]">
-            <span className="flex justify-between gap-2"><span className={`truncate text-sm ${x.unread_count ? "font-bold" : "font-semibold"}`}>{label}</span><span className={`flex-none text-xs ${x.unread_count ? "font-semibold text-[#00A884]" : "text-[var(--op-muted)]"}`}>{when(x.last_activity_at)}</span></span>
+            <span className="flex justify-between gap-2"><span className={`truncate text-sm ${x.unread_count ? "font-bold" : "font-semibold"}`}>{label}</span><span className={`flex-none text-xs ${x.unread_count ? "font-semibold text-[#C2410C]" : "text-[var(--op-muted)]"}`}>{when(x.last_activity_at)}</span></span>
             <span className="flex items-center justify-between gap-2"><span className={`truncate text-[13px] ${x.unread_count ? "font-medium text-[var(--op-ink)]" : "text-[var(--op-muted)]"}`}>{x.content_unavailable ? "History temporarily unavailable" : x.preview || (x.phone ? `+${x.phone}` : "Reply unavailable for this identity")}</span>
-              {x.unread_count > 0 && <span className="flex h-5 min-w-5 flex-none items-center justify-center rounded-full bg-[#00A884] px-1.5 text-[11px] font-bold text-white">{x.unread_count}</span>}</span>
+              {x.unread_count > 0 && <span className="flex h-5 min-w-5 flex-none items-center justify-center rounded-full bg-[#C2410C] px-1.5 text-[11px] font-bold text-white">{x.unread_count}</span>}</span>
           </span>
         </button>; })}
         {!conversations.length && !listError && <p className="p-6 text-center text-sm text-[var(--op-muted)]">{onlyUnread ? "No unread conversations." : "No conversations yet. Incoming messages will appear here."}</p>}
@@ -456,7 +456,7 @@ function Inbox() {
       </div>
     </section>
 
-    <section aria-label={c ? `Conversation with ${name}` : "Conversation"} className={`${panel} op-wa ${selected ? "flex" : "hidden lg:flex"} flex-1`}>
+    <section aria-label={c ? `Conversation with ${name}` : "Conversation"} className={`${panel} op-wa op-chat ${selected ? "flex" : "hidden lg:flex"} flex-1`}>
       {!selected ? <div className="m-auto flex max-w-xs flex-col items-center gap-3 p-6 text-center">
         <span className="flex size-16 items-center justify-center rounded-full bg-[var(--op-peach-2)] shadow-[inset_0_0_0_1px_var(--op-peach-line)]"><MessageCircle className="size-7 text-[#C2410C]" /></span>
         <h2 className="op-display m-0 text-xl font-semibold tracking-[-0.02em]">{conversations.reduce((n, x) => n + x.unread_count, 0) ? `${conversations.reduce((n, x) => n + x.unread_count, 0)} unread ${conversations.reduce((n, x) => n + x.unread_count, 0) === 1 ? "message" : "messages"}` : "You're all caught up"}</h2>
@@ -559,7 +559,7 @@ function Stamp({ at, state }: { at: string; state?: string | null }) {
   </span>;
 }
 
-const bubble = (out: boolean, first: boolean) => `relative min-w-[72px] rounded-lg text-[14.2px] leading-[19px] text-[var(--wa-ink)] shadow-[0_1px_0.5px_rgba(11,20,26,0.13)] ${out ? "bg-[var(--wa-out)]" : "bg-[var(--wa-bubble)]"} ${!first ? "" : out ? "op-tail-out rounded-tr-none" : "op-tail-in rounded-tl-none"}`;
+const bubble = (out: boolean, first: boolean) => `relative min-w-[72px] rounded-lg text-[14.2px] leading-[19px] text-[var(--wa-ink)] shadow-[0_1px_0.5px_rgba(11,20,26,0.13)] ${out ? "op-bubble-out bg-[var(--wa-out)]" : "bg-[var(--wa-bubble)]"} ${!first ? "" : out ? "op-tail-out rounded-tr-none" : "op-tail-in rounded-tl-none"}`;
 
 // The time sits inside the bubble: tucked after the last line of text, or over a picture, or under a card.
 function Bubble({ m, first }: { m: Message; first: boolean }) {
