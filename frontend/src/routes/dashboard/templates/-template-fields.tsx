@@ -96,7 +96,7 @@ function MediaSample({ format, handle, onHandle }: { format: string; handle: str
       <div className="op-soon flex items-center gap-3 rounded-[14px] px-3.5 py-3">
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="text-[13px] font-semibold">Sample {format.toLowerCase()}</span>
-          <span className={hintCls}>Meta needs a sample to review. You can use a different one each time you send.</span>
+          <span className={hintCls}>{handle ? "Sample added." : "Meta needs a sample to review."} You can use a different one each time you send.</span>
         </span>
         <input
           ref={input}
@@ -119,10 +119,6 @@ function MediaSample({ format, handle, onHandle }: { format: string; handle: str
         </button>
       </div>
       {error && <span role="alert" className="text-xs text-[var(--op-bad)]">{error}</span>}
-      <details className="text-xs text-[var(--op-muted)]">
-        <summary className="cursor-pointer">Paste a sample handle instead</summary>
-        <input value={handle} onChange={(e) => onHandle(e.target.value)} placeholder="e.g. 4:aW1hZ2U..." aria-label="Sample handle" className={`${fieldSlim} mt-1.5 font-mono text-[13px]`} />
-      </details>
     </div>
   );
 }
