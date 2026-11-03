@@ -1,6 +1,7 @@
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
-import { ArrowDown, Check, CheckCheck, LoaderCircle, MessageCircle, Paperclip, Reply, Search, Send, X } from "lucide-react";
+import { ArrowDown, Check, CheckCheck, ChevronDown, Clock, FileText, LoaderCircle, MessageCircle, Paperclip, Reply, Search, Send, X } from "lucide-react";
+import { Popover } from "radix-ui";
 import { API } from "@/lib/api";
 import { connectInboxLive, type InboxLiveState } from "@/lib/inbox-live";
 import type { TemplateComponents } from "@/lib/template-preview";
@@ -456,34 +457,86 @@ function missingValues(t: Template, v: Values) {
   ];
 }
 
+const CATEGORY_CHIP: Record<string, string> = {
+  MARKETING: "bg-[var(--op-peach)] text-[var(--op-rust)]",
+  UTILITY: "bg-[var(--op-ok-bg)] text-[var(--op-ok)]",
+};
+const pretty = (name: string) => name.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
+
+function CategoryChip({ category }: { category: string }) {
+  return <span className={`flex-none rounded-full px-2 py-px text-[11px] font-semibold ${CATEGORY_CHIP[category] ?? "bg-[var(--op-chip)] text-[var(--op-muted)]"}`}>{category.charAt(0) + category.slice(1).toLowerCase()}</span>;
+}
+
 function TemplatePicker({ templates, template, values, disabled, required, onPick, onChange, onClose }: {
   templates: Template[]; template?: Template; values: Values; disabled: boolean; required: boolean;
   onPick: (id: string) => void; onChange: (section: keyof Values, key: string, value: string) => void; onClose: () => void;
 }) {
-  const field = "min-h-9 w-full rounded-xl border border-[var(--op-line-3)] bg-[var(--op-card)] px-3 text-[13px] outline-none focus:border-[#E8A57E] focus:shadow-[0_0_0_4px_rgba(226,86,15,0.12)]";
-  const inputs: { section: keyof Values; key: string; label: string }[] = template ? [
-    ...template.variables.header.tokens.map((k) => ({ section: "header" as const, key: k, label: `Header {{${k}}}` })),
-    ...template.variables.body.tokens.map((k) => ({ section: "body" as const, key: k, label: `{{${k}}}` })),
-    ...template.variables.buttons.map((b) => ({ section: "buttons" as const, key: String(b.index), label: b.label || `Button ${b.index + 1}` })),
+  const [open, setOpen] = useState(!template && !required); // opened by hand from the composer: show the list straight away
+  const [query, setQuery] = useState("");
+  const field = "min-h-9 w-full rounded-xl border border-[var(--op-line-3)] bg-[var(--op-card)] px-3 text-[13px] text-[var(--op-ink)] outline-none placeholder:text-[var(--op-muted-2)] focus:border-[#E8A57E] focus:shadow-[0_0_0_4px_rgba(226,86,15,0.12)]";
+  const inputs: { section: keyof Values; key: string; label: string; hint: string }[] = template ? [
+    ...template.variables.header.tokens.map((k) => ({ section: "header" as const, key: k, label: /^\d+$/.test(k) ? `Header value ${k}` : pretty(k), hint: `{{${k}}} in the header` })),
+    ...template.variables.body.tokens.map((k) => ({ section: "body" as const, key: k, label: /^\d+$/.test(k) ? `Value ${k}` : pretty(k), hint: `{{${k}}} in the message` })),
+    ...template.variables.buttons.map((b) => ({ section: "buttons" as const, key: String(b.index), label: b.label || `Button ${b.index + 1}`, hint: "Button value" })),
   ] : [];
-  return <div className="flex flex-col gap-3 rounded-2xl bg-[var(--op-peach-3)] p-3 shadow-[inset_0_0_0_1px_var(--op-peach-line-2)]">
+  const q = query.trim().toLowerCase();
+  const shown = q ? templates.filter((t) => t.name.toLowerCase().includes(q) || pretty(t.name).toLowerCase().includes(q) || t.category.toLowerCase().includes(q)) : templates;
+
+  return <div className="flex flex-col gap-3 rounded-2xl border border-[var(--op-line-3)] bg-[var(--op-panel)] p-3">
     <div className="flex items-center gap-2">
-      <select aria-label="Approved template" value={template ? String(template.id) : ""} disabled={disabled} onChange={(e) => onPick(e.target.value)} className={`${field} flex-1`}>
-        <option value="">{templates.length ? "Choose an approved template…" : "No approved templates yet"}</option>
-        {templates.map((t) => {
-          const blocked = !t.sendable || t.variables.header.media || t.variables.header.location;
-          return <option key={t.id} value={t.id} disabled={blocked}>{t.name} · {t.language} · {t.category.toLowerCase()}{blocked ? " (send from Campaigns)" : ""}</option>;
-        })}
-      </select>
-      {!required && <button type="button" onClick={onClose} aria-label="Back to a plain reply" className="flex size-9 flex-none cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-[var(--op-muted)] hover:bg-[var(--op-card)]"><X size={16} /></button>}
+      <Popover.Root open={open && !disabled} onOpenChange={(next) => { setOpen(next); setQuery(""); }}>
+        <Popover.Trigger disabled={disabled} aria-label="Approved template" className="flex min-h-12 min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-xl border border-[var(--op-line-3)] bg-[var(--op-card)] px-3 py-2 text-left hover:border-[#E8A57E] disabled:cursor-default">
+          <span className="flex size-8 flex-none items-center justify-center rounded-lg bg-[var(--op-peach)] text-[var(--op-rust)]"><FileText size={16} /></span>
+          {template ? <span className="flex min-w-0 flex-1 flex-col">
+            <span className="truncate text-[13.5px] font-semibold text-[var(--op-ink)]">{pretty(template.name)}</span>
+            <span className="flex items-center gap-1.5 text-[11.5px] text-[var(--op-muted)]"><CategoryChip category={template.category} />{template.language}</span>
+          </span> : <span className="flex-1 text-[13.5px] text-[var(--op-muted)]">{templates.length ? "Choose an approved template" : "No approved templates yet"}</span>}
+          <ChevronDown size={16} className="flex-none text-[var(--op-muted)]" />
+        </Popover.Trigger>
+        <Popover.Portal>
+          <Popover.Content align="start" side="top" sideOffset={8} collisionPadding={12}
+            className="op-app z-50 flex max-h-[min(420px,var(--radix-popover-content-available-height))] w-(--radix-popover-trigger-width) min-w-80 flex-col overflow-hidden rounded-2xl border border-[var(--op-line-3)] bg-[var(--op-card)] text-[var(--op-ink)] shadow-[0_18px_40px_rgba(0,0,0,0.28)]">
+            <div className="flex items-center gap-2 border-b border-[var(--op-line-2)] px-3">
+              <Search size={15} className="flex-none text-[var(--op-muted)]" />
+              <input autoFocus value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search templates" aria-label="Search templates" className="h-11 w-full bg-transparent text-[13px] outline-none placeholder:text-[var(--op-muted)]" />
+            </div>
+            <ul role="listbox" aria-label="Approved templates" className="m-0 flex list-none flex-col gap-0.5 overflow-y-auto p-1.5">
+              {shown.map((t) => {
+                const blocked = !t.sendable || t.variables.header.media || t.variables.header.location;
+                const on = t.id === template?.id;
+                return <li key={t.id} role="option" aria-selected={on} aria-disabled={blocked}>
+                  <button type="button" disabled={blocked} onClick={() => { onPick(String(t.id)); setOpen(false); }}
+                    className={`flex w-full cursor-pointer flex-col gap-1 rounded-xl border-0 px-3 py-2.5 text-left disabled:cursor-not-allowed disabled:opacity-50 ${on ? "bg-[var(--op-peach-2)] shadow-[inset_0_0_0_1px_var(--op-peach-line)]" : "bg-transparent hover:bg-[var(--op-chip)]"}`}>
+                    <span className="flex items-center gap-2">
+                      <span className="min-w-0 flex-1 truncate text-[13px] font-semibold">{pretty(t.name)}</span>
+                      <CategoryChip category={t.category} />
+                      <span className="flex-none text-[11px] text-[var(--op-muted)]">{t.language}</span>
+                      {on && <Check size={14} className="flex-none text-[var(--op-rust)]" />}
+                    </span>
+                    <span className="line-clamp-1 text-[12px] text-[var(--op-muted)]">{blocked ? (t.sendable ? "Has a media or location header: send it from Campaigns" : t.reason ?? "Not sendable yet") : t.components?.body?.text ?? "No body text"}</span>
+                  </button>
+                </li>;
+              })}
+              {!shown.length && <li className="px-3 py-6 text-center text-[13px] text-[var(--op-muted)]">{templates.length ? "No templates match" : "Create and get a template approved first"}</li>}
+            </ul>
+          </Popover.Content>
+        </Popover.Portal>
+      </Popover.Root>
+      {!required && <button type="button" onClick={onClose} aria-label="Back to a plain reply" className="flex size-9 flex-none cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-[var(--op-muted)] hover:bg-[var(--op-chip)]"><X size={16} /></button>}
     </div>
-    {required && !template && <p className="m-0 text-xs text-[var(--op-warn)]">Their last message was over 24 hours ago, so WhatsApp only allows an approved template.</p>}
-    {template && <>
-      <TemplatePreview components={template.components} values={{ header: values.header, body: values.body }} />
-      {inputs.length > 0 && <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-        {inputs.map((x) => <label key={`${x.section}-${x.key}`} className="flex flex-col gap-1 text-xs font-medium text-[var(--op-ink-3)]">{x.label}<input value={values[x.section][x.key] ?? ""} disabled={disabled} onChange={(e) => onChange(x.section, x.key, e.target.value)} className={field} /></label>)}
+    {required && !template && <p className="m-0 flex items-center gap-2 rounded-xl bg-[var(--op-warn-bg)] px-3 py-2 text-xs text-[var(--op-warn)] shadow-[inset_0_0_0_1px_var(--op-warn-line)]"><Clock size={14} className="flex-none" />Their last message was over 24 hours ago, so WhatsApp only allows an approved template.</p>}
+    {template && <div className={`grid gap-3 ${inputs.length ? "md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]" : ""}`}>
+      <div className="max-h-64 overflow-y-auto rounded-2xl">
+        <TemplatePreview components={template.components} values={{ header: values.header, body: values.body }} />
+      </div>
+      {inputs.length > 0 && <div className="flex flex-col gap-2.5">
+        <p className="m-0 text-[12px] font-semibold text-[var(--op-ink-3)]">Fill in the values</p>
+        {inputs.map((x) => <label key={`${x.section}-${x.key}`} className="flex flex-col gap-1 text-[12px] font-medium text-[var(--op-ink-2)]">
+          {x.label}
+          <input value={values[x.section][x.key] ?? ""} placeholder={x.hint} disabled={disabled} onChange={(e) => onChange(x.section, x.key, e.target.value)} className={field} />
+        </label>)}
       </div>}
-    </>}
+    </div>}
   </div>;
 }
 
