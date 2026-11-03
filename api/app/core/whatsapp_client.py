@@ -53,24 +53,8 @@ async def upload_message_media(*, client: httpx.AsyncClient | None = None, **fil
     return await connect(client=client).upload_message_media(**file)
 
 
-async def upload_template_sample(*, file_name: str, file_type: str, content: bytes) -> str:
-    # ponytail: openping-whatsapp 0.2.0 strips the session's ?sig= and hides this edge's error;
-    # go back to the SDK's upload_template_sample once 0.2.1 is released and required.
-    wa = connect()
-    session = await wa.request("POST", f"{await wa.app_id()}/uploads", params={
-        "file_name": file_name, "file_length": len(content), "file_type": file_type})
-    response = await wa._send("POST", f"{wa.base_url}/{session.get('id')}", auth="OAuth",
-                              headers={"file_offset": "0"}, content=content,
-                              timeout=httpx.Timeout(120.0))
-    try:
-        payload = response.json()
-    except ValueError:
-        payload = {}
-    payload = payload if isinstance(payload, dict) else {}
-    if handle := payload.get("h"):
-        return handle
-    message = (payload.get("debug_info") or {}).get("message") or "Meta returned no media handle"
-    raise MetaApiError(response.status_code, {"error": {"message": message}}, retryable=False)
+async def upload_template_sample(**file) -> str:
+    return await connect().upload_template_sample(**file)
 
 
 async def send_template_message(*, marketing: bool = False, client: httpx.AsyncClient | None = None,
