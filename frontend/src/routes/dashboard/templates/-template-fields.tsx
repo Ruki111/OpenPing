@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { API } from "@/lib/api";
+import { samplePreviews } from "@/lib/template-preview";
 import {
   BUTTON_TYPE_LIMITS,
   type ButtonType,
@@ -82,6 +83,7 @@ function MediaSample({ format, handle, onHandle }: { format: string; handle: str
         const detail = data?.detail;
         throw new Error(typeof detail === "string" ? detail : (detail?.message ?? "Upload failed"));
       }
+      if (file.type.startsWith("image/")) samplePreviews.set(data.handle, URL.createObjectURL(file));
       onHandle(data.handle);
       toast.success(`Sample added: ${file.name}`);
     } catch (e) {

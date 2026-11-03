@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { parseInline, previewModel, visibleButtons } from '../src/lib/template-preview.ts';
+import { parseInline, previewModel, samplePreviews, visibleButtons } from '../src/lib/template-preview.ts';
 
 const t = (text) => ({ kind: 'text', text });
 const v = (token, extra = {}) => ({ kind: 'var', token, ...extra });
@@ -75,6 +75,8 @@ test('more than three buttons collapse to two and "See all options"', () => {
 
 test('media headers use a viewable sample or sent URL, never an upload handle', () => {
   assert.deepEqual(previewModel({ header: { format: 'IMAGE', example: '4::aW1hZ2U=' } }).header, { kind: 'media', format: 'IMAGE', url: undefined, name: undefined });
+  samplePreviews.set('4::picked', 'blob:picked');
+  assert.equal(previewModel({ header: { format: 'IMAGE', example: '4::picked' } }).header.url, 'blob:picked');
   assert.equal(previewModel({ header: { format: 'IMAGE', example: 'https://cdn/x.jpg' } }).header.url, 'https://cdn/x.jpg');
   assert.equal(previewModel({ header: { format: 'IMAGE', example: 'https://cdn/x.jpg' } }, { values: { media: { url: ' https://me/y.png ' } } }).header.url, 'https://me/y.png');
   assert.equal(previewModel({ header: { format: 'IMAGE' } }, { values: { media: { url: 'javascript:alert(1)' } } }).header.url, undefined);
