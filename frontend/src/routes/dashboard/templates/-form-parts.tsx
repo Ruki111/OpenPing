@@ -1,3 +1,5 @@
+import { useState } from "react";
+
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 
 // Building blocks for the template builder, drawn from the "New template" design.
@@ -12,16 +14,13 @@ export const fieldWarn = `${fieldCore} border-[var(--op-warn-line)]`;
 export const labelCls = "text-sm leading-none font-medium";
 export const hintCls = "text-xs text-[var(--op-muted)]";
 
-export function Section({ n, title, sub, optional, children }: { n: number; title: string; sub?: string; optional?: boolean; children: React.ReactNode }) {
+export function Section({ n, title, sub, children }: { n: number; title: string; sub?: string; children: React.ReactNode }) {
   return (
     <section aria-label={title}>
       <Card>
         <CardHeader>
           <CardTitle className="op-step" data-step={n}>
-            <span>
-              {title}
-              {optional && <span className="text-[13px] font-normal text-[var(--op-muted)]"> optional</span>}
-            </span>
+            <span>{title}</span>
           </CardTitle>
           {sub && <CardDescription>{sub}</CardDescription>}
         </CardHeader>
@@ -52,9 +51,9 @@ export function Chip({ on, disabled, onClick, children, role = "radio" }: { on?:
 }
 
 /** Rounded track with one selected option, like the design's category and preview switches. */
-export function Segmented<T extends string>({ label, value, options, onChange, grid = false, compact = false }: { label: string; value: T; options: { id: T; label: string; off?: boolean }[]; onChange: (id: T) => void; grid?: boolean; compact?: boolean }) {
+export function Segmented<T extends string>({ label, value, options, onChange, grid = false }: { label: string; value: T; options: { id: T; label: string; off?: boolean }[]; onChange: (id: T) => void; grid?: boolean }) {
   return (
-    <div role="radiogroup" aria-label={label} className={`rounded-full bg-[var(--op-field)] p-[3px] shadow-[inset_0_1px_2px_rgba(20,20,20,0.06)] ${grid ? "grid grid-cols-3" : "flex"}`}>
+    <div role="radiogroup" aria-label={label} className={`rounded-full bg-[var(--op-field)] p-[3px] shadow-[inset_0_1px_2px_rgba(20,20,20,0.06)] ${grid ? "grid auto-cols-fr grid-flow-col" : "flex"}`}>
       {options.map((o) => (
         <button
           key={o.id}
@@ -63,12 +62,31 @@ export function Segmented<T extends string>({ label, value, options, onChange, g
           aria-checked={value === o.id}
           disabled={o.off}
           onClick={() => onChange(o.id)}
-          className={`cursor-pointer rounded-full border-0 font-medium ${compact ? "min-h-7 px-2.5 text-xs" : "min-h-8 px-2 text-sm"} disabled:cursor-not-allowed disabled:text-[var(--op-muted-2)] ${value === o.id ? "bg-[var(--op-card)] text-[var(--op-ink)] shadow-[0_1px_2px_rgba(20,20,20,0.12)]" : "bg-transparent text-[var(--op-ink)]"}`}
+          className={`cursor-pointer rounded-full border-0 min-h-8 px-2 text-sm font-medium disabled:cursor-not-allowed disabled:text-[var(--op-muted-2)] ${value === o.id ? "bg-[var(--op-card)] text-[var(--op-ink)] shadow-[0_1px_2px_rgba(20,20,20,0.12)]" : "bg-transparent text-[var(--op-ink)]"}`}
         >
           {o.label}
         </button>
       ))}
     </div>
+  );
+}
+
+/** A closed row that opens on click. Stays open once it holds something, so nothing filled in is ever hidden. */
+export function Extra({ title, hint, filled = false, children }: { title: string; hint?: string; filled?: boolean; children: React.ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details open={open || filled} onToggle={(e) => setOpen(e.currentTarget.open)} className="group rounded-xl border border-[var(--op-line)]">
+      <summary className="flex cursor-pointer list-none items-center gap-2.5 px-3.5 py-3 [&::-webkit-details-marker]:hidden">
+        <span className="flex size-5 flex-none items-center justify-center text-[#C2410C] transition-transform group-open:rotate-45">
+          <Icon d="M12 5v14M5 12h14" size={16} />
+        </span>
+        <span className="min-w-0">
+          <span className="block text-sm font-medium">{title}</span>
+          {hint && <span className={`block ${hintCls}`}>{hint}</span>}
+        </span>
+      </summary>
+      <div className="flex flex-col gap-4 px-3.5 pb-3.5">{children}</div>
+    </details>
   );
 }
 

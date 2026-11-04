@@ -154,12 +154,12 @@ export function HeaderFields() {
               onClick={() => s.setHeaderText(`${s.headerText}${s.headerText ? " " : ""}${nextVariable(s.headerText, s.parameterFormat)}`)}
               className={smallChip}
             >
-              + Add a variable
+              + Add a personal detail
             </button>
             <span className={hintCls}>{s.headerText.length} / 60</span>
           </div>
           {tokens.length > 0 && (
-            <input value={s.headerExample} onChange={(e) => s.setHeaderExample(e.target.value)} placeholder="Example for the header variable" aria-label="Header example" className={s.headerExample.trim() ? field : fieldWarn} />
+            <input value={s.headerExample} onChange={(e) => s.setHeaderExample(e.target.value)} placeholder="Example for this detail" aria-label="Header example" className={s.headerExample.trim() ? field : fieldWarn} />
           )}
         </div>
       )}
@@ -187,7 +187,7 @@ export function BodyFields() {
             onClick={() => s.setBodyText(`${s.bodyText.replace(/\s*$/, "")}${s.bodyText.trim() ? " " : ""}${nextVariable(s.bodyText, s.parameterFormat)}`)}
             className={smallChip}
           >
-            + Add a variable
+            + Add a personal detail
           </button>
         </div>
         <textarea
@@ -200,7 +200,7 @@ export function BodyFields() {
           className={`${field} resize-y leading-normal`}
         />
         <span className={`flex justify-between gap-3 ${hintCls}`}>
-          <span>Variables like {named ? "{{first_name}}" : "{{1}}"} get filled in for each person. Use *bold* and _italic_.</span>
+          <span>{named ? "{{first_name}}" : "{{1}}"} is swapped for each person's details, like their name. Use *bold* and _italic_.</span>
           <span className={`flex-none ${s.bodyText.length > max * 0.95 ? "text-[var(--op-bad)]" : ""}`}>{s.bodyText.length.toLocaleString()} / {max.toLocaleString()}</span>
         </span>
       </div>
@@ -208,7 +208,7 @@ export function BodyFields() {
       {tokens.length > 0 && (
         <Well>
           <span className="text-sm font-medium">
-            Examples for Meta&apos;s review <span className="font-normal text-[var(--op-muted)]">· required</span>
+            Give an example for each detail <span className="font-normal text-[var(--op-muted)]">· Meta needs this to approve it</span>
           </span>
           {tokens.map((token, index) => {
             const value = s.bodyExamples[index] ?? "";
@@ -219,8 +219,7 @@ export function BodyFields() {
               </label>
             );
           })}
-          <span className={hintCls}>Use realistic examples. Meta rejects templates with missing or placeholder examples.</span>
-        </Well>
+                  </Well>
       )}
     </>
   );
@@ -303,7 +302,7 @@ export function ButtonFields({ allowed }: { allowed: ButtonType[] }) {
           const full = count >= BUTTON_TYPE_LIMITS[type] || s.buttons.length >= 10;
           return (
             <Chip key={type} role="button" disabled={full} onClick={() => s.addButton(type)}>
-              + {BUTTON_LABELS[type]} <span className="font-medium text-[var(--op-muted-2)]">{count}/{BUTTON_TYPE_LIMITS[type]}</span>
+              + {BUTTON_LABELS[type]}
             </Chip>
           );
         })}

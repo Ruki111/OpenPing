@@ -52,11 +52,11 @@ export function templateChecks(s: State, nameTaken: boolean): Check[] {
 
   checks.push(
     { ok: body.length > 0, label: "Message is written", why: "Write the message people will read." },
-    { ok: missing.length === 0, label: "Every variable has an example", why: `Add an example for ${braced(missing)}.` },
+    { ok: missing.length === 0, label: "Every variable has an example", why: `Give an example for ${braced(missing)}.` },
     {
       ok: !(body && (STARTS_WITH_VARIABLE.test(body) || ENDS_WITH_VARIABLE.test(body))),
       label: "Doesn't start or end with a variable",
-      why: "Meta rejects this. Add words before or after it.",
+      why: "Your message can't start or end with a personal detail. Add words before or after it.",
     },
   );
   if (s.parameterFormat === "POSITIONAL") {

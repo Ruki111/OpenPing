@@ -108,8 +108,7 @@ function NewTemplatePage() {
       ) : (
         <TemplateForm
           title="New template"
-          badge={<span className="rounded-md bg-[var(--op-chip)] px-[9px] py-[3px] text-xs font-semibold text-[var(--op-ink-3)] shadow-[inset_0_0_0_1px_var(--op-line-4)]">Not submitted</span>}
-          subtitle="Write it, check the preview, then send it to Meta. Approval usually takes minutes."
+          subtitle="Name it, write your message, then send it to Meta for approval."
           submitLabel="Submit to Meta"
           saving={saving}
           error={error}

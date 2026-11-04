@@ -1,5 +1,4 @@
 import { Link } from "@tanstack/react-router";
-import { useState } from "react";
 
 import { BackHeader, BackIcon, backBtn, card } from "@/components/op";
 import { Button } from "@/components/ui/button";
@@ -15,7 +14,7 @@ import {
   variableTokens,
 } from "@/stores/template-builder";
 
-import { Icon, Note, Section, Segmented, Required, field, hintCls, labelCls } from "./-form-parts";
+import { Extra, Icon, Note, Section, Segmented, Required, field, hintCls, labelCls } from "./-form-parts";
 import { LANGUAGES, languageLabel } from "./-template-meta";
 import { templateChecks } from "./-template-checks";
 import {
@@ -40,15 +39,9 @@ const KINDS: { type: TemplateType; label: string; sub: string; icon: string; not
 ];
 
 const CATEGORIES: { id: TemplateCategory; label: string; hint: string }[] = [
-  { id: "MARKETING", label: "Marketing", hint: "Offers, news and reminders to come back. Costs the most per message." },
-  { id: "UTILITY", label: "Utility", hint: "Updates about something they did, like an order or booking. Cheaper, and sent faster." },
-  { id: "AUTHENTICATION", label: "Authentication", hint: "One-time codes only. Picked for you by this kind of message." },
-];
-
-const NEXT_STEPS = [
-  "Meta reviews it, usually within minutes. Sometimes it takes a few hours.",
-  "You'll see it's approved or rejected on the Templates page. If it's rejected, we explain why in plain words.",
-  "Once approved, pick it in a campaign or an automation.",
+  { id: "MARKETING", label: "Marketing", hint: "Offers, news and reminders to come back." },
+  { id: "UTILITY", label: "Utility", hint: "Updates about something they did, like an order or booking." },
+  { id: "AUTHENTICATION", label: "Authentication", hint: "One-time codes only." },
 ];
 
 export interface TemplateFormProps {
@@ -69,7 +62,6 @@ export interface TemplateFormProps {
 
 export function TemplateForm({ title, subtitle, badge, submitLabel, saving, error, lockIdentity = false, notice, takenNames, onSubmit }: TemplateFormProps) {
   const s = useTemplateBuilder();
-  const [showExamples, setShowExamples] = useState(true);
   const rules = TYPE_RULES[s.templateType];
   const isAuth = s.templateType === "AUTHENTICATION";
 
@@ -79,16 +71,15 @@ export function TemplateForm({ title, subtitle, badge, submitLabel, saving, erro
   const failing = checks.filter((c) => !c.ok);
   const ready = failing.length === 0 && !saving;
   const kind = KINDS.find((k) => k.type === s.templateType);
+  const categories = CATEGORIES.filter((c) => rules.categories.includes(c.id));
   const languages = LANGUAGES.includes(s.language) ? LANGUAGES : [s.language, ...LANGUAGES];
 
   const payload = s.buildPayload() as Omit<TemplateComponents, "type"> & { template_type: TemplateType };
   const headerToken = s.headerFormat === "TEXT" ? variableTokens(s.headerText)[0] : undefined;
-  const values: PreviewValues | undefined = showExamples
-    ? {
-        header: headerToken ? { [headerToken]: s.headerExample } : undefined,
-        body: isAuth ? { "1": "482913" } : Object.fromEntries(variableTokens(s.bodyText).map((token, i) => [token, s.bodyExamples[i] ?? ""])),
-      }
-    : undefined;
+  const values: PreviewValues = {
+    header: headerToken ? { [headerToken]: s.headerExample } : undefined,
+    body: isAuth ? { "1": "482913" } : Object.fromEntries(variableTokens(s.bodyText).map((token, i) => [token, s.bodyExamples[i] ?? ""])),
+  };
 
   return (
     <>
@@ -108,33 +99,7 @@ export function TemplateForm({ title, subtitle, badge, submitLabel, saving, erro
 
       <div className="grid items-start gap-4 lg:grid-cols-[1fr_340px]">
         <div className="flex min-w-0 flex-col gap-4">
-          <Section n={1} title="What kind of message?" sub="Most messages are Standard. Pick another kind only if you need what it does.">
-            <div role="radiogroup" aria-label="Kind of message" className="grid min-w-0 gap-2 sm:grid-cols-2">
-              {KINDS.map((k) => {
-                const on = s.templateType === k.type;
-                return (
-                  <button
-                    key={k.type}
-                    type="button"
-                    role="radio"
-                    aria-checked={on}
-                    onClick={() => s.setTemplateType(k.type)}
-                    className={`flex cursor-pointer items-center gap-3 rounded-2xl border p-3.5 text-left ${on ? "border-[#C2410C] bg-[var(--op-peach-2)] shadow-[0_0_0_3px_rgba(226,86,15,0.12)]" : "border-[var(--op-line)] bg-[var(--op-card)] hover:border-[var(--op-line-3)]"}`}
-                  >
-                    <span className={`flex size-9 flex-none items-center justify-center rounded-xl ${on ? "bg-[#C2410C] text-white" : "bg-[var(--op-peach)] text-[#C2410C]"}`}>
-                      <Icon d={k.icon} size={17} width={1.8} />
-                    </span>
-                    <span className="min-w-0">
-                      <span className="block text-[14px] font-semibold text-[var(--op-ink)]">{k.label}</span>
-                      <span className="block text-[12px] text-[var(--op-muted)]">{k.sub}</span>
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </Section>
-
-          <Section n={2} title="Basics">
+          <Section n={1} title="Name it">
             <label className="flex flex-col gap-1.5">
               <span className={labelCls}>Name <Required /></span>
               <input
@@ -149,66 +114,84 @@ export function TemplateForm({ title, subtitle, badge, submitLabel, saving, erro
                 {lockIdentity
                   ? "Fixed once the template exists. Save it under a new name to change it."
                   : !clean
-                    ? "Only lowercase letters, numbers and underscores. We'll convert it for you."
+                    ? "Only your team sees this. People who get the message don't."
                     : taken
                       ? `${clean} is already used. Pick another name.`
                       : `Saved as ${clean}. You can't change it after you submit.`}
               </span>
             </label>
 
-            <div className="flex flex-col gap-1.5">
-              <span className={labelCls}>Category</span>
-              <Segmented
-                grid
-                label="Category"
-                value={s.category}
-                onChange={s.setCategory}
-                options={CATEGORIES.map((c) => ({ id: c.id, label: c.label, off: !rules.categories.includes(c.id) }))}
-              />
-              <span className={hintCls}>{CATEGORIES.find((c) => c.id === s.category)?.hint} Meta can recategorize a template after approval; the list follows it.</span>
-            </div>
+            {categories.length > 1 && (
+              <div className="flex flex-col gap-1.5">
+                <span className={labelCls}>What is it for?</span>
+                <Segmented
+                  grid
+                  label="What is it for?"
+                  value={s.category}
+                  onChange={s.setCategory}
+                  options={categories.map((c) => ({ id: c.id, label: c.label }))}
+                />
+                <span className={hintCls}>{categories.find((c) => c.id === s.category)?.hint}</span>
+              </div>
+            )}
 
-            <label className="flex max-w-sm flex-col gap-1.5">
-              <span className={labelCls}>Language</span>
-              <input
-                list="template-languages"
-                value={s.language}
-                disabled={lockIdentity}
-                onChange={(e) => s.setLanguage(e.target.value.trim())}
-                placeholder="e.g. en_US"
-                spellCheck={false}
-                autoComplete="off"
-                className={`${field} disabled:opacity-60`}
-              />
-              <datalist id="template-languages">
-                {languages.map((code) => (
-                  <option key={code} value={code}>{languageLabel(code, true)}</option>
-                ))}
-              </datalist>
-              <span className={hintCls}>
-                {lockIdentity
-                  ? "Fixed once the template exists."
-                  : "Pick a common one, or type any Meta language code — for example nl, th, vi or es_MX."}
-              </span>
-            </label>
+            <Extra title="More options" hint={`${kind?.label} message · ${languageLabel(s.language)}`} filled={s.templateType !== "STANDARD"}>
+              <div className="flex flex-col gap-1.5">
+                <span className={labelCls}>Type of message</span>
+                <span className={hintCls}>Most messages are Standard. Change this only if you need a one-time code, carousel, offer or products.</span>
+                <div role="radiogroup" aria-label="Type of message" className="mt-1 grid min-w-0 gap-2 sm:grid-cols-2">
+                  {KINDS.map((k) => {
+                    const on = s.templateType === k.type;
+                    return (
+                      <button
+                        key={k.type}
+                        type="button"
+                        role="radio"
+                        aria-checked={on}
+                        onClick={() => s.setTemplateType(k.type)}
+                        className={`flex cursor-pointer items-center gap-3 rounded-2xl border p-3.5 text-left ${on ? "border-[#C2410C] bg-[var(--op-peach-2)] shadow-[0_0_0_3px_rgba(226,86,15,0.12)]" : "border-[var(--op-line)] bg-[var(--op-card)] hover:border-[var(--op-line-3)]"}`}
+                      >
+                        <span className={`flex size-9 flex-none items-center justify-center rounded-xl ${on ? "bg-[#C2410C] text-white" : "bg-[var(--op-peach)] text-[#C2410C]"}`}>
+                          <Icon d={k.icon} size={17} width={1.8} />
+                        </span>
+                        <span className="min-w-0">
+                          <span className="block text-[14px] font-semibold text-[var(--op-ink)]">{k.label}</span>
+                          <span className="block text-[12px] text-[var(--op-muted)]">{k.sub}</span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
 
-            <span className="flex flex-wrap items-center gap-2 text-xs text-[var(--op-muted)]">
-              Channel: <b className="font-semibold text-[var(--op-ink)]">WhatsApp</b>
-              <span className="rounded-md bg-[var(--op-chip)] px-[7px] py-0.5 text-[11px] font-semibold text-[var(--op-ink-3)]">Instagram soon</span>
-              <span className="rounded-md bg-[var(--op-chip)] px-[7px] py-0.5 text-[11px] font-semibold text-[var(--op-ink-3)]">Facebook soon</span>
-            </span>
+              <label className="flex max-w-sm flex-col gap-1.5">
+                <span className={labelCls}>Language</span>
+                <input
+                  list="template-languages"
+                  value={s.language}
+                  disabled={lockIdentity}
+                  onChange={(e) => s.setLanguage(e.target.value.trim())}
+                  placeholder="e.g. en_US"
+                  spellCheck={false}
+                  autoComplete="off"
+                  className={`${field} disabled:opacity-60`}
+                />
+                <datalist id="template-languages">
+                  {languages.map((code) => (
+                    <option key={code} value={code}>{languageLabel(code, true)}</option>
+                  ))}
+                </datalist>
+                <span className={hintCls}>{lockIdentity ? "Fixed once the template exists." : "The language your message is written in."}</span>
+              </label>
 
-            <details>
-              <summary className="cursor-pointer text-[13px] font-medium text-[var(--op-rust)]">More options</summary>
-              <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 {!isAuth && (
                   <label className="flex flex-col gap-1.5">
-                    <span className={labelCls}>Variable style</span>
+                    <span className={labelCls}>Personal detail style</span>
                     <select value={s.parameterFormat} onChange={(e) => s.setParameterFormat(e.target.value as ParameterFormat)} className={field}>
                       <option value="POSITIONAL">Numbered: {"{{1}}"}</option>
                       <option value="NAMED">Named: {"{{first_name}}"}</option>
                     </select>
-                    <span className={hintCls}>One style per template. Meta rejects a mix of the two.</span>
                   </label>
                 )}
                 {s.category === "UTILITY" && (
@@ -222,88 +205,69 @@ export function TemplateForm({ title, subtitle, badge, submitLabel, saving, erro
                   </label>
                 )}
                 <label className="flex flex-col gap-1.5">
-                  <span className={labelCls}>Send time-to-live <span className="font-normal text-[var(--op-muted)]">optional</span></span>
+                  <span className={labelCls}>Stop trying to deliver after <span className="font-normal text-[var(--op-muted)]">optional</span></span>
                   <input value={s.ttlSeconds} inputMode="numeric" onChange={(e) => s.setTtlSeconds(e.target.value.replace(/\D/g, ""))} placeholder="Seconds, e.g. 600" className={field} />
-                  <span className={hintCls}>How long Meta keeps retrying delivery before giving up.</span>
                 </label>
               </div>
-            </details>
+            </Extra>
           </Section>
 
-          <Section n={3} title="Message" sub={isAuth ? "Meta writes this one. You choose the extras." : "What people read. Keep it short, personal and clear."}>
+          <Section n={2} title="Write your message" sub={isAuth ? "Meta writes this one. You choose the extras." : undefined}>
             {isAuth ? (
               <AuthenticationFields />
             ) : (
               <>
-                {rules.headers.length > 0 && <HeaderFields />}
                 <BodyFields />
-                {rules.footer && <FooterField />}
                 {s.templateType === "LIMITED_TIME_OFFER" && <OfferFields />}
                 {s.templateType === "CAROUSEL" && <CarouselFields />}
+                {rules.headers.length > 0 && (
+                  <Extra title="Add an image or title" hint="Shown above your message." filled={rules.headerRequired || s.headerFormat !== "NONE"}>
+                    <HeaderFields />
+                  </Extra>
+                )}
+                {rules.buttons.length > 0 && (
+                  <Extra title="Add buttons" hint="A link, phone number or quick reply people can tap." filled={s.buttons.length > 0}>
+                    <ButtonFields allowed={rules.buttons} />
+                  </Extra>
+                )}
+                {rules.footer && (
+                  <Extra title="Add a footer" hint="A small line under your message, like how to opt out." filled={!!s.footerText}>
+                    <FooterField />
+                  </Extra>
+                )}
               </>
             )}
             {kind?.note && <Note>{kind.note}</Note>}
           </Section>
-
-          {rules.buttons.length > 0 && (
-            <Section n={4} title="Buttons" optional sub="Up to 10. Quick replies always go after the others, as Meta requires. We order them for you.">
-              <ButtonFields allowed={rules.buttons} />
-            </Section>
-          )}
         </div>
 
         <aside className="flex min-w-0 flex-col gap-4 lg:sticky lg:top-4">
           <section aria-label="Preview" className={`${card} flex flex-col gap-3 p-5`}>
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="m-0 text-sm font-medium">Preview</h2>
-              <Segmented
-                label="Show"
-                value={showExamples ? "examples" : "vars"}
-                onChange={(id) => setShowExamples(id === "examples")}
-                options={[
-                  { id: "examples", label: "With examples" },
-                  { id: "vars", label: "With variables" },
-                ]}
-                compact
-              />
-            </div>
+            <h2 className="m-0 text-sm font-medium">Preview</h2>
             <div className="op-tpl-preview rounded-2xl">
               <TemplatePreview components={{ ...payload, type: payload.template_type }} values={values} draft />
             </div>
           </section>
 
-          <section aria-label="Before you submit" className={`${card} flex flex-col gap-0.5 p-5`}>
-            <div className="flex items-center justify-between pb-1.5">
-              <h2 className="m-0 text-sm font-medium">Before you submit</h2>
-              <span className={`rounded-full px-[9px] py-0.5 text-xs font-semibold ${failing.length ? "bg-[var(--op-warn-bg)] text-[var(--op-warn)]" : "bg-[var(--op-ok-bg)] text-[var(--op-ok)]"}`}>
-                {failing.length ? `${failing.length} to fix` : "Ready"}
-              </span>
-            </div>
-            {checks.map((c) => (
-              <div key={c.label} className="flex items-start gap-2.5 py-[7px]">
-                <span className={`flex size-[22px] flex-none items-center justify-center rounded-full ${c.ok ? "bg-[var(--op-ok-bg)] text-[var(--op-ok)]" : "bg-[var(--op-warn-bg)] text-[var(--op-warn)]"}`}>
-                  <Icon d={c.ok ? "m5 12.5 4.5 4.5L19 7.5" : "M12 7v6M12 16.5v.5"} size={12} width={3} />
-                </span>
-                <span className="flex flex-col gap-px">
-                  <span className={`text-[13px] font-medium ${c.ok ? "text-[var(--op-ink-2)]" : ""}`}>{c.label}</span>
-                  {!c.ok && <span className="text-xs leading-snug text-[var(--op-muted)]">{c.why}</span>}
-                </span>
-              </div>
-            ))}
-            <Button onClick={onSubmit} disabled={!ready} className="mt-2.5 h-12 w-full text-[15px] font-semibold">
+          <section aria-label="Before you submit" className={`${card} flex flex-col gap-3 p-5`}>
+            {failing.length ? (
+              <ul className="m-0 flex list-none flex-col gap-2 p-0">
+                {failing.map((c) => (
+                  <li key={c.label} className="flex items-start gap-2 text-[13px] text-[var(--op-ink-2)]">
+                    <span className="flex size-[18px] flex-none items-center justify-center rounded-full bg-[var(--op-warn-bg)] text-[var(--op-warn)]">
+                      <Icon d="M12 7v6M12 16.5v.5" size={11} width={3} />
+                    </span>
+                    {c.why}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="m-0 text-[13px] text-[var(--op-ok)]">All set. Meta usually reviews it within minutes, and you'll see the result on the Templates page.</p>
+            )}
+            <Button onClick={onSubmit} disabled={!ready} className="h-12 w-full text-[15px] font-semibold">
               {saving ? "Sending…" : submitLabel}
             </Button>
-            <Link to="/dashboard/templates" className="mt-2.5 text-center text-[13px] font-semibold text-[var(--op-muted)] no-underline hover:text-[var(--op-ink)]">Cancel</Link>
-          </section>
-
-          <section aria-label="What happens next" className="flex flex-col gap-2 rounded-[22px] bg-[var(--op-chip)] p-5">
-            <h2 className="m-0 text-sm font-medium">What happens next</h2>
-            {NEXT_STEPS.map((step, i) => (
-              <span key={step} className="flex gap-2 text-xs leading-[1.45] text-[var(--op-ink-2)]">
-                <span className="flex size-[18px] flex-none items-center justify-center rounded-full bg-[var(--op-card)] text-[10px] font-semibold text-[var(--op-rust)]">{i + 1}</span>
-                {step}
-              </span>
-            ))}
+            <Link to="/dashboard/templates" className="text-center text-[13px] font-semibold text-[var(--op-muted)] no-underline hover:text-[var(--op-ink)]">Cancel</Link>
           </section>
         </aside>
       </div>
