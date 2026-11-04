@@ -1,6 +1,7 @@
 // Settings for template steps: pick an approved template, then fill in what it takes when sent
 // (header, variables, link endings, codes, cards, products). The API checks them again in
 // node_catalog.py and builds Meta's components in messages.py.
+import { LocationPaste } from "@/components/location-paste"
 import { TemplatePreview } from "@/components/template-preview"
 import type { PreviewValue } from "@/lib/template-preview"
 
@@ -282,6 +283,7 @@ function LocationFields({ value, onChange }: { value: NonNullable<TemplateProps[
   const put = (patch: Partial<typeof value>) => onChange({ ...value, ...patch })
   return (
     <>
+      <LocationPaste labelClass={label} inputClass={field} onFound={put} />
       <div className="grid grid-cols-2 gap-2">
         <Text name="Latitude" value={value.latitude} max={32} req mono onChange={(latitude) => put({ latitude })} />
         <Text name="Longitude" value={value.longitude} max={32} req mono onChange={(longitude) => put({ longitude })} />

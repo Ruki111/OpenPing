@@ -3,6 +3,7 @@
 // one the WhatsApp Cloud API documents for that message type.
 import { useEffect, useRef, useState } from "react"
 
+import { LocationPaste } from "@/components/location-paste"
 import { API } from "@/lib/api"
 import { formatError } from "@/lib/api-error"
 
@@ -541,38 +542,8 @@ function SelectedFile({ file }: { file: Media }) {
 
 // ---- Location ----
 
-/** Coordinates from "lat, lng" or a full Google Maps link. */
-export function parseCoordinates(text: string): [string, string] | null {
-  const patterns = [
-    /^\s*(-?\d{1,3}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)\s*$/,
-    /!3d(-?\d{1,3}\.\d+)!4d(-?\d{1,3}\.\d+)/,
-    /@(-?\d{1,3}\.\d+),(-?\d{1,3}\.\d+)/,
-    /[?&](?:q|query|ll|destination)=(-?\d{1,3}(?:\.\d+)?)(?:,|%2C)\s*(-?\d{1,3}(?:\.\d+)?)/,
-  ]
-  for (const re of patterns) {
-    const m = text.match(re)
-    if (m && Math.abs(Number(m[1])) <= 90 && Math.abs(Number(m[2])) <= 180) return [m[1], m[2]]
-  }
-  return null
-}
-
 function LocationFields({ props, set }: { props: LocationProps; set: (p: Record<string, unknown>) => void }) {
-  const [paste, setPaste] = useState("")
-  const [pasteError, setPasteError] = useState("")
   const valid = /^-?\d{1,3}(\.\d+)?$/.test(props.latitude.trim()) && /^-?\d{1,3}(\.\d+)?$/.test(props.longitude.trim())
-
-  const read = (text: string) => {
-    setPaste(text)
-    if (!text.trim()) return setPasteError("")
-    const found = parseCoordinates(text)
-    if (found) {
-      set({ latitude: found[0], longitude: found[1] })
-      setPaste("")
-      setPasteError("")
-    } else {
-      setPasteError(/goo\.gl|maps\.app/.test(text) ? "Short links can’t be read here. Open it, then copy the full link from the address bar." : "No coordinates found. Paste “19.0596, 72.8295” or a full Google Maps link.")
-    }
-  }
 
   return (
     <div className="flex flex-col gap-2.5">
@@ -592,11 +563,7 @@ function LocationFields({ props, set }: { props: LocationProps; set: (p: Record<
           </a>
         )}
       </div>
-      <label className="flex flex-col gap-1.5">
-        <span className={label}>Paste coordinates or a Maps link</span>
-        <input type="text" value={paste} onChange={(e) => read(e.target.value)} placeholder="19.0596, 72.8295" className={field} />
-        {pasteError && <span className="text-[11px] text-[var(--op-warn)]">{pasteError}</span>}
-      </label>
+      <LocationPaste labelClass={label} inputClass={field} onFound={set} />
       <div className="grid grid-cols-2 gap-2">
         <label className="flex flex-col gap-[5px]"><span className={label}>Latitude {required}</span><input type="text" inputMode="decimal" value={props.latitude} onChange={(e) => set({ latitude: e.target.value })} placeholder="19.0596" className={field} /></label>
         <label className="flex flex-col gap-[5px]"><span className={label}>Longitude {required}</span><input type="text" inputMode="decimal" value={props.longitude} onChange={(e) => set({ longitude: e.target.value })} placeholder="72.8295" className={field} /></label>
