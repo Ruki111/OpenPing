@@ -1,12 +1,15 @@
 const NUMBER = String.raw`-?\d{1,3}(?:\.\d+)?`;
 const DECIMAL = String.raw`-?\d{1,3}\.\d+`;
+const GAP = String.raw`(?:\s|\+|%20)*`;
+// The pair must fill its value or path segment: in "12, 5th Main Rd" the 12 and 5 are an address.
+const END = String.raw`(?=\s*$|[&/?#])`;
 
 // Most exact first: !3d!4d is the place's own pin, @ is only where the map was centred.
 const PATTERNS = [
   new RegExp(String.raw`^\s*(${NUMBER})\s*,\s*(${NUMBER})\s*$`),
   new RegExp(String.raw`!3d(${DECIMAL})!4d(${DECIMAL})`),
-  new RegExp(String.raw`[?&](?:q|query|ll|destination|daddr)=(${NUMBER})(?:,|%2C)[\s+]*(${NUMBER})`),
-  new RegExp(String.raw`/maps/(?:search|place)/+(${NUMBER}),[\s+]*(${NUMBER})`),
+  new RegExp(String.raw`[?&](?:q|query|ll|destination|daddr)=(${NUMBER})(?:,|%2C)${GAP}(${NUMBER})${END}`),
+  new RegExp(String.raw`/maps/(?:search|place)/+(${NUMBER})(?:,|%2C)${GAP}(${NUMBER})${END}`),
   new RegExp(String.raw`@(${DECIMAL}),(${DECIMAL})`),
 ];
 

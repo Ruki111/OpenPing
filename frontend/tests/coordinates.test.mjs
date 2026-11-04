@@ -25,6 +25,17 @@ test('a directions link means its destination, never its start', () => {
   assert.equal(parseCoordinates('https://www.google.com/maps/dir/19.07,72.87/Taj+Mahal/@27.1,78.0,12z'), null);
 });
 
+test('an address that starts with numbers is not coordinates', () => {
+  assert.equal(parseCoordinates('https://maps.google.com/?q=12,+5th+Main+Road'), null);
+  assert.equal(parseCoordinates('https://maps.google.com/?q=12,+5+Main+Road'), null);
+  assert.equal(parseCoordinates('https://maps.google.com/?q=12%2C%205th%20Main'), null);
+  assert.deepEqual(parseCoordinates('https://www.google.com/maps/search/12,+5th+Main+Rd,+Bengaluru/@12.97,77.59,15z'), ['12.97', '77.59']);
+  assert.deepEqual(parseCoordinates('https://www.google.com/maps/place/12,+5th+Main+Rd/@12.97,77.59,17z'), ['12.97', '77.59']);
+  assert.deepEqual(parseCoordinates('https://maps.google.com/?q=12.97,+77.59&z=15'), ['12.97', '77.59']);
+  assert.deepEqual(parseCoordinates('https://maps.google.com/?q=12.97%2C%2077.59#map'), ['12.97', '77.59']);
+  assert.deepEqual(parseCoordinates('https://www.google.com/maps/place/12.97,77.59/@12.9,77.5,17z'), ['12.97', '77.59']);
+});
+
 test('rejects what is not a place on Earth, and links without coordinates', () => {
   assert.equal(parseCoordinates('95.1, 72.8'), null);
   assert.equal(parseCoordinates('19.05, 181.2'), null);
