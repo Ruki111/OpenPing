@@ -96,12 +96,15 @@ export function Chip({ tone, children }: { tone: keyof typeof STATUS; children: 
 }
 
 // Title row for pages one level down (new/edit/detail forms): back button, title, subtitle.
-export function BackHeader({ back, title, subtitle }: { back: React.ReactNode; title: string; subtitle?: React.ReactNode }) {
+export function BackHeader({ back, title, badge, subtitle }: { back: React.ReactNode; title: string; badge?: React.ReactNode; subtitle?: React.ReactNode }) {
   return (
     <header className="flex items-start gap-3">
       {back}
       <div className="min-w-0">
-        <h1 className="op-display m-0 text-[30px] leading-tight font-bold tracking-[0.011em]">{title}</h1>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <h1 className="op-display m-0 text-[30px] leading-tight font-bold tracking-[0.011em]">{title}</h1>
+          {badge}
+        </div>
         {subtitle && <p className="m-0 mt-1.5 text-[15px] text-[var(--op-muted)]">{subtitle}</p>}
       </div>
     </header>

@@ -250,7 +250,7 @@ function TemplatesPage() {
               {(Object.keys(GROUPS) as Group[]).map((g) => {
                 const on = group === g;
                 return (
-                  <button key={g} type="button" role="radio" aria-checked={on} onClick={() => setGroup(g)} className={`flex min-h-8 cursor-pointer items-center gap-[5px] rounded-full border-0 px-3 text-xs font-semibold whitespace-nowrap text-[var(--op-ink)] ${on ? "bg-[var(--op-card)] shadow-[0_1px_2px_rgba(20,20,20,0.12)]" : "bg-transparent"}`}>
+                  <button key={g} type="button" role="radio" aria-checked={on} onClick={() => setGroup(g)} className={`flex min-h-8 cursor-pointer items-center gap-[5px] rounded-full border-0 px-3 text-xs font-medium whitespace-nowrap text-[var(--op-ink)] ${on ? "bg-[var(--op-card)] shadow-[0_1px_2px_rgba(20,20,20,0.12)]" : "bg-transparent"}`}>
                     {GROUPS[g].label}
                     <span className={g === "attention" && count(g) ? "text-[var(--op-bad)]" : "text-[var(--op-muted)]"}>{loading ? "–" : count(g)}</span>
                   </button>
@@ -264,7 +264,7 @@ function TemplatesPage() {
               allCategories.map((c) => {
                 const on = categories.includes(c);
                 return (
-                  <button key={c} type="button" aria-pressed={on} onClick={() => setCategories(on ? categories.filter((x) => x !== c) : [...categories, c])} className={`min-h-7 cursor-pointer rounded-full border-0 px-[11px] text-xs font-semibold ${on ? "bg-[var(--op-peach-2)] text-[var(--op-rust)] shadow-[inset_0_0_0_1px_var(--op-peach-line)]" : "bg-[var(--op-card)] text-[var(--op-ink-2)] shadow-[inset_0_0_0_1px_var(--op-line-4)]"}`}>
+                  <button key={c} type="button" aria-pressed={on} onClick={() => setCategories(on ? categories.filter((x) => x !== c) : [...categories, c])} className={`min-h-7 cursor-pointer rounded-full border-0 px-[11px] text-xs font-medium ${on ? "bg-[var(--op-peach-2)] text-[var(--op-rust)] shadow-[inset_0_0_0_1px_var(--op-peach-line)]" : "bg-[var(--op-card)] text-[var(--op-ink-2)] shadow-[inset_0_0_0_1px_var(--op-line-4)]"}`}>
                     {categoryLabel(c)}
                   </button>
                 );
@@ -272,7 +272,7 @@ function TemplatesPage() {
             <span className="flex-1" />
             <label className="flex items-center gap-1.5 text-xs text-[var(--op-muted)]">
               Sort by
-              <select value={sort} onChange={(e) => setSort(e.target.value as Sort)} className="min-h-7 cursor-pointer rounded-full border-0 bg-[var(--op-field)] px-2 text-xs font-semibold text-[var(--op-ink)]">
+              <select value={sort} onChange={(e) => setSort(e.target.value as Sort)} className="min-h-7 cursor-pointer rounded-full border-0 bg-[var(--op-field)] px-2 text-xs font-medium text-[var(--op-ink)]">
                 {SORTS.map(([id, label]) => (
                   <option key={id} value={id}>{label}</option>
                 ))}
@@ -301,7 +301,7 @@ function TemplatesPage() {
                         <button type="button" onClick={() => pick(t)} aria-pressed={on} className="flex min-w-0 cursor-pointer items-center gap-3 border-0 bg-transparent p-0 text-left text-inherit">
                           <TemplateTile t={t} />
                           <span className="flex min-w-0 flex-col">
-                            <span className="font-mono text-[13px] font-semibold break-all text-[var(--op-ink)]">{t.name}</span>
+                            <span className="text-sm font-medium break-all text-[var(--op-ink)]">{t.name}</span>
                             <span className="text-xs text-[var(--op-muted)]">{metaLine(t)}</span>
                           </span>
                         </button>
@@ -351,9 +351,9 @@ function TemplatesPage() {
           </div>
 
           <div className="mx-[18px] my-2.5 flex flex-wrap items-center gap-2 rounded-[14px] bg-[var(--op-chip)] px-3.5 py-3 text-xs text-[var(--op-ink-2)]">
-            <span className="font-semibold">Start from a ready-made one:</span>
+            <span className="font-medium">Start from a ready-made one:</span>
             {STARTERS.map((s) => (
-              <Link key={s.id} to="/dashboard/templates/new" search={{ starter: s.id }} title={s.meta} className="flex min-h-7 items-center rounded-full bg-[var(--op-card)] px-[11px] text-xs font-semibold text-[var(--op-ink)] no-underline shadow-[inset_0_0_0_1px_var(--op-line-4)]">
+              <Link key={s.id} to="/dashboard/templates/new" search={{ starter: s.id }} title={s.meta} className="flex min-h-7 items-center rounded-full bg-[var(--op-card)] px-[11px] text-xs font-medium text-[var(--op-ink)] no-underline shadow-[inset_0_0_0_1px_var(--op-line-4)]">
                 {s.title}
               </Link>
             ))}
@@ -373,7 +373,7 @@ function TemplatesPage() {
                 {attention.map((t) => (
                   <button key={t.id} type="button" onClick={() => setSheetId(t.id)} className="flex cursor-pointer items-center gap-2.5 border-0 border-t border-[var(--op-chip)] bg-transparent py-2.5 text-left text-[var(--op-ink)]">
                     <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                      <span className="font-mono text-xs font-semibold break-all">{t.name}</span>
+                      <span className="text-[13px] font-medium break-all">{t.name}</span>
                       <span className="text-xs text-[var(--op-muted)]">{explain(t)?.short}</span>
                     </span>
                     <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--op-muted-2)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m9 6 6 6-6 6" /></svg>
@@ -422,7 +422,7 @@ function SelectedCard({ t, onMore }: { t: Template; onMore: () => void }) {
       <div className="flex items-center gap-3">
         <TemplateTile t={t} size={44} />
         <div className="min-w-0 flex-1">
-          <h2 className="m-0 truncate font-mono text-base font-semibold" title={t.name}>{t.name}</h2>
+          <h2 className="m-0 truncate text-base font-semibold" title={t.name}>{t.name}</h2>
           <div className="mt-0.5 text-xs text-[var(--op-muted)]">{metaLine(t, true)}</div>
         </div>
         <StatusChip status={t.status} />

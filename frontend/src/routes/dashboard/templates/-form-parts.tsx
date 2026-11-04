@@ -1,32 +1,32 @@
-import { card } from "@/components/op";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 
 // Building blocks for the template builder, drawn from the "New template" design.
 
-const focusRing = "focus-visible:shadow-[0_0_0_1px_#E8A57E,0_0_0_4px_rgba(226,86,15,0.12)]";
-const fieldCore = "w-full min-w-0 rounded-xl border-0 text-sm text-[var(--op-ink)] outline-none placeholder:text-[var(--op-muted-2)] max-sm:text-base";
+/** Same look as the shared Input the campaign form uses; also fits the textareas and selects here. */
+const fieldCore = "w-full min-w-0 min-h-8 rounded-lg border bg-transparent px-2.5 py-1 text-sm text-[var(--op-ink)] transition-colors outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 max-sm:text-base dark:bg-input/30";
 
-/** Inset grey input, the design's default field. */
-export const field = `${fieldCore} bg-[var(--op-field)] px-3 py-[11px] shadow-[inset_0_1px_2px_rgba(20,20,20,0.06)] ${focusRing}`;
+export const field = `${fieldCore} border-input`;
 /** The same, nudged to amber while it still needs an answer. */
-export const fieldWarn = `${fieldCore} bg-[var(--op-field)] px-3 py-[9px] shadow-[inset_0_0_0_1px_var(--op-warn-line)] ${focusRing}`;
-export const fieldSlim = `${fieldCore} bg-[var(--op-field)] px-3 py-[9px] shadow-[inset_0_1px_2px_rgba(20,20,20,0.06)] ${focusRing}`;
-/** White input for rows that already sit on a grey panel (buttons, cards). */
-export const fieldRow = `${fieldCore} bg-[var(--op-card)] px-3 py-2 shadow-[inset_0_0_0_1px_var(--op-line-4)] ${focusRing}`;
+export const fieldWarn = `${fieldCore} border-[var(--op-warn-line)]`;
 
-export const labelCls = "text-xs font-semibold text-[var(--op-ink-2)]";
+export const labelCls = "text-sm leading-none font-medium";
 export const hintCls = "text-xs text-[var(--op-muted)]";
 
 export function Section({ n, title, sub, optional, children }: { n: number; title: string; sub?: string; optional?: boolean; children: React.ReactNode }) {
   return (
-    <section aria-label={title} className={`${card} flex flex-col gap-3.5 px-[22px] py-5`}>
-      <div>
-        <h2 className="m-0 text-[17px] font-semibold tracking-[-0.01em]">
-          {n}. {title}
-          {optional && <span className="text-[13px] font-medium text-[var(--op-muted)]"> optional</span>}
-        </h2>
-        {sub && <div className="mt-0.5 text-[13px] text-[var(--op-muted)]">{sub}</div>}
-      </div>
-      {children}
+    <section aria-label={title}>
+      <Card>
+        <CardHeader>
+          <CardTitle className="op-step" data-step={n}>
+            <span>
+              {title}
+              {optional && <span className="text-[13px] font-normal text-[var(--op-muted)]"> optional</span>}
+            </span>
+          </CardTitle>
+          {sub && <CardDescription>{sub}</CardDescription>}
+        </CardHeader>
+        <CardContent className="grid grid-cols-1 gap-4">{children}</CardContent>
+      </Card>
     </section>
   );
 }
@@ -44,7 +44,7 @@ export function Chip({ on, disabled, onClick, children, role = "radio" }: { on?:
       aria-checked={role === "radio" ? !!on : undefined}
       disabled={disabled}
       onClick={onClick}
-      className={`min-h-8 cursor-pointer rounded-full border-0 px-3 text-xs font-semibold disabled:cursor-not-allowed disabled:bg-[var(--op-chip)] disabled:text-[var(--op-muted-2)] disabled:shadow-none ${on ? "bg-[var(--op-peach-2)] text-[var(--op-rust)] shadow-[inset_0_0_0_1px_var(--op-peach-line)]" : "bg-[var(--op-card)] text-[var(--op-ink)] shadow-[inset_0_0_0_1px_var(--op-line-4)]"}`}
+      className={`min-h-7 cursor-pointer rounded-full border-0 px-2.5 text-[13px] font-medium disabled:cursor-not-allowed disabled:bg-[var(--op-chip)] disabled:text-[var(--op-muted-2)] disabled:shadow-none ${on ? "bg-[var(--op-peach-2)] text-[var(--op-rust)] shadow-[inset_0_0_0_1px_var(--op-peach-line)]" : "bg-[var(--op-card)] text-[var(--op-ink)] shadow-[inset_0_0_0_1px_var(--op-line-4)]"}`}
     >
       {children}
     </button>
@@ -63,7 +63,7 @@ export function Segmented<T extends string>({ label, value, options, onChange, g
           aria-checked={value === o.id}
           disabled={o.off}
           onClick={() => onChange(o.id)}
-          className={`cursor-pointer rounded-full border-0 font-semibold ${compact ? "min-h-7 px-2.5 text-[11px]" : "min-h-[34px] px-2 text-[13px]"} disabled:cursor-not-allowed disabled:text-[var(--op-muted-2)] ${value === o.id ? "bg-[var(--op-card)] text-[var(--op-ink)] shadow-[0_1px_2px_rgba(20,20,20,0.12)]" : "bg-transparent text-[var(--op-ink)]"}`}
+          className={`cursor-pointer rounded-full border-0 font-medium ${compact ? "min-h-7 px-2.5 text-xs" : "min-h-8 px-2 text-sm"} disabled:cursor-not-allowed disabled:text-[var(--op-muted-2)] ${value === o.id ? "bg-[var(--op-card)] text-[var(--op-ink)] shadow-[0_1px_2px_rgba(20,20,20,0.12)]" : "bg-transparent text-[var(--op-ink)]"}`}
         >
           {o.label}
         </button>
@@ -89,12 +89,12 @@ export function Switch({ on, label, onChange }: { on: boolean; label: string; on
 
 /** Grey panel inside a card, for the extras that go with a field (examples, options). */
 export function Well({ children, className = "" }: { children: React.ReactNode; className?: string }) {
-  return <div className={`flex flex-col gap-2 rounded-[14px] bg-[var(--op-panel)] p-3.5 shadow-[inset_0_0_0_1px_var(--op-line)] ${className}`}>{children}</div>;
+  return <div className={`flex flex-col gap-2 rounded-xl border border-[var(--op-line)] p-4 ${className}`}>{children}</div>;
 }
 
 export function Note({ children }: { children: React.ReactNode }) {
   return (
-    <div className="flex items-start gap-2.5 rounded-[14px] bg-[var(--op-chip)] px-3.5 py-3 text-xs leading-normal text-[var(--op-ink-2)]">
+    <div className="flex items-start gap-2.5 rounded-xl bg-[var(--op-chip)] px-3.5 py-3 text-xs leading-normal text-[var(--op-ink-2)]">
       <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--op-ink-3)" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="mt-px flex-none"><path d="M12 4a8 8 0 1 1 0 16 8 8 0 0 1 0-16zM12 11v5M12 8h.01" /></svg>
       <span>{children}</span>
     </div>

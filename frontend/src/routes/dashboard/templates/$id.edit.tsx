@@ -69,7 +69,7 @@ function EditTemplatePage() {
   }
 
   return (
-    <div className="flex flex-1 flex-col gap-4 px-6 pt-[22px] pb-6">
+    <div className="flex flex-1 flex-col gap-4 px-6 pt-[26px] pb-6">
       {loading ? (
         <p className="m-0 text-sm text-[var(--op-muted)]">Loading…</p>
       ) : loadError ? (
@@ -78,7 +78,7 @@ function EditTemplatePage() {
         <TemplateForm
           title="Edit template"
           badge={status ? <StatusChip status={status} /> : undefined}
-          subtitle={<><span className="font-mono text-[14px] text-[var(--op-ink)]">{name}</span> · Meta replaces every component on an edit, so the whole template is sent again.</>}
+          subtitle={<><span className="font-medium text-[var(--op-ink)]">{name}</span> · Meta replaces every component on an edit, so the whole template is sent again.</>}
           submitLabel="Resubmit for review"
           saving={saving}
           error={error}

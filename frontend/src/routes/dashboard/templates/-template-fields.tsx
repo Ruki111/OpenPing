@@ -15,7 +15,7 @@ import {
   variableTokens,
 } from "@/stores/template-builder";
 
-import { Chip, Icon, Switch, Well, field, fieldRow, fieldSlim, fieldWarn, hintCls, labelCls, Required } from "./-form-parts";
+import { Chip, Icon, Switch, Well, field, fieldWarn, hintCls, labelCls, Required } from "./-form-parts";
 
 const SAMPLE_ACCEPT: Record<string, string> = {
   IMAGE: "image/jpeg,image/png",
@@ -53,7 +53,7 @@ const BUTTON_ICONS: Record<ButtonType, string> = {
 };
 
 const smallChip =
-  "min-h-7 cursor-pointer rounded-full border-0 bg-[var(--op-peach-2)] px-2.5 text-xs font-semibold text-[var(--op-rust)] shadow-[inset_0_0_0_1px_var(--op-peach-line)] disabled:cursor-not-allowed disabled:opacity-50";
+  "min-h-7 cursor-pointer rounded-full border-0 bg-[var(--op-peach-2)] px-2.5 text-[13px] font-medium text-[var(--op-rust)] shadow-[inset_0_0_0_1px_var(--op-peach-line)] disabled:cursor-not-allowed disabled:opacity-50";
 
 const removeBtn = "flex size-[30px] flex-none cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-[var(--op-muted-2)] hover:bg-[var(--op-chip)]";
 
@@ -95,9 +95,9 @@ function MediaSample({ format, handle, onHandle }: { format: string; handle: str
 
   return (
     <div className="flex flex-col gap-2">
-      <div className="op-soon flex items-center gap-3 rounded-[14px] px-3.5 py-3">
+      <div className="op-soon flex items-center gap-3 rounded-xl px-3.5 py-3">
         <span className="flex min-w-0 flex-1 flex-col">
-          <span className="text-[13px] font-semibold">Sample {format.toLowerCase()}</span>
+          <span className="text-sm font-medium">Sample {format.toLowerCase()}</span>
           <span className={hintCls}>{handle ? "Sample added." : "Meta needs a sample to review."} You can use a different one each time you send.</span>
         </span>
         <input
@@ -115,7 +115,7 @@ function MediaSample({ format, handle, onHandle }: { format: string; handle: str
           type="button"
           disabled={busy}
           onClick={() => input.current?.click()}
-          className="min-h-8 flex-none cursor-pointer rounded-full border border-[var(--op-line-4)] bg-[var(--op-card)] px-3 text-[13px] font-semibold text-[var(--op-ink)] disabled:opacity-60"
+          className="min-h-8 flex-none cursor-pointer rounded-full border border-[var(--op-line-4)] bg-[var(--op-card)] px-3 text-[13px] font-medium text-[var(--op-ink)] disabled:opacity-60"
         >
           {busy ? "Uploading…" : handle ? "Replace" : "Upload a sample"}
         </button>
@@ -134,7 +134,7 @@ export function HeaderFields() {
   return (
     <div className="flex flex-col gap-1.5">
       <span className={labelCls}>
-        Header {rules.headerRequired ? <Required /> : <span className="font-medium text-[var(--op-muted)]">optional</span>}
+        Header {rules.headerRequired ? <Required /> : <span className="font-normal text-[var(--op-muted)]">optional</span>}
       </span>
       <div role="radiogroup" aria-label="Header" className="flex flex-wrap gap-1.5">
         {rules.headers.map((format) => (
@@ -159,7 +159,7 @@ export function HeaderFields() {
             <span className={hintCls}>{s.headerText.length} / 60</span>
           </div>
           {tokens.length > 0 && (
-            <input value={s.headerExample} onChange={(e) => s.setHeaderExample(e.target.value)} placeholder="Example for the header variable" aria-label="Header example" className={s.headerExample.trim() ? fieldSlim : fieldWarn} />
+            <input value={s.headerExample} onChange={(e) => s.setHeaderExample(e.target.value)} placeholder="Example for the header variable" aria-label="Header example" className={s.headerExample.trim() ? field : fieldWarn} />
           )}
         </div>
       )}
@@ -207,15 +207,15 @@ export function BodyFields() {
 
       {tokens.length > 0 && (
         <Well>
-          <span className="text-[13px] font-semibold">
-            Examples for Meta&apos;s review <span className="font-medium text-[var(--op-muted)]">· required</span>
+          <span className="text-sm font-medium">
+            Examples for Meta&apos;s review <span className="font-normal text-[var(--op-muted)]">· required</span>
           </span>
           {tokens.map((token, index) => {
             const value = s.bodyExamples[index] ?? "";
             return (
               <label key={token} className="flex items-center gap-2.5">
                 <span className="min-w-[54px] max-w-[40%] flex-none truncate font-mono text-xs font-semibold text-[var(--op-rust)]">{`{{${token}}}`}</span>
-                <input value={value} onChange={(e) => s.setBodyExample(index, e.target.value)} placeholder={EXAMPLE_HINTS[index] ?? "An example"} aria-label={`Example for ${token}`} className={value.trim() ? fieldSlim : fieldWarn} />
+                <input value={value} onChange={(e) => s.setBodyExample(index, e.target.value)} placeholder={EXAMPLE_HINTS[index] ?? "An example"} aria-label={`Example for ${token}`} className={value.trim() ? field : fieldWarn} />
               </label>
             );
           })}
@@ -230,7 +230,7 @@ export function FooterField() {
   const s = useTemplateBuilder();
   return (
     <label className="flex flex-col gap-1.5">
-      <span className={labelCls}>Footer <span className="font-medium text-[var(--op-muted)]">optional</span></span>
+      <span className={labelCls}>Footer <span className="font-normal text-[var(--op-muted)]">optional</span></span>
       <input value={s.footerText} maxLength={60} onChange={(e) => s.setFooterText(e.target.value)} placeholder="e.g. Reply STOP to opt out" className={field} />
       <span className={`text-right ${hintCls}`}>{s.footerText.length} / 60</span>
     </label>
@@ -252,8 +252,8 @@ export function ButtonFields({ allowed }: { allowed: ButtonType[] }) {
         const text = copy ? (button.example ?? "") : button.text;
         const limit = copy ? 15 : 25;
         return (
-          <div key={index} className="flex flex-wrap items-center gap-2 rounded-[14px] bg-[var(--op-panel)] px-3 py-2.5 shadow-[inset_0_0_0_1px_var(--op-line)]">
-            <span className="flex min-w-[110px] flex-none items-center gap-1.5 text-xs font-semibold text-[var(--op-ink-2)]">
+          <div key={index} className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--op-line)] px-3 py-2.5">
+            <span className="flex min-w-[110px] flex-none items-center gap-1.5 text-[13px] font-medium text-[var(--op-ink-2)]">
               <Icon d={BUTTON_ICONS[button.type]} stroke="#C2410C" />
               {BUTTON_LABELS[button.type]}
             </span>
@@ -263,31 +263,31 @@ export function ButtonFields({ allowed }: { allowed: ButtonType[] }) {
               placeholder={copy ? "Sample code, e.g. SAVE20" : "Button text"}
               aria-label={copy ? "Sample code" : "Button text"}
               onChange={(e) => s.updateButton(index, copy ? { example: e.target.value } : { text: e.target.value })}
-              className={`${fieldRow} min-w-0 flex-[1_1_140px]`}
+              className={`${field} min-w-0 flex-[1_1_140px]`}
             />
             {button.type === "URL" && (
-              <input value={button.url ?? ""} maxLength={2000} placeholder="https://example.com/{{1}}" aria-label="Link" onChange={(e) => s.updateButton(index, { url: e.target.value })} className={`${fieldRow} min-w-0 flex-[1_1_160px] font-mono text-xs`} />
+              <input value={button.url ?? ""} maxLength={2000} placeholder="https://example.com/{{1}}" aria-label="Link" onChange={(e) => s.updateButton(index, { url: e.target.value })} className={`${field} min-w-0 flex-[1_1_160px]`} />
             )}
             {button.type === "URL" && variableTokens(button.url ?? "").length > 0 && (
-              <input value={button.example ?? ""} placeholder="Full example link" aria-label="Example link" onChange={(e) => s.updateButton(index, { example: e.target.value })} className={`${fieldRow} min-w-0 basis-full font-mono text-xs`} />
+              <input value={button.example ?? ""} placeholder="Full example link" aria-label="Example link" onChange={(e) => s.updateButton(index, { example: e.target.value })} className={`${field} min-w-0 basis-full`} />
             )}
             {button.type === "PHONE_NUMBER" && (
-              <input value={button.phone_number ?? ""} maxLength={20} placeholder="+91 …" aria-label="Phone number" onChange={(e) => s.updateButton(index, { phone_number: e.target.value })} className={`${fieldRow} min-w-0 flex-[1_1_160px] font-mono text-xs`} />
+              <input value={button.phone_number ?? ""} maxLength={20} placeholder="+91 …" aria-label="Phone number" onChange={(e) => s.updateButton(index, { phone_number: e.target.value })} className={`${field} min-w-0 flex-[1_1_160px]`} />
             )}
             {button.type === "FLOW" && (
               <>
-                <input value={button.flow_id ?? ""} placeholder="Flow ID" aria-label="Flow ID" onChange={(e) => s.updateButton(index, { flow_id: e.target.value })} className={`${fieldRow} min-w-0 flex-[1_1_120px] font-mono text-xs`} />
+                <input value={button.flow_id ?? ""} placeholder="Flow ID" aria-label="Flow ID" onChange={(e) => s.updateButton(index, { flow_id: e.target.value })} className={`${field} min-w-0 flex-[1_1_120px]`} />
                 <select
                   aria-label="Flow action"
                   value={button.flow_action ?? "NAVIGATE"}
                   onChange={(e) => s.updateButton(index, { flow_action: e.target.value as "NAVIGATE" | "DATA_EXCHANGE" })}
-                  className={`${fieldRow} min-w-0 flex-[1_1_140px]`}
+                  className={`${field} min-w-0 flex-[1_1_140px]`}
                 >
                   <option value="NAVIGATE">Navigate to screen</option>
                   <option value="DATA_EXCHANGE">Data exchange</option>
                 </select>
                 {(button.flow_action ?? "NAVIGATE") === "NAVIGATE" && (
-                  <input value={button.navigate_screen ?? ""} placeholder="First screen ID" aria-label="First screen ID" onChange={(e) => s.updateButton(index, { navigate_screen: e.target.value })} className={`${fieldRow} min-w-0 flex-[1_1_120px] font-mono text-xs`} />
+                  <input value={button.navigate_screen ?? ""} placeholder="First screen ID" aria-label="First screen ID" onChange={(e) => s.updateButton(index, { navigate_screen: e.target.value })} className={`${field} min-w-0 flex-[1_1_120px]`} />
                 )}
               </>
             )}
@@ -326,7 +326,7 @@ function OptionRow({ title, sub, on, onChange }: { title: string; sub: string; o
   return (
     <div className="flex items-center gap-3">
       <span className="flex flex-1 flex-col">
-        <span className="text-sm font-semibold">{title}</span>
+        <span className="text-sm font-medium">{title}</span>
         <span className={hintCls}>{sub}</span>
       </span>
       <Switch on={on} label={title} onChange={onChange} />
@@ -353,10 +353,10 @@ export function AuthenticationFields() {
                 role="radio"
                 aria-checked={on}
                 onClick={() => s.setAuthentication({ otpType: o.id })}
-                className={`flex cursor-pointer flex-col items-start gap-0.5 rounded-xl border-0 px-3 py-2.5 text-left text-[var(--op-ink)] ${on ? "bg-[var(--op-peach-4)] shadow-[inset_0_0_0_1.5px_#E2560F]" : "bg-[var(--op-card)] shadow-[inset_0_0_0_1px_var(--op-line)]"}`}
+                className={`flex cursor-pointer flex-col items-start gap-0.5 rounded-2xl border p-3.5 text-left text-[var(--op-ink)] ${on ? "border-[#C2410C] bg-[var(--op-peach-2)] shadow-[0_0_0_3px_rgba(226,86,15,0.12)]" : "border-[var(--op-line)] bg-[var(--op-card)] hover:border-[var(--op-line-3)]"}`}
               >
-                <span className="text-[13px] font-semibold">{o.title}</span>
-                <span className="text-[11px] text-[var(--op-muted)]">{o.sub}</span>
+                <span className="text-[14px] font-semibold">{o.title}</span>
+                <span className="text-[12px] text-[var(--op-muted)]">{o.sub}</span>
               </button>
             );
           })}
@@ -379,14 +379,14 @@ export function AuthenticationFields() {
         />
         {auth.codeExpirationEnabled && (
           <label className="flex items-center gap-2.5">
-            <span className="text-xs font-semibold text-[var(--op-ink-2)]">Minutes</span>
+            <span className="text-[13px] font-medium text-[var(--op-ink-2)]">Minutes</span>
             <input
               value={auth.codeExpirationMinutes}
               inputMode="numeric"
               onChange={(e) => s.setAuthentication({ codeExpirationMinutes: e.target.value.replace(/\D/g, "") })}
               placeholder="1–90"
               aria-label="Code expiry in minutes"
-              className={`${fieldSlim} w-24!`}
+              className={`${field} w-24!`}
             />
             <span className={hintCls}>1 to 90</span>
           </label>
@@ -395,12 +395,12 @@ export function AuthenticationFields() {
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <label className="flex flex-col gap-1.5">
-          <span className={labelCls}>Button label <span className="font-medium text-[var(--op-muted)]">optional</span></span>
+          <span className={labelCls}>Button label <span className="font-normal text-[var(--op-muted)]">optional</span></span>
           <input value={auth.buttonText} maxLength={25} onChange={(e) => s.setAuthentication({ buttonText: e.target.value })} placeholder="Copy code" className={field} />
         </label>
         {autofill && (
           <label className="flex flex-col gap-1.5">
-            <span className={labelCls}>Autofill label <span className="font-medium text-[var(--op-muted)]">optional</span></span>
+            <span className={labelCls}>Autofill label <span className="font-normal text-[var(--op-muted)]">optional</span></span>
             <input value={auth.autofillText} maxLength={25} onChange={(e) => s.setAuthentication({ autofillText: e.target.value })} placeholder="Autofill" className={field} />
           </label>
         )}
@@ -409,14 +409,14 @@ export function AuthenticationFields() {
       {autofill && (
         <Well className="gap-3">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[13px] font-semibold">Android apps allowed to receive the code</span>
+            <span className="text-sm font-medium">Android apps allowed to receive the code</span>
             <button type="button" disabled={auth.supportedApps.length >= 5} onClick={s.addSupportedApp} className={smallChip}>+ Add app</button>
           </div>
           <span className={hintCls}>Up to 5 builds. The signature hash is exactly 11 characters, from Google&apos;s app-signing tooling or Meta&apos;s sms_retriever_hash_v9.sh.</span>
           {auth.supportedApps.map((app, index) => (
             <div key={index} className="flex flex-wrap items-center gap-2">
-              <input value={app.package_name} placeholder="com.example.myapp" aria-label="Package name" onChange={(e) => s.updateSupportedApp(index, { package_name: e.target.value })} className={`${fieldRow} min-w-0 flex-[1_1_160px] font-mono text-xs`} />
-              <input value={app.signature_hash} maxLength={11} placeholder="11-char hash" aria-label="Signature hash" onChange={(e) => s.updateSupportedApp(index, { signature_hash: e.target.value })} className={`${fieldRow} min-w-0 flex-[1_1_120px] font-mono text-xs`} />
+              <input value={app.package_name} placeholder="com.example.myapp" aria-label="Package name" onChange={(e) => s.updateSupportedApp(index, { package_name: e.target.value })} className={`${field} min-w-0 flex-[1_1_160px]`} />
+              <input value={app.signature_hash} maxLength={11} placeholder="11-char hash" aria-label="Signature hash" onChange={(e) => s.updateSupportedApp(index, { signature_hash: e.target.value })} className={`${field} min-w-0 flex-[1_1_120px]`} />
               <RemoveButton label="Remove app" onClick={() => s.removeSupportedApp(index)} />
             </div>
           ))}
@@ -460,7 +460,7 @@ export function CarouselFields() {
             aria-label="Card type"
             value={cardFormat}
             onChange={(e) => s.cards.forEach((_, index) => s.updateCard(index, { headerFormat: e.target.value as CardHeaderFormat }))}
-            className={`${fieldSlim} w-auto!`}
+            className={`${field} w-auto!`}
           >
             <option value="IMAGE">Image cards</option>
             <option value="VIDEO">Video cards</option>
@@ -474,8 +474,8 @@ export function CarouselFields() {
       {s.cards.map((card, index) => (
         <Well key={index} className="gap-2.5">
           <div className="flex items-center justify-between">
-            <span className="text-[13px] font-semibold">Card {index + 1}</span>
-            <button type="button" disabled={s.cards.length <= 2} onClick={() => s.removeCard(index)} className="min-h-7 cursor-pointer border-0 bg-transparent px-1 text-xs font-semibold text-[var(--op-bad)] disabled:cursor-not-allowed disabled:opacity-40">
+            <span className="text-sm font-medium">Card {index + 1}</span>
+            <button type="button" disabled={s.cards.length <= 2} onClick={() => s.removeCard(index)} className="min-h-7 cursor-pointer border-0 bg-transparent px-1 text-[13px] font-medium text-[var(--op-bad)] disabled:cursor-not-allowed disabled:opacity-40">
               Remove
             </button>
           </div>
@@ -492,7 +492,7 @@ export function CarouselFields() {
                 placeholder="Card text (optional, 160 characters)"
                 aria-label={`Card ${index + 1} text`}
                 onChange={(e) => s.updateCard(index, { bodyText: e.target.value })}
-                className={`${fieldRow} resize-y`}
+                className={`${field} resize-y`}
               />
               {variableTokens(card.bodyText).map((token, tokenIndex) => (
                 <label key={token} className="flex items-center gap-2.5">
@@ -506,7 +506,7 @@ export function CarouselFields() {
                       bodyExamples[tokenIndex] = e.target.value;
                       s.updateCard(index, { bodyExamples });
                     }}
-                    className={fieldRow}
+                    className={field}
                   />
                 </label>
               ))}
@@ -515,16 +515,16 @@ export function CarouselFields() {
 
           {card.buttons.map((button, buttonIndex) => (
             <div key={buttonIndex} className="flex flex-wrap items-center gap-2">
-              <span className="flex min-w-[110px] flex-none items-center gap-1.5 text-xs font-semibold text-[var(--op-ink-2)]">
+              <span className="flex min-w-[110px] flex-none items-center gap-1.5 text-[13px] font-medium text-[var(--op-ink-2)]">
                 <Icon d={BUTTON_ICONS[button.type]} stroke="#C2410C" />
                 {BUTTON_LABELS[button.type]}
               </span>
-              <input value={button.text} maxLength={25} placeholder="Button text" aria-label="Button text" onChange={(e) => s.updateCardButton(index, buttonIndex, { text: e.target.value })} className={`${fieldRow} min-w-0 flex-[1_1_120px]`} />
+              <input value={button.text} maxLength={25} placeholder="Button text" aria-label="Button text" onChange={(e) => s.updateCardButton(index, buttonIndex, { text: e.target.value })} className={`${field} min-w-0 flex-[1_1_120px]`} />
               {button.type === "URL" && (
-                <input value={button.url ?? ""} placeholder="https://example.com" aria-label="Link" onChange={(e) => s.updateCardButton(index, buttonIndex, { url: e.target.value })} className={`${fieldRow} min-w-0 flex-[1_1_140px] font-mono text-xs`} />
+                <input value={button.url ?? ""} placeholder="https://example.com" aria-label="Link" onChange={(e) => s.updateCardButton(index, buttonIndex, { url: e.target.value })} className={`${field} min-w-0 flex-[1_1_140px]`} />
               )}
               {button.type === "PHONE_NUMBER" && (
-                <input value={button.phone_number ?? ""} maxLength={20} placeholder="+91 …" aria-label="Phone number" onChange={(e) => s.updateCardButton(index, buttonIndex, { phone_number: e.target.value })} className={`${fieldRow} min-w-0 flex-[1_1_140px] font-mono text-xs`} />
+                <input value={button.phone_number ?? ""} maxLength={20} placeholder="+91 …" aria-label="Phone number" onChange={(e) => s.updateCardButton(index, buttonIndex, { phone_number: e.target.value })} className={`${field} min-w-0 flex-[1_1_140px]`} />
               )}
               <RemoveButton label="Remove button" onClick={() => s.removeCardButton(index, buttonIndex)} />
             </div>

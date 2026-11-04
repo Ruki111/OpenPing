@@ -100,7 +100,7 @@ function NewTemplatePage() {
   }
 
   return (
-    <div className="flex flex-1 flex-col gap-4 px-6 pt-[22px] pb-6">
+    <div className="flex flex-1 flex-col gap-4 px-6 pt-[26px] pb-6">
       {loadingFrom ? (
         <p className="m-0 text-sm text-[var(--op-muted)]">Loading template to copy…</p>
       ) : fromError ? (

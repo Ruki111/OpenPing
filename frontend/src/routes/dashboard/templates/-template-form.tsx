@@ -1,7 +1,8 @@
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 
-import { card } from "@/components/op";
+import { BackHeader, BackIcon, backBtn, card } from "@/components/op";
+import { Button } from "@/components/ui/button";
 import { TemplatePreview } from "@/components/template-preview";
 import type { PreviewValues, TemplateComponents } from "@/lib/template-preview";
 import {
@@ -16,7 +17,6 @@ import {
 
 import { Icon, Note, Section, Segmented, Required, field, hintCls, labelCls } from "./-form-parts";
 import { LANGUAGES, languageLabel } from "./-template-meta";
-import { SEND_ICON } from "./-template-parts";
 import { templateChecks } from "./-template-checks";
 import {
   AuthenticationFields,
@@ -92,31 +92,12 @@ export function TemplateForm({ title, subtitle, badge, submitLabel, saving, erro
 
   return (
     <>
-      <Link to="/dashboard/templates" className="flex min-h-[30px] items-center gap-1 self-start rounded-full bg-[var(--op-field)] pr-3 pl-2 text-[13px] font-semibold text-[var(--op-ink-2)] no-underline">
-        <Icon d="m15 6-6 6 6 6" width={2.2} />
-        Templates
-      </Link>
-
-      <header className="-mt-1 flex flex-wrap items-end justify-between gap-4">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="op-display m-0 text-[34px] leading-tight font-bold tracking-[0.011em]">{title}</h1>
-            {badge}
-          </div>
-          <div className="mt-1.5 text-[15px] text-[var(--op-muted)]">{subtitle}</div>
-        </div>
-        <button
-          type="button"
-          onClick={onSubmit}
-          disabled={!ready}
-          className={`flex min-h-[46px] items-center gap-2.5 rounded-full border-0 pr-[22px] pl-2 text-[15px] font-semibold ${ready ? "cursor-pointer bg-[#C2410C] text-white shadow-[0_1px_2px_rgba(124,45,18,0.2)]" : "cursor-not-allowed bg-[var(--op-field)] text-[var(--op-muted-2)]"}`}
-        >
-          <span className={`flex size-8 items-center justify-center rounded-full ${ready ? "bg-white/18" : "bg-[var(--op-line-4)]"}`}>
-            <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d={SEND_ICON} /></svg>
-          </span>
-          {saving ? "Sending…" : submitLabel}
-        </button>
-      </header>
+      <BackHeader
+        back={<Link to="/dashboard/templates" aria-label="Back to templates" className={backBtn}><BackIcon /></Link>}
+        title={title}
+        badge={badge}
+        subtitle={subtitle}
+      />
 
       {error && (
         <p role="alert" className="m-0 rounded-xl bg-[var(--op-bad-bg)] px-3.5 py-2.5 text-[13px] text-[var(--op-bad)]">
@@ -125,10 +106,10 @@ export function TemplateForm({ title, subtitle, badge, submitLabel, saving, erro
       )}
       {notice && <Note>{notice}</Note>}
 
-      <div className="flex flex-wrap items-start gap-3.5">
-        <div className="flex min-w-0 flex-[1.6_1_560px] flex-col gap-3.5">
+      <div className="grid items-start gap-4 lg:grid-cols-[1fr_340px]">
+        <div className="flex min-w-0 flex-col gap-4">
           <Section n={1} title="What kind of message?" sub="Most messages are Standard. Pick another kind only if you need what it does.">
-            <div role="radiogroup" aria-label="Kind of message" className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <div role="radiogroup" aria-label="Kind of message" className="grid min-w-0 gap-2 sm:grid-cols-2">
               {KINDS.map((k) => {
                 const on = s.templateType === k.type;
                 return (
@@ -138,13 +119,15 @@ export function TemplateForm({ title, subtitle, badge, submitLabel, saving, erro
                     role="radio"
                     aria-checked={on}
                     onClick={() => s.setTemplateType(k.type)}
-                    className={`flex cursor-pointer flex-col items-start gap-1.5 rounded-[14px] border-0 p-3 text-left text-[var(--op-ink)] ${on ? "bg-[var(--op-peach-4)] shadow-[inset_0_0_0_1.5px_#E2560F]" : "bg-[var(--op-card)] shadow-[inset_0_0_0_1px_var(--op-line)]"}`}
+                    className={`flex cursor-pointer items-center gap-3 rounded-2xl border p-3.5 text-left ${on ? "border-[#C2410C] bg-[var(--op-peach-2)] shadow-[0_0_0_3px_rgba(226,86,15,0.12)]" : "border-[var(--op-line)] bg-[var(--op-card)] hover:border-[var(--op-line-3)]"}`}
                   >
-                    <span className={`flex size-7 items-center justify-center rounded-[9px] ${on ? "bg-[#C2410C] text-white" : "bg-[var(--op-chip)] text-[var(--op-ink-2)]"}`}>
-                      <Icon d={k.icon} size={15} width={1.9} />
+                    <span className={`flex size-9 flex-none items-center justify-center rounded-xl ${on ? "bg-[#C2410C] text-white" : "bg-[var(--op-peach)] text-[#C2410C]"}`}>
+                      <Icon d={k.icon} size={17} width={1.8} />
                     </span>
-                    <span className="text-[13px] font-semibold">{k.label}</span>
-                    <span className="text-[11px] leading-snug text-[var(--op-muted)]">{k.sub}</span>
+                    <span className="min-w-0">
+                      <span className="block text-[14px] font-semibold text-[var(--op-ink)]">{k.label}</span>
+                      <span className="block text-[12px] text-[var(--op-muted)]">{k.sub}</span>
+                    </span>
                   </button>
                 );
               })}
@@ -160,7 +143,7 @@ export function TemplateForm({ title, subtitle, badge, submitLabel, saving, erro
                 maxLength={80}
                 onChange={(e) => s.setName(e.target.value)}
                 placeholder="e.g. monsoon_sale_2026"
-                className={`${field} font-mono text-[13px] disabled:opacity-60`}
+                className={`${field} disabled:opacity-60`}
               />
               <span className={`text-xs ${taken ? "text-[var(--op-bad)]" : "text-[var(--op-muted)]"}`}>
                 {lockIdentity
@@ -195,7 +178,7 @@ export function TemplateForm({ title, subtitle, badge, submitLabel, saving, erro
                 placeholder="e.g. en_US"
                 spellCheck={false}
                 autoComplete="off"
-                className={`${field} font-mono text-[13px] disabled:opacity-60`}
+                className={`${field} disabled:opacity-60`}
               />
               <datalist id="template-languages">
                 {languages.map((code) => (
@@ -216,7 +199,7 @@ export function TemplateForm({ title, subtitle, badge, submitLabel, saving, erro
             </span>
 
             <details>
-              <summary className="cursor-pointer text-xs font-semibold text-[var(--op-rust)]">More options</summary>
+              <summary className="cursor-pointer text-[13px] font-medium text-[var(--op-rust)]">More options</summary>
               <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
                 {!isAuth && (
                   <label className="flex flex-col gap-1.5">
@@ -230,7 +213,7 @@ export function TemplateForm({ title, subtitle, badge, submitLabel, saving, erro
                 )}
                 {s.category === "UTILITY" && (
                   <label className="flex flex-col gap-1.5">
-                    <span className={labelCls}>Sub-category <span className="font-medium text-[var(--op-muted)]">optional</span></span>
+                    <span className={labelCls}>Sub-category <span className="font-normal text-[var(--op-muted)]">optional</span></span>
                     <select value={s.subCategory || "NONE"} onChange={(e) => s.setSubCategory(e.target.value === "NONE" ? "" : e.target.value)} className={field}>
                       <option value="NONE">None</option>
                       <option value="ORDER_DETAILS">Order details</option>
@@ -239,7 +222,7 @@ export function TemplateForm({ title, subtitle, badge, submitLabel, saving, erro
                   </label>
                 )}
                 <label className="flex flex-col gap-1.5">
-                  <span className={labelCls}>Send time-to-live <span className="font-medium text-[var(--op-muted)]">optional</span></span>
+                  <span className={labelCls}>Send time-to-live <span className="font-normal text-[var(--op-muted)]">optional</span></span>
                   <input value={s.ttlSeconds} inputMode="numeric" onChange={(e) => s.setTtlSeconds(e.target.value.replace(/\D/g, ""))} placeholder="Seconds, e.g. 600" className={field} />
                   <span className={hintCls}>How long Meta keeps retrying delivery before giving up.</span>
                 </label>
@@ -269,10 +252,10 @@ export function TemplateForm({ title, subtitle, badge, submitLabel, saving, erro
           )}
         </div>
 
-        <aside className="flex min-w-0 flex-[1_1_340px] flex-col gap-3.5">
-          <section aria-label="Preview" className={`${card} flex flex-col gap-3 px-5 py-[18px]`}>
+        <aside className="flex min-w-0 flex-col gap-4 lg:sticky lg:top-4">
+          <section aria-label="Preview" className={`${card} flex flex-col gap-3 p-5`}>
             <div className="flex items-center justify-between gap-2">
-              <h2 className="m-0 text-[17px] font-semibold tracking-[-0.01em]">Preview</h2>
+              <h2 className="m-0 text-sm font-medium">Preview</h2>
               <Segmented
                 label="Show"
                 value={showExamples ? "examples" : "vars"}
@@ -289,10 +272,10 @@ export function TemplateForm({ title, subtitle, badge, submitLabel, saving, erro
             </div>
           </section>
 
-          <section aria-label="Before you submit" className={`${card} flex flex-col gap-0.5 px-5 pt-[18px] pb-2.5`}>
+          <section aria-label="Before you submit" className={`${card} flex flex-col gap-0.5 p-5`}>
             <div className="flex items-center justify-between pb-1.5">
-              <h2 className="m-0 text-[17px] font-semibold tracking-[-0.01em]">Before you submit</h2>
-              <span className={`rounded-full px-[9px] py-0.5 text-xs font-bold ${failing.length ? "bg-[var(--op-warn-bg)] text-[var(--op-warn)]" : "bg-[var(--op-ok-bg)] text-[var(--op-ok)]"}`}>
+              <h2 className="m-0 text-sm font-medium">Before you submit</h2>
+              <span className={`rounded-full px-[9px] py-0.5 text-xs font-semibold ${failing.length ? "bg-[var(--op-warn-bg)] text-[var(--op-warn)]" : "bg-[var(--op-ok-bg)] text-[var(--op-ok)]"}`}>
                 {failing.length ? `${failing.length} to fix` : "Ready"}
               </span>
             </div>
@@ -302,18 +285,22 @@ export function TemplateForm({ title, subtitle, badge, submitLabel, saving, erro
                   <Icon d={c.ok ? "m5 12.5 4.5 4.5L19 7.5" : "M12 7v6M12 16.5v.5"} size={12} width={3} />
                 </span>
                 <span className="flex flex-col gap-px">
-                  <span className={`text-[13px] font-semibold ${c.ok ? "text-[var(--op-ink-2)]" : ""}`}>{c.label}</span>
+                  <span className={`text-[13px] font-medium ${c.ok ? "text-[var(--op-ink-2)]" : ""}`}>{c.label}</span>
                   {!c.ok && <span className="text-xs leading-snug text-[var(--op-muted)]">{c.why}</span>}
                 </span>
               </div>
             ))}
+            <Button onClick={onSubmit} disabled={!ready} className="mt-2.5 h-12 w-full text-[15px] font-semibold">
+              {saving ? "Sending…" : submitLabel}
+            </Button>
+            <Link to="/dashboard/templates" className="mt-2.5 text-center text-[13px] font-semibold text-[var(--op-muted)] no-underline hover:text-[var(--op-ink)]">Cancel</Link>
           </section>
 
-          <section aria-label="What happens next" className="flex flex-col gap-2 rounded-[22px] bg-[var(--op-chip)] px-5 py-[18px]">
-            <h2 className="m-0 text-[15px] font-semibold text-[var(--op-ink-2)]">What happens next</h2>
+          <section aria-label="What happens next" className="flex flex-col gap-2 rounded-[22px] bg-[var(--op-chip)] p-5">
+            <h2 className="m-0 text-sm font-medium">What happens next</h2>
             {NEXT_STEPS.map((step, i) => (
               <span key={step} className="flex gap-2 text-xs leading-[1.45] text-[var(--op-ink-2)]">
-                <span className="flex size-[18px] flex-none items-center justify-center rounded-full bg-[var(--op-card)] text-[10px] font-bold text-[var(--op-rust)]">{i + 1}</span>
+                <span className="flex size-[18px] flex-none items-center justify-center rounded-full bg-[var(--op-card)] text-[10px] font-semibold text-[var(--op-rust)]">{i + 1}</span>
                 {step}
               </span>
             ))}
