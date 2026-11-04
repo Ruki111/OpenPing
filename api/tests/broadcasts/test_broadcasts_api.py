@@ -745,6 +745,12 @@ async def broadcast_flow(client, stub, template_id, contact_ids, fail) -> None:
     detail = (await client.get(f"/broadcasts/{limited_id}")).json()
     if detail["counts"] != {"SENT": 1, "PENDING": 1}:
         fail(f"a rate-limited recipient should stay PENDING: {detail['counts']}")
+    page = (await client.get(f"/broadcasts/{limited_id}", params={"status": "PENDING"})).json()
+    if page["recipients_total"] != 1 or [r["status"] for r in page["recipients"]] != ["PENDING"]:
+        fail(f"the PENDING filter should list who hasn't been sent to: {page['recipients']}")
+    page = (await client.get(f"/broadcasts/{limited_id}", params={"status": "PENDING", "q": page["recipients"][0]["phone"]})).json()
+    if page["recipients_total"] != 1:
+        fail(f"search should find a PENDING recipient: {page['recipients']}")
     # Waiting to retry by itself, not failed: the status has to say so.
     if detail["broadcast"]["status"] != "WAITING":
         fail(f"a throttled fan-out should back off as WAITING: {detail['broadcast']['status']!r}")
@@ -845,6 +851,36 @@ async def upload_flow(client, stub, template_id, fail) -> None:
     contact = (await client.get("/contacts", params={"q": "9876543210"})).json()["contacts"][0]
     if contact["name"] != "Ada Lovelace":
         fail(f"the contact itself must not change: {contact['name']}")
+
+    broadcast_id = response.json()["broadcast"]["id"]
+
+    async def listed(**params) -> tuple[list[str], int]:
+        page = await client.get(f"/broadcasts/{broadcast_id}", params=params)
+        if page.status_code != 200:
+            fail(f"recipients {params}: {page.status_code} {page.text[:200]}")
+            return [], -1
+        return [r["phone"] for r in page.json()["recipients"]], page.json()["recipients_total"]
+
+    first, total = await listed(limit=1, offset=0)
+    second, _ = await listed(limit=1, offset=1)
+    if total != 2 or len(first) != 1 or len(second) != 1 or first == second:
+        fail(f"recipients should page one at a time: {first} {second} of {total}")
+    if await listed(q="+91 98765") != (["919876543210"], 1):
+        fail("search by number should reach any recipient, whatever the formatting")
+    if await listed(q="grace") != (["919000000001"], 1):
+        fail("search by name should reach any recipient")
+    if (await listed(q="%"))[1] != 0:
+        fail("a % in a search is a character, not a wildcard")
+    if (await listed(status="SENT"))[1] != 2 or (await listed(status="READ")) != ([], 0):
+        fail("the status filter should come from the server")
+    if len((await listed(status="SENT", limit=1))[0]) != 1:
+        fail("a filtered list should page too")
+    if (await listed(status="SENT", q="grace")) != (["919000000001"], 1) or (await listed(status="READ", q="grace"))[1] != 0:
+        fail("search and status should combine")
+    if await listed(status="PENDING") != ([], 0):
+        fail("everyone was sent, so nobody is pending")
+    if (await client.get(f"/broadcasts/{broadcast_id}", params={"status": "NOPE"})).status_code != 422:
+        fail("an unknown status should be 422")
 
 
 async def create(client, **overrides) -> dict:

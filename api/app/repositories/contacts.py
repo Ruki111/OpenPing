@@ -1,3 +1,5 @@
+import re
+
 from sqlalchemy import func, or_, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlmodel import select
@@ -73,6 +75,14 @@ class ContactRepository:
                 select(Contact.phone_digits, Contact.id).where(Contact.phone_digits.in_(digits))
             )).all()
         )
+
+    async def ids_matching(self, q: str, *, limit: int) -> list[str]:
+        """Ids of contacts whose name or phone contains `q`, in id order."""
+        conditions = [Contact.name.icontains(q, autoescape=True)]
+        if digits := re.sub(r"\D", "", q):  # "+91 98765" must find 9198765...
+            conditions.append(Contact.phone_digits.contains(digits))
+        return list((await self.session.exec(
+            select(Contact.id).where(or_(*conditions)).order_by(Contact.id).limit(limit))).all())
 
     async def search(
         self, q: str | None, sort: str, order: str, offset: int, limit: int

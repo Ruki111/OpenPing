@@ -4,7 +4,7 @@ import { toast } from "sonner";
 
 import { API } from "@/lib/api";
 import { formatError } from "@/lib/api-error";
-import { Chip, Avatar, card, confirmAction } from "@/components/op";
+import { Chip, Avatar, card, confirmAction, Pager } from "@/components/op";
 
 type Contact = {
   id: string;
@@ -92,23 +92,6 @@ function MessageButton({ contact }: { contact: Contact }) {
   );
 }
 
-function PageButton({ dir, disabled, onClick }: { dir: "prev" | "next"; disabled: boolean; onClick: () => void }) {
-  const next = dir === "next";
-  return (
-    <button
-      type="button"
-      aria-label={next ? "Next page" : "Previous page"}
-      disabled={disabled}
-      onClick={onClick}
-      className={`flex size-9 cursor-pointer items-center justify-center rounded-full disabled:cursor-default disabled:opacity-40 ${next ? "border-0 bg-[var(--op-solid)]" : "border border-[var(--op-line-4)] bg-[var(--op-card)]"}`}
-    >
-      <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={next ? "#FFFFFF" : "var(--op-ink)"} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-        <path d={next ? "m9 6 6 6-6 6" : "m15 6-6 6 6 6"} />
-      </svg>
-    </button>
-  );
-}
-
 export function ContactsTable({ refreshKey, initialSearch = "" }: { refreshKey?: number; initialSearch?: string }) {
   const [data, setData] = useState<Contact[]>([]);
   const [total, setTotal] = useState(0);
@@ -148,8 +131,6 @@ export function ContactsTable({ refreshKey, initialSearch = "" }: { refreshKey?:
       .finally(() => setLoaded(request));
   }, [request]);
 
-  const pages = Math.max(1, Math.ceil(total / PAGE));
-  const first = total ? page * PAGE + 1 : 0;
 
   return (
     <section aria-label="Contacts" className={`${card} flex min-w-0 flex-[2.6_1_600px] flex-col overflow-hidden`}>
@@ -266,15 +247,7 @@ export function ContactsTable({ refreshKey, initialSearch = "" }: { refreshKey?:
           </tbody>
         </table>
       </div>
-      <div className="flex flex-wrap items-center justify-between gap-2.5 px-[18px] py-3 text-[13px] text-[var(--op-muted)]">
-        <span>
-          Showing {first}–{page * PAGE + data.length} of {total.toLocaleString()}
-        </span>
-        <div className="flex gap-1.5">
-          <PageButton dir="prev" disabled={page === 0 || loading} onClick={() => setPage((p) => p - 1)} />
-          <PageButton dir="next" disabled={page + 1 >= pages || loading} onClick={() => setPage((p) => p + 1)} />
-        </div>
-      </div>
+      <Pager page={page} size={PAGE} count={data.length} total={total} busy={loading} onPage={setPage} />
     </section>
   );
 }

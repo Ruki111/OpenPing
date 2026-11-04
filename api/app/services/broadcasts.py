@@ -91,6 +91,11 @@ def delivery_outcome(counts: dict[str, int]) -> str:
     return "SKIPPED" if counts.get("SKIPPED") else "PENDING"
 
 
+_SEARCH_CAP = 5000  # contacts considered per recipient search
+_STATES_PAGE = 500  # ids per ClickHouse call: they travel in the URL
+_ALL = 10**9
+
+
 async def dashboard_counts(broadcasts: list[Broadcast]) -> dict[str, dict]:
     """Derive recipient counts from strongest ClickHouse events; return empty counts during an
     outage."""
@@ -502,6 +507,9 @@ class BroadcastService:
             fields = await audience.fields(broadcast.upload_id, ids) if kept else {}
         except audience.RedisError as error:
             raise RuntimeError(f"Redis: {error}") from error  # a 503, like ClickHouse
+        return await self._recipient_rows(broadcast, ids, fields)
+
+    async def _recipient_rows(self, broadcast: Broadcast, ids: list[str], fields: dict[str, dict]) -> list[dict]:
         if not ids:
             return []
         page = [(fields.get(c.id), c) for c in await self.contacts.get_many(ids)]
@@ -518,6 +526,55 @@ class BroadcastService:
             }
             for fields, contact in page
         ]
+
+    async def recipient_page(
+        self, broadcast: Broadcast, counts: dict[str, int], *, limit: int, offset: int = 0,
+        status: str | None = None, q: str | None = None,
+    ) -> tuple[list[dict], int]:
+        """A page of recipients with `status` and/or a name or number containing `q`, and how many
+        match. Contacts leave Redis when the audience expires, so PENDING ones can't be listed then."""
+        if broadcast.upload_id is None:
+            return [], 0
+        try:
+            kept = await audience.exists(broadcast.upload_id)
+            if not status and not q:
+                total = broadcast.total if kept else sum(n for name, n in counts.items() if name != "PENDING")
+                return await self.recipients(broadcast, limit=limit, offset=offset), total
+            if q:
+                ids = await self._ids_matching(broadcast, q, status, kept)
+                total, ids = len(ids), ids[offset:offset + limit]
+            elif status == "PENDING":
+                ids = await self._pending_ids(broadcast) if kept else []
+                total, ids = len(ids), ids[offset:offset + limit]
+            else:
+                ids = await reports.contact_ids_in_state(broadcast.id, status, offset=offset, limit=limit)
+                total = counts.get(status, 0)
+            fields = await audience.fields(broadcast.upload_id, ids) if kept else {}
+        except audience.RedisError as error:
+            raise RuntimeError(f"Redis: {error}") from error  # a 503, like ClickHouse
+        return await self._recipient_rows(broadcast, ids, fields), total
+
+    async def _ids_matching(self, broadcast: Broadcast, q: str, status: str | None, kept: bool) -> list[str]:
+        # ponytail: searches the contact's own name, not a name only in the file, and stops at
+        # _SEARCH_CAP matches across all contacts; add a recipients table if that proves too coarse.
+        ids = await self.contacts.ids_matching(q, limit=_SEARCH_CAP)
+        if kept:
+            ids = await audience.members(broadcast.upload_id, ids)
+        if kept and not status:
+            return ids
+        found: dict[str, dict] = {}
+        for start in range(0, len(ids), _STATES_PAGE):
+            found |= await reports.states(broadcast.id, ids[start:start + _STATES_PAGE])
+        if not kept:
+            ids = [i for i in ids if i in found]
+        return [i for i in ids if not status or found.get(i, {"status": "PENDING"})["status"] == status]
+
+    async def _pending_ids(self, broadcast: Broadcast) -> list[str]:
+        # ponytail: holds every id in memory, only while this filter is open; fine up to a few hundred thousand recipients.
+        everyone = await audience.page(broadcast.upload_id, limit=_ALL)
+        started = await reports.contact_ids(broadcast.id, limit=_ALL)
+        ranked_zero = await reports.contact_ids_in_state(broadcast.id, "PENDING", limit=_ALL)
+        return sorted(set(everyone) - set(started) | set(ranked_zero))
 
     async def _set_status(self, owner_id: str, broadcast_id: str, new_status: str, allowed: tuple[str, ...]) -> dict:
         """Conditionally pause/cancel, then tell the broadcast's workflow; sending stops after the

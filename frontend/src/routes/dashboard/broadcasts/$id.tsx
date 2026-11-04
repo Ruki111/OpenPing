@@ -4,7 +4,7 @@ import { toast } from "sonner";
 
 import { API } from "@/lib/api";
 import { formatError } from "@/lib/api-error";
-import { Avatar, confirmAction } from "@/components/op";
+import { Avatar, Pager, confirmAction } from "@/components/op";
 import {
   BROADCAST_STATUS_STYLES,
   broadcastStatusLabel,
@@ -41,6 +41,7 @@ const POLL_MS = 4000;
 const SETTLED = new Set(["COMPLETED", "FAILED", "CANCELLED"]);
 // Bound polling when delivery webhooks never arrive; reload to resume.
 const MAX_POLLS = 150; // ~10 minutes
+const PAGE = 50;
 
 function BroadcastPage() {
   const { id } = Route.useParams();
@@ -52,17 +53,31 @@ function BroadcastPage() {
   const [tick, setTick] = useState(0);
   const [filter, setFilter] = useState("ALL");
   const [query, setQuery] = useState("");
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(0);
+  const [recipientsTotal, setRecipientsTotal] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
   // Set only by the button: a failed background poll stays quiet, a failed click must say so.
   const clicked = useRef(false);
 
   useEffect(() => {
+    const t = setTimeout(() => {
+      setSearch(query.trim());
+      setPage(0);
+    }, 300);
+    return () => clearTimeout(t);
+  }, [query]);
+
+  useEffect(() => {
     let cancelled = false;
     let stop = false;
+    const params = new URLSearchParams({ limit: String(PAGE), offset: String(page * PAGE) });
+    if (filter !== "ALL") params.set("status", filter);
+    if (search) params.set("q", search);
 
     async function load() {
       try {
-        const res = await fetch(`${API}/broadcasts/${id}?limit=500`, {
+        const res = await fetch(`${API}/broadcasts/${id}?${params}`, {
           credentials: "include",
         });
         const data = await res.json().catch(() => ({}));
@@ -71,6 +86,9 @@ function BroadcastPage() {
         setBroadcast(data.broadcast);
         setCounts(data.counts ?? {});
         setRecipients(data.recipients ?? []);
+        setRecipientsTotal(data.recipients_total ?? 0);
+        // Recipients move between statuses while a filter is on, so this page can empty out.
+        if (!data.recipients?.length && page > 0) setPage(Math.max(0, Math.ceil((data.recipients_total ?? 0) / PAGE) - 1));
         setLoadError("");
         stop =
           SETTLED.has(data.broadcast?.status) &&
@@ -102,7 +120,7 @@ function BroadcastPage() {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [id, tick]);
+  }, [id, tick, page, filter, search]);
 
   function refresh() {
     clicked.current = true;
@@ -170,11 +188,7 @@ function BroadcastPage() {
   const sent = (counts.SENT ?? 0) + (counts.DELIVERED ?? 0) + (counts.READ ?? 0);
   const delivered = (counts.DELIVERED ?? 0) + (counts.READ ?? 0);
   const pct = (n: number, of: number) => (of ? `${Math.round((n / of) * 100)}%` : "–");
-  const q = query.trim().toLowerCase();
-  const shown = recipients.filter(
-    (r) => (filter === "ALL" || r.status === filter) && (!q || (r.name ?? "").toLowerCase().includes(q) || r.phone.includes(q.replace(/\D/g, "") || q)),
-  );
-  const present = RECIPIENT_STATUS_ORDER.filter((st) => recipients.some((r) => r.status === st));
+  const present = RECIPIENT_STATUS_ORDER.filter((st) => counts[st] || st === filter);
   const pill = "flex min-h-10 cursor-pointer items-center rounded-full border-[1.5px] px-4 text-[13px] font-semibold no-underline disabled:opacity-50";
 
   return (
@@ -279,7 +293,7 @@ function BroadcastPage() {
         <div className="flex flex-wrap items-center justify-between gap-2.5 px-[18px] pt-5 pb-4">
           <div>
             <h2 className="m-0 text-[17px] font-semibold tracking-[-0.01em]">Recipients</h2>
-            <p className="m-0 mt-0.5 text-xs text-[var(--op-muted)]">Showing the first 500. A failure here is per person; the rest of the campaign is unaffected.</p>
+            <p className="m-0 mt-0.5 text-xs text-[var(--op-muted)]">A failure here is per person; the rest of the campaign is unaffected.</p>
           </div>
           <label className="flex min-h-9 w-full max-w-[240px] items-center gap-2 rounded-full bg-[var(--op-field)] px-3 shadow-[inset_0_1px_2px_rgba(20,20,20,0.07)] focus-within:bg-[var(--op-card)] focus-within:shadow-[0_0_0_1px_#E8A57E,0_0_0_4px_rgba(226,86,15,0.12)]">
             <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--op-muted)" strokeWidth="1.7" strokeLinecap="round"><circle cx="11" cy="11" r="6.5" /><path d="m20 20-4-4" /></svg>
@@ -294,11 +308,14 @@ function BroadcastPage() {
                 key={st}
                 type="button"
                 aria-pressed={filter === st}
-                onClick={() => setFilter(st)}
+                onClick={() => {
+                  setFilter(st);
+                  setPage(0);
+                }}
                 className={`flex min-h-8 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-[13px] font-semibold ${filter === st ? "border-[var(--op-ink)] bg-[var(--op-solid)] text-white" : "border-[var(--op-line)] bg-[var(--op-card)] text-[var(--op-ink)]"}`}
               >
                 {st === "ALL" ? "All" : recipientStatusLabel(st).charAt(0) + recipientStatusLabel(st).slice(1).toLowerCase()}
-                <span className="text-[11px] opacity-70">{st === "ALL" ? recipients.length : recipients.filter((r) => r.status === st).length}</span>
+                <span className="text-[11px] opacity-70">{(st === "ALL" ? (broadcast?.total ?? 0) : (counts[st] ?? 0)).toLocaleString()}</span>
               </button>
             ))}
           </div>
@@ -314,7 +331,7 @@ function BroadcastPage() {
               </tr>
             </thead>
             <tbody>
-              {shown.map((r) => (
+              {recipients.map((r) => (
                 <tr key={r.id}>
                   <td className="border-b border-[var(--op-chip)] py-2.5 pr-3 pl-[18px]">
                     <span className="flex items-center gap-3">
@@ -338,7 +355,7 @@ function BroadcastPage() {
                   </td>
                 </tr>
               ))}
-              {!shown.length && (
+              {!recipients.length && (
                 <tr>
                   <td colSpan={4} className="h-24 text-center text-[var(--op-muted)]">
                     {loadError ? <span className="text-destructive">{loadError}</span> : broadcast ? "No recipients match." : "Loading…"}
@@ -348,6 +365,7 @@ function BroadcastPage() {
             </tbody>
           </table>
         </div>
+        {recipientsTotal > PAGE && <Pager page={page} size={PAGE} count={recipients.length} total={recipientsTotal} onPage={setPage} />}
       </section>
     </div>
   );

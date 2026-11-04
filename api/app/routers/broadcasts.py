@@ -1,3 +1,5 @@
+from typing import Literal
+
 from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
 
 from app.models.ids import Id
@@ -75,10 +77,12 @@ async def get_broadcast(
     broadcast_id: Id,
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
+    recipient_status: Literal["PENDING", "IN_FLIGHT", "SKIPPED", "SENT", "FAILED", "DELIVERED", "READ"] | None = Query(None, alias="status"),
+    q: str | None = Query(None, max_length=100),
     service: BroadcastService = Depends(get_broadcast_service),
 ):
     return await controller.get_broadcast(
-        request, broadcast_id, service, limit=limit, offset=offset
+        request, broadcast_id, service, limit=limit, offset=offset, recipient_status=recipient_status, q=q
     )
 
 
