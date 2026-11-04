@@ -5,7 +5,8 @@ import { toast } from "sonner";
 import { API } from "@/lib/api";
 import { formatError } from "@/lib/api-error";
 import { TEMPLATES_CHANGED } from "@/lib/inbox-live";
-import { Arrow, PageHeader, PlusDisc, card, confirmAction, outlineBtn, primaryBtn } from "@/components/op";
+import { Arrow, Pager, PageHeader, PlusDisc, card, confirmAction, outlineBtn, primaryBtn, usePage } from "@/components/op";
+import { allTemplates } from "@/lib/all-templates";
 import { TemplatePreview } from "@/components/template-preview";
 
 import { SEND_ICON, StatusChip, TemplateTile, metaLine } from "./-template-parts";
@@ -39,6 +40,8 @@ const SORTS = [
 ] as const;
 type Sort = (typeof SORTS)[number][0];
 
+const PAGE = 20;
+
 const searchText = (t: Template) =>
   [t.name, t.components?.header?.text, t.components?.body?.text].filter(Boolean).join(" ").toLowerCase();
 
@@ -71,12 +74,10 @@ function TemplatesPage() {
   useEffect(() => {
     // The open-time sync refetches while the first load may still be running; a late older answer must not win.
     let current = true;
-    fetch(`${API}/templates?limit=200`, { credentials: "include" })
-      .then(async (r) => {
-        const d = await r.json().catch(() => ({}));
-        if (!r.ok) throw new Error(formatError(d.detail, "Could not load templates"));
+    allTemplates<Template>()
+      .then((rows) => {
         if (!current) return;
-        setTemplates(d.templates ?? []);
+        setTemplates(rows);
         setLoadError("");
       })
       .catch((e) => {
@@ -161,6 +162,10 @@ function TemplatesPage() {
   const shown = templates
     .filter((t) => GROUPS[group].match(t.status) && (!categories.length || categories.includes(t.category)) && (!q || searchText(t).includes(q)))
     .sort((a, b) => (sort === "name" ? a.name.localeCompare(b.name) : +new Date(lastChanged(b)) - +new Date(lastChanged(a))));
+
+  const [wanted, setPage] = usePage(`${group}|${categories.join()}|${q}|${sort}`);
+  const page = Math.min(wanted, Math.max(0, Math.ceil(shown.length / PAGE) - 1));
+  const visible = shown.slice(page * PAGE, (page + 1) * PAGE);
 
   const selected = shown.find((t) => t.id === selectedId) ?? shown[0] ?? templates.find((t) => t.id === selectedId) ?? templates[0];
   const sheet = templates.find((t) => t.id === sheetId);
@@ -250,7 +255,7 @@ function TemplatesPage() {
               {(Object.keys(GROUPS) as Group[]).map((g) => {
                 const on = group === g;
                 return (
-                  <button key={g} type="button" role="radio" aria-checked={on} onClick={() => setGroup(g)} className={`flex min-h-8 cursor-pointer items-center gap-[5px] rounded-full border-0 px-3 text-xs font-semibold whitespace-nowrap text-[var(--op-ink)] ${on ? "bg-[var(--op-card)] shadow-[0_1px_2px_rgba(20,20,20,0.12)]" : "bg-transparent"}`}>
+                  <button key={g} type="button" role="radio" aria-checked={on} onClick={() => setGroup(g)} className={`flex min-h-8 cursor-pointer items-center gap-[5px] rounded-full border-0 px-3 text-xs font-medium whitespace-nowrap text-[var(--op-ink)] ${on ? "bg-[var(--op-card)] shadow-[0_1px_2px_rgba(20,20,20,0.12)]" : "bg-transparent"}`}>
                     {GROUPS[g].label}
                     <span className={g === "attention" && count(g) ? "text-[var(--op-bad)]" : "text-[var(--op-muted)]"}>{loading ? "–" : count(g)}</span>
                   </button>
@@ -264,7 +269,7 @@ function TemplatesPage() {
               allCategories.map((c) => {
                 const on = categories.includes(c);
                 return (
-                  <button key={c} type="button" aria-pressed={on} onClick={() => setCategories(on ? categories.filter((x) => x !== c) : [...categories, c])} className={`min-h-7 cursor-pointer rounded-full border-0 px-[11px] text-xs font-semibold ${on ? "bg-[var(--op-peach-2)] text-[var(--op-rust)] shadow-[inset_0_0_0_1px_var(--op-peach-line)]" : "bg-[var(--op-card)] text-[var(--op-ink-2)] shadow-[inset_0_0_0_1px_var(--op-line-4)]"}`}>
+                  <button key={c} type="button" aria-pressed={on} onClick={() => setCategories(on ? categories.filter((x) => x !== c) : [...categories, c])} className={`min-h-7 cursor-pointer rounded-full border-0 px-[11px] text-xs font-medium ${on ? "bg-[var(--op-peach-2)] text-[var(--op-rust)] shadow-[inset_0_0_0_1px_var(--op-peach-line)]" : "bg-[var(--op-card)] text-[var(--op-ink-2)] shadow-[inset_0_0_0_1px_var(--op-line-4)]"}`}>
                     {categoryLabel(c)}
                   </button>
                 );
@@ -272,7 +277,7 @@ function TemplatesPage() {
             <span className="flex-1" />
             <label className="flex items-center gap-1.5 text-xs text-[var(--op-muted)]">
               Sort by
-              <select value={sort} onChange={(e) => setSort(e.target.value as Sort)} className="min-h-7 cursor-pointer rounded-full border-0 bg-[var(--op-field)] px-2 text-xs font-semibold text-[var(--op-ink)]">
+              <select value={sort} onChange={(e) => setSort(e.target.value as Sort)} className="min-h-7 cursor-pointer rounded-full border-0 bg-[var(--op-field)] px-2 text-xs font-medium text-[var(--op-ink)]">
                 {SORTS.map(([id, label]) => (
                   <option key={id} value={id}>{label}</option>
                 ))}
@@ -290,18 +295,19 @@ function TemplatesPage() {
                 </tr>
               </thead>
               <tbody>
-                {shown.map((t) => {
+                {visible.map((t) => {
                   const on = selected?.id === t.id;
                   const review = GROUPS.review.match(t.status);
                   const when = review ? `Submitted ${ago(lastChanged(t))}` : ago(lastChanged(t));
                   const quality = t.quality_score ? QUALITY[t.quality_score] : undefined;
                   return (
-                    <tr key={t.id} className={on ? "bg-[var(--op-peach-4)]" : ""}>
+                    // The inner button keeps keyboard access; its click bubbles up to the row.
+                    <tr key={t.id} onClick={() => pick(t)} className={`cursor-pointer ${on ? "bg-[var(--op-peach-4)]" : "hover:bg-[var(--op-chip)]"}`}>
                       <td className={`border-b border-[var(--op-chip)] py-2.5 pr-3 pl-[18px] ${on ? "shadow-[inset_3px_0_0_#E2560F]" : ""}`}>
-                        <button type="button" onClick={() => pick(t)} aria-pressed={on} className="flex min-w-0 cursor-pointer items-center gap-3 border-0 bg-transparent p-0 text-left text-inherit">
+                        <button type="button" aria-pressed={on} className="flex min-w-0 cursor-pointer items-center gap-3 border-0 bg-transparent p-0 text-left text-inherit">
                           <TemplateTile t={t} />
                           <span className="flex min-w-0 flex-col">
-                            <span className="font-mono text-[13px] font-semibold break-all text-[var(--op-ink)]">{t.name}</span>
+                            <span className="text-sm font-medium break-all text-[var(--op-ink)]">{t.name}</span>
                             <span className="text-xs text-[var(--op-muted)]">{metaLine(t)}</span>
                           </span>
                         </button>
@@ -350,10 +356,12 @@ function TemplatesPage() {
             )}
           </div>
 
+          {shown.length > PAGE && <Pager page={page} size={PAGE} count={visible.length} total={shown.length} onPage={setPage} />}
+
           <div className="mx-[18px] my-2.5 flex flex-wrap items-center gap-2 rounded-[14px] bg-[var(--op-chip)] px-3.5 py-3 text-xs text-[var(--op-ink-2)]">
-            <span className="font-semibold">Start from a ready-made one:</span>
+            <span className="font-medium">Start from a ready-made one:</span>
             {STARTERS.map((s) => (
-              <Link key={s.id} to="/dashboard/templates/new" search={{ starter: s.id }} title={s.meta} className="flex min-h-7 items-center rounded-full bg-[var(--op-card)] px-[11px] text-xs font-semibold text-[var(--op-ink)] no-underline shadow-[inset_0_0_0_1px_var(--op-line-4)]">
+              <Link key={s.id} to="/dashboard/templates/new" search={{ starter: s.id }} title={s.meta} className="flex min-h-7 items-center rounded-full bg-[var(--op-card)] px-[11px] text-xs font-medium text-[var(--op-ink)] no-underline shadow-[inset_0_0_0_1px_var(--op-line-4)]">
                 {s.title}
               </Link>
             ))}
@@ -373,7 +381,7 @@ function TemplatesPage() {
                 {attention.map((t) => (
                   <button key={t.id} type="button" onClick={() => setSheetId(t.id)} className="flex cursor-pointer items-center gap-2.5 border-0 border-t border-[var(--op-chip)] bg-transparent py-2.5 text-left text-[var(--op-ink)]">
                     <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                      <span className="font-mono text-xs font-semibold break-all">{t.name}</span>
+                      <span className="text-[13px] font-medium break-all">{t.name}</span>
                       <span className="text-xs text-[var(--op-muted)]">{explain(t)?.short}</span>
                     </span>
                     <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--op-muted-2)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m9 6 6 6-6 6" /></svg>
@@ -422,7 +430,7 @@ function SelectedCard({ t, onMore }: { t: Template; onMore: () => void }) {
       <div className="flex items-center gap-3">
         <TemplateTile t={t} size={44} />
         <div className="min-w-0 flex-1">
-          <h2 className="m-0 truncate font-mono text-base font-semibold" title={t.name}>{t.name}</h2>
+          <h2 className="m-0 truncate text-base font-semibold" title={t.name}>{t.name}</h2>
           <div className="mt-0.5 text-xs text-[var(--op-muted)]">{metaLine(t, true)}</div>
         </div>
         <StatusChip status={t.status} />

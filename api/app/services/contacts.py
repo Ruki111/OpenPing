@@ -57,6 +57,9 @@ class ContactService:
         await self.repo.commit()
         return ids
 
+    async def ids_matching(self, q: str, *, limit: int) -> list[str]:
+        return await self.repo.ids_matching(q, limit=limit)
+
     async def get_many(self, ids: list[str]) -> list[Contact]:
         """Ordered by id."""
         return await self.repo.get_many(ids)

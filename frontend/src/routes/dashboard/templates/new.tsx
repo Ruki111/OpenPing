@@ -2,6 +2,7 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
+import { allTemplates } from "@/lib/all-templates";
 import { API } from "@/lib/api";
 import { formatError } from "@/lib/api-error";
 import { useTemplateBuilder, cleanTemplateName } from "@/stores/template-builder";
@@ -40,12 +41,9 @@ function NewTemplatePage() {
     if (head) hydrate(head.template);
 
     // Templates have no detail GET endpoint; the list also tells us which names are taken.
-    fetch(`${API}/templates?limit=200`, { credentials: "include" })
-      .then(async (r) => {
-        const data = await r.json().catch(() => ({}));
-        if (!r.ok) throw new Error(formatError(data.detail, "Could not load templates"));
+    allTemplates<Template>()
+      .then((list) => {
         if (cancelled) return;
-        const list: Template[] = data.templates ?? [];
         const used = new Set(list.map((t) => `${t.name}:${t.language}`));
         setTaken(used);
         // Only rename if the user hasn't already changed the starter name while the list loaded.
@@ -100,7 +98,7 @@ function NewTemplatePage() {
   }
 
   return (
-    <div className="flex flex-1 flex-col gap-4 px-6 pt-[22px] pb-6">
+    <div className="flex flex-1 flex-col gap-4 px-6 pt-[26px] pb-6">
       {loadingFrom ? (
         <p className="m-0 text-sm text-[var(--op-muted)]">Loading template to copy…</p>
       ) : fromError ? (
@@ -108,8 +106,7 @@ function NewTemplatePage() {
       ) : (
         <TemplateForm
           title="New template"
-          badge={<span className="rounded-md bg-[var(--op-chip)] px-[9px] py-[3px] text-xs font-semibold text-[var(--op-ink-3)] shadow-[inset_0_0_0_1px_var(--op-line-4)]">Not submitted</span>}
-          subtitle="Write it, check the preview, then send it to Meta. Approval usually takes minutes."
+          subtitle="Choose a type, name it and write your message. Then send it to Meta for approval."
           submitLabel="Submit to Meta"
           saving={saving}
           error={error}

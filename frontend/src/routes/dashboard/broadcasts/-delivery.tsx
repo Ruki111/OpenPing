@@ -1,3 +1,4 @@
+import { RefreshCw } from "lucide-react";
 /* SENT means Meta accepted the message; only delivery/read webhooks confirm receipt. */
 
 export type Counts = Record<string, number>;
@@ -101,5 +102,15 @@ export function DeliveryBar({ counts, total }: { counts: Counts; total: number }
           .join(" · ") || "—"}
       </span>
     </span>
+  );
+}
+
+// Delivered and read counts arrive by webhook after a send, long after polling may have stopped.
+export function RefreshButton({ busy, onClick, className }: { busy: boolean; onClick: () => void; className: string }) {
+  return (
+    <button type="button" onClick={onClick} disabled={busy} className={`${className} gap-2 disabled:opacity-60`}>
+      <RefreshCw aria-hidden="true" size={15} className={busy ? "animate-spin" : ""} />
+      {busy ? "Refreshing…" : "Refresh"}
+    </button>
   );
 }

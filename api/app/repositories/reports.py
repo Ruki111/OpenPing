@@ -128,6 +128,27 @@ _CONTACT_IDS = """
 """
 
 
+_IN_STATE = f"""
+    SELECT contact_id FROM message_events
+    WHERE broadcast_id = {{broadcast:String}}
+    GROUP BY contact_id
+    HAVING max({clickhouse.STATE}) = {{state:UInt8}}
+    ORDER BY contact_id
+    LIMIT {{offset:UInt64}}, {{limit:UInt64}}
+"""
+_STATE_CODES = {name: code for code, name in clickhouse.STATES.items()}
+
+
+async def contact_ids_in_state(broadcast_id: str, status: str, *, offset: int = 0, limit: int) -> list[str]:
+    """A page of the contacts whose strongest row is `status`, in id order."""
+    rows = await clickhouse.execute(
+        _IN_STATE,
+        params={"broadcast": broadcast_id, "state": _STATE_CODES[status], "offset": offset, "limit": limit},
+        timeout=60,
+    )
+    return rows.split()
+
+
 async def contact_ids(broadcast_id: str, *, after: str = "", offset: int = 0, limit: int) -> list[str]:
     """A page of the contacts a broadcast has a row for, in id order: its
     recipients once the upload's audience is gone from Redis."""

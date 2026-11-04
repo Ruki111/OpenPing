@@ -1,4 +1,5 @@
-import { createFileRoute, Link } from "@tanstack/react-router"
+import { allTemplates } from "@/lib/all-templates"
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router"
 import { useEffect, useState } from "react"
 import { toast } from "sonner"
 
@@ -18,6 +19,8 @@ import {
   type Media,
   type MediaProps,
   type Template,
+  NEW_FLOW,
+  starterGraph,
 } from "./-flow"
 import { Inspector, Switch } from "./-inspector"
 import { TEMPLATE_STEPS } from "./-template-steps"
@@ -29,6 +32,8 @@ const pill = "flex min-h-9 cursor-pointer items-center gap-2 rounded-full border
 
 function FlowBuilder() {
   const { id } = Route.useParams()
+  const navigate = useNavigate()
+  const isNew = id === NEW_FLOW
   const [flow, setFlow] = useState<Flow | null>(null)
   const [catalog, setCatalog] = useState<Catalog>({})
   const [templates, setTemplates] = useState<Template[]>([])
@@ -50,18 +55,20 @@ function FlowBuilder() {
   useEffect(() => {
     let cancelled = false
     Promise.all([
-      api<Flow>(`/flows/${id}`),
+      id === NEW_FLOW ? null : api<Flow>(`/flows/${id}`),
       api<Catalog>("/flows/node-catalog"),
       // Without a WhatsApp connection there are no templates; the builder still opens.
-      api<{ templates: Template[] }>("/templates?status=APPROVED&limit=200").catch(() => ({ templates: [] })),
+      allTemplates<Template>("APPROVED").catch((): Template[] => []),
     ])
-      .then(([f, c, t]) => {
+      .then(([loaded, c, t]) => {
         if (cancelled) return
+        // Nothing exists on the server yet: this is what the first save creates.
+        const f: Flow = loaded ?? { id, name: "Untitled flow", status: "draft", graph: starterGraph(c), problems: [], updated_at: "" }
         setFlow(f)
         setGraph(f.graph)
         setName(f.name)
         setCatalog(c)
-        setTemplates(t.templates)
+        setTemplates(t)
         const kinds = new Set(
           f.graph.nodes.filter((n) => MEDIA_NODES[n.type] && (n.properties as MediaProps).media_id).map((n) => MEDIA_NODES[n.type]),
         )
@@ -118,6 +125,19 @@ function FlowBuilder() {
   const save = async (patch: Record<string, unknown>, done: string) => {
     setBusy(true)
     try {
+      if (isNew) {
+        const { status, ...fields } = patch
+        const made = await api<Flow>("/flows", { method: "POST", body: JSON.stringify(fields) })
+        setDirty(false)
+        try {
+          // Created as a draft first, so a refused go-live still leaves the work saved.
+          if (status) await api(`/flows/${made.id}`, { method: "PATCH", body: JSON.stringify({ status }) })
+        } finally {
+          navigate({ to: "/dashboard/automation/$id", params: { id: made.id }, replace: true })
+        }
+        toast.success(done)
+        return
+      }
       const next = await api<Flow>(`/flows/${id}`, { method: "PATCH", body: JSON.stringify(patch) })
       setFlow(next)
       if ("graph" in patch) setDirty(false)
@@ -221,7 +241,7 @@ function FlowBuilder() {
           <button
             type="button"
             onClick={saveDraft}
-            disabled={busy || !dirty}
+            disabled={busy || (!dirty && !isNew)}
             className="min-h-9 cursor-pointer rounded-full border-0 bg-[#C2410C] px-[18px] text-[13px] font-semibold text-white shadow-[0_1px_2px_rgba(124,45,18,0.2)] disabled:cursor-default disabled:opacity-50"
           >
             {busy ? "Saving…" : "Save"}

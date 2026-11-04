@@ -7,6 +7,8 @@ import { API } from "@/lib/api";
 import { formatError } from "@/lib/api-error";
 import type { PreviewValue, TemplateComponents } from "@/lib/template-preview";
 import { TemplatePreview } from "@/components/template-preview";
+import { LocationPaste } from "@/components/location-paste";
+import { field, hintCls } from "../templates/-form-parts";
 import { ImportContacts } from "../contacts/-import-contacts";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -546,7 +548,8 @@ function NewBroadcastPage() {
 
             {required.header.location ? (
               <div className="grid gap-1.5">
-                <Label>Location header</Label>
+                <Label>Location</Label>
+                <LocationPaste labelClass={hintCls} inputClass={field} onFound={(place) => setHeader((h) => ({ ...h, ...place }))} />
                 <div className="grid grid-cols-2 gap-2">
                   {(["latitude", "longitude", "name", "address"] as const).map((key) => (
                     <Input

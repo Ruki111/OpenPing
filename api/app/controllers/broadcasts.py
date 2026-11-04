@@ -58,7 +58,8 @@ async def list_broadcasts(request: Request, service: BroadcastService, limit: in
 
 
 async def get_broadcast(
-    request: Request, broadcast_id: str, service: BroadcastService, limit: int = 100, offset: int = 0
+    request: Request, broadcast_id: str, service: BroadcastService, limit: int = 100, offset: int = 0,
+    recipient_status: str | None = None, q: str | None = None,
 ) -> dict:
     broadcast = await service.owned(broadcast_id, current_user_id(request))
     counts = (await broadcasts.dashboard_counts([broadcast])).get(broadcast_id)
@@ -68,12 +69,15 @@ async def get_broadcast(
             detail="This broadcast's report is temporarily unavailable; try again shortly",
         )
     async with clickhouse_or_503(broadcast_id):
-        recipients = await service.recipients(broadcast, limit=limit, offset=offset)
+        recipients, recipients_total = await service.recipient_page(
+            broadcast, counts, limit=limit, offset=offset, status=recipient_status, q=(q or "").strip() or None
+        )
     return {
         "broadcast": broadcast.model_dump(),
         "counts": counts,
         "delivery_outcome": delivery_outcome(counts),
         "recipients": [{**row, "error_label": error_label(row)} for row in recipients],
+        "recipients_total": recipients_total,
     }
 
 

@@ -2,6 +2,7 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
+import { allTemplates } from "@/lib/all-templates";
 import { API } from "@/lib/api";
 import { formatError } from "@/lib/api-error";
 import { useTemplateBuilder } from "@/stores/template-builder";
@@ -27,11 +28,9 @@ function EditTemplatePage() {
 
   useEffect(() => {
     // Templates have no detail GET endpoint; read this template from the list.
-    fetch(`${API}/templates?limit=200`, { credentials: "include" })
-      .then(async (r) => {
-        const data = await r.json().catch(() => ({}));
-        if (!r.ok) throw new Error(formatError(data.detail, "Could not load template"));
-        const template = (data.templates ?? []).find((t: Template) => String(t.id) === id) as Template | undefined;
+    allTemplates<Template>()
+      .then((list) => {
+        const template = list.find((t) => String(t.id) === id);
         if (!template) throw new Error("Template not found");
         hydrate(template);
         setStatus(template.status);
@@ -69,7 +68,7 @@ function EditTemplatePage() {
   }
 
   return (
-    <div className="flex flex-1 flex-col gap-4 px-6 pt-[22px] pb-6">
+    <div className="flex flex-1 flex-col gap-4 px-6 pt-[26px] pb-6">
       {loading ? (
         <p className="m-0 text-sm text-[var(--op-muted)]">Loading…</p>
       ) : loadError ? (
@@ -78,7 +77,7 @@ function EditTemplatePage() {
         <TemplateForm
           title="Edit template"
           badge={status ? <StatusChip status={status} /> : undefined}
-          subtitle={<><span className="font-mono text-[14px] text-[var(--op-ink)]">{name}</span> · Meta replaces every component on an edit, so the whole template is sent again.</>}
+          subtitle={<><span className="font-medium text-[var(--op-ink)]">{name}</span> · Meta replaces every component on an edit, so the whole template is sent again.</>}
           submitLabel="Resubmit for review"
           saving={saving}
           error={error}

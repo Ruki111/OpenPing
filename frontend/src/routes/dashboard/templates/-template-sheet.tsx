@@ -47,7 +47,7 @@ export function TemplateSheet({
             <TemplateTile t={t} size={44} />
             <div className="flex min-w-0 flex-1 flex-col gap-1">
               <span className="flex flex-wrap items-center gap-2">
-                <Dialog.Title className="m-0 font-mono text-[18px] font-semibold break-all">{t.name}</Dialog.Title>
+                <Dialog.Title className="m-0 text-[18px] font-semibold break-all">{t.name}</Dialog.Title>
                 <StatusChip status={t.status} />
               </span>
               <Dialog.Description className="m-0 text-[13px] text-[var(--op-muted)]">{metaLine(t, true)}</Dialog.Description>

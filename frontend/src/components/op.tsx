@@ -1,3 +1,5 @@
+import { useState } from "react"
+
 // Small building blocks shared by the dashboard pages (design: warm light, rounded cards).
 
 export const card = "rounded-[22px] border border-[var(--op-line)] bg-[var(--op-card)]"
@@ -5,6 +7,43 @@ export const primaryBtn =
   "flex min-h-[46px] cursor-pointer items-center gap-2.5 rounded-full border-0 bg-[#C2410C] pr-[22px] pl-2 text-[15px] font-semibold text-white no-underline shadow-[0_1px_2px_rgba(124,45,18,0.2)] disabled:opacity-60"
 export const outlineBtn =
   "flex min-h-[46px] cursor-pointer items-center rounded-full border-[1.5px] border-[var(--op-rust)] bg-transparent px-[22px] text-[15px] font-semibold text-[var(--op-rust)] no-underline"
+
+function PageButton({ dir, disabled, onClick }: { dir: "prev" | "next"; disabled: boolean; onClick: () => void }) {
+  const next = dir === "next"
+  return (
+    <button
+      type="button"
+      aria-label={next ? "Next page" : "Previous page"}
+      disabled={disabled}
+      onClick={onClick}
+      className={`flex size-9 cursor-pointer items-center justify-center rounded-full disabled:cursor-default disabled:opacity-40 ${next ? "border-0 bg-[var(--op-solid)]" : "border border-[var(--op-line-4)] bg-[var(--op-card)]"}`}
+    >
+      <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={next ? "#FFFFFF" : "var(--op-ink)"} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+        <path d={next ? "m9 6 6 6-6 6" : "m15 6-6 6 6 6"} />
+      </svg>
+    </button>
+  )
+}
+
+/** "Showing 51–100 of 6,000" with previous and next. `page` counts from 0. */
+export function Pager({ page, size, count, total, busy = false, onPage }: { page: number; size: number; count: number; total: number; busy?: boolean; onPage: (page: number) => void }) {
+  const start = page * size
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2.5 px-[18px] py-3 text-[13px] text-[var(--op-muted)]">
+      <span>Showing {count ? start + 1 : 0}–{start + count} of {total.toLocaleString()}</span>
+      <div className="flex gap-1.5">
+        <PageButton dir="prev" disabled={page === 0 || busy} onClick={() => onPage(page - 1)} />
+        <PageButton dir="next" disabled={start + size >= total || busy} onClick={() => onPage(page + 1)} />
+      </div>
+    </div>
+  )
+}
+
+/** Page state tied to `key` (the filters): new filters start on the first page. */
+export function usePage(key: string): [number, (page: number) => void] {
+  const [state, setState] = useState({ key, page: 0 })
+  return [state.key === key ? state.page : 0, (page) => setState({ key, page })]
+}
 
 export function Soon({ children = "Coming soon" }: { children?: React.ReactNode }) {
   return <span className="rounded-md bg-[var(--op-peach)] px-1.5 py-0.5 text-[11px] font-semibold whitespace-nowrap text-[var(--op-rust)]">{children}</span>
@@ -96,12 +135,15 @@ export function Chip({ tone, children }: { tone: keyof typeof STATUS; children: 
 }
 
 // Title row for pages one level down (new/edit/detail forms): back button, title, subtitle.
-export function BackHeader({ back, title, subtitle }: { back: React.ReactNode; title: string; subtitle?: React.ReactNode }) {
+export function BackHeader({ back, title, badge, subtitle }: { back: React.ReactNode; title: string; badge?: React.ReactNode; subtitle?: React.ReactNode }) {
   return (
     <header className="flex items-start gap-3">
       {back}
       <div className="min-w-0">
-        <h1 className="op-display m-0 text-[30px] leading-tight font-bold tracking-[0.011em]">{title}</h1>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <h1 className="op-display m-0 text-[30px] leading-tight font-bold tracking-[0.011em]">{title}</h1>
+          {badge}
+        </div>
         {subtitle && <p className="m-0 mt-1.5 text-[15px] text-[var(--op-muted)]">{subtitle}</p>}
       </div>
     </header>
