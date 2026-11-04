@@ -17,6 +17,14 @@ test('reads Google Maps links, preferring the place pin over the map centre', ()
   assert.deepEqual(parseCoordinates('https://www.google.com/maps/dir/?api=1&destination=12.97,77.59'), ['12.97', '77.59']);
 });
 
+test('a directions link means its destination, never its start', () => {
+  assert.deepEqual(parseCoordinates('https://www.google.com/maps/dir/19.07,72.87/18.92,72.83/'), ['18.92', '72.83']);
+  assert.deepEqual(parseCoordinates('https://www.google.com/maps/dir/19.07,72.87/18.92,72.83/@18.9,72.8,12z/data=!4m2'), ['18.92', '72.83']);
+  assert.deepEqual(parseCoordinates('https://www.google.com/maps/dir//18.92%2C+72.83/'), ['18.92', '72.83']);
+  // A named destination: neither the start nor the map's centre is that place.
+  assert.equal(parseCoordinates('https://www.google.com/maps/dir/19.07,72.87/Taj+Mahal/@27.1,78.0,12z'), null);
+});
+
 test('rejects what is not a place on Earth, and links without coordinates', () => {
   assert.equal(parseCoordinates('95.1, 72.8'), null);
   assert.equal(parseCoordinates('19.05, 181.2'), null);

@@ -74,8 +74,11 @@ function BroadcastPage() {
     const params = new URLSearchParams({ limit: String(PAGE), offset: String(page * PAGE) });
     if (filter !== "ALL") params.set("status", filter);
     if (search) params.set("q", search);
+    let loading = false;
+    let loaded = false;
 
     async function load() {
+      loading = true;
       try {
         const res = await fetch(`${API}/broadcasts/${id}?${params}`, {
           credentials: "include",
@@ -90,6 +93,7 @@ function BroadcastPage() {
         // Recipients move between statuses while a filter is on, so this page can empty out.
         if (!data.recipients?.length && page > 0) setPage(Math.max(0, Math.ceil((data.recipients_total ?? 0) / PAGE) - 1));
         setLoadError("");
+        loaded = true;
         stop =
           SETTLED.has(data.broadcast?.status) &&
           !(data.counts?.PENDING ?? 0) &&
@@ -100,8 +104,14 @@ function BroadcastPage() {
           const message = e instanceof Error ? e.message : "Could not load broadcast";
           setLoadError(message);
           if (clicked.current) toast.error(message);
+          // The rows on screen belong to the previous filter or search, so they'd read as matches.
+          else if (!loaded) {
+            setRecipients([]);
+            setRecipientsTotal(0);
+          }
         }
       } finally {
+        loading = false;
         if (!cancelled) {
           setRefreshing(false);
           clicked.current = false;
@@ -111,10 +121,11 @@ function BroadcastPage() {
 
     load();
     let polls = 0;
-    const timer = setInterval(() => {
+    // Listing pending recipients reads every id in the campaign, too heavy to repeat: Refresh updates it.
+    const timer = filter === "PENDING" && !search ? undefined : setInterval(() => {
       polls += 1;
       if (stop || polls > MAX_POLLS) clearInterval(timer);
-      else load();
+      else if (!loading) load();
     }, POLL_MS);
     return () => {
       cancelled = true;
@@ -293,14 +304,17 @@ function BroadcastPage() {
         <div className="flex flex-wrap items-center justify-between gap-2.5 px-[18px] pt-5 pb-4">
           <div>
             <h2 className="m-0 text-[17px] font-semibold tracking-[-0.01em]">Recipients</h2>
-            <p className="m-0 mt-0.5 text-xs text-[var(--op-muted)]">A failure here is per person; the rest of the campaign is unaffected.</p>
+            <p className="m-0 mt-0.5 text-xs text-[var(--op-muted)]">A failure here is per person; the rest of the campaign is unaffected.{filter === "PENDING" && !search ? " Press Refresh to update this list." : ""}</p>
           </div>
           <label className="flex min-h-9 w-full max-w-[240px] items-center gap-2 rounded-full bg-[var(--op-field)] px-3 shadow-[inset_0_1px_2px_rgba(20,20,20,0.07)] focus-within:bg-[var(--op-card)] focus-within:shadow-[0_0_0_1px_#E8A57E,0_0_0_4px_rgba(226,86,15,0.12)]">
             <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--op-muted)" strokeWidth="1.7" strokeLinecap="round"><circle cx="11" cy="11" r="6.5" /><path d="m20 20-4-4" /></svg>
             <span className="sr-only">Search recipients</span>
-            <input type="search" placeholder="Search name or number" value={query} onChange={(e) => setQuery(e.target.value)} className="min-w-0 flex-1 border-0 bg-transparent text-[13px] outline-none" />
+            <input type="search" placeholder="Search name or number" maxLength={100} value={query} onChange={(e) => setQuery(e.target.value)} className="min-w-0 flex-1 border-0 bg-transparent text-[13px] outline-none" />
           </label>
         </div>
+        {loadError && recipients.length > 0 && (
+          <p role="alert" className="m-0 mx-[18px] mb-3 rounded-xl bg-[var(--op-bad-bg)] px-3 py-2 text-[13px] text-[var(--op-bad)]">{loadError} This list may be out of date.</p>
+        )}
         {present.length > 1 && (
           <div role="group" aria-label="Filter recipients" className="flex flex-wrap gap-1.5 px-[18px] pb-3">
             {(["ALL", ...present] as string[]).map((st) => (

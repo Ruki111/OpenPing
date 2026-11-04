@@ -2,9 +2,9 @@ import { useState } from "react";
 
 import { coordinatesError, parseCoordinates, parsePlaceName } from "@/lib/coordinates";
 
-export type PastedLocation = { latitude: string; longitude: string; name?: string };
+export type PastedLocation = { latitude: string; longitude: string; name: string; address: string };
 
-/** Fills in a location from a pasted Google Maps link or "lat, lng". */
+/** Fills in a location from a pasted Google Maps link or "lat, lng". It's a new place, so the old name and address go. */
 export function LocationPaste({ onFound, labelClass, inputClass }: { onFound: (place: PastedLocation) => void; labelClass: string; inputClass: string }) {
   const [text, setText] = useState("");
   const [error, setError] = useState("");
@@ -14,8 +14,7 @@ export function LocationPaste({ onFound, labelClass, inputClass }: { onFound: (p
     const found = value.trim() ? parseCoordinates(value) : null;
     setError(value.trim() && !found ? coordinatesError(value) : "");
     if (!found) return;
-    const name = parsePlaceName(value);
-    onFound({ latitude: found[0], longitude: found[1], ...(name ? { name } : {}) });
+    onFound({ latitude: found[0], longitude: found[1], name: parsePlaceName(value) ?? "", address: "" });
     setText("");
   }
 

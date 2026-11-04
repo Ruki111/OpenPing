@@ -6,13 +6,17 @@ const PATTERNS = [
   new RegExp(String.raw`^\s*(${NUMBER})\s*,\s*(${NUMBER})\s*$`),
   new RegExp(String.raw`!3d(${DECIMAL})!4d(${DECIMAL})`),
   new RegExp(String.raw`[?&](?:q|query|ll|destination|daddr)=(${NUMBER})(?:,|%2C)[\s+]*(${NUMBER})`),
-  new RegExp(String.raw`/maps/(?:search|place|dir)/+(${NUMBER}),[\s+]*(${NUMBER})`),
+  new RegExp(String.raw`/maps/(?:search|place)/+(${NUMBER}),[\s+]*(${NUMBER})`),
   new RegExp(String.raw`@(${DECIMAL}),(${DECIMAL})`),
 ];
 
 /** Coordinates from "lat, lng" or a full Google Maps link. */
 export function parseCoordinates(text: string): [string, string] | null {
-  for (const re of PATTERNS) {
+  // /maps/dir/start/end/: only the end is the place. A named end has no coordinates of its own,
+  // and @ there is just the map's centre.
+  const stops = text.match(/\/maps\/dir\/([^?@]*)/)?.[1].split("/").filter(Boolean);
+  if (stops?.length) text = stops[stops.length - 1].replace(/%2C/gi, ",").replace(/\+/g, " ");
+  for (const re of stops?.length ? PATTERNS.slice(0, 1) : PATTERNS) {
     const m = text.match(re);
     if (m && Math.abs(Number(m[1])) <= 90 && Math.abs(Number(m[2])) <= 180) return [m[1], m[2]];
   }
