@@ -27,15 +27,15 @@ import {
   OfferFields,
 } from "./-template-fields";
 
-const KINDS: { type: TemplateType; label: string; sub: string; icon: string; note?: string }[] = [
-  { type: "STANDARD", label: "Standard", sub: "Text, image or file, with buttons", icon: "M6.5 4h11A2.5 2.5 0 0 1 20 6.5v8a2.5 2.5 0 0 1-2.5 2.5H12l-4.5 3.5V17h-1A2.5 2.5 0 0 1 4 14.5v-8A2.5 2.5 0 0 1 6.5 4z" },
-  { type: "AUTHENTICATION", label: "One-time code", sub: "Login and verification codes", icon: "M7 10.5V8a5 5 0 0 1 10 0v2.5M5.5 10.5h13v9h-13zM12 14v2" },
-  { type: "CAROUSEL", label: "Carousel", sub: "2 to 10 cards people swipe", icon: "M3.5 7h4v10h-4zM10 5h4v14h-4zM16.5 7h4v10h-4z", note: "Add 2 to 10 cards below the message, each with an image or video, text and up to 2 buttons." },
-  { type: "LIMITED_TIME_OFFER", label: "Limited-time offer", sub: "A deal with a countdown", icon: "M12 3.5a8.5 8.5 0 1 1 0 17 8.5 8.5 0 0 1 0-17zM12 7.5V12l3 2", note: "You set when the offer ends each time you send it. WhatsApp shows a live countdown, plus a copy-code button if you add one." },
-  { type: "CATALOG", label: "Catalog", sub: "Opens your WhatsApp shop", icon: "M4.5 9.5 6 4.5h12l1.5 5M4.5 9.5h15M5.5 12v7.5h13V12", note: "Adds a “View catalog” button that opens your WhatsApp shop. Your catalog must be connected in Meta." },
-  { type: "MPM", label: "Several products", sub: "Products you pick when sending", icon: "M4 5h7v7H4zM13 5h7v7h-7zM4 14h7v6H4zM13 14h7v6h-7z", note: "You pick up to 30 products each time you send. Here you only write the intro. Meta adds a “View items” button." },
-  { type: "SPM", label: "One product", sub: "A single product card", icon: "M6 4h12v16H6zM9 15h6", note: "You pick the product when you send. Here you only write the text around it. Meta adds a “View” button." },
-  { type: "CALL_PERMISSION_REQUEST", label: "Call permission", sub: "Asks if you may call them", icon: "M5 4.5h4l1.5 4-2.5 1.5a11 11 0 0 0 6 6l1.5-2.5 4 1.5v4A1.5 1.5 0 0 1 18 20.5 15.5 15.5 0 0 1 3.5 6 1.5 1.5 0 0 1 5 4.5z", note: "Asks the person for permission to call them on WhatsApp. If they agree, your team can call." },
+const KINDS: { type: TemplateType; label: string; sub: string; note?: string }[] = [
+  { type: "STANDARD", label: "Standard", sub: "Text, image or file, with buttons" },
+  { type: "AUTHENTICATION", label: "One-time code", sub: "Login and verification codes" },
+  { type: "CAROUSEL", label: "Carousel", sub: "2 to 10 cards people swipe", note: "Add 2 to 10 cards below the message, each with an image or video, text and up to 2 buttons." },
+  { type: "LIMITED_TIME_OFFER", label: "Limited-time offer", sub: "A deal with a countdown", note: "You set when the offer ends each time you send it. WhatsApp shows a live countdown, plus a copy-code button if you add one." },
+  { type: "CATALOG", label: "Catalog", sub: "Opens your WhatsApp shop", note: "Adds a “View catalog” button that opens your WhatsApp shop. Your catalog must be connected in Meta." },
+  { type: "MPM", label: "Several products", sub: "Products you pick when sending", note: "You pick up to 30 products each time you send. Here you only write the intro. Meta adds a “View items” button." },
+  { type: "SPM", label: "One product", sub: "A single product card", note: "You pick the product when you send. Here you only write the text around it. Meta adds a “View” button." },
+  { type: "CALL_PERMISSION_REQUEST", label: "Call permission", sub: "Asks if you may call them", note: "Asks the person for permission to call them on WhatsApp. If they agree, your team can call." },
 ];
 
 const CATEGORIES: { id: TemplateCategory; label: string; hint: string }[] = [
@@ -99,7 +99,28 @@ export function TemplateForm({ title, subtitle, badge, submitLabel, saving, erro
 
       <div className="grid items-start gap-4 lg:grid-cols-[1fr_340px]">
         <div className="flex min-w-0 flex-col gap-4">
-          <Section n={1} title="Name it">
+          <Section n={1} title="Choose a type" sub="Most messages are Standard.">
+            <div role="radiogroup" aria-label="Type of message" className="grid min-w-0 grid-cols-2 gap-2 xl:grid-cols-4">
+              {KINDS.map((k) => {
+                const on = s.templateType === k.type;
+                return (
+                  <button
+                    key={k.type}
+                    type="button"
+                    role="radio"
+                    aria-checked={on}
+                    onClick={() => s.setTemplateType(k.type)}
+                    className={`flex cursor-pointer flex-col gap-0.5 rounded-xl border px-3 py-2.5 text-left ${on ? "border-[#C2410C] bg-[var(--op-peach-2)]" : "border-[var(--op-line)] bg-transparent hover:border-[var(--op-line-3)]"}`}
+                  >
+                    <span className={`text-[13px] font-semibold ${on ? "text-[var(--op-rust)]" : "text-[var(--op-ink)]"}`}>{k.label}</span>
+                    <span className="text-xs leading-snug text-[var(--op-muted)]">{k.sub}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </Section>
+
+          <Section n={2} title="Name it">
             <label className="flex flex-col gap-1.5">
               <span className={labelCls}>Name <Required /></span>
               <input
@@ -135,35 +156,7 @@ export function TemplateForm({ title, subtitle, badge, submitLabel, saving, erro
               </div>
             )}
 
-            <Extra title="More options" hint={`${kind?.label} message · ${languageLabel(s.language)}`} filled={s.templateType !== "STANDARD"}>
-              <div className="flex flex-col gap-1.5">
-                <span className={labelCls}>Type of message</span>
-                <span className={hintCls}>Most messages are Standard. Change this only if you need a one-time code, carousel, offer or products.</span>
-                <div role="radiogroup" aria-label="Type of message" className="mt-1 grid min-w-0 gap-2 sm:grid-cols-2">
-                  {KINDS.map((k) => {
-                    const on = s.templateType === k.type;
-                    return (
-                      <button
-                        key={k.type}
-                        type="button"
-                        role="radio"
-                        aria-checked={on}
-                        onClick={() => s.setTemplateType(k.type)}
-                        className={`flex cursor-pointer items-center gap-3 rounded-2xl border p-3.5 text-left ${on ? "border-[#C2410C] bg-[var(--op-peach-2)] shadow-[0_0_0_3px_rgba(226,86,15,0.12)]" : "border-[var(--op-line)] bg-[var(--op-card)] hover:border-[var(--op-line-3)]"}`}
-                      >
-                        <span className={`flex size-9 flex-none items-center justify-center rounded-xl ${on ? "bg-[#C2410C] text-white" : "bg-[var(--op-peach)] text-[#C2410C]"}`}>
-                          <Icon d={k.icon} size={17} width={1.8} />
-                        </span>
-                        <span className="min-w-0">
-                          <span className="block text-[14px] font-semibold text-[var(--op-ink)]">{k.label}</span>
-                          <span className="block text-[12px] text-[var(--op-muted)]">{k.sub}</span>
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
+            <Extra title="More options" hint={`Language: ${languageLabel(s.language)}`}>
               <label className="flex max-w-sm flex-col gap-1.5">
                 <span className={labelCls}>Language</span>
                 <input
@@ -212,7 +205,7 @@ export function TemplateForm({ title, subtitle, badge, submitLabel, saving, erro
             </Extra>
           </Section>
 
-          <Section n={2} title="Write your message" sub={isAuth ? "Meta writes this one. You choose the extras." : undefined}>
+          <Section n={3} title="Write your message" sub={isAuth ? "Meta writes this one. You choose the extras." : undefined}>
             {isAuth ? (
               <AuthenticationFields />
             ) : (
