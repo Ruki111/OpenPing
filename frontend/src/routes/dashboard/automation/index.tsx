@@ -1,9 +1,9 @@
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router"
+import { createFileRoute, Link } from "@tanstack/react-router"
 import { useEffect, useState } from "react"
 import { toast } from "sonner"
 
 import { PageHeader, PlusDisc, card, confirmAction, primaryBtn } from "@/components/op"
-import { api, starterGraph, type Catalog, type Flow, type KeywordProps } from "./-flow"
+import { api, NEW_FLOW, type Flow, type KeywordProps } from "./-flow"
 
 export const Route = createFileRoute("/dashboard/automation/")({ component: Automation })
 
@@ -11,28 +11,14 @@ const th = "border-y border-[var(--op-line-2)] px-3 py-2.5 text-left font-medium
 const td = "border-b border-[var(--op-chip)] px-3 py-3"
 
 function Automation() {
-  const navigate = useNavigate()
   const [flows, setFlows] = useState<Flow[] | null>(null)
   const [loadError, setLoadError] = useState("")
-  const [creating, setCreating] = useState(false)
 
   useEffect(() => {
     api<Flow[]>("/flows")
       .then(setFlows)
       .catch((e) => setLoadError(e instanceof Error ? e.message : "Could not load flows"))
   }, [])
-
-  const create = async () => {
-    setCreating(true)
-    try {
-      const catalog = await api<Catalog>("/flows/node-catalog")
-      const flow = await api<Flow>("/flows", { method: "POST", body: JSON.stringify({ name: "Untitled flow", graph: starterGraph(catalog) }) })
-      navigate({ to: "/dashboard/automation/$id", params: { id: String(flow.id) } })
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Could not create the flow")
-      setCreating(false)
-    }
-  }
 
   const remove = async (flow: Flow) => {
     if (!(await confirmAction(`Delete “${flow.name}”?`, "Contacts already in it finish their current step.", "Delete flow"))) return
@@ -48,10 +34,10 @@ function Automation() {
   return (
     <div className="flex flex-1 flex-col gap-4 px-6 pt-[26px] pb-6">
       <PageHeader title="Automation" subtitle="Flows that reply, qualify and hand over for you.">
-        <button type="button" onClick={create} disabled={creating} className={primaryBtn}>
+        <Link to="/dashboard/automation/$id" params={{ id: NEW_FLOW }} className={primaryBtn}>
           <PlusDisc />
-          {creating ? "Creating…" : "New flow"}
-        </button>
+          New flow
+        </Link>
       </PageHeader>
 
       {loadError && <p className="m-0 text-sm text-[var(--op-bad)]">{loadError}</p>}
@@ -62,10 +48,10 @@ function Automation() {
           <p className="m-0 max-w-md text-sm text-[var(--op-muted)]">
             Start a flow when someone messages a keyword like “pricing”, and answer with an approved template, any time of day.
           </p>
-          <button type="button" onClick={create} disabled={creating} className={`${primaryBtn} mt-2`}>
+          <Link to="/dashboard/automation/$id" params={{ id: NEW_FLOW }} className={`${primaryBtn} mt-2`}>
             <PlusDisc />
             Create your first flow
-          </button>
+          </Link>
         </section>
       )}
 

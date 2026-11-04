@@ -351,6 +351,9 @@ export function newId(prefix: string) {
 }
 
 /** A fresh flow: just the keyword trigger, waiting for its keywords. */
+/** The builder's address for a flow that doesn't exist until its first save. Real ids are UUIDs. */
+export const NEW_FLOW = "new"
+
 export function starterGraph(catalog: Catalog): Graph {
   return { nodes: [{ id: "trigger", type: "keyword_trigger", position: { x: 0, y: 0 }, properties: { ...catalog.keyword_trigger.defaults } }], edges: [] }
 }
