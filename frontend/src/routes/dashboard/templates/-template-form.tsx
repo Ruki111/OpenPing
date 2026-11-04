@@ -220,7 +220,7 @@ export function TemplateForm({ title, subtitle, badge, submitLabel, saving, erro
                 {s.templateType === "LIMITED_TIME_OFFER" && <OfferFields />}
                 {s.templateType === "CAROUSEL" && <CarouselFields />}
                 {rules.headers.length > 0 && (
-                  <Extra title="Add an image or title" hint="Shown above your message." filled={rules.headerRequired || s.headerFormat !== "NONE"}>
+                  <Extra title="Add an image, title or location" hint="Shown above your message." filled={rules.headerRequired || s.headerFormat !== "NONE"}>
                     <HeaderFields />
                   </Extra>
                 )}

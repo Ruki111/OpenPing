@@ -166,7 +166,7 @@ export function HeaderFields() {
 
       {isMedia && <MediaSample format={s.headerFormat} handle={s.headerExample} onHandle={s.setHeaderExample} />}
 
-      {s.headerFormat === "LOCATION" && <span className={hintCls}>Latitude, longitude, name and address are provided when the template is sent.</span>}
+      {s.headerFormat === "LOCATION" && <span className={hintCls}>You choose the place when you send this template, by entering its latitude and longitude.</span>}
     </div>
   );
 }
