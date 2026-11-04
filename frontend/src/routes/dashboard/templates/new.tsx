@@ -2,6 +2,7 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
+import { allTemplates } from "@/lib/all-templates";
 import { API } from "@/lib/api";
 import { formatError } from "@/lib/api-error";
 import { useTemplateBuilder, cleanTemplateName } from "@/stores/template-builder";
@@ -40,12 +41,9 @@ function NewTemplatePage() {
     if (head) hydrate(head.template);
 
     // Templates have no detail GET endpoint; the list also tells us which names are taken.
-    fetch(`${API}/templates?limit=200`, { credentials: "include" })
-      .then(async (r) => {
-        const data = await r.json().catch(() => ({}));
-        if (!r.ok) throw new Error(formatError(data.detail, "Could not load templates"));
+    allTemplates<Template>()
+      .then((list) => {
         if (cancelled) return;
-        const list: Template[] = data.templates ?? [];
         const used = new Set(list.map((t) => `${t.name}:${t.language}`));
         setTaken(used);
         // Only rename if the user hasn't already changed the starter name while the list loaded.

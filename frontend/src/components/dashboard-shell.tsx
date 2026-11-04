@@ -1,3 +1,4 @@
+import { allTemplates } from "@/lib/all-templates"
 import { useEffect, useRef, useState } from "react"
 import { Link, useNavigate, useRouteContext, useRouterState } from "@tanstack/react-router"
 
@@ -187,7 +188,7 @@ function GlobalSearch() {
     let live = true
     const timer = setTimeout(async () => {
       const enc = encodeURIComponent(q)
-      lists.current ??= Promise.all([get("/templates?limit=200"), get("/broadcasts?limit=200"), get("/flows")])
+      lists.current ??= Promise.all([allTemplates<Named>().then((templates) => ({ templates })).catch(() => null), get("/broadcasts?limit=200"), get("/flows")])
       const [contacts, inbox, [templates, campaigns, flows]] = await Promise.all([get(`/contacts?limit=5&q=${enc}`), get(`/inbox/conversations?q=${enc}`), lists.current])
       if (!live) return
       const top = <T,>(rows: T[] | undefined, keep: (r: T) => boolean = () => true) => (rows ?? []).filter(keep).slice(0, 5)

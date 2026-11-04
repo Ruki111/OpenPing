@@ -5,7 +5,8 @@ import { toast } from "sonner";
 import { API } from "@/lib/api";
 import { formatError } from "@/lib/api-error";
 import { TEMPLATES_CHANGED } from "@/lib/inbox-live";
-import { Arrow, PageHeader, PlusDisc, card, confirmAction, outlineBtn, primaryBtn } from "@/components/op";
+import { Arrow, Pager, PageHeader, PlusDisc, card, confirmAction, outlineBtn, primaryBtn, usePage } from "@/components/op";
+import { allTemplates } from "@/lib/all-templates";
 import { TemplatePreview } from "@/components/template-preview";
 
 import { SEND_ICON, StatusChip, TemplateTile, metaLine } from "./-template-parts";
@@ -39,6 +40,8 @@ const SORTS = [
 ] as const;
 type Sort = (typeof SORTS)[number][0];
 
+const PAGE = 20;
+
 const searchText = (t: Template) =>
   [t.name, t.components?.header?.text, t.components?.body?.text].filter(Boolean).join(" ").toLowerCase();
 
@@ -71,12 +74,10 @@ function TemplatesPage() {
   useEffect(() => {
     // The open-time sync refetches while the first load may still be running; a late older answer must not win.
     let current = true;
-    fetch(`${API}/templates?limit=200`, { credentials: "include" })
-      .then(async (r) => {
-        const d = await r.json().catch(() => ({}));
-        if (!r.ok) throw new Error(formatError(d.detail, "Could not load templates"));
+    allTemplates<Template>()
+      .then((rows) => {
         if (!current) return;
-        setTemplates(d.templates ?? []);
+        setTemplates(rows);
         setLoadError("");
       })
       .catch((e) => {
@@ -161,6 +162,10 @@ function TemplatesPage() {
   const shown = templates
     .filter((t) => GROUPS[group].match(t.status) && (!categories.length || categories.includes(t.category)) && (!q || searchText(t).includes(q)))
     .sort((a, b) => (sort === "name" ? a.name.localeCompare(b.name) : +new Date(lastChanged(b)) - +new Date(lastChanged(a))));
+
+  const [wanted, setPage] = usePage(`${group}|${categories.join()}|${q}|${sort}`);
+  const page = Math.min(wanted, Math.max(0, Math.ceil(shown.length / PAGE) - 1));
+  const visible = shown.slice(page * PAGE, (page + 1) * PAGE);
 
   const selected = shown.find((t) => t.id === selectedId) ?? shown[0] ?? templates.find((t) => t.id === selectedId) ?? templates[0];
   const sheet = templates.find((t) => t.id === sheetId);
@@ -290,7 +295,7 @@ function TemplatesPage() {
                 </tr>
               </thead>
               <tbody>
-                {shown.map((t) => {
+                {visible.map((t) => {
                   const on = selected?.id === t.id;
                   const review = GROUPS.review.match(t.status);
                   const when = review ? `Submitted ${ago(lastChanged(t))}` : ago(lastChanged(t));
@@ -350,6 +355,8 @@ function TemplatesPage() {
               </div>
             )}
           </div>
+
+          {shown.length > PAGE && <Pager page={page} size={PAGE} count={visible.length} total={shown.length} onPage={setPage} />}
 
           <div className="mx-[18px] my-2.5 flex flex-wrap items-center gap-2 rounded-[14px] bg-[var(--op-chip)] px-3.5 py-3 text-xs text-[var(--op-ink-2)]">
             <span className="font-medium">Start from a ready-made one:</span>

@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { API } from "@/lib/api";
 import { formatError } from "@/lib/api-error";
 import { totals } from "@/lib/overview-stats";
-import { PageHeader, PlusDisc, card, outlineBtn, primaryBtn } from "@/components/op";
+import { Pager, PageHeader, PlusDisc, card, outlineBtn, primaryBtn, usePage } from "@/components/op";
 import {
   BROADCAST_STATUS_STYLES,
   broadcastStatusLabel,
@@ -25,6 +25,7 @@ type Row = Broadcast & { counts: Counts; delivery_outcome?: string };
 const LIMIT = 200;
 // Poll while broadcasts are active; stop when none are in flight.
 const POLL_MS = 4000;
+const PAGE = 25;
 const IN_FLIGHT = new Set(["QUEUED", "SENDING", "WAITING"]);
 
 const VIEWS = {
@@ -104,6 +105,10 @@ function BroadcastsPage() {
   const shown = broadcasts.filter(
     (b) => VIEWS[view].match(b) && (!q || b.name.toLowerCase().includes(q) || b.template_name.toLowerCase().includes(q)),
   );
+  const [wanted, setPage] = usePage(`${view}|${q}`);
+  // A poll can shrink the filtered list under the page being read.
+  const page = Math.min(wanted, Math.max(0, Math.ceil(shown.length / PAGE) - 1));
+  const visible = shown.slice(page * PAGE, (page + 1) * PAGE);
   const fmt = (n: number) => (loading ? "–" : n.toLocaleString());
 
   return (
@@ -178,7 +183,7 @@ function BroadcastsPage() {
               </tr>
             </thead>
             <tbody>
-              {shown.map((b) => (
+              {visible.map((b) => (
                 <tr
                   key={b.id}
                   onClick={() => navigate({ to: "/dashboard/broadcasts/$id", params: { id: String(b.id) } })}
@@ -240,6 +245,7 @@ function BroadcastsPage() {
             </tbody>
           </table>
         </div>
+        {shown.length > PAGE && <Pager page={page} size={PAGE} count={visible.length} total={shown.length} onPage={setPage} />}
       </section>
     </div>
   );

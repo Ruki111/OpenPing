@@ -1,3 +1,4 @@
+import { allTemplates } from "@/lib/all-templates"
 import { createFileRoute, Link } from "@tanstack/react-router"
 import { useEffect, useState } from "react"
 import { toast } from "sonner"
@@ -53,7 +54,7 @@ function FlowBuilder() {
       api<Flow>(`/flows/${id}`),
       api<Catalog>("/flows/node-catalog"),
       // Without a WhatsApp connection there are no templates; the builder still opens.
-      api<{ templates: Template[] }>("/templates?status=APPROVED&limit=200").catch(() => ({ templates: [] })),
+      allTemplates<Template>("APPROVED").catch((): Template[] => []),
     ])
       .then(([f, c, t]) => {
         if (cancelled) return
@@ -61,7 +62,7 @@ function FlowBuilder() {
         setGraph(f.graph)
         setName(f.name)
         setCatalog(c)
-        setTemplates(t.templates)
+        setTemplates(t)
         const kinds = new Set(
           f.graph.nodes.filter((n) => MEDIA_NODES[n.type] && (n.properties as MediaProps).media_id).map((n) => MEDIA_NODES[n.type]),
         )

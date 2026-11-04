@@ -2,6 +2,7 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
+import { allTemplates } from "@/lib/all-templates";
 import { API } from "@/lib/api";
 import { formatError } from "@/lib/api-error";
 import { useTemplateBuilder } from "@/stores/template-builder";
@@ -27,11 +28,9 @@ function EditTemplatePage() {
 
   useEffect(() => {
     // Templates have no detail GET endpoint; read this template from the list.
-    fetch(`${API}/templates?limit=200`, { credentials: "include" })
-      .then(async (r) => {
-        const data = await r.json().catch(() => ({}));
-        if (!r.ok) throw new Error(formatError(data.detail, "Could not load template"));
-        const template = (data.templates ?? []).find((t: Template) => String(t.id) === id) as Template | undefined;
+    allTemplates<Template>()
+      .then((list) => {
+        const template = list.find((t) => String(t.id) === id);
         if (!template) throw new Error("Template not found");
         hydrate(template);
         setStatus(template.status);
