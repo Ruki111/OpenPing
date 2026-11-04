@@ -296,9 +296,10 @@ function TemplatesPage() {
                   const when = review ? `Submitted ${ago(lastChanged(t))}` : ago(lastChanged(t));
                   const quality = t.quality_score ? QUALITY[t.quality_score] : undefined;
                   return (
-                    <tr key={t.id} className={on ? "bg-[var(--op-peach-4)]" : ""}>
+                    // The inner button keeps keyboard access; its click bubbles up to the row.
+                    <tr key={t.id} onClick={() => pick(t)} className={`cursor-pointer ${on ? "bg-[var(--op-peach-4)]" : "hover:bg-[var(--op-chip)]"}`}>
                       <td className={`border-b border-[var(--op-chip)] py-2.5 pr-3 pl-[18px] ${on ? "shadow-[inset_3px_0_0_#E2560F]" : ""}`}>
-                        <button type="button" onClick={() => pick(t)} aria-pressed={on} className="flex min-w-0 cursor-pointer items-center gap-3 border-0 bg-transparent p-0 text-left text-inherit">
+                        <button type="button" aria-pressed={on} className="flex min-w-0 cursor-pointer items-center gap-3 border-0 bg-transparent p-0 text-left text-inherit">
                           <TemplateTile t={t} />
                           <span className="flex min-w-0 flex-col">
                             <span className="text-sm font-medium break-all text-[var(--op-ink)]">{t.name}</span>
