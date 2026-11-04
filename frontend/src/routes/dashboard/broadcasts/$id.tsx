@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { API } from "@/lib/api";
@@ -9,6 +9,7 @@ import {
   BROADCAST_STATUS_STYLES,
   broadcastStatusLabel,
   DeliveryBar,
+  RefreshButton,
   recipientStatusLabel,
   RECIPIENT_STATUS_ORDER,
   RECIPIENT_STATUS_STYLES,
@@ -51,6 +52,9 @@ function BroadcastPage() {
   const [tick, setTick] = useState(0);
   const [filter, setFilter] = useState("ALL");
   const [query, setQuery] = useState("");
+  const [refreshing, setRefreshing] = useState(false);
+  // Set only by the button: a failed background poll stays quiet, a failed click must say so.
+  const clicked = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -75,7 +79,14 @@ function BroadcastPage() {
           !(data.counts?.SENT ?? 0);
       } catch (e) {
         if (!cancelled) {
-          setLoadError(e instanceof Error ? e.message : "Could not load broadcast");
+          const message = e instanceof Error ? e.message : "Could not load broadcast";
+          setLoadError(message);
+          if (clicked.current) toast.error(message);
+        }
+      } finally {
+        if (!cancelled) {
+          setRefreshing(false);
+          clicked.current = false;
         }
       }
     }
@@ -92,6 +103,12 @@ function BroadcastPage() {
       clearInterval(timer);
     };
   }, [id, tick]);
+
+  function refresh() {
+    clicked.current = true;
+    setRefreshing(true);
+    setTick((t) => t + 1);
+  }
 
   async function onRetry(includeUnknown = false) {
     if (
@@ -208,6 +225,7 @@ function BroadcastPage() {
           {status === "QUEUED" || status === "SENDING" || status === "WAITING" || status === "PAUSED" ? (
             <button type="button" className={`${pill} border-[var(--op-bad-line)] bg-[var(--op-bad-bg)] text-[var(--op-bad)]`} onClick={onCancel} disabled={busy}>Cancel</button>
           ) : null}
+          <RefreshButton busy={refreshing} onClick={refresh} className={`${pill} border-[var(--op-line-3)] bg-[var(--op-card)] text-[var(--op-ink)]`} />
           {broadcast ? (
             <a href={`${API}/broadcasts/${id}/export.csv`} download className={`${pill} border-[var(--op-line-3)] bg-[var(--op-card)] text-[var(--op-ink)]`}>Export CSV</a>
           ) : null}

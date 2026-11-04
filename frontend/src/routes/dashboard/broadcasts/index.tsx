@@ -1,14 +1,16 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 
 import { API } from "@/lib/api";
 import { formatError } from "@/lib/api-error";
 import { totals } from "@/lib/overview-stats";
-import { PageHeader, PlusDisc, card, primaryBtn } from "@/components/op";
+import { PageHeader, PlusDisc, card, outlineBtn, primaryBtn } from "@/components/op";
 import {
   BROADCAST_STATUS_STYLES,
   broadcastStatusLabel,
   DeliveryBar,
+  RefreshButton,
   type Broadcast,
   type Counts,
 } from "./-delivery";
@@ -45,6 +47,10 @@ function BroadcastsPage() {
   const [loadError, setLoadError] = useState("");
   const [view, setView] = useState<View>("all");
   const [query, setQuery] = useState("");
+  const [tick, setTick] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
+  // Set only by the button: a failed background poll stays quiet, a failed click must say so.
+  const clicked = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -63,9 +69,16 @@ function BroadcastsPage() {
         setLoadError("");
         active = rows.some((b) => IN_FLIGHT.has(b.status));
       } catch (e) {
-        if (!cancelled) setLoadError(e instanceof Error ? e.message : "Could not load campaigns");
+        if (cancelled) return;
+        const message = e instanceof Error ? e.message : "Could not load campaigns";
+        setLoadError(message);
+        if (clicked.current) toast.error(message);
       } finally {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) {
+          setLoading(false);
+          setRefreshing(false);
+          clicked.current = false;
+        }
         // Keep polling only while something is sending or queued, as the comment above intends.
         if (!cancelled && active) timer = setTimeout(load, POLL_MS);
       }
@@ -76,7 +89,13 @@ function BroadcastsPage() {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, []);
+  }, [tick]);
+
+  function refresh() {
+    clicked.current = true;
+    setRefreshing(true);
+    setTick((t) => t + 1);
+  }
 
   const sending = broadcasts.filter((b) => IN_FLIGHT.has(b.status)).length;
   const t = totals(broadcasts);
@@ -97,6 +116,7 @@ function BroadcastsPage() {
           <PlusDisc />
           New campaign
         </Link>
+        <RefreshButton busy={refreshing} onClick={refresh} className={outlineBtn} />
       </PageHeader>
 
       <section aria-label="Key numbers" className="grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] gap-3.5">
