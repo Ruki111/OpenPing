@@ -175,13 +175,15 @@ function ChosenRow({ action, onAction, ...row }: RowProps & { action: string; on
 }
 
 /* One step of the form. Its contents stay mounted while closed, so an import in progress keeps running. */
-function Step({ n, title, sub, open, done, summary, onEdit, children }: {
+function Step({ n, title, sub, open, done, summary, alwaysEditable = false, onEdit, children }: {
   n: number;
   title: string;
   sub: string;
   open: boolean;
   done: boolean;
   summary?: string;
+  /** Can go incomplete while closed (a late limit check, a finished import), so it must reopen. */
+  alwaysEditable?: boolean;
   onEdit: () => void;
   children: React.ReactNode;
 }) {
@@ -192,13 +194,14 @@ function Step({ n, title, sub, open, done, summary, onEdit, children }: {
     wasOpen.current = open;
   }, [open]);
   const finished = done && !open;
+  const editable = !open && (done || alwaysEditable);
   return (
     <section ref={section} tabIndex={-1} aria-label={title} className="scroll-mt-4 rounded-xl">
-      <Card className={!open && !done ? "opacity-60" : undefined}>
+      <Card className={!open && !editable ? "opacity-60" : undefined}>
         <CardHeader>
           <CardTitle className="op-step" data-step={finished ? "✓" : n}>{title}</CardTitle>
-          {open ? <CardDescription>{sub}</CardDescription> : finished ? <CardDescription className="truncate">{summary}</CardDescription> : null}
-          {finished ? (
+          {open ? <CardDescription>{sub}</CardDescription> : editable ? <CardDescription className="truncate">{summary}</CardDescription> : null}
+          {editable ? (
             <CardAction>
               <Button type="button" variant="outline" size="sm" onClick={onEdit} aria-label={`Edit ${title}`}>Edit</Button>
             </CardAction>
@@ -609,7 +612,8 @@ function NewBroadcastPage() {
         sub="Name this campaign and choose who gets it."
         open={openStep === 1}
         done={!todoWho.length}
-        summary={`${name.trim()} · ${audience === "upload" ? `${upload?.file_name} · ` : ""}${contactCount(recipientCount)}`}
+        summary={todoWho.length ? `To continue: ${todoWho.join(", ")}.` : `${name.trim()} · ${audience === "upload" ? `${upload?.file_name} · ` : ""}${contactCount(recipientCount)}`}
+        alwaysEditable
         onEdit={() => setOpenStep(1)}
       >
         <div className="grid gap-1.5">
