@@ -7,6 +7,8 @@ const STEP_MINUTES = 15;
 const LEAD_MS = 5 * 60 * 1000;
 // ponytail: 90 days of dropdown, add a calendar if people schedule further ahead.
 const DAYS_AHEAD = 90;
+/** Meta deletes uploaded files after 30 days; matches MEDIA_SCHEDULE_DAYS in the API. */
+export const MEDIA_DAYS_AHEAD = 28;
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
@@ -30,9 +32,9 @@ export function timeOptions(day: string, now: Date): ScheduleOption[] {
 }
 
 /** Today (while it still has a slot), Tomorrow, then dated days. */
-export function dayOptions(now: Date): ScheduleOption[] {
+export function dayOptions(now: Date, daysAhead = DAYS_AHEAD): ScheduleOption[] {
   const options: ScheduleOption[] = [];
-  for (let offset = 0; offset <= DAYS_AHEAD; offset++) {
+  for (let offset = 0; offset <= daysAhead; offset++) {
     const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset);
     const value = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
     if (offset === 0 && !timeOptions(value, now).length) continue;

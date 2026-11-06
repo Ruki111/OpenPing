@@ -2,12 +2,14 @@
 Run: python -m tests.broadcasts.test_broadcast_payload."""
 
 import sys
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 from app.utils.message_payload import (
     MissingValue,
     build_components,
     media_missing,
+    media_outlives_upload,
     missing_variables,
     render_text,
     required_variables,
@@ -134,6 +136,14 @@ check(
 
 check("a stored link counts as no file", media_missing(media, link_only))
 check("an uploaded file counts as a file", not media_missing(media, {"header": {"media_id": "12345"}}))
+now = datetime(2026, 11, 6, tzinfo=timezone.utc)
+check("a file can be scheduled 28 days ahead", not media_outlives_upload(media, now + timedelta(days=28), now))
+check("a file can't be scheduled past 28 days", media_outlives_upload(media, now + timedelta(days=28, minutes=1), now))
+check("sending now has no such limit", not media_outlives_upload(media, None, now))
+check(
+    "a template with no file can be scheduled further ahead",
+    not media_outlives_upload(standard(body={"text": "Hi", "examples": []}), now + timedelta(days=90), now),
+)
 
 document = standard(
     header={"format": "DOCUMENT", "text": None, "example": "4::ZG9j"},

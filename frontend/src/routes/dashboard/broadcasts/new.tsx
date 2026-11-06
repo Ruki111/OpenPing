@@ -16,7 +16,7 @@ import { toast } from "sonner";
 
 import { API } from "@/lib/api";
 import { formatError } from "@/lib/api-error";
-import { dayOptions, timeOptions } from "@/lib/schedule-options";
+import { MEDIA_DAYS_AHEAD, dayOptions, timeOptions } from "@/lib/schedule-options";
 import type { PreviewValue, TemplateComponents } from "@/lib/template-preview";
 import { TemplatePreview } from "@/components/template-preview";
 import { LocationPaste } from "@/components/location-paste";
@@ -450,6 +450,8 @@ function NewBroadcastPage() {
     overAllowance && (onLimit === "skip" ? available === 0 : overDailyLimit);
 
   const marketing = template?.category === "MARKETING";
+  const hasMedia = !!required?.header.media;
+  const scheduleDays = sendLater ? dayOptions(new Date(), hasMedia ? MEDIA_DAYS_AHEAD : undefined) : [];
   const scheduledDate = sendLater && scheduleDay && scheduleTime ? new Date(`${scheduleDay}T${scheduleTime}`) : null;
   const scheduleInPast = !!scheduledDate && scheduledDate <= new Date();
   const variables = { header, body, buttons };
@@ -474,6 +476,7 @@ function NewBroadcastPage() {
   const todoSend = [
     sendLater && !scheduledDate && "pick a day and time",
     scheduleInPast && "pick a later time",
+    !scheduleInPast && !!scheduledDate && !scheduleDays.some((d) => d.value === scheduleDay) && "pick an earlier day",
     marketing && !consent && "confirm these contacts agreed to marketing messages",
   ].filter(Boolean);
   const blocked = todoWho.length + todoMessage.length + todoSend.length > 0;
@@ -960,7 +963,7 @@ function NewBroadcastPage() {
                     <SelectValue placeholder="Choose a day" />
                   </SelectTrigger>
                   <SelectContent position="popper" className={DROPDOWN}>
-                    {dayOptions(new Date()).map((d) => (
+                    {scheduleDays.map((d) => (
                       <SelectItem key={d.value} value={d.value} className={DROPDOWN_ROW}>{d.label}</SelectItem>
                     ))}
                   </SelectContent>
@@ -976,7 +979,10 @@ function NewBroadcastPage() {
                   </SelectContent>
                 </Select>
               </div>
-              <p className={`m-0 ${hintCls}`}>Your local time. You can cancel it until it starts.</p>
+              <p className={`m-0 ${hintCls}`}>
+                Your local time. You can cancel it until it starts.
+                {hasMedia ? ` Up to ${MEDIA_DAYS_AHEAD} days ahead, because Meta deletes uploaded files after 30 days.` : ""}
+              </p>
             </div>
           ) : null}
           <div className="flex flex-wrap items-center justify-end gap-3">

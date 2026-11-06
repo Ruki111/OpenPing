@@ -1,6 +1,7 @@
 """Build send-time values for a stored template; templates/meta_payload.py builds its definition.
 Placeholder names determine parameter_name."""
 
+from datetime import datetime, timedelta
 import re
 
 from pydantic import field_validator
@@ -23,6 +24,12 @@ _CONTACT_PREFIX = "contact."
 # Meta rejects newlines, tabs, and runs of more than four spaces in text parameters; normalize sheet
 # values.
 _WHITESPACE = re.compile(r"\s+")
+
+
+# Meta deletes uploaded media after 30 days. 28 leaves room for the held-back retry a day later and
+# a file uploaded before the campaign was created.
+# ponytail: a campaign paused or waiting past day 30 still fails at Meta; re-upload at send if that matters.
+MEDIA_SCHEDULE_DAYS = 28
 
 
 class MissingValue(Exception):
@@ -147,6 +154,15 @@ def media_missing(stored: dict | None, variables: dict | None) -> bool:
     """The template's header needs a file and these variables have no uploaded one."""
     media_id = ((variables or {}).get("header") or {}).get("media_id")
     return required_variables(stored)["header"]["media"] and not str(media_id or "").strip()
+
+
+def media_outlives_upload(stored: dict | None, scheduled_at: datetime | None, now: datetime) -> bool:
+    """Scheduled too far ahead for its uploaded file to still exist at Meta."""
+    return bool(
+        scheduled_at
+        and required_variables(stored)["header"]["media"]
+        and scheduled_at > now + timedelta(days=MEDIA_SCHEDULE_DAYS)
+    )
 
 
 def missing_variables(

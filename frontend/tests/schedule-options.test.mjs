@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { dayOptions, timeOptions } from '../src/lib/schedule-options.ts';
+import { MEDIA_DAYS_AHEAD, dayOptions, timeOptions } from '../src/lib/schedule-options.ts';
 
 const values = (options) => options.map((o) => o.value);
 
@@ -21,6 +21,14 @@ test('days start with Today and Tomorrow and cross month ends', () => {
   const days = dayOptions(new Date(2026, 10, 30, 10, 0));
   assert.deepEqual(days.slice(0, 2).map((d) => [d.value, d.label]), [['2026-11-30', 'Today'], ['2026-12-01', 'Tomorrow']]);
   assert.equal(days[2].value, '2026-12-02');
+});
+
+test('campaigns with a file stop at the media limit', () => {
+  const now = new Date(2026, 10, 6, 10, 0);
+  const days = dayOptions(now, MEDIA_DAYS_AHEAD);
+  assert.equal(days.length, MEDIA_DAYS_AHEAD + 1);
+  assert.equal(days.at(-1).value, '2026-12-04');
+  assert.equal(dayOptions(now).length, 91);
 });
 
 test('Today disappears once it has no slots left', () => {
