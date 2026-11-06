@@ -515,6 +515,8 @@ body:has(.op-app) {
   --wa-muted: rgba(255, 255, 255, 0.8);
   --wa-action: #FFD9C2;
   --wa-code: rgba(255, 255, 255, 0.15);
+  --wa-media: rgba(0, 0, 0, 0.2);
+  --wa-media-ink: rgba(255, 255, 255, 0.75);
 }
 .op-wa-wall {
   background-color: var(--wa-chat);
