@@ -83,7 +83,7 @@ export function TemplatePreview({ components, values, draft = false, frame = "ch
       {m.cards.length > 0 && (
         <div className="-mx-2.5 flex gap-2 overflow-x-auto px-2.5 pb-1">
           {m.cards.map((card, i) => (
-            <div key={i} className="flex w-[150px] flex-none flex-col overflow-hidden rounded-[10px] bg-[var(--wa-bubble)] text-[12px] leading-[1.35] text-[var(--wa-ink)] shadow-[0_1px_0.5px_rgba(11,20,26,0.13)]">
+            <div key={i} className={`flex w-[150px] flex-none flex-col overflow-hidden rounded-[10px] ${inbox ? "op-bubble-out bg-[var(--wa-out)]" : "bg-[var(--wa-bubble)]"} text-[12px] leading-[1.35] text-[var(--wa-ink)] shadow-[0_1px_0.5px_rgba(11,20,26,0.13)]`}>
               <div className="flex flex-col gap-1 p-1">
                 {card.header && <Header header={card.header} draft={draft} small />}
                 {card.product ? (

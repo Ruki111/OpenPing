@@ -436,9 +436,7 @@ function SelectedCard({ t, onMore }: { t: Template; onMore: () => void }) {
         <StatusChip status={t.status} />
       </div>
 
-      <div className="op-tpl-preview rounded-2xl">
-        <TemplatePreview components={t.components} clamp />
-      </div>
+      <TemplatePreview components={t.components} clamp inbox />
 
       {problem && (
         <div className="flex gap-2 rounded-[14px] border border-[var(--op-bad-line)] bg-[var(--op-bad-bg)] px-3.5 py-3 text-xs leading-normal text-[var(--op-ink-2)]">

@@ -256,9 +256,7 @@ export function TemplateForm({ title, subtitle, badge, submitLabel, saving, erro
         <aside className="flex min-w-0 flex-col gap-4 lg:sticky lg:top-4">
           <section aria-label="Preview" className={`${card} flex flex-col gap-3 p-5`}>
             <h2 className="m-0 text-sm font-medium">Preview</h2>
-            <div className="op-tpl-preview rounded-2xl">
-              <TemplatePreview components={{ ...payload, type: payload.template_type }} values={values} draft />
-            </div>
+            <TemplatePreview components={{ ...payload, type: payload.template_type }} values={values} draft inbox />
           </section>
 
           <section aria-label="Before you submit" className={`${card} flex flex-col gap-3 p-5`}>

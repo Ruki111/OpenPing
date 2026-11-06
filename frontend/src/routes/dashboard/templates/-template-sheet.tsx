@@ -58,9 +58,7 @@ export function TemplateSheet({
           </div>
 
           <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-5 pt-1 pb-4">
-            <div className="op-tpl-preview rounded-2xl">
-              <TemplatePreview components={t.components} />
-            </div>
+            <TemplatePreview components={t.components} inbox />
 
             {problem && (
               <div className="flex flex-col gap-1.5 rounded-2xl border border-[var(--op-bad-line)] bg-[var(--op-bad-bg)] px-4 py-3.5">
