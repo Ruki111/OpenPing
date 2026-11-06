@@ -337,7 +337,9 @@ body {
   --font-display: "SF Pro Display", "Inter Tight Variable", -apple-system, sans-serif;
 }
 
-.op-app {
+/* Dropdowns and menus render in a portal outside .op-app, so the body needs the font too. */
+.op-app,
+body:has(.op-app) {
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter Variable", system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
 }
