@@ -143,6 +143,12 @@ def required_variables(stored: dict | None) -> dict:
     }
 
 
+def media_missing(stored: dict | None, variables: dict | None) -> bool:
+    """The template's header needs a file and these variables have no uploaded one."""
+    media_id = ((variables or {}).get("header") or {}).get("media_id")
+    return required_variables(stored)["header"]["media"] and not str(media_id or "").strip()
+
+
 def missing_variables(
     stored: dict | None, variables: dict | None, columns: list[str] | tuple = ()
 ) -> list[str]:
@@ -156,7 +162,7 @@ def missing_variables(
     for token in required["header"]["tokens"]:
         if not str(header.get(token) or "").strip():
             missing.append(f"header {{{{{token}}}}}")
-    if required["header"]["media"] and not str(header.get("media_id") or "").strip():
+    if media_missing(stored, variables):
         missing.append(f"{required['header']['format'].lower()} header asset")
     if required["header"]["location"]:
         for key in ("latitude", "longitude"):

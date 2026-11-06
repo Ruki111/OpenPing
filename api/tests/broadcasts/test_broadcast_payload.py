@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from app.utils.message_payload import (
     MissingValue,
     build_components,
+    media_missing,
     missing_variables,
     render_text,
     required_variables,
@@ -130,6 +131,9 @@ check(
     "an uploaded image uses only its ID and ignores any link",
     components[0] == {"type": "header", "parameters": [{"type": "image", "image": {"id": "12345"}}]},
 )
+
+check("a stored link counts as no file", media_missing(media, link_only))
+check("an uploaded file counts as a file", not media_missing(media, {"header": {"media_id": "12345"}}))
 
 document = standard(
     header={"format": "DOCUMENT", "text": None, "example": "4::ZG9j"},

@@ -22,7 +22,7 @@ from app.core.settings import settings
 from app.utils import allowance, pacing
 from app.core.coordinator import sender_turn
 from app.utils.message_errors import ERROR_LABELS
-from app.utils.message_payload import MissingValue, build_components, render_text
+from app.utils.message_payload import MissingValue, build_components, media_missing, render_text
 from app.services.messages import MessageService
 from app.models.templates import Template, utcnow
 from app.repositories.templates import TemplateRepository
@@ -370,6 +370,9 @@ async def prepare(broadcast_id: str) -> str | None:
         return "The template was deleted before the broadcast started"
     if template.status != "APPROVED":
         return f"The template is {template.status.lower()} at Meta, so nothing was sent"
+    # A template edited after scheduling can start needing a file this campaign never had.
+    if media_missing(template.components, broadcast.variables):
+        return "This campaign has no uploaded file for its template, so nothing was sent. Create a new campaign and upload the file."
     if config_error := configuration_error():
         return config_error
     if not settings.meta_sending_configured:
