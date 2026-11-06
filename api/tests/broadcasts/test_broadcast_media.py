@@ -68,6 +68,10 @@ async def run():
             upload.side_effect = whatsapp.MetaApiError(400, {"error": {"code": 131009, "message": "Invalid image"}})
             response = await client.post("/broadcasts/media", files={"file": ("invalid.jpg", content, "image/jpeg")})
             assert response.status_code == 400 and "Invalid image" in response.json()["detail"]
+            for status, code in [(400, 190), (401, 1)]:
+                upload.side_effect = whatsapp.MetaApiError(status, {"error": {"code": code, "message": "Authentication Error"}})
+                response = await client.post("/broadcasts/media", files={"file": ("banner.jpg", content, "image/jpeg")})
+                assert response.status_code == 400 and "Update it in Settings" in response.json()["detail"], response.text
     print("Broadcast media upload: all checks passed (offline)")
 
 

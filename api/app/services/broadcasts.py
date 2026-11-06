@@ -140,6 +140,10 @@ async def upload_media(file: UploadFile) -> dict:
             file_name=filename, file_type=content_type, content=content,
         )
     except whatsapp.MetaApiError as error:
+        if error.code == 190 or error.status_code == 401:
+            raise HTTPException(
+                400, "Your WhatsApp access token has expired or is invalid. Update it in Settings.",
+            ) from error
         raise HTTPException(
             400 if error.code and error.status_code < 500 else 502,
             detail=f"Attachment upload failed: {error.message}",
