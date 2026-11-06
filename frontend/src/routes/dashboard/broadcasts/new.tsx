@@ -281,6 +281,7 @@ function NewBroadcastPage() {
   const [uploadingMedia, setUploadingMedia] = useState(false);
   // The API only returns a Meta media id, which can't be shown, so preview the picked file itself.
   const [mediaPreview, setMediaPreview] = useState("");
+  const [mediaError, setMediaError] = useState("");
   const mediaPicker = useRef<HTMLInputElement>(null);
   const mediaUploadVersion = useRef(0);
   // Reuse one create key per page visit so double-clicks and lost-response retries cannot create
@@ -378,6 +379,7 @@ function NewBroadcastPage() {
     mediaUploadVersion.current += 1;
     setUploadingMedia(false);
     setMediaPreview("");
+    setMediaError("");
     setTemplateId(next);
     setChangingTemplate(false);
     setTemplateSearch("");
@@ -444,6 +446,9 @@ function NewBroadcastPage() {
   async function uploadAttachment(file: File) {
     const version = ++mediaUploadVersion.current;
     setUploadingMedia(true);
+    setMediaError("");
+    // Show the file straight away: how the message looks doesn't depend on Meta accepting it.
+    setMediaPreview(URL.createObjectURL(file));
     try {
       const form = new FormData();
       form.append("file", file);
@@ -456,13 +461,14 @@ function NewBroadcastPage() {
       if (version !== mediaUploadVersion.current) return;
       if (!res.ok) throw new Error(formatError(data.detail, "Could not upload the attachment"));
       const expected = required?.header.format?.toLowerCase();
-      if (data.media_type !== expected)
+      if (data.media_type !== expected) {
+        setMediaPreview("");
         throw new Error(`Choose a file for the ${expected} header`);
+      }
       setHeader((h) => ({ ...h, media_id: data.media_id, filename: data.filename }));
-      setMediaPreview(URL.createObjectURL(file));
     } catch (error) {
       if (version === mediaUploadVersion.current)
-        toast.error(error instanceof Error ? error.message : "Could not upload the attachment");
+        setMediaError(error instanceof Error ? error.message : "Could not upload the attachment");
     } finally {
       if (version === mediaUploadVersion.current) setUploadingMedia(false);
     }
@@ -678,9 +684,15 @@ function NewBroadcastPage() {
                       {uploadingMedia ? "Uploading…" : `Upload ${mediaKind}`}
                     </Button>
                   )}
-                  <p className="text-xs text-muted-foreground">
-                    The preview shows the template&rsquo;s sample until you add yours.
-                  </p>
+                  {mediaError ? (
+                    <p role="alert" className="text-xs text-destructive">
+                      {mediaError} The preview shows your file, but it can&rsquo;t be sent until the upload works.
+                    </p>
+                  ) : (
+                    <p className="text-xs text-muted-foreground">
+                      The preview shows the template&rsquo;s sample until you add yours.
+                    </p>
+                  )}
                 </div>
               ) : null}
 
