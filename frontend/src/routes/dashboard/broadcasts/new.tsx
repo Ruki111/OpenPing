@@ -16,10 +16,11 @@ import { toast } from "sonner";
 
 import { API } from "@/lib/api";
 import { formatError } from "@/lib/api-error";
+import { dayOptions, timeOptions } from "@/lib/schedule-options";
 import type { PreviewValue, TemplateComponents } from "@/lib/template-preview";
 import { TemplatePreview } from "@/components/template-preview";
 import { LocationPaste } from "@/components/location-paste";
-import { Extra, Note, Required, Segmented, Switch, field, hintCls } from "../templates/-form-parts";
+import { Extra, Note, Required, Switch, field, hintCls } from "../templates/-form-parts";
 import { ImportContacts } from "../contacts/-import-contacts";
 import { Button } from "@/components/ui/button";
 import {
@@ -209,16 +210,6 @@ function Step({ n, title, sub, open, done, summary, onEdit, children }: {
   );
 }
 
-/* A step's way forward: what's still missing, and a button naming where it goes. */
-function StepNext({ todo, label, onNext }: { todo: unknown[]; label: string; onNext: () => void }) {
-  return (
-    <div className="flex flex-wrap items-center justify-end gap-3">
-      {todo.length ? <p className={`m-0 min-w-52 flex-1 ${hintCls}`}>To continue: {todo.join(", ")}.</p> : null}
-      <Button type="button" disabled={todo.length > 0} onClick={onNext}>{label}</Button>
-    </div>
-  );
-}
-
 /* contact.<field> resolves per recipient; all other values are shared literal text. */
 function VariableInput({
   label,
@@ -342,7 +333,8 @@ function NewBroadcastPage() {
   const [openStep, setOpenStep] = useState(1);
 
   const [sendLater, setSendLater] = useState(false);
-  const [scheduleAt, setScheduleAt] = useState(""); // datetime-local, local time
+  const [scheduleDay, setScheduleDay] = useState(""); // YYYY-MM-DD, local time
+  const [scheduleTime, setScheduleTime] = useState(""); // HH:mm, local time
   const [consent, setConsent] = useState(false);
   // More contacts than Meta's daily limit has room for: wait for room, or send what fits and skip the rest.
   const [onLimit, setOnLimit] = useState<"wait" | "skip">("wait");
@@ -455,7 +447,7 @@ function NewBroadcastPage() {
     overAllowance && (onLimit === "skip" ? available === 0 : overDailyLimit);
 
   const marketing = template?.category === "MARKETING";
-  const scheduledDate = sendLater && scheduleAt ? new Date(scheduleAt) : null;
+  const scheduledDate = sendLater && scheduleDay && scheduleTime ? new Date(`${scheduleDay}T${scheduleTime}`) : null;
   const scheduleInPast = !!scheduledDate && scheduledDate <= new Date();
   const variables = { header, body, buttons };
   const previewValues = {
@@ -477,11 +469,22 @@ function NewBroadcastPage() {
     ...missing,
   ].filter(Boolean);
   const todoSend = [
-    sendLater && !scheduleAt && "pick a date and time",
+    sendLater && !scheduledDate && "pick a day and time",
     scheduleInPast && "pick a later time",
     marketing && !consent && "confirm these contacts agreed to marketing messages",
   ].filter(Boolean);
   const blocked = todoWho.length + todoMessage.length + todoSend.length > 0;
+
+  function pickDay(day: string) {
+    const times = timeOptions(day, new Date());
+    setScheduleDay(day);
+    setScheduleTime((current) => (times.some((t) => t.value === current) ? current : (times[0]?.value ?? "")));
+  }
+
+  function startScheduling() {
+    pickDay(dayOptions(new Date())[0].value);
+    setSendLater(true);
+  }
 
   async function uploadAttachment(file: File) {
     const version = ++mediaUploadVersion.current;
@@ -596,7 +599,7 @@ function NewBroadcastPage() {
       <BackHeader
         back={<Link to="/dashboard/broadcasts" aria-label="Back to campaigns" className={backBtn}><BackIcon /></Link>}
         title="New campaign"
-        subtitle="Send one approved WhatsApp message to a list of people, in three steps."
+        subtitle="Send one approved WhatsApp message to a list of people."
       />
       <div className="grid items-start gap-4 lg:grid-cols-[1fr_340px]">
       <div className="flex min-w-0 flex-col gap-4">
@@ -748,11 +751,10 @@ function NewBroadcastPage() {
           </Note>
         ) : null}
 
-        <StepNext
-          todo={todoWho}
-          label={todoMessage.length ? "Continue to message" : "Continue to send"}
-          onNext={() => setOpenStep(todoMessage.length ? 2 : 3)}
-        />
+        <div className="flex flex-wrap items-center justify-end gap-3">
+          {todoWho.length ? <p className={`m-0 min-w-52 flex-1 ${hintCls}`}>To continue: {todoWho.join(", ")}.</p> : null}
+          <Button type="button" disabled={todoWho.length > 0} onClick={() => setOpenStep(2)}>Continue to message</Button>
+        </div>
       </Step>
 
       <Step
@@ -912,49 +914,6 @@ function NewBroadcastPage() {
           </div>
         ) : null}
 
-        <StepNext
-          todo={todoMessage}
-          label={todoWho.length ? "Back to recipients" : "Continue to send"}
-          onNext={() => setOpenStep(todoWho.length ? 1 : 3)}
-        />
-      </Step>
-
-      <Step
-        n={3}
-        title="Send"
-        sub="Choose when it goes out."
-        open={openStep === 3}
-        done={false}
-        onEdit={() => setOpenStep(3)}
-      >
-        <div className="grid gap-2 sm:max-w-md">
-          <Segmented
-            label="When to send"
-            value={sendLater ? "later" : "now"}
-            options={[
-              { id: "now", label: "Send now" },
-              { id: "later", label: "Schedule for later" },
-            ]}
-            onChange={(id) => setSendLater(id === "later")}
-            grid
-          />
-          {sendLater ? (
-            <div className="grid gap-1.5">
-              <Input
-                aria-label="Date and time to send"
-                type="datetime-local"
-                value={scheduleAt}
-                onChange={(e) => setScheduleAt(e.target.value)}
-              />
-              <p className={`m-0 ${scheduleInPast ? "text-xs text-destructive" : hintCls}`}>
-                {scheduleInPast
-                  ? "That time has passed. Pick a later one."
-                  : "Your local time. You can cancel it until it starts."}
-              </p>
-            </div>
-          ) : null}
-        </div>
-
         {marketing ? (
           <label className="flex items-start gap-2 text-sm">
             <Checkbox
@@ -970,63 +929,61 @@ function NewBroadcastPage() {
           </label>
         ) : null}
 
-        <div className="grid gap-2">
-          <Extra title="Send a test first" hint="See it on one phone before everyone gets it." filled={!!testContact}>
-            {testContact ? (
-              <ChosenRow
-                Icon={UserIcon}
-                title={testContact.name}
-                sub={phoneOf(testContact)}
-                action="Change"
-                onAction={() => setTestContact(null)}
-              />
-            ) : (
-              <>
-                <Input
-                  aria-label="Search contacts for the test"
-                  value={testSearch}
-                  placeholder="Search by name or number"
-                  onChange={(e) => setTestSearch(e.target.value)}
-                />
-                <div className="grid max-h-48 gap-2 overflow-y-auto">
-                  {contacts.filter((c) => !c.opted_out).map((c) => (
-                    <PickRow key={c.id} Icon={UserIcon} title={c.name} sub={phoneOf(c)} onClick={() => setTestContact(c)} />
-                  ))}
-                </div>
-              </>
-            )}
-            <Button
-              type="button"
-              variant="outline"
-              className="self-start"
-              onClick={onTest}
-              disabled={!template?.sendable || !testContact || missing.length > 0 || testing || uploadingMedia}
-            >
-              {testing ? "Sending test…" : "Send test"}
-            </Button>
-          </Extra>
-
-          {marketing ? (
-            <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--op-line)] px-3.5 py-3">
-              <span className="min-w-0">
-                <span className="block text-sm font-medium">Do you want to retry after 24 hours?</span>
-                <span className={`block ${hintCls}`}>
-                  If Meta holds a message back because someone has had a lot of them, they get it once more a day later.
-                </span>
+        {marketing ? (
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--op-line)] px-3.5 py-3">
+            <span className="min-w-0">
+              <span className="block text-sm font-medium">Do you want to retry after 24 hours?</span>
+              <span className={`block ${hintCls}`}>
+                If Meta holds a message back because someone has had a lot of them, they get it once more a day later.
               </span>
-              <Switch on={retryHeldBack} label="Retry after 24 hours" onChange={setRetryHeldBack} />
-            </div>
-          ) : null}
-        </div>
+            </span>
+            <Switch on={retryHeldBack} label="Retry after 24 hours" onChange={setRetryHeldBack} />
+          </div>
+        ) : null}
       </Step>
 
-      {openStep === 3 ? (
-        <div className="flex flex-wrap items-center justify-end gap-4">
-          {todoSend.length ? <p className={`m-0 min-w-52 flex-1 ${hintCls}`}>To send: {todoSend.join(", ")}.</p> : null}
-          <Link to="/dashboard/broadcasts" className="text-[13px] font-semibold text-[var(--op-muted)] no-underline hover:text-[var(--op-ink)]">Cancel</Link>
-          <Button onClick={onSend} disabled={blocked || sending} className="h-12 px-8 text-[15px] font-semibold">
-            {sending ? "Starting…" : `${sendLater ? "Schedule for" : "Send to"} ${contactCount(recipientCount)}`}
-          </Button>
+      {openStep === 2 ? (
+        <div className="flex flex-col gap-3">
+          {sendLater ? (
+            <div className={`${card} grid gap-2 p-4`}>
+              <Label>Send on</Label>
+              <div className="flex flex-wrap gap-2">
+                <Select value={scheduleDay} onValueChange={pickDay}>
+                  <SelectTrigger aria-label="Day to send" className="w-full sm:w-52">
+                    <SelectValue placeholder="Choose a day" />
+                  </SelectTrigger>
+                  <SelectContent position="popper" className={DROPDOWN}>
+                    {dayOptions(new Date()).map((d) => (
+                      <SelectItem key={d.value} value={d.value} className={DROPDOWN_ROW}>{d.label}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Select value={scheduleTime} onValueChange={setScheduleTime}>
+                  <SelectTrigger aria-label="Time to send" className="w-full sm:w-36">
+                    <SelectValue placeholder="Choose a time" />
+                  </SelectTrigger>
+                  <SelectContent position="popper" className={DROPDOWN}>
+                    {timeOptions(scheduleDay, new Date()).map((t) => (
+                      <SelectItem key={t.value} value={t.value} className={DROPDOWN_ROW}>{t.label}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <p className={`m-0 ${hintCls}`}>Your local time. You can cancel it until it starts.</p>
+            </div>
+          ) : null}
+          <div className="flex flex-wrap items-center justify-end gap-3">
+            {blocked ? (
+              <p className={`m-0 min-w-52 flex-1 ${hintCls}`}>To send: {[...todoWho, ...todoMessage, ...todoSend].join(", ")}.</p>
+            ) : null}
+            <Link to="/dashboard/broadcasts" className="px-1 text-[13px] font-semibold text-[var(--op-muted)] no-underline hover:text-[var(--op-ink)]">Cancel</Link>
+            <Button type="button" variant="outline" className="h-12 px-5 text-sm" onClick={() => (sendLater ? setSendLater(false) : startScheduling())}>
+              {sendLater ? "Send now instead" : "Schedule for later"}
+            </Button>
+            <Button onClick={onSend} disabled={blocked || sending} className="h-12 px-8 text-[15px] font-semibold">
+              {sending ? "Starting…" : `${sendLater ? "Schedule for" : "Send to"} ${contactCount(recipientCount)}`}
+            </Button>
+          </div>
         </div>
       ) : null}
 
@@ -1041,6 +998,45 @@ function NewBroadcastPage() {
           ) : (
             <p className={`m-0 ${hintCls}`}>Your message shows here once you choose a template.</p>
           )}
+          {template ? (
+            <div className="mt-3">
+              <Extra title="Send a test first" hint="See it on one phone before everyone gets it." filled={!!testContact}>
+                {testContact ? (
+                  <ChosenRow
+                    Icon={UserIcon}
+                    title={testContact.name}
+                    sub={phoneOf(testContact)}
+                    action="Change"
+                    onAction={() => setTestContact(null)}
+                  />
+                ) : (
+                  <>
+                    <Input
+                      aria-label="Search contacts for the test"
+                      value={testSearch}
+                      placeholder="Search by name or number"
+                      onChange={(e) => setTestSearch(e.target.value)}
+                    />
+                    <div className="grid max-h-48 gap-2 overflow-y-auto">
+                      {contacts.filter((c) => !c.opted_out).map((c) => (
+                        <PickRow key={c.id} Icon={UserIcon} title={c.name} sub={phoneOf(c)} onClick={() => setTestContact(c)} />
+                      ))}
+                    </div>
+                  </>
+                )}
+                {todoMessage.length && !uploadingMedia ? <p className={`m-0 ${hintCls}`}>Finish the message first.</p> : null}
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="self-start"
+                  onClick={onTest}
+                  disabled={!template.sendable || !testContact || missing.length > 0 || testing || uploadingMedia}
+                >
+                  {testing ? "Sending test…" : "Send test"}
+                </Button>
+              </Extra>
+            </div>
+          ) : null}
         </div>
       </aside>
       </div>
