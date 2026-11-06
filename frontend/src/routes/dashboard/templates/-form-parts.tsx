@@ -14,6 +14,12 @@ export const fieldWarn = `${fieldCore} border-[var(--op-warn-line)]`;
 export const labelCls = "text-sm leading-none font-medium";
 export const hintCls = "text-xs text-[var(--op-muted)]";
 
+/** Meta's limits, which the API also enforces (services/templates.py, services/broadcasts.py). */
+export const MEDIA_SIZE_NOTE: Record<string, string> = {
+  IMAGE: "JPEG or PNG, up to 5 MB.",
+  VIDEO: "MP4 or 3GP, up to 16 MB.",
+};
+
 export function Section({ n, title, sub, children }: { n: number; title: string; sub?: string; children: React.ReactNode }) {
   return (
     <section aria-label={title}>

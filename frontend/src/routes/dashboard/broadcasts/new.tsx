@@ -20,7 +20,7 @@ import { dayOptions, timeOptions } from "@/lib/schedule-options";
 import type { PreviewValue, TemplateComponents } from "@/lib/template-preview";
 import { TemplatePreview } from "@/components/template-preview";
 import { LocationPaste } from "@/components/location-paste";
-import { Extra, Note, Required, Switch, field, hintCls } from "../templates/-form-parts";
+import { Extra, MEDIA_SIZE_NOTE, Note, Required, Switch, field, hintCls } from "../templates/-form-parts";
 import { ImportContacts } from "../contacts/-import-contacts";
 import { Button } from "@/components/ui/button";
 import {
@@ -837,6 +837,9 @@ function NewBroadcastPage() {
                 {uploadingMedia ? "Uploading…" : `Upload ${mediaKind}`}
               </Button>
             )}
+            {MEDIA_SIZE_NOTE[required.header.format ?? ""] && !header.media_id ? (
+              <p className={`m-0 ${hintCls}`}>{MEDIA_SIZE_NOTE[required.header.format ?? ""]}</p>
+            ) : null}
             {mediaError ? (
               <p role="alert" className="m-0 text-xs text-destructive">
                 {mediaError} The preview shows your file, but it can&rsquo;t be sent until the upload works.
