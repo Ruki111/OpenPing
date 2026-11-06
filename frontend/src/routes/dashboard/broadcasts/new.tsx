@@ -129,26 +129,23 @@ const phoneOf = (c: Contact) => `+${[c.phone?.country_code, c.phone?.number].fil
 
 const titleCase = (s: string) => `${s[0]?.toUpperCase() ?? ""}${s.slice(1).toLowerCase()}`;
 
-type RowProps = { Icon: LucideIcon; title: string; sub?: string; badge?: string };
+type RowProps = { Icon: LucideIcon; title: string; sub?: string };
 
-function RowText({ Icon, title, sub, badge, on = false }: RowProps & { on?: boolean }) {
+function RowText({ Icon, title, sub, on = false }: RowProps & { on?: boolean }) {
   return (
     <>
       <span className={`flex size-9 flex-none items-center justify-center rounded-xl ${on ? "bg-[#C2410C] text-white" : "bg-[var(--op-peach)] text-[#C2410C]"}`}>
         <Icon aria-hidden="true" className="size-[17px]" />
       </span>
       <span className="min-w-0 flex-1">
-        <span className="flex items-center gap-2">
-          <span className="truncate text-[14px] font-semibold text-[var(--op-ink)]">{title}</span>
-          {badge ? <Badge variant="outline" className="flex-none text-[11px]">{badge}</Badge> : null}
-        </span>
+        <span className="block truncate text-[14px] font-semibold text-[var(--op-ink)]">{title}</span>
         {sub ? <span className="block truncate text-[12px] text-[var(--op-muted)]">{sub}</span> : null}
       </span>
     </>
   );
 }
 
-/* One option in a list: a template, a contact file, or a test contact. */
+/* One option in a list: a contact file or a test contact. */
 function PickRow({ onClick, disabled = false, ...row }: RowProps & { onClick: () => void; disabled?: boolean }) {
   return (
     <button
@@ -271,8 +268,6 @@ function NewBroadcastPage() {
   const [templates, setTemplates] = useState<SendableTemplate[]>([]);
   const [templatesLoaded, setTemplatesLoaded] = useState(false);
   const [templateId, setTemplateId] = useState("");
-  const [changingTemplate, setChangingTemplate] = useState(false);
-  const [templateSearch, setTemplateSearch] = useState("");
   const [name, setName] = useState("");
   const [loadError, setLoadError] = useState("");
   const [sending, setSending] = useState(false);
@@ -369,20 +364,12 @@ function NewBroadcastPage() {
     [templates, templateId],
   );
 
-  const templateMatches = useMemo(() => {
-    const q = templateSearch.trim().toLowerCase();
-    if (!q) return templates;
-    return templates.filter((t) => `${t.name} ${t.components?.body?.text ?? ""}`.toLowerCase().includes(q));
-  }, [templates, templateSearch]);
-
   function pickTemplate(next: string) {
     mediaUploadVersion.current += 1;
     setUploadingMedia(false);
     setMediaPreview("");
     setMediaError("");
     setTemplateId(next);
-    setChangingTemplate(false);
-    setTemplateSearch("");
     // Clear variable mappings on template changes so obsolete tokens cannot carry over.
     setHeader({});
     setBody({});
@@ -581,43 +568,28 @@ function NewBroadcastPage() {
           </div>
 
           <div className="grid gap-2">
-            <Label>Template</Label>
-            {template && !changingTemplate ? (
-              <ChosenRow
-                Icon={headerIcon(template.variables.header.format)}
-                title={template.name}
-                sub={template.language}
-                badge={titleCase(template.category)}
-                action="Change"
-                onAction={() => setChangingTemplate(true)}
-              />
-            ) : templates.length ? (
-              <>
-                {templates.length > 6 ? (
-                  <Input
-                    aria-label="Search templates"
-                    value={templateSearch}
-                    placeholder="Search templates"
-                    onChange={(e) => setTemplateSearch(e.target.value)}
-                  />
-                ) : null}
-                <div className="grid max-h-80 gap-2 overflow-y-auto">
-                  {templateMatches.map((t) => (
-                    <PickRow
+            <Label htmlFor="broadcast-template">Template</Label>
+            {templates.length ? (
+              <Select value={templateId} onValueChange={pickTemplate}>
+                <SelectTrigger id="broadcast-template" className="w-full sm:max-w-md">
+                  <SelectValue placeholder="Choose a template" />
+                </SelectTrigger>
+                <SelectContent position="popper" className="max-h-72 w-(--radix-select-trigger-width) rounded-xl p-1">
+                  {templates.map((t) => (
+                    <SelectItem
                       key={t.id}
-                      Icon={headerIcon(t.variables.header.format)}
-                      title={t.name}
-                      sub={t.sendable ? (t.components?.body?.text ?? t.language) : (t.reason ?? "Can't be sent")}
-                      badge={titleCase(t.category)}
+                      value={String(t.id)}
                       disabled={!t.sendable}
-                      onClick={() => pickTemplate(String(t.id))}
-                    />
+                      className="rounded-lg py-2 pl-2.5 *:[span]:last:min-w-0 *:[span]:last:flex-1 *:[span]:last:justify-between"
+                    >
+                      <span className="truncate font-medium">{t.name}</span>
+                      <span className="flex-none text-xs text-muted-foreground">
+                        {t.sendable ? `${titleCase(t.category)} · ${t.language}` : "Can't be sent"}
+                      </span>
+                    </SelectItem>
                   ))}
-                  {templateMatches.length ? null : (
-                    <p className="p-3 text-sm text-muted-foreground">No templates match.</p>
-                  )}
-                </div>
-              </>
+                </SelectContent>
+              </Select>
             ) : !templatesLoaded ? (
               <p className="text-sm text-muted-foreground">Loading templates…</p>
             ) : loadError ? null : (
