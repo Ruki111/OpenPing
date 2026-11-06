@@ -111,18 +111,23 @@ check(
     "a media header with no asset is refused before sending",
     missing_variables(media, {"body": {"1": "9am"}}) == ["image header asset"],
 )
-components = build_components(media, {"header": {"media": "https://cdn.example/a.jpg"}, "body": {"1": "9am"}})
+link_only = {"header": {"media": "https://cdn.example/a.jpg"}, "body": {"1": "9am"}}
 check(
-    "image header uses a link parameter",
-    components[0] == {"type": "header", "parameters": [{"type": "image", "image": {"link": "https://cdn.example/a.jpg"}}]},
+    "a link no longer satisfies the image header requirement",
+    missing_variables(media, link_only) == ["image header asset"],
 )
+try:
+    build_components(media, link_only)
+    check("a link is refused when building the message", False)
+except MissingValue:
+    check("a link is refused when building the message", True)
 check(
     "an uploaded media ID satisfies the image header requirement",
     missing_variables(media, {"header": {"media_id": "12345"}, "body": {"1": "9am"}}) == [],
 )
 components = build_components(media, {"header": {"media_id": "12345", "media": "https://blocked.example/a.jpg"}, "body": {"1": "9am"}})
 check(
-    "an uploaded image uses only its ID and avoids fetching the external URL",
+    "an uploaded image uses only its ID and ignores any link",
     components[0] == {"type": "header", "parameters": [{"type": "image", "image": {"id": "12345"}}]},
 )
 
@@ -130,10 +135,10 @@ document = standard(
     header={"format": "DOCUMENT", "text": None, "example": "4::ZG9j"},
     body={"text": "Your invoice for {{1}}.", "examples": ["March"]},
 )
-components = build_components(document, {"header": {"media": "https://cdn.example/invoice.pdf"}, "body": {"1": "March"}})
+components = build_components(document, {"header": {"media_id": "45678"}, "body": {"1": "March"}})
 check(
-    "document header gets a filename",
-    components[0]["parameters"][0]["document"] == {"link": "https://cdn.example/invoice.pdf", "filename": "invoice.pdf"},
+    "an uploaded document with no name still gets a filename",
+    components[0]["parameters"][0]["document"] == {"id": "45678", "filename": "document.pdf"},
 )
 components = build_components(document, {"header": {"media_id": "45678", "filename": "invoice.pdf"}, "body": {"1": "March"}})
 check(

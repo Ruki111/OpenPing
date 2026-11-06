@@ -156,7 +156,7 @@ def missing_variables(
     for token in required["header"]["tokens"]:
         if not str(header.get(token) or "").strip():
             missing.append(f"header {{{{{token}}}}}")
-    if required["header"]["media"] and not str(header.get("media_id") or header.get("media") or "").strip():
+    if required["header"]["media"] and not str(header.get("media_id") or "").strip():
         missing.append(f"{required['header']['format'].lower()} header asset")
     if required["header"]["location"]:
         for key in ("latitude", "longitude"):
@@ -223,17 +223,11 @@ def build_components(
     elif header_format in MEDIA_FORMATS:
         kind = MEDIA_FORMATS[header_format]
         media_id = str(header_vars.get("media_id") or "").strip()
-        if media_id:
-            media = {"id": media_id}
-        else:
-            link = _resolve(header_vars.get("media"), contact, f"{kind} header", fields)
-            media = {"link": link}
+        if not media_id:
+            raise MissingValue(f"{kind} header needs an uploaded file")
+        media = {"id": media_id}
         if kind == "document":
-            # WhatsApp shows the URL's last segment otherwise, which for a
-            # signed link is a wall of query string.
-            media["filename"] = header_vars.get("filename") or (
-                media["link"].rsplit("/", 1)[-1][:60] if "link" in media else "document.pdf"
-            )
+            media["filename"] = header_vars.get("filename") or "document.pdf"
         components.append({"type": "header", "parameters": [{"type": kind, kind: media}]})
     elif header_format == "LOCATION":
         # Literal values only: one pin for the whole broadcast. Name and

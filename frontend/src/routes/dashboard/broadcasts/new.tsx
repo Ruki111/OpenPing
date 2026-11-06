@@ -245,7 +245,7 @@ function missingValues(required: RequiredVariables, { header, body, buttons }: V
   const missing: string[] = [];
   for (const token of required.header.tokens)
     if (!header[token]?.trim()) missing.push(`fill in title {{${token}}}`);
-  if (required.header.media && !header.media_id?.trim() && !header.media?.trim())
+  if (required.header.media && !header.media_id?.trim())
     missing.push(`add the ${(required.header.format ?? "media").toLowerCase()}`);
   for (const token of required.body.tokens)
     if (!body[token]?.trim()) missing.push(`fill in message {{${token}}}`);
@@ -424,7 +424,7 @@ function NewBroadcastPage() {
   const previewValues = {
     header: forPreview(header),
     body: forPreview(body),
-    media: { url: mediaPreview || header.media, name: header.filename || header.media?.split(/[?#]/)[0].split("/").pop() },
+    media: { url: mediaPreview, name: header.filename },
   };
 
   // Every reason Send is disabled, so the button is never greyed out without saying why.
@@ -458,7 +458,7 @@ function NewBroadcastPage() {
       const expected = required?.header.format?.toLowerCase();
       if (data.media_type !== expected)
         throw new Error(`Choose a file for the ${expected} header`);
-      setHeader((h) => ({ ...h, media: "", media_id: data.media_id, filename: data.filename }));
+      setHeader((h) => ({ ...h, media_id: data.media_id, filename: data.filename }));
       setMediaPreview(URL.createObjectURL(file));
     } catch (error) {
       if (version === mediaUploadVersion.current)
@@ -667,33 +667,19 @@ function NewBroadcastPage() {
                       }}
                     />
                   ) : (
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        disabled={uploadingMedia || sending || testing}
-                        onClick={() => mediaPicker.current?.click()}
-                      >
-                        <UploadIcon aria-hidden="true" />
-                        {uploadingMedia ? "Uploading…" : `Upload ${mediaKind}`}
-                      </Button>
-                      <span className="text-xs text-muted-foreground">or</span>
-                      <Input
-                        aria-label={`Link to the ${mediaKind}`}
-                        className="min-w-52 flex-1"
-                        value={header.media ?? ""}
-                        placeholder={`Paste a public link to the ${mediaKind}`}
-                        disabled={uploadingMedia}
-                        onChange={(e) => {
-                          setMediaPreview("");
-                          setHeader((h) => ({ ...h, media: e.target.value, media_id: "", filename: "" }));
-                        }}
-                      />
-                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="justify-self-start"
+                      disabled={uploadingMedia || sending || testing}
+                      onClick={() => mediaPicker.current?.click()}
+                    >
+                      <UploadIcon aria-hidden="true" />
+                      {uploadingMedia ? "Uploading…" : `Upload ${mediaKind}`}
+                    </Button>
                   )}
                   <p className="text-xs text-muted-foreground">
-                    The preview shows the template&rsquo;s sample until you add yours. A link must
-                    open without signing in, or WhatsApp can&rsquo;t download it.
+                    The preview shows the template&rsquo;s sample until you add yours.
                   </p>
                 </div>
               ) : null}
