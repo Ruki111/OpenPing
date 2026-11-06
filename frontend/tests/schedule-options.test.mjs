@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { MEDIA_DAYS_AHEAD, dayOptions, timeOptions } from '../src/lib/schedule-options.ts';
+import { MEDIA_DAYS_AHEAD, dayOptions, mediaScheduleLimit, timeOptions } from '../src/lib/schedule-options.ts';
 
 const values = (options) => options.map((o) => o.value);
 
@@ -25,10 +25,25 @@ test('days start with Today and Tomorrow and cross month ends', () => {
 
 test('campaigns with a file stop at the media limit', () => {
   const now = new Date(2026, 10, 6, 10, 0);
-  const days = dayOptions(now, MEDIA_DAYS_AHEAD);
+  const limit = mediaScheduleLimit(now);
+  const days = dayOptions(now, limit);
   assert.equal(days.length, MEDIA_DAYS_AHEAD + 1);
   assert.equal(days.at(-1).value, '2026-12-04');
   assert.equal(dayOptions(now).length, 91);
+});
+
+test('the last day with a file stops at the exact moment the API allows', () => {
+  const now = new Date(2026, 10, 6, 10, 7);
+  const limit = mediaScheduleLimit(now);
+  assert.equal(timeOptions('2026-12-04', now, limit).at(-1).value, '10:00');
+  assert.equal(timeOptions('2026-12-03', now, limit).length, 96);
+  assert.equal(timeOptions('2026-12-04', now).length, 96);
+  // Every offered slot passes the API's check: scheduled_at <= now + 28 days.
+  for (const day of dayOptions(now, limit)) {
+    for (const time of timeOptions(day.value, now, limit)) {
+      assert.ok(new Date(`${day.value}T${time.value}`) <= limit, `${day.value} ${time.value}`);
+    }
+  }
 });
 
 test('Today disappears once it has no slots left', () => {

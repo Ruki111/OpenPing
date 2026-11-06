@@ -16,7 +16,7 @@ import { toast } from "sonner";
 
 import { API } from "@/lib/api";
 import { formatError } from "@/lib/api-error";
-import { MEDIA_DAYS_AHEAD, dayOptions, timeOptions } from "@/lib/schedule-options";
+import { MEDIA_DAYS_AHEAD, dayOptions, mediaScheduleLimit, timeOptions } from "@/lib/schedule-options";
 import type { PreviewValue, TemplateComponents } from "@/lib/template-preview";
 import { TemplatePreview } from "@/components/template-preview";
 import { LocationPaste } from "@/components/location-paste";
@@ -451,7 +451,7 @@ function NewBroadcastPage() {
 
   const marketing = template?.category === "MARKETING";
   const hasMedia = !!required?.header.media;
-  const scheduleDays = sendLater ? dayOptions(new Date(), hasMedia ? MEDIA_DAYS_AHEAD : undefined) : [];
+  const scheduleLimit = hasMedia ? mediaScheduleLimit(new Date()) : undefined;
   const scheduledDate = sendLater && scheduleDay && scheduleTime ? new Date(`${scheduleDay}T${scheduleTime}`) : null;
   const scheduleInPast = !!scheduledDate && scheduledDate <= new Date();
   const variables = { header, body, buttons };
@@ -476,19 +476,19 @@ function NewBroadcastPage() {
   const todoSend = [
     sendLater && !scheduledDate && "pick a day and time",
     scheduleInPast && "pick a later time",
-    !scheduleInPast && !!scheduledDate && !scheduleDays.some((d) => d.value === scheduleDay) && "pick an earlier day",
+    !!scheduledDate && !!scheduleLimit && scheduledDate > scheduleLimit && "pick an earlier day or time",
     marketing && !consent && "confirm these contacts agreed to marketing messages",
   ].filter(Boolean);
   const blocked = todoWho.length + todoMessage.length + todoSend.length > 0;
 
   function pickDay(day: string) {
-    const times = timeOptions(day, new Date());
+    const times = timeOptions(day, new Date(), scheduleLimit);
     setScheduleDay(day);
     setScheduleTime((current) => (times.some((t) => t.value === current) ? current : (times[0]?.value ?? "")));
   }
 
   function startScheduling() {
-    pickDay(dayOptions(new Date())[0].value);
+    pickDay(dayOptions(new Date(), scheduleLimit)[0].value);
     setSendLater(true);
   }
 
@@ -963,7 +963,7 @@ function NewBroadcastPage() {
                     <SelectValue placeholder="Choose a day" />
                   </SelectTrigger>
                   <SelectContent position="popper" className={DROPDOWN}>
-                    {scheduleDays.map((d) => (
+                    {dayOptions(new Date(), scheduleLimit).map((d) => (
                       <SelectItem key={d.value} value={d.value} className={DROPDOWN_ROW}>{d.label}</SelectItem>
                     ))}
                   </SelectContent>
@@ -973,7 +973,7 @@ function NewBroadcastPage() {
                     <SelectValue placeholder="Choose a time" />
                   </SelectTrigger>
                   <SelectContent position="popper" className={DROPDOWN}>
-                    {timeOptions(scheduleDay, new Date()).map((t) => (
+                    {timeOptions(scheduleDay, new Date(), scheduleLimit).map((t) => (
                       <SelectItem key={t.value} value={t.value} className={DROPDOWN_ROW}>{t.label}</SelectItem>
                     ))}
                   </SelectContent>
