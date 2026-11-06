@@ -1036,7 +1036,11 @@ function NewBroadcastPage() {
       <aside className="order-first lg:sticky lg:top-4 lg:order-none">
         <div className={`${card} p-5`}>
           <p className="m-0 mb-3 text-sm font-medium">Preview</p>
-          <TemplatePreview components={template?.components} values={previewValues} emptyText="Pick a template to see the message." />
+          {template ? (
+            <TemplatePreview components={template.components} values={previewValues} inbox />
+          ) : (
+            <p className={`m-0 ${hintCls}`}>Your message shows here once you choose a template.</p>
+          )}
         </div>
       </aside>
       </div>
