@@ -337,7 +337,9 @@ body {
   --font-display: "SF Pro Display", "Inter Tight Variable", -apple-system, sans-serif;
 }
 
-.op-app {
+/* Dropdowns and menus render in a portal outside .op-app, so the body needs the font too. */
+.op-app,
+body:has(.op-app) {
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter Variable", system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
 }
@@ -480,14 +482,8 @@ body {
   font-weight: 600;
 }
 
-/* Template previews on the templates pages use the design's warm chat background and blue actions;
-   dark mode keeps WhatsApp's own colours. */
-.op-tpl-preview .op-wa {
-  --wa-chat: #F3EEE6;
-  --wa-action: #0A7CFF;
-}
-
-/* The inbox thread: WhatsApp's layout in OpenPing's colours. Template previews keep .op-wa's real ones.
+/* The inbox thread: WhatsApp's layout in OpenPing's colours. Template previews keep .op-wa's real ones,
+   except on the Campaigns and Templates pages, which show the message as the thread will.
    :root.dark in the selector so this outranks .op-wa's dark values. */
 :root .op-chat,
 :root.dark .op-chat {
@@ -519,6 +515,8 @@ body {
   --wa-muted: rgba(255, 255, 255, 0.8);
   --wa-action: #FFD9C2;
   --wa-code: rgba(255, 255, 255, 0.15);
+  --wa-media: rgba(0, 0, 0, 0.2);
+  --wa-media-ink: rgba(255, 255, 255, 0.75);
 }
 .op-wa-wall {
   background-color: var(--wa-chat);

@@ -156,7 +156,8 @@ export function parseInline(text: string, values?: Record<string, PreviewValue>)
   return out
 }
 
-const isUrl = (value: unknown): value is string => typeof value === "string" && /^https?:\/\//i.test(value.trim())
+// blob: is a file the user just picked; it only ever exists in their own browser.
+const isUrl = (value: unknown): value is string => typeof value === "string" && /^(https?:\/\/|blob:)/i.test(value.trim())
 
 const MEDIA = new Set<string>(["IMAGE", "VIDEO", "DOCUMENT", "LOCATION", "PRODUCT"])
 

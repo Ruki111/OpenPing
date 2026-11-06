@@ -3,6 +3,7 @@ import { GalleryHorizontal, KeyRound, LayoutGrid, MessageSquareText, Package, Ph
 
 import { BackHeader, BackIcon, backBtn, card } from "@/components/op";
 import { Button } from "@/components/ui/button";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { TemplatePreview } from "@/components/template-preview";
 import type { PreviewValues, TemplateComponents } from "@/lib/template-preview";
 import {
@@ -15,7 +16,7 @@ import {
   variableTokens,
 } from "@/stores/template-builder";
 
-import { Extra, Icon, Note, Section, Segmented, Required, field, hintCls, labelCls } from "./-form-parts";
+import { Extra, Icon, Note, Section, Required, field, hintCls, labelCls } from "./-form-parts";
 import { LANGUAGES, languageLabel } from "./-template-meta";
 import { templateChecks } from "./-template-checks";
 import {
@@ -72,7 +73,15 @@ export function TemplateForm({ title, subtitle, badge, submitLabel, saving, erro
   const failing = checks.filter((c) => !c.ok);
   const ready = failing.length === 0 && !saving;
   const kind = KINDS.find((k) => k.type === s.templateType);
-  const categories = CATEGORIES.filter((c) => rules.categories.includes(c.id));
+  // Meta ties Authentication to one-time codes, so that choice moves between Standard and One-time
+  // code. Other types keep their category rather than lose their cards or products.
+  const canPickCategory = (id: TemplateCategory) =>
+    isAuth || (id === "AUTHENTICATION" && s.templateType === "STANDARD") || rules.categories.includes(id);
+  const pickCategory = (id: TemplateCategory) => {
+    if (id === "AUTHENTICATION") return s.setTemplateType("AUTHENTICATION");
+    if (isAuth) s.setTemplateType("STANDARD");
+    s.setCategory(id);
+  };
   const languages = LANGUAGES.includes(s.language) ? LANGUAGES : [s.language, ...LANGUAGES];
 
   const payload = s.buildPayload() as Omit<TemplateComponents, "type"> & { template_type: TemplateType };
@@ -148,19 +157,23 @@ export function TemplateForm({ title, subtitle, badge, submitLabel, saving, erro
               </span>
             </label>
 
-            {categories.length > 1 && (
-              <div className="flex flex-col gap-1.5">
-                <span className={labelCls}>What is it for?</span>
-                <Segmented
-                  grid
-                  label="What is it for?"
-                  value={s.category}
-                  onChange={s.setCategory}
-                  options={categories.map((c) => ({ id: c.id, label: c.label }))}
-                />
-                <span className={hintCls}>{categories.find((c) => c.id === s.category)?.hint}</span>
-              </div>
-            )}
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="template-category" className={labelCls}>Category</label>
+              <Select value={s.category} onValueChange={(next) => pickCategory(next as TemplateCategory)}>
+                <SelectTrigger id="template-category" className="w-full sm:max-w-md">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent position="popper" className="w-(--radix-select-trigger-width) rounded-xl p-1">
+                  {CATEGORIES.map((c) => (
+                    <SelectItem key={c.id} value={c.id} disabled={!canPickCategory(c.id)} className="rounded-lg py-2 pl-2.5">
+                      {c.label}
+                      {canPickCategory(c.id) ? null : <span className="text-xs text-muted-foreground">Not for {kind?.label}</span>}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <span className={hintCls}>{CATEGORIES.find((c) => c.id === s.category)?.hint}</span>
+            </div>
 
             <Extra title="More options" hint={`Language: ${languageLabel(s.language)}`}>
               <label className="flex max-w-sm flex-col gap-1.5">
@@ -243,9 +256,7 @@ export function TemplateForm({ title, subtitle, badge, submitLabel, saving, erro
         <aside className="flex min-w-0 flex-col gap-4 lg:sticky lg:top-4">
           <section aria-label="Preview" className={`${card} flex flex-col gap-3 p-5`}>
             <h2 className="m-0 text-sm font-medium">Preview</h2>
-            <div className="op-tpl-preview rounded-2xl">
-              <TemplatePreview components={{ ...payload, type: payload.template_type }} values={values} draft />
-            </div>
+            <TemplatePreview components={{ ...payload, type: payload.template_type }} values={values} draft inbox />
           </section>
 
           <section aria-label="Before you submit" className={`${card} flex flex-col gap-3 p-5`}>

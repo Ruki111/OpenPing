@@ -41,14 +41,15 @@ type Props = {
   frame?: "chat" | "phone"
   /** Cut long bodies to a few lines, for grids of templates. */
   clamp?: boolean
-  emptyText?: string
+  /** The way the inbox thread shows a sent campaign, instead of WhatsApp's own look. */
+  inbox?: boolean
 }
 
-export function TemplatePreview({ components, values, draft = false, frame = "chat", clamp = false, emptyText }: Props) {
+export function TemplatePreview({ components, values, draft = false, frame = "chat", clamp = false, inbox = false }: Props) {
   const m = previewModel(components, { values, draft })
   const chat = (
-    <div className={`flex flex-col gap-2 bg-[var(--wa-chat)] p-2.5 ${frame === "phone" ? "min-h-[320px]" : "rounded-2xl"}`}>
-      <div className="w-full max-w-[320px] self-start overflow-hidden rounded-[10px] rounded-tl-[3px] bg-[var(--wa-bubble)] text-[13px] leading-[1.4] text-[var(--wa-ink)] shadow-[0_1px_0.5px_rgba(11,20,26,0.13)]">
+    <div className={`flex flex-col gap-2 p-2.5 ${inbox ? "op-wa-wall" : "bg-[var(--wa-chat)]"} ${frame === "phone" ? "min-h-[320px]" : "rounded-2xl"}`}>
+      <div className={`w-full text-[13px] leading-[1.4] text-[var(--wa-ink)] shadow-[0_1px_0.5px_rgba(11,20,26,0.13)] ${inbox ? "op-bubble-out op-tail-out relative max-w-[90%] self-end rounded-lg rounded-tr-none bg-[var(--wa-out)]" : "max-w-[320px] self-start overflow-hidden rounded-[10px] rounded-tl-[3px] bg-[var(--wa-bubble)]"}`}>
         <div className="flex flex-col gap-1 p-1">
           {m.offer && (
             <div className="flex items-center gap-1.5 rounded-md bg-[var(--wa-code)] px-2 py-1.5 text-[12px]">
@@ -60,7 +61,7 @@ export function TemplatePreview({ components, values, draft = false, frame = "ch
           {m.header && <Header header={m.header} draft={draft} />}
           <div className="px-1.5 pt-0.5">
             {m.bodyEmpty ? (
-              <p className="m-0 text-[var(--wa-muted)]">{emptyText ?? (draft ? "Body text goes here." : "No body text")}</p>
+              <p className="m-0 text-[var(--wa-muted)]">{draft ? "Body text goes here." : "No body text"}</p>
             ) : (
               <p dir="auto" className={`m-0 break-words whitespace-pre-wrap [overflow-wrap:anywhere] ${clamp ? "line-clamp-6" : ""}`}>
                 <Rich nodes={m.body} />
@@ -82,7 +83,7 @@ export function TemplatePreview({ components, values, draft = false, frame = "ch
       {m.cards.length > 0 && (
         <div className="-mx-2.5 flex gap-2 overflow-x-auto px-2.5 pb-1">
           {m.cards.map((card, i) => (
-            <div key={i} className="flex w-[150px] flex-none flex-col overflow-hidden rounded-[10px] bg-[var(--wa-bubble)] text-[12px] leading-[1.35] text-[var(--wa-ink)] shadow-[0_1px_0.5px_rgba(11,20,26,0.13)]">
+            <div key={i} className={`flex w-[150px] flex-none flex-col overflow-hidden rounded-[10px] ${inbox ? "op-bubble-out bg-[var(--wa-out)]" : "bg-[var(--wa-bubble)]"} text-[12px] leading-[1.35] text-[var(--wa-ink)] shadow-[0_1px_0.5px_rgba(11,20,26,0.13)]`}>
               <div className="flex flex-col gap-1 p-1">
                 {card.header && <Header header={card.header} draft={draft} small />}
                 {card.product ? (
@@ -107,7 +108,7 @@ export function TemplatePreview({ components, values, draft = false, frame = "ch
     </div>
   )
 
-  if (frame === "chat") return <div className="op-wa">{chat}</div>
+  if (frame === "chat") return <div className={inbox ? "op-wa op-chat" : "op-wa"}>{chat}</div>
 
   return (
     <div className="op-wa mx-auto w-full max-w-[300px] rounded-[2.2rem] border-[6px] border-neutral-800 bg-neutral-800 shadow-xl">

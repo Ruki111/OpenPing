@@ -15,7 +15,7 @@ import {
   variableTokens,
 } from "@/stores/template-builder";
 
-import { Chip, Icon, Switch, Well, field, fieldWarn, hintCls, labelCls, Required } from "./-form-parts";
+import { Chip, Icon, MEDIA_SIZE_NOTE, Switch, Well, field, fieldWarn, hintCls, labelCls, Required } from "./-form-parts";
 
 const SAMPLE_ACCEPT: Record<string, string> = {
   IMAGE: "image/jpeg,image/png",
@@ -120,6 +120,7 @@ function MediaSample({ format, handle, onHandle }: { format: string; handle: str
           {busy ? "Uploading…" : handle ? "Replace" : "Upload a sample"}
         </button>
       </div>
+      {MEDIA_SIZE_NOTE[format] && <span className={hintCls}>{MEDIA_SIZE_NOTE[format]}</span>}
       {error && <span role="alert" className="text-xs text-[var(--op-bad)]">{error}</span>}
     </div>
   );

@@ -80,6 +80,7 @@ test('media headers use a viewable sample or sent URL, never an upload handle', 
   assert.equal(previewModel({ header: { format: 'IMAGE', example: 'https://cdn/x.jpg' } }).header.url, 'https://cdn/x.jpg');
   assert.equal(previewModel({ header: { format: 'IMAGE', example: 'https://cdn/x.jpg' } }, { values: { media: { url: ' https://me/y.png ' } } }).header.url, 'https://me/y.png');
   assert.equal(previewModel({ header: { format: 'IMAGE' } }, { values: { media: { url: 'javascript:alert(1)' } } }).header.url, undefined);
+  assert.equal(previewModel({ header: { format: 'IMAGE', example: 'https://cdn/x.jpg' } }, { values: { media: { url: 'blob:http://app/1' } } }).header.url, 'blob:http://app/1');
   assert.equal(previewModel({ header: { format: 'DOCUMENT' } }, { values: { media: { name: 'bill.pdf' } } }).header.name, 'bill.pdf');
   assert.equal(previewModel({ header: { format: 'HOLOGRAM' } }).header, null);
   assert.equal(previewModel({ header: { format: 'TEXT', text: '' } }).header.empty, true);

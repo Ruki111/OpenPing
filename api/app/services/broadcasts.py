@@ -1,5 +1,6 @@
 import logging
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 
 import httpx
 from fastapi import Depends, HTTPException, UploadFile, status
@@ -20,7 +21,9 @@ from app.utils import allowance
 from app.utils.message_errors import ERROR_LABELS
 from app.utils.message_payload import (
     MissingValue,
+    MEDIA_SCHEDULE_DAYS,
     build_components,
+    media_outlives_upload,
     missing_variables,
     required_variables,
     unsupported_reason,
@@ -140,6 +143,10 @@ async def upload_media(file: UploadFile) -> dict:
             file_name=filename, file_type=content_type, content=content,
         )
     except whatsapp.MetaApiError as error:
+        if error.code == 190 or error.status_code == 401:
+            raise HTTPException(
+                400, "Your WhatsApp access token has expired or is invalid. Update it in Settings.",
+            ) from error
         raise HTTPException(
             400 if error.code and error.status_code < 500 else 502,
             detail=f"Attachment upload failed: {error.message}",
@@ -328,6 +335,12 @@ class BroadcastService:
         else:
             upload, columns = None, ["name"]
         template = await self._sendable_template(body.template_id, waba_id, body.variables, columns)
+        if media_outlives_upload(template.components, body.scheduled_at, datetime.now(timezone.utc)):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"A campaign with a file can be scheduled at most {MEDIA_SCHEDULE_DAYS} days ahead, "
+                       "because Meta deletes uploaded files after 30 days.",
+            )
         if upload is None:
             upload, selected = await self._selection_upload(owner_id, body.contact_ids)
 

@@ -1,6 +1,7 @@
 """Build send-time values for a stored template; templates/meta_payload.py builds its definition.
 Placeholder names determine parameter_name."""
 
+from datetime import datetime, timedelta
 import re
 
 from pydantic import field_validator
@@ -23,6 +24,12 @@ _CONTACT_PREFIX = "contact."
 # Meta rejects newlines, tabs, and runs of more than four spaces in text parameters; normalize sheet
 # values.
 _WHITESPACE = re.compile(r"\s+")
+
+
+# Meta deletes uploaded media after 30 days. 28 leaves room for the held-back retry a day later and
+# a file uploaded before the campaign was created.
+# ponytail: a campaign paused or waiting past day 30 still fails at Meta; re-upload at send if that matters.
+MEDIA_SCHEDULE_DAYS = 28
 
 
 class MissingValue(Exception):
@@ -143,6 +150,21 @@ def required_variables(stored: dict | None) -> dict:
     }
 
 
+def media_missing(stored: dict | None, variables: dict | None) -> bool:
+    """The template's header needs a file and these variables have no uploaded one."""
+    media_id = ((variables or {}).get("header") or {}).get("media_id")
+    return required_variables(stored)["header"]["media"] and not str(media_id or "").strip()
+
+
+def media_outlives_upload(stored: dict | None, scheduled_at: datetime | None, now: datetime) -> bool:
+    """Scheduled too far ahead for its uploaded file to still exist at Meta."""
+    return bool(
+        scheduled_at
+        and required_variables(stored)["header"]["media"]
+        and scheduled_at > now + timedelta(days=MEDIA_SCHEDULE_DAYS)
+    )
+
+
 def missing_variables(
     stored: dict | None, variables: dict | None, columns: list[str] | tuple = ()
 ) -> list[str]:
@@ -156,7 +178,7 @@ def missing_variables(
     for token in required["header"]["tokens"]:
         if not str(header.get(token) or "").strip():
             missing.append(f"header {{{{{token}}}}}")
-    if required["header"]["media"] and not str(header.get("media_id") or header.get("media") or "").strip():
+    if media_missing(stored, variables):
         missing.append(f"{required['header']['format'].lower()} header asset")
     if required["header"]["location"]:
         for key in ("latitude", "longitude"):
@@ -223,17 +245,11 @@ def build_components(
     elif header_format in MEDIA_FORMATS:
         kind = MEDIA_FORMATS[header_format]
         media_id = str(header_vars.get("media_id") or "").strip()
-        if media_id:
-            media = {"id": media_id}
-        else:
-            link = _resolve(header_vars.get("media"), contact, f"{kind} header", fields)
-            media = {"link": link}
+        if not media_id:
+            raise MissingValue(f"{kind} header needs an uploaded file")
+        media = {"id": media_id}
         if kind == "document":
-            # WhatsApp shows the URL's last segment otherwise, which for a
-            # signed link is a wall of query string.
-            media["filename"] = header_vars.get("filename") or (
-                media["link"].rsplit("/", 1)[-1][:60] if "link" in media else "document.pdf"
-            )
+            media["filename"] = header_vars.get("filename") or "document.pdf"
         components.append({"type": "header", "parameters": [{"type": kind, kind: media}]})
     elif header_format == "LOCATION":
         # Literal values only: one pin for the whole broadcast. Name and

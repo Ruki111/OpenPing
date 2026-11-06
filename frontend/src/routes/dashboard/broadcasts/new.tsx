@@ -1,19 +1,31 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { Avatar, BackHeader, BackIcon, backBtn } from "@/components/op";
+import { BackHeader, BackIcon, backBtn, card, confirmAction } from "@/components/op";
+import {
+  FileIcon,
+  ImageIcon,
+  MapPinIcon,
+  MessageSquareIcon,
+  UploadIcon,
+  UserIcon,
+  UsersIcon,
+  VideoIcon,
+  type LucideIcon,
+} from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { API } from "@/lib/api";
 import { formatError } from "@/lib/api-error";
+import { MEDIA_DAYS_AHEAD, dayOptions, mediaScheduleLimit, timeOptions } from "@/lib/schedule-options";
 import type { PreviewValue, TemplateComponents } from "@/lib/template-preview";
 import { TemplatePreview } from "@/components/template-preview";
 import { LocationPaste } from "@/components/location-paste";
-import { field, hintCls } from "../templates/-form-parts";
+import { Extra, MEDIA_SIZE_NOTE, Note, Required, Switch, field, hintCls } from "../templates/-form-parts";
 import { ImportContacts } from "../contacts/-import-contacts";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Card,
+  CardAction,
   CardContent,
   CardDescription,
   CardHeader,
@@ -67,6 +79,7 @@ type Upload = {
   rows_done: number;
   rows_total: number | null;
   columns: string[];
+  created_at: string;
 };
 
 // Rolling 24-hour unique-recipient limit and current usage from GET /broadcasts/allowance.
@@ -96,6 +109,109 @@ const CONTACT_FIELD_LABELS: Record<string, string> = {
   instagram_username: "Instagram username",
   facebook_user_id: "Facebook user ID",
 };
+
+const HEADER_ICONS: Record<string, LucideIcon> = {
+  IMAGE: ImageIcon,
+  VIDEO: VideoIcon,
+  DOCUMENT: FileIcon,
+  LOCATION: MapPinIcon,
+};
+
+const headerIcon = (format: string | null | undefined) => HEADER_ICONS[format ?? ""] ?? MessageSquareIcon;
+
+const contactCount = (n: number) => `${n.toLocaleString()} ${n === 1 ? "contact" : "contacts"}`;
+
+// Files often share a name ("Untitled spreadsheet.xlsx"), so the date tells them apart.
+const fileSummary = (u: Upload) =>
+  `${contactCount(u.contacts)} · uploaded ${new Date(u.created_at).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" })}`;
+
+const phoneOf = (c: Contact) => `+${[c.phone?.country_code, c.phone?.number].filter(Boolean).join(" ")}`;
+
+const titleCase = (s: string) => `${s[0]?.toUpperCase() ?? ""}${s.slice(1).toLowerCase()}`;
+
+const DROPDOWN = "max-h-72 w-(--radix-select-trigger-width) rounded-xl p-1";
+const DROPDOWN_ROW = "rounded-lg py-2 pl-2.5 *:[span]:last:min-w-0 *:[span]:last:flex-1 *:[span]:last:justify-between";
+
+type RowProps = { Icon: LucideIcon; title: string; sub?: string };
+
+function RowText({ Icon, title, sub, on = false }: RowProps & { on?: boolean }) {
+  return (
+    <>
+      <span className={`flex size-9 flex-none items-center justify-center rounded-xl ${on ? "bg-[#C2410C] text-white" : "bg-[var(--op-peach)] text-[#C2410C]"}`}>
+        <Icon aria-hidden="true" className="size-[17px]" />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-[14px] font-semibold text-[var(--op-ink)]">{title}</span>
+        {sub ? <span className="block truncate text-[12px] text-[var(--op-muted)]">{sub}</span> : null}
+      </span>
+    </>
+  );
+}
+
+/* One option in a list: a contact file or a test contact. */
+function PickRow({ onClick, disabled = false, ...row }: RowProps & { onClick: () => void; disabled?: boolean }) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onClick}
+      className="flex w-full cursor-pointer items-center gap-3 rounded-2xl border border-[var(--op-line)] bg-[var(--op-card)] p-3 text-left hover:border-[var(--op-line-3)] disabled:cursor-default disabled:opacity-50"
+    >
+      <RowText {...row} />
+    </button>
+  );
+}
+
+/* The option already chosen, with a way to change it. */
+function ChosenRow({ action, onAction, ...row }: RowProps & { action: string; onAction: () => void }) {
+  return (
+    <div className="flex items-center gap-3 rounded-2xl border border-[#C2410C] bg-[var(--op-peach-2)] p-3 shadow-[0_0_0_3px_rgba(226,86,15,0.12)]">
+      <RowText {...row} on />
+      <Button type="button" variant="outline" size="sm" onClick={onAction}>
+        {action}
+      </Button>
+    </div>
+  );
+}
+
+/* One step of the form. Its contents stay mounted while closed, so an import in progress keeps running. */
+function Step({ n, title, sub, open, done, summary, alwaysEditable = false, onEdit, children }: {
+  n: number;
+  title: string;
+  sub: string;
+  open: boolean;
+  done: boolean;
+  summary?: string;
+  /** Can go incomplete while closed (a late limit check, a finished import), so it must reopen. */
+  alwaysEditable?: boolean;
+  onEdit: () => void;
+  children: React.ReactNode;
+}) {
+  const section = useRef<HTMLElement>(null);
+  const wasOpen = useRef(open);
+  useEffect(() => {
+    if (open && !wasOpen.current) section.current?.focus();
+    wasOpen.current = open;
+  }, [open]);
+  const finished = done && !open;
+  const editable = !open && (done || alwaysEditable);
+  return (
+    <section ref={section} tabIndex={-1} aria-label={title} className="scroll-mt-4 rounded-xl">
+      <Card className={!open && !editable ? "opacity-60" : undefined}>
+        <CardHeader>
+          <CardTitle className="op-step" data-step={finished ? "✓" : n}>{title}</CardTitle>
+          {open ? <CardDescription>{sub}</CardDescription> : editable ? <CardDescription className="truncate">{summary}</CardDescription> : null}
+          {editable ? (
+            <CardAction>
+              <Button type="button" variant="outline" size="sm" onClick={onEdit} aria-label={`Edit ${title}`}>Edit</Button>
+            </CardAction>
+          ) : null}
+        </CardHeader>
+        <CardContent className={open ? "grid grid-cols-1 gap-5" : "hidden"}>{children}</CardContent>
+      </Card>
+    </section>
+  );
+}
 
 /* contact.<field> resolves per recipient; all other values are shared literal text. */
 function VariableInput({
@@ -140,7 +256,7 @@ function VariableInput({
           <Input
             className="flex-1"
             value={value}
-            placeholder="Value"
+            placeholder="Text everyone sees"
             onChange={(e) => onChange(e.target.value)}
           />
         )}
@@ -167,17 +283,17 @@ function forPreview(values: Record<string, string>): Record<string, PreviewValue
 function missingValues(required: RequiredVariables, { header, body, buttons }: Values): string[] {
   const missing: string[] = [];
   for (const token of required.header.tokens)
-    if (!header[token]?.trim()) missing.push(`header {{${token}}}`);
-  if (required.header.media && !header.media_id?.trim() && !header.media?.trim())
-    missing.push(`${(required.header.format ?? "media").toLowerCase()} header`);
+    if (!header[token]?.trim()) missing.push(`fill in title {{${token}}}`);
+  if (required.header.media && !header.media_id?.trim())
+    missing.push(`add the ${(required.header.format ?? "media").toLowerCase()}`);
   for (const token of required.body.tokens)
-    if (!body[token]?.trim()) missing.push(`body {{${token}}}`);
+    if (!body[token]?.trim()) missing.push(`fill in message {{${token}}}`);
   for (const button of required.buttons)
-    if (!buttons[String(button.index)]?.trim()) missing.push(button.label || "button value");
+    if (!buttons[String(button.index)]?.trim()) missing.push(`fill in ${button.label || "the button value"}`);
   if (required.header.location)
     for (const key of ["latitude", "longitude"])
       if (!header[key]?.trim() || Number.isNaN(Number(header[key])))
-        missing.push(`location ${key}`);
+        missing.push(`add the location ${key}`);
   return missing;
 }
 
@@ -192,6 +308,7 @@ function NewBroadcastPage() {
   const navigate = useNavigate();
 
   const [templates, setTemplates] = useState<SendableTemplate[]>([]);
+  const [templatesLoaded, setTemplatesLoaded] = useState(false);
   const [templateId, setTemplateId] = useState("");
   const [name, setName] = useState("");
   const [loadError, setLoadError] = useState("");
@@ -199,6 +316,10 @@ function NewBroadcastPage() {
 
   const [header, setHeader] = useState<Record<string, string>>({});
   const [uploadingMedia, setUploadingMedia] = useState(false);
+  // The API only returns a Meta media id, which can't be shown, so preview the picked file itself.
+  const [mediaPreview, setMediaPreview] = useState("");
+  const [mediaError, setMediaError] = useState("");
+  const mediaPicker = useRef<HTMLInputElement>(null);
   const mediaUploadVersion = useRef(0);
   // Reuse one create key per page visit so double-clicks and lost-response retries cannot create
   // duplicate sends.
@@ -212,17 +333,19 @@ function NewBroadcastPage() {
   const [uploads, setUploads] = useState<Upload[]>([]);
   const [allowance, setAllowance] = useState<Allowance | null>(null);
   const [uploadId, setUploadId] = useState("");
-  const [contacts, setContacts] = useState<Contact[]>([]);
-  const [selected, setSelected] = useState<Set<string>>(() => new Set(pickedIds));
-  const [search, setSearch] = useState("");
+  const [openStep, setOpenStep] = useState(1);
 
-  const [scheduleAt, setScheduleAt] = useState(""); // datetime-local, local time
+  const [sendLater, setSendLater] = useState(false);
+  const [scheduleDay, setScheduleDay] = useState(""); // YYYY-MM-DD, local time
+  const [scheduleTime, setScheduleTime] = useState(""); // HH:mm, local time
   const [consent, setConsent] = useState(false);
   // More contacts than Meta's daily limit has room for: wait for room, or send what fits and skip the rest.
   const [onLimit, setOnLimit] = useState<"wait" | "skip">("wait");
   // Marketing only: Meta holds some messages back (131049) and says to try again a day later.
   const [retryHeldBack, setRetryHeldBack] = useState(false);
-  const [testContact, setTestContact] = useState("");
+  const [contacts, setContacts] = useState<Contact[]>([]);
+  const [testSearch, setTestSearch] = useState("");
+  const [testContact, setTestContact] = useState<Contact | null>(null);
   const [testing, setTesting] = useState(false);
 
   useEffect(() => {
@@ -234,7 +357,8 @@ function NewBroadcastPage() {
       })
       .catch((e) =>
         setLoadError(e instanceof Error ? e.message : "Could not load templates"),
-      );
+      )
+      .finally(() => setTemplatesLoaded(true));
   }, []);
 
   useEffect(() => {
@@ -242,6 +366,10 @@ function NewBroadcastPage() {
       .then(async (r) => (r.ok ? setAllowance(await r.json()) : undefined))
       .catch(() => undefined);
   }, []);
+
+  useEffect(() => () => {
+    if (mediaPreview) URL.revokeObjectURL(mediaPreview);
+  }, [mediaPreview]);
 
   const [importing, setImporting] = useState<File | null>(null);
   const filePicker = useRef<HTMLInputElement>(null);
@@ -256,17 +384,23 @@ function NewBroadcastPage() {
     void loadUploads();
   }, []);
 
-  // Test sends also need contacts when the audience comes from an upload.
   useEffect(() => {
-    const params = new URLSearchParams({ limit: "200" });
-    if (search) params.set("q", search);
-    fetch(`${API}/contacts?${params}`, { credentials: "include" })
-      .then(async (r) => {
-        const d = await r.json().catch(() => ({}));
-        if (r.ok) setContacts(d.contacts ?? []);
-      })
-      .catch(() => undefined);
-  }, [search]);
+    let stale = false;
+    const timer = setTimeout(() => {
+      const params = new URLSearchParams({ limit: "20" });
+      if (testSearch) params.set("q", testSearch);
+      fetch(`${API}/contacts?${params}`, { credentials: "include" })
+        .then(async (r) => {
+          const d = await r.json().catch(() => ({}));
+          if (r.ok && !stale) setContacts(d.contacts ?? []);
+        })
+        .catch(() => undefined);
+    }, testSearch ? 250 : 0);
+    return () => {
+      stale = true;
+      clearTimeout(timer);
+    };
+  }, [testSearch]);
 
   const template = useMemo(
     () => templates.find((t) => String(t.id) === templateId) ?? null,
@@ -276,6 +410,8 @@ function NewBroadcastPage() {
   function pickTemplate(next: string) {
     mediaUploadVersion.current += 1;
     setUploadingMedia(false);
+    setMediaPreview("");
+    setMediaError("");
     setTemplateId(next);
     // Clear variable mappings on template changes so obsolete tokens cannot carry over.
     setHeader({});
@@ -292,7 +428,7 @@ function NewBroadcastPage() {
 
   const required = template?.variables;
   const upload = uploads.find((u) => String(u.id) === uploadId) ?? null;
-  const recipientCount = audience === "upload" ? (upload?.contacts ?? 0) : selected.size;
+  const recipientCount = audience === "upload" ? (upload?.contacts ?? 0) : pickedIds.length;
   const fields = [
     ...new Set([
       ...(required?.contact_fields ?? []),
@@ -314,29 +450,54 @@ function NewBroadcastPage() {
     overAllowance && (onLimit === "skip" ? available === 0 : overDailyLimit);
 
   const marketing = template?.category === "MARKETING";
-  const scheduledDate = scheduleAt ? new Date(scheduleAt) : null;
+  const hasMedia = !!required?.header.media;
+  const scheduleLimit = hasMedia ? mediaScheduleLimit(new Date()) : undefined;
+  const scheduledDate = sendLater && scheduleDay && scheduleTime ? new Date(`${scheduleDay}T${scheduleTime}`) : null;
   const scheduleInPast = !!scheduledDate && scheduledDate <= new Date();
   const variables = { header, body, buttons };
   const previewValues = {
     header: forPreview(header),
     body: forPreview(body),
-    media: { url: header.media, name: header.filename || header.media?.split(/[?#]/)[0].split("/").pop() },
+    media: { url: mediaPreview, name: header.filename },
   };
 
-  const blocked =
-    uploadingMedia ||
-    !template ||
-    !template.sendable ||
-    !name.trim() ||
-    !recipientCount ||
-    limitChoiceMissing ||
-    missing.length > 0 ||
-    (marketing && !consent) ||
-    scheduleInPast;
+  // What each step still needs, so a disabled button always says why.
+  const todoWho = [
+    !name.trim() && "add a campaign name",
+    !recipientCount && "choose who to send to",
+    limitChoiceMissing && "choose what to do about Meta's daily limit",
+  ].filter(Boolean);
+  const todoMessage = [
+    !template && "choose a template",
+    template && !template.sendable && (template.reason ?? "choose a template that can be sent"),
+    uploadingMedia && "wait for the attachment to upload",
+    ...missing,
+  ].filter(Boolean);
+  const todoSend = [
+    sendLater && !scheduledDate && "pick a day and time",
+    scheduleInPast && "pick a later time",
+    !!scheduledDate && !!scheduleLimit && scheduledDate > scheduleLimit && "pick an earlier day or time",
+    marketing && !consent && "confirm these contacts agreed to marketing messages",
+  ].filter(Boolean);
+  const blocked = todoWho.length + todoMessage.length + todoSend.length > 0;
+
+  function pickDay(day: string) {
+    const times = timeOptions(day, new Date(), scheduleLimit);
+    setScheduleDay(day);
+    setScheduleTime((current) => (times.some((t) => t.value === current) ? current : (times[0]?.value ?? "")));
+  }
+
+  function startScheduling() {
+    pickDay(dayOptions(new Date(), scheduleLimit)[0].value);
+    setSendLater(true);
+  }
 
   async function uploadAttachment(file: File) {
     const version = ++mediaUploadVersion.current;
     setUploadingMedia(true);
+    setMediaError("");
+    // Show the file straight away: how the message looks doesn't depend on Meta accepting it.
+    setMediaPreview(URL.createObjectURL(file));
     try {
       const form = new FormData();
       form.append("file", file);
@@ -349,12 +510,14 @@ function NewBroadcastPage() {
       if (version !== mediaUploadVersion.current) return;
       if (!res.ok) throw new Error(formatError(data.detail, "Could not upload the attachment"));
       const expected = required?.header.format?.toLowerCase();
-      if (data.media_type !== expected)
+      if (data.media_type !== expected) {
+        setMediaPreview("");
         throw new Error(`Choose a file for the ${expected} header`);
-      setHeader((h) => ({ ...h, media: "", media_id: data.media_id, filename: data.filename }));
+      }
+      setHeader((h) => ({ ...h, media_id: data.media_id, filename: data.filename }));
     } catch (error) {
       if (version === mediaUploadVersion.current)
-        toast.error(error instanceof Error ? error.message : "Could not upload the attachment");
+        setMediaError(error instanceof Error ? error.message : "Could not upload the attachment");
     } finally {
       if (version === mediaUploadVersion.current) setUploadingMedia(false);
     }
@@ -371,7 +534,7 @@ function NewBroadcastPage() {
         body: JSON.stringify({
           template_id: template.id,
           variables,
-          contact_id: testContact,
+          contact_id: testContact.id,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -386,6 +549,14 @@ function NewBroadcastPage() {
 
   async function onSend() {
     if (!template) return;
+    const count = contactCount(recipientCount);
+    const when = scheduledDate?.toLocaleString([], { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+    const confirmed = await confirmAction(
+      when ? `Schedule for ${count}?` : `Send to ${count} now?`,
+      `“${name.trim()}” sends ${template.name} ${when ? `on ${when}` : "right away"}.`,
+      when ? "Schedule" : "Send now",
+    );
+    if (!confirmed) return;
     setSending(true);
     try {
       const res = await fetch(`${API}/broadcasts`, {
@@ -397,7 +568,7 @@ function NewBroadcastPage() {
           template_id: template.id,
           ...(audience === "upload"
             ? { upload_id: uploadId }
-            : { contact_ids: [...selected] }),
+            : { contact_ids: pickedIds }),
           variables,
           // toISOString carries the offset (Z), which the API insists on.
           scheduled_at: scheduledDate ? scheduledDate.toISOString() : null,
@@ -422,238 +593,61 @@ function NewBroadcastPage() {
     }
   }
 
-  const hasValues = !!required && !!(
+  const hasPerContactValues = !!required && !!(
     required.header.tokens.length ||
-    required.header.media ||
-    required.header.location ||
     required.body.tokens.length ||
     required.buttons.length
   );
+  const mediaKind = required?.header.format?.toLowerCase() ?? "file";
 
   return (
     <div className="flex flex-1 flex-col gap-4 px-6 pt-[26px] pb-6">
       <BackHeader
         back={<Link to="/dashboard/broadcasts" aria-label="Back to campaigns" className={backBtn}><BackIcon /></Link>}
         title="New campaign"
-        subtitle="WhatsApp only accepts a pre-approved template outside the 24-hour customer service window, so a campaign is always a template send."
+        subtitle="Send one approved WhatsApp message to a list of people."
       />
       <div className="grid items-start gap-4 lg:grid-cols-[1fr_340px]">
       <div className="flex min-w-0 flex-col gap-4">
-      <Card>
-        <CardHeader>
-          <CardTitle className="op-step" data-step="1">Basics</CardTitle>
-          <CardDescription>Name it for your records and pick the approved template to send.</CardDescription>
-        </CardHeader>
-        <CardContent className="grid grid-cols-1 gap-6">
-          {loadError ? <p className="text-sm text-destructive">{loadError}</p> : null}
+      <Step
+        n={1}
+        title="Name and recipients"
+        sub="Name this campaign and choose who gets it."
+        open={openStep === 1}
+        done={!todoWho.length}
+        summary={todoWho.length ? `To continue: ${todoWho.join(", ")}.` : `${name.trim()} · ${audience === "upload" ? `${upload?.file_name} · ` : ""}${contactCount(recipientCount)}`}
+        alwaysEditable
+        onEdit={() => setOpenStep(1)}
+      >
+        <div className="grid gap-1.5">
+          <Label htmlFor="broadcast-name">Campaign Name</Label>
+          <Input
+            id="broadcast-name"
+            value={name}
+            placeholder="Diwali sale — existing customers"
+            onChange={(e) => setName(e.target.value)}
+          />
+          <p className={`m-0 ${hintCls}`}>For your records only. Recipients never see it.</p>
+        </div>
 
-          <div className="grid gap-1.5">
-            <Label htmlFor="broadcast-name">Name</Label>
-            <Input
-              id="broadcast-name"
-              value={name}
-              placeholder="Diwali sale — existing customers"
-              onChange={(e) => setName(e.target.value)}
+        <div className="grid gap-2">
+          <Label htmlFor="broadcast-file">Send to</Label>
+          {audience === "selected" ? (
+            <ChosenRow
+              Icon={UsersIcon}
+              title={`${contactCount(pickedIds.length)} selected`}
+              sub="Chosen on your CRM page"
+              action="Use a file instead"
+              onAction={() => setAudience("upload")}
             />
-            <p className="text-xs text-muted-foreground">
-              For your records only. Recipients never see it.
-            </p>
-          </div>
-
-          <div className="grid gap-1.5">
-            <Label>Template</Label>
-            <Select value={templateId} onValueChange={pickTemplate}>
-              <SelectTrigger>
-                <SelectValue placeholder="Pick an approved template" />
-              </SelectTrigger>
-              <SelectContent>
-                {templates.length ? (
-                  templates.map((t) => (
-                    <SelectItem key={t.id} value={String(t.id)} disabled={!t.sendable}>
-                      {t.name} · {t.category} · {t.language}
-                    </SelectItem>
-                  ))
-                ) : (
-                  <SelectItem value="__none__" disabled>
-                    No approved templates yet
-                  </SelectItem>
-                )}
-              </SelectContent>
-            </Select>
-            {template && !template.sendable ? (
-              <p className="text-xs text-destructive">{template.reason}</p>
-            ) : null}
-            {!templates.length && !loadError ? (
-              <p className="text-xs text-muted-foreground">
-                Only approved templates can be sent.{" "}
-                <Link className="underline" to="/dashboard/templates">
-                  Check template status
-                </Link>
-                .
-              </p>
-            ) : null}
-          </div>
-
-        </CardContent>
-      </Card>
-
-      {hasValues ? (
-        <Card>
-          <CardHeader>
-            <CardTitle className="op-step" data-step="2">Values</CardTitle>
-            <CardDescription>
-              {required.parameter_format === "NAMED"
-                ? "This template uses named variables."
-                : "This template uses numbered variables."}{" "}
-              Pick a contact field to personalise per recipient, or type one
-              value for everyone.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="grid grid-cols-1 gap-4">
-            {required.header.media ? (
-              <div className="grid gap-1.5">
-                <Label htmlFor="header-file">Upload {required.header.format} attachment</Label>
-                <Input
-                  id="header-file"
-                  type="file"
-                  accept={MEDIA_ACCEPT[required.header.format ?? ""] ?? "application/pdf"}
-                  disabled={uploadingMedia || sending || testing}
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (file) void uploadAttachment(file);
-                    e.target.value = "";
-                  }}
-                />
-                {uploadingMedia ? <p className="text-xs text-muted-foreground">Uploading attachment…</p> : header.media_id ? (
-                  <p className="text-xs text-muted-foreground">Uploaded: {header.filename}</p>
-                ) : null}
-                <Label htmlFor="header-media">
-                  Or use a public {required.header.format?.toLowerCase()} URL
-                </Label>
-                <Input
-                  id="header-media"
-                  value={header.media ?? ""}
-                  placeholder="https://example.com/banner.jpg"
-                  disabled={uploadingMedia}
-                  onChange={(e) =>
-                    setHeader((h) => ({ ...h, media: e.target.value, media_id: "", filename: "" }))
-                  }
-                />
-                <p className="text-xs text-muted-foreground">
-                  Upload the file to attach it directly. If you use a URL,
-                  WhatsApp must be able to download it without signing in.
-                </p>
-              </div>
-            ) : null}
-
-            {required.header.location ? (
-              <div className="grid gap-1.5">
-                <Label>Location</Label>
-                <LocationPaste labelClass={hintCls} inputClass={field} onFound={(place) => setHeader((h) => ({ ...h, ...place }))} />
-                <div className="grid grid-cols-2 gap-2">
-                  {(["latitude", "longitude", "name", "address"] as const).map((key) => (
-                    <Input
-                      key={key}
-                      value={header[key] ?? ""}
-                      placeholder={
-                        key === "latitude"
-                          ? "Latitude, e.g. 12.9716"
-                          : key === "longitude"
-                            ? "Longitude, e.g. 77.5946"
-                            : `${key[0].toUpperCase()}${key.slice(1)} (optional)`
-                      }
-                      onChange={(e) => setHeader((h) => ({ ...h, [key]: e.target.value }))}
-                    />
-                  ))}
-                </div>
-                <p className="text-xs text-muted-foreground">
-                  The same pin is sent to every recipient.
-                </p>
-              </div>
-            ) : null}
-
-            {required.header.tokens.map((token) => (
-              <VariableInput
-                key={`h-${token}`}
-                label={`Header {{${token}}}`}
-                value={header[token] ?? ""}
-                fields={fields}
-                onChange={(next) => setHeader((h) => ({ ...h, [token]: next }))}
-              />
-            ))}
-
-            {required.body.tokens.map((token) => (
-              <VariableInput
-                key={`b-${token}`}
-                label={`Body {{${token}}}`}
-                value={body[token] ?? ""}
-                fields={fields}
-                onChange={(next) => setBody((b) => ({ ...b, [token]: next }))}
-              />
-            ))}
-
-            {required.buttons.map((button) => (
-              <VariableInput
-                key={`btn-${button.index}`}
-                label={button.label || `Button ${button.index + 1}`}
-                hint={
-                  button.type === "URL"
-                    ? `Appended to ${button.url?.replace(/\{\{.*\}\}$/, "")}`
-                    : "The coupon code the button copies."
-                }
-                value={buttons[String(button.index)] ?? ""}
-                fields={fields}
-                onChange={(next) =>
-                  setButtons((b) => ({ ...b, [String(button.index)]: next }))
-                }
-              />
-            ))}
-          </CardContent>
-        </Card>
-      ) : null}
-
-      <Card>
-        <CardHeader>
-          <CardTitle className="op-step" data-step={hasValues ? 3 : 2}>Recipients</CardTitle>
-          <CardDescription>
-            Each number gets one message. People who opted out are skipped automatically.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="grid grid-cols-1 gap-4">
-          <div role="radiogroup" aria-label="Who to send to" className="grid min-w-0 gap-2 sm:grid-cols-2">
-            {([
-              ["upload", "Everyone in a file", "A CSV or Excel list you imported", "M7.5 3.5h6l5 5v10a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2zM13.5 3.5v5h5"],
-              ["selected", "Pick contacts", "Tick people from your contact list", "M9.5 5a3.5 3.5 0 1 1 0 7 3.5 3.5 0 0 1 0-7zM3.5 19.5c.8-3.2 3.2-5 6-5s5.2 1.8 6 5M16 5.5a3 3 0 0 1 0 6"],
-            ] as const).map(([value, title, sub, d]) => {
-              const on = audience === value;
-              return (
-                <button
-                  key={value}
-                  type="button"
-                  role="radio"
-                  aria-checked={on}
-                  onClick={() => setAudience(value)}
-                  className={`flex cursor-pointer items-center gap-3 rounded-2xl border p-3.5 text-left ${on ? "border-[#C2410C] bg-[var(--op-peach-2)] shadow-[0_0_0_3px_rgba(226,86,15,0.12)]" : "border-[var(--op-line)] bg-[var(--op-card)] hover:border-[var(--op-line-3)]"}`}
-                >
-                  <span className={`flex size-9 flex-none items-center justify-center rounded-xl ${on ? "bg-[#C2410C]" : "bg-[var(--op-peach)]"}`}>
-                    <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke={on ? "#FFFFFF" : "#C2410C"} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={d} /></svg>
-                  </span>
-                  <span className="min-w-0">
-                    <span className="block text-[14px] font-semibold text-[var(--op-ink)]">{title}</span>
-                    <span className="block text-[12px] text-[var(--op-muted)]">{sub}</span>
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-
-          {audience === "upload" ? (
-            <div className="grid gap-1.5">
+          ) : (
+            <>
               <input
                 ref={filePicker}
                 type="file"
                 accept=".csv,.xlsx"
                 hidden
+                aria-label="Upload a contact file"
                 onChange={(e) => {
                   setImporting(e.target.files?.[0] ?? null);
                   e.target.value = "";
@@ -676,272 +670,386 @@ function NewBroadcastPage() {
               ) : uploads.length ? (
                 <div className="flex flex-wrap items-center gap-2">
                   <Select value={uploadId} onValueChange={setUploadId}>
-                    <SelectTrigger className="w-full sm:w-96">
-                      <SelectValue placeholder="Pick a file" />
+                    <SelectTrigger id="broadcast-file" className="w-full sm:max-w-md">
+                      <SelectValue placeholder="Choose a contact file" />
                     </SelectTrigger>
-                    <SelectContent>
+                    <SelectContent position="popper" className={DROPDOWN}>
                       {uploads.map((u) => (
-                        <SelectItem key={u.id} value={String(u.id)} disabled={u.status !== "DONE"}>
-                          {u.file_name} ·{" "}
-                          {u.status === "DONE"
-                            ? `${u.contacts} contacts`
-                            : u.rows_total
-                              ? `importing, ${Math.floor((100 * u.rows_done) / u.rows_total)}%`
-                              : "still being sent"}
+                        <SelectItem key={u.id} value={String(u.id)} disabled={u.status !== "DONE"} className={DROPDOWN_ROW}>
+                          <span className="truncate font-medium">{u.file_name}</span>
+                          <span className="flex-none text-xs text-muted-foreground">
+                            {u.status === "DONE"
+                              ? fileSummary(u)
+                              : u.rows_total
+                                ? `Importing, ${Math.floor((100 * u.rows_done) / u.rows_total)}%`
+                                : "Still uploading"}
+                          </span>
                         </SelectItem>
                       ))}
                     </SelectContent>
                   </Select>
-                  <Button type="button" variant="outline" size="sm" onClick={() => filePicker.current?.click()}>
-                    Import a new file
+                  <Button type="button" variant="outline" onClick={() => filePicker.current?.click()}>
+                    <UploadIcon aria-hidden="true" />
+                    Upload a new file
                   </Button>
                 </div>
               ) : (
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-[var(--op-line)] px-4 py-3">
-                  <div>
-                    <div className="text-[14px] font-semibold text-[var(--op-ink)]">No imported files yet</div>
-                    <div className="text-xs text-[var(--op-muted)]">Import a CSV or Excel file to send this campaign to everyone in it.</div>
-                  </div>
-                  <Button type="button" size="sm" onClick={() => filePicker.current?.click()}>
-                    Import a file
-                  </Button>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => filePicker.current?.click()}
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setImporting(e.dataTransfer.files[0] ?? null);
+                  }}
+                  className="flex w-full cursor-pointer flex-col items-center gap-1 rounded-2xl border border-dashed border-[var(--op-line-3)] bg-transparent px-4 py-5 text-center hover:border-[#C2410C]"
+                >
+                  <UploadIcon aria-hidden="true" className="size-5 text-[#C2410C]" />
+                  <span className="text-[14px] font-semibold text-[var(--op-ink)]">Upload your contact file</span>
+                  <span className={hintCls}>Drop a CSV or Excel file here, or click to choose one.</span>
+                </button>
               )}
-            </div>
-          ) : null}
-
-          {audience === "selected" ? (
-            <>
-              <Input
-                value={search}
-                placeholder="Search contacts"
-                onChange={(e) => setSearch(e.target.value)}
-              />
-              <div className="max-h-72 overflow-y-auto rounded border">
-                {contacts.length ? (
-                  contacts.map((c) => (
-                    <label
-                      key={c.id}
-                      className="flex cursor-pointer items-center gap-3 border-b px-3 py-2 text-sm last:border-b-0 hover:bg-muted/50"
-                    >
-                      <Checkbox
-                        checked={selected.has(c.id)}
-                        onCheckedChange={(checked) =>
-                          setSelected((prev) => {
-                            const next = new Set(prev);
-                            if (checked) next.add(c.id);
-                            else next.delete(c.id);
-                            return next;
-                          })
-                        }
-                      />
-                      <Avatar name={c.name} size={28} />
-                      <span className="flex-1">{c.name}</span>
-                      {c.opted_out ? (
-                        <Badge variant="outline" className="text-xs">
-                          opted out
-                        </Badge>
-                      ) : null}
-                      <span className="font-mono text-xs text-muted-foreground">
-                        +{[c.phone?.country_code, c.phone?.number].filter(Boolean).join(" ")}
-                      </span>
-                    </label>
-                  ))
-                ) : (
-                  <p className="p-4 text-sm text-muted-foreground">
-                    No contacts match.
-                  </p>
-                )}
-              </div>
-              <p className="text-xs text-muted-foreground">
-                {selected.size} selected. Showing the first 200 — search to
-                narrow, or upload a file for big lists.
-              </p>
             </>
-          ) : null}
-          {allowance ? (
-            <p className="text-xs text-muted-foreground">
-              {!allowance.known
-                ? "Meta's daily messaging limit couldn't be checked."
-                : allowance.unlimited
-                  ? "Meta's daily messaging limit: unlimited."
-                  : `Meta allows ${allowance.limit?.toLocaleString()} different people per 24 hours. ` +
-                    `${allowance.used.toLocaleString()} messaged by OpenPing in the last 24 hours, ` +
-                    `${allowance.available?.toLocaleString()} left. Messages sent outside OpenPing ` +
-                    `from this WhatsApp account aren't counted, so the real number left may be lower.`}
-            </p>
-          ) : null}
-          {overAllowance && available != null ? (
-            <div className="grid gap-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm dark:bg-amber-950/30">
-              <p className="font-medium">
-                This campaign can only send {available.toLocaleString()} of its{" "}
-                {recipientCount.toLocaleString()} messages right now. After that, the remaining{" "}
-                {(recipientCount - available).toLocaleString()} numbers won&rsquo;t be sent.
-              </p>
-              <label className="flex items-start gap-2">
-                <input
-                  type="radio"
-                  name="on-limit"
-                  className="mt-1"
-                  checked={onLimit === "skip"}
-                  disabled={available === 0}
-                  onChange={() => setOnLimit("skip")}
-                />
-                <span>
-                  Send to the first {available.toLocaleString()} now and skip the rest. Skipped
-                  numbers show in the report, so you can send to them later.
-                  {available === 0 ? " (Nothing is left today.)" : ""}
-                </span>
-              </label>
-              <label className="flex items-start gap-2">
-                <input
-                  type="radio"
-                  name="on-limit"
-                  className="mt-1"
-                  checked={onLimit === "wait"}
-                  disabled={overDailyLimit}
-                  onChange={() => setOnLimit("wait")}
-                />
-                <span>
-                  {overDailyLimit
-                    ? `Wait for the limit to reset: not possible, ${recipientCount.toLocaleString()} is more than Meta allows in any 24 hours (${allowance?.limit?.toLocaleString()}).`
-                    : "Wait until Meta's limit has room for everyone, then send them all. Checks every hour."}
-                </span>
-              </label>
-              <p className="text-xs text-muted-foreground">
-                Or split the list into smaller uploads and send them on different days.
-              </p>
-            </div>
-          ) : null}
-          {recipientCount > LARGE_SEND ? (
-            <p className="text-xs text-amber-700">
-              Large send. Meta&rsquo;s daily messaging limit for your account,
-              and its pacing of big campaigns, may hold some of these back —
-              the broadcast keeps retrying the rest by itself.
-            </p>
-          ) : null}
-        </CardContent>
-      </Card>
+          )}
+          <p className={`m-0 ${hintCls}`}>Each number gets one message. People who opted out are skipped.</p>
+        </div>
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="op-step" data-step={hasValues ? 4 : 3}>Check and send</CardTitle>
-          <CardDescription>
-            Send the real message to one of your contacts first, then send now
-            or pick a time.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="grid grid-cols-1 gap-4">
-          <div className="flex flex-wrap items-end gap-2">
-            <div className="grid gap-1.5">
-              <Label>Test send</Label>
-              <Select value={testContact} onValueChange={setTestContact}>
-                <SelectTrigger className="w-full sm:w-72">
-                  <SelectValue placeholder="Pick a contact" />
-                </SelectTrigger>
-                <SelectContent>
-                  {contacts
-                    .filter((c) => !c.opted_out)
-                    .map((c) => (
-                      <SelectItem key={c.id} value={String(c.id)}>
-                        {c.name} · +{[c.phone?.country_code, c.phone?.number].filter(Boolean).join(" ")}
-                      </SelectItem>
-                    ))}
-                </SelectContent>
-              </Select>
+        {overAllowance && available != null ? (
+          <div className="grid gap-2 rounded-xl bg-[var(--op-warn-bg)] p-3.5 text-sm shadow-[inset_0_0_0_1px_var(--op-warn-line)]">
+            <p className="m-0 font-medium">
+              Meta&rsquo;s daily limit only has room for {available.toLocaleString()} of these{" "}
+              {recipientCount.toLocaleString()} contacts right now. What should happen?
+            </p>
+            <label className="flex items-start gap-2">
+              <input
+                type="radio"
+                name="on-limit"
+                className="mt-1 accent-[#C2410C]"
+                checked={onLimit === "wait"}
+                disabled={overDailyLimit}
+                onChange={() => setOnLimit("wait")}
+              />
+              <span>
+                {overDailyLimit
+                  ? `Wait for room: not possible, ${recipientCount.toLocaleString()} is more than Meta allows in any 24 hours (${allowance?.limit?.toLocaleString()}).`
+                  : "Wait until there's room for everyone, then send them all. Checks every hour."}
+              </span>
+            </label>
+            <label className="flex items-start gap-2">
+              <input
+                type="radio"
+                name="on-limit"
+                className="mt-1 accent-[#C2410C]"
+                checked={onLimit === "skip"}
+                disabled={available === 0}
+                onChange={() => setOnLimit("skip")}
+              />
+              <span>
+                Send to the first {available.toLocaleString()} now and skip the rest. Skipped
+                numbers show in the report.
+                {available === 0 ? " (Nothing is left today.)" : ""}
+              </span>
+            </label>
+          </div>
+        ) : null}
+        {recipientCount > LARGE_SEND ? (
+          <Note>
+            Large send. Meta&rsquo;s limits may hold some of these back; the campaign keeps retrying the rest by itself.
+          </Note>
+        ) : null}
+
+        <div className="flex flex-wrap items-center justify-end gap-3">
+          {todoWho.length ? <p className={`m-0 min-w-52 flex-1 ${hintCls}`}>To continue: {todoWho.join(", ")}.</p> : null}
+          <Button type="button" disabled={todoWho.length > 0} onClick={() => setOpenStep(2)}>Continue to message</Button>
+        </div>
+      </Step>
+
+      <Step
+        n={2}
+        title="Message"
+        sub="Choose an approved template and fill in any blanks."
+        open={openStep === 2}
+        done={!todoMessage.length}
+        summary={template?.name ?? ""}
+        onEdit={() => setOpenStep(2)}
+      >
+        {loadError ? <p className="m-0 text-sm text-destructive">{loadError}</p> : null}
+
+        <div className="grid gap-2">
+          <Label htmlFor="broadcast-template">Template</Label>
+          {templates.length ? (
+            <Select value={templateId} onValueChange={pickTemplate}>
+              <SelectTrigger id="broadcast-template" className="w-full sm:max-w-md">
+                <SelectValue placeholder="Choose a template" />
+              </SelectTrigger>
+              <SelectContent position="popper" className={DROPDOWN}>
+                {templates.map((t) => (
+                  <SelectItem key={t.id} value={String(t.id)} disabled={!t.sendable} className={DROPDOWN_ROW}>
+                    <span className="truncate font-medium">{t.name}</span>
+                    <span className="flex-none text-xs text-muted-foreground">
+                      {t.sendable ? `${titleCase(t.category)} · ${t.language}` : "Can't be sent"}
+                    </span>
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          ) : !templatesLoaded ? (
+            <p className="m-0 text-sm text-muted-foreground">Loading templates…</p>
+          ) : loadError ? null : (
+            <Note>
+              No approved templates yet.{" "}
+              <Link className="underline" to="/dashboard/templates">
+                Go to Templates
+              </Link>{" "}
+              to create one or check its status.
+            </Note>
+          )}
+        </div>
+
+        {required?.header.media ? (
+          <div className="grid gap-2">
+            <Label>{titleCase(mediaKind)} to send</Label>
+            <input
+              ref={mediaPicker}
+              type="file"
+              hidden
+              aria-label={`Upload ${mediaKind}`}
+              accept={MEDIA_ACCEPT[required.header.format ?? ""] ?? "application/pdf"}
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) void uploadAttachment(file);
+                e.target.value = "";
+              }}
+            />
+            {header.media_id ? (
+              <ChosenRow
+                Icon={headerIcon(required.header.format)}
+                title={header.filename}
+                sub="Uploaded"
+                action="Remove"
+                onAction={() => {
+                  setHeader((h) => ({ ...h, media_id: "", filename: "" }));
+                  setMediaPreview("");
+                }}
+              />
+            ) : (
+              <Button
+                type="button"
+                variant="outline"
+                className="justify-self-start"
+                disabled={uploadingMedia || sending || testing}
+                onClick={() => mediaPicker.current?.click()}
+              >
+                <UploadIcon aria-hidden="true" />
+                {uploadingMedia ? "Uploading…" : `Upload ${mediaKind}`}
+              </Button>
+            )}
+            {MEDIA_SIZE_NOTE[required.header.format ?? ""] && !header.media_id ? (
+              <p className={`m-0 ${hintCls}`}>{MEDIA_SIZE_NOTE[required.header.format ?? ""]}</p>
+            ) : null}
+            {mediaError ? (
+              <p role="alert" className="m-0 text-xs text-destructive">
+                {mediaError} The preview shows your file, but it can&rsquo;t be sent until the upload works.
+              </p>
+            ) : (
+              <p className={`m-0 ${hintCls}`}>The preview shows the template&rsquo;s sample until you add yours.</p>
+            )}
+          </div>
+        ) : null}
+
+        {required?.header.location ? (
+          <div className="grid gap-1.5">
+            <Label>Location</Label>
+            <LocationPaste labelClass={hintCls} inputClass={field} onFound={(place) => setHeader((h) => ({ ...h, ...place }))} />
+            <div className="grid grid-cols-2 gap-2">
+              {(["latitude", "longitude", "name", "address"] as const).map((key) => (
+                <Input
+                  key={key}
+                  value={header[key] ?? ""}
+                  placeholder={
+                    key === "latitude"
+                      ? "Latitude, e.g. 12.9716"
+                      : key === "longitude"
+                        ? "Longitude, e.g. 77.5946"
+                        : `${key[0].toUpperCase()}${key.slice(1)} (optional)`
+                  }
+                  onChange={(e) => setHeader((h) => ({ ...h, [key]: e.target.value }))}
+                />
+              ))}
             </div>
-            <Button
-              variant="outline"
-              onClick={onTest}
-              disabled={!template?.sendable || !testContact || missing.length > 0 || testing || uploadingMedia}
-            >
-              {testing ? "Sending test…" : "Send test"}
+            <p className={`m-0 ${hintCls}`}>The same pin is sent to every recipient.</p>
+          </div>
+        ) : null}
+
+        {hasPerContactValues ? (
+          <div className="grid gap-4">
+            <div>
+              <p className="m-0 text-sm font-medium">Fill in the blanks</p>
+              <p className={`m-0 mt-0.5 ${hintCls}`}>Use a contact&rsquo;s details to personalise it, or type the same text for everyone.</p>
+            </div>
+            {required?.header.tokens.map((token) => (
+              <VariableInput
+                key={`h-${token}`}
+                label={`Title {{${token}}}`}
+                value={header[token] ?? ""}
+                fields={fields}
+                onChange={(next) => setHeader((h) => ({ ...h, [token]: next }))}
+              />
+            ))}
+            {required?.body.tokens.map((token) => (
+              <VariableInput
+                key={`b-${token}`}
+                label={`Message {{${token}}}`}
+                value={body[token] ?? ""}
+                fields={fields}
+                onChange={(next) => setBody((b) => ({ ...b, [token]: next }))}
+              />
+            ))}
+            {required?.buttons.map((button) => (
+              <VariableInput
+                key={`btn-${button.index}`}
+                label={button.label || `Button ${button.index + 1}`}
+                hint={
+                  button.type === "URL"
+                    ? `Appended to ${button.url?.replace(/\{\{.*\}\}$/, "")}`
+                    : "The coupon code the button copies."
+                }
+                value={buttons[String(button.index)] ?? ""}
+                fields={fields}
+                onChange={(next) =>
+                  setButtons((b) => ({ ...b, [String(button.index)]: next }))
+                }
+              />
+            ))}
+          </div>
+        ) : null}
+
+        {marketing ? (
+          <label className="flex items-start gap-2 text-sm">
+            <Checkbox
+              checked={consent}
+              onCheckedChange={(checked) => setConsent(checked === true)}
+            />
+            <span>
+              These contacts agreed to get marketing messages from us on WhatsApp.<Required />
+              <span className={`block ${hintCls}`}>
+                Meta requires this. Messaging people who didn&rsquo;t agree can get your number blocked.
+              </span>
+            </span>
+          </label>
+        ) : null}
+
+        {marketing ? (
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--op-line)] px-3.5 py-3">
+            <span className="min-w-0">
+              <span className="block text-sm font-medium">Do you want to retry after 24 hours?</span>
+              <span className={`block ${hintCls}`}>
+                If Meta holds a message back because someone has had a lot of them, they get it once more a day later.
+              </span>
+            </span>
+            <Switch on={retryHeldBack} label="Retry after 24 hours" onChange={setRetryHeldBack} />
+          </div>
+        ) : null}
+      </Step>
+
+      {openStep === 2 ? (
+        <div className="flex flex-col gap-3">
+          {sendLater ? (
+            <div className={`${card} grid gap-2 p-4`}>
+              <Label>Send on</Label>
+              <div className="flex flex-wrap gap-2">
+                <Select value={scheduleDay} onValueChange={pickDay}>
+                  <SelectTrigger aria-label="Day to send" className="w-full sm:w-52">
+                    <SelectValue placeholder="Choose a day" />
+                  </SelectTrigger>
+                  <SelectContent position="popper" className={DROPDOWN}>
+                    {dayOptions(new Date(), scheduleLimit).map((d) => (
+                      <SelectItem key={d.value} value={d.value} className={DROPDOWN_ROW}>{d.label}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Select value={scheduleTime} onValueChange={setScheduleTime}>
+                  <SelectTrigger aria-label="Time to send" className="w-full sm:w-36">
+                    <SelectValue placeholder="Choose a time" />
+                  </SelectTrigger>
+                  <SelectContent position="popper" className={DROPDOWN}>
+                    {timeOptions(scheduleDay, new Date(), scheduleLimit).map((t) => (
+                      <SelectItem key={t.value} value={t.value} className={DROPDOWN_ROW}>{t.label}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <p className={`m-0 ${hintCls}`}>
+                Your local time. You can cancel it until it starts.
+                {hasMedia ? ` Up to ${MEDIA_DAYS_AHEAD} days ahead, because Meta deletes uploaded files after 30 days.` : ""}
+              </p>
+            </div>
+          ) : null}
+          <div className="flex flex-wrap items-center justify-end gap-3">
+            {blocked ? (
+              <p className={`m-0 min-w-52 flex-1 ${hintCls}`}>To send: {[...todoWho, ...todoMessage, ...todoSend].join(", ")}.</p>
+            ) : null}
+            <Link to="/dashboard/broadcasts" className="px-1 text-[13px] font-semibold text-[var(--op-muted)] no-underline hover:text-[var(--op-ink)]">Cancel</Link>
+            <Button type="button" variant="outline" className="h-12 px-5 text-sm" onClick={() => (sendLater ? setSendLater(false) : startScheduling())}>
+              {sendLater ? "Send now instead" : "Schedule for later"}
+            </Button>
+            <Button onClick={onSend} disabled={blocked || sending} className="h-12 px-8 text-[15px] font-semibold">
+              {sending ? "Starting…" : `${sendLater ? "Schedule for" : "Send to"} ${contactCount(recipientCount)}`}
             </Button>
           </div>
-
-          <div className="grid gap-1.5">
-            <Label htmlFor="schedule-at">Send at (optional)</Label>
-            <Input
-              id="schedule-at"
-              type="datetime-local"
-              className="w-64"
-              value={scheduleAt}
-              onChange={(e) => setScheduleAt(e.target.value)}
-            />
-            <p className={`text-xs ${scheduleInPast ? "text-destructive" : "text-muted-foreground"}`}>
-              {scheduleInPast
-                ? "That time has passed — pick a later one, or clear it to send now."
-                : "Your local time. Leave empty to send now. A scheduled broadcast can be cancelled until it starts."}
-            </p>
-          </div>
-
-          {template?.category === "MARKETING" ? (
-            <label className="flex items-start gap-2 text-sm">
-              <Checkbox
-                checked={retryHeldBack}
-                onCheckedChange={(checked) => setRetryHeldBack(checked === true)}
-              />
-              <span>
-                Do you want to retry after 24 hours?
-                <span className="block text-xs text-muted-foreground">
-                  Meta sometimes holds a marketing message back when a person has had
-                  a lot of them. Those people get it once more 24 hours later.
-                </span>
-              </span>
-            </label>
-          ) : null}
-
-          {marketing ? (
-            <label className="flex items-start gap-2 text-sm">
-              <Checkbox
-                checked={consent}
-                onCheckedChange={(checked) => setConsent(checked === true)}
-              />
-              <span>
-                These contacts agreed to receive marketing messages from us on
-                WhatsApp. Meta requires opt-in; messaging people who did not
-                agree gets numbers blocked and accounts restricted.
-              </span>
-            </label>
-          ) : null}
-        </CardContent>
-      </Card>
+        </div>
+      ) : null}
 
       </div>
 
-      {/* Preview, summary and the send button stay in view while the form scrolls. */}
-      <aside className="flex flex-col gap-4 lg:sticky lg:top-4">
-        <div className="rounded-[22px] border border-[var(--op-line)] bg-[var(--op-card)] p-5">
-          <p className="m-0 mb-3 text-sm font-medium">Message</p>
-          <TemplatePreview components={template?.components} values={previewValues} emptyText="Pick a template to see the message." />
-        </div>
-
-        <div className="flex flex-col gap-3 rounded-[22px] border border-[var(--op-line)] bg-[var(--op-card)] p-5">
-          <dl className="m-0 flex flex-col text-[13px]">
-            {[
-              ["Template", template ? template.name : "—"],
-              ["Recipients", recipientCount ? recipientCount.toLocaleString() : "—"],
-              ["When", scheduledDate ? scheduledDate.toLocaleString([], { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : "Now"],
-            ].map(([k, v]) => (
-              <div key={k} className="flex justify-between gap-3 border-b border-[var(--op-line-2)] py-2 last:border-b-0">
-                <dt className="text-[var(--op-muted)]">{k}</dt>
-                <dd className="m-0 truncate font-medium" title={v}>{v}</dd>
-              </div>
-            ))}
-          </dl>
-          {missing.length ? (
-            <p className="m-0 rounded-xl bg-[var(--op-bad-bg)] px-3 py-2 text-[13px] text-[var(--op-bad)]">Fill in: {missing.join(", ")}</p>
-          ) : !template || !recipientCount ? (
-            <p className="m-0 text-[13px] text-[var(--op-warn)]">{!template && !recipientCount ? "Pick a template and some recipients." : !template ? "Pick a template." : "Pick some recipients."}</p>
+      {/* The preview stays in view while the form scrolls; on phones it sits above the form. */}
+      <aside className="order-first lg:sticky lg:top-4 lg:order-none">
+        <div className={`${card} p-5`}>
+          <p className="m-0 mb-3 text-sm font-medium">Preview</p>
+          {template ? (
+            <TemplatePreview components={template.components} values={previewValues} inbox />
+          ) : (
+            <p className={`m-0 ${hintCls}`}>Your message shows here once you choose a template.</p>
+          )}
+          {template ? (
+            <div className="mt-3">
+              <Extra title="Send a test first" hint="See it on one phone before everyone gets it." filled={!!testContact}>
+                {testContact ? (
+                  <ChosenRow
+                    Icon={UserIcon}
+                    title={testContact.name}
+                    sub={phoneOf(testContact)}
+                    action="Change"
+                    onAction={() => setTestContact(null)}
+                  />
+                ) : (
+                  <>
+                    <Input
+                      aria-label="Search contacts for the test"
+                      value={testSearch}
+                      placeholder="Search by name or number"
+                      onChange={(e) => setTestSearch(e.target.value)}
+                    />
+                    <div className="grid max-h-48 gap-2 overflow-y-auto">
+                      {contacts.filter((c) => !c.opted_out).map((c) => (
+                        <PickRow key={c.id} Icon={UserIcon} title={c.name} sub={phoneOf(c)} onClick={() => setTestContact(c)} />
+                      ))}
+                    </div>
+                  </>
+                )}
+                {todoMessage.length && !uploadingMedia ? <p className={`m-0 ${hintCls}`}>Finish the message first.</p> : null}
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="self-start"
+                  onClick={onTest}
+                  disabled={!template.sendable || !testContact || missing.length > 0 || testing || uploadingMedia}
+                >
+                  {testing ? "Sending test…" : "Send test"}
+                </Button>
+              </Extra>
+            </div>
           ) : null}
-          <Button onClick={onSend} disabled={blocked || sending} className="h-12 w-full text-[15px] font-semibold">
-            {sending
-              ? "Starting…"
-              : scheduledDate
-                ? `Schedule for ${recipientCount}`
-                : `Send to ${recipientCount}`}
-          </Button>
-          <Link to="/dashboard/broadcasts" className="text-center text-[13px] font-semibold text-[var(--op-muted)] no-underline hover:text-[var(--op-ink)]">Cancel</Link>
         </div>
       </aside>
       </div>

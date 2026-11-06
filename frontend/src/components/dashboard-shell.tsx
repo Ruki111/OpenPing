@@ -32,7 +32,7 @@ type Item = { id: keyof typeof ICON; label: string; to?: string }
 const MENU: Item[] = [
   { id: "overview", label: "Overview", to: "/dashboard" },
   { id: "inbox", label: "Inbox", to: "/dashboard/inbox" },
-  { id: "contacts", label: "Contacts", to: "/dashboard/contacts" },
+  { id: "contacts", label: "CRM", to: "/dashboard/contacts" },
   { id: "automation", label: "Automation", to: "/dashboard/automation" },
   { id: "campaigns", label: "Campaigns", to: "/dashboard/broadcasts" },
   { id: "templates", label: "Templates", to: "/dashboard/templates" },
@@ -139,7 +139,7 @@ function Sidebar() {
 const SHORTCUTS: { label: string; sub: string; words: string; to: string; hash?: string }[] = [
   { label: "Overview", sub: "Page", words: "home dashboard stats", to: "/dashboard" },
   { label: "Inbox", sub: "Page", words: "conversations chats messages replies", to: "/dashboard/inbox" },
-  { label: "Contacts", sub: "Page", words: "people customers audience", to: "/dashboard/contacts" },
+  { label: "CRM", sub: "Page", words: "contacts people customers audience", to: "/dashboard/contacts" },
   { label: "Automation", sub: "Page", words: "flows chatbot bot workflows", to: "/dashboard/automation" },
   { label: "Campaigns", sub: "Page", words: "broadcasts bulk send", to: "/dashboard/broadcasts" },
   { label: "Templates", sub: "Page", words: "message templates meta", to: "/dashboard/templates" },
