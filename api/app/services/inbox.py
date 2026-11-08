@@ -246,6 +246,9 @@ async def record_sent(session, number, phone, wamid, kind, content):
         stored = next((t.components for t in await TemplateRepository(session).approved(waba)
                        if t.name == content.get("name") and t.language == (content.get("language") or {}).get("code")), None)
     snapshot = sent_snapshot(kind, content, stored)
+    media_kind, media = sent_media(kind, content)
+    if media_kind and snapshot.get("parts"):
+        snapshot["parts"]["header"] = ""  # the picture shows instead of "[image]"
     repo = InboxRepository(session)
     await repo.lock("message", waba, number, wamid)
     if await repo.find_key(waba, number, wamid):
@@ -257,8 +260,29 @@ async def record_sent(session, number, phone, wamid, kind, content):
     await storage.event(key, stable("outcome", key.id), {"status": "ACCEPTED"})
     repo.add(key)
     await repo.flush()
+    if media_kind:
+        # Fetched back from Meta by the download worker, like a received file.
+        asset_id = stable("asset", key.id)
+        repo.add(MediaAsset(id=asset_id, waba_id=waba, phone_number_id=number, message_id=key.id,
+                            provider_id=str(media["id"]), object_key=asset_id, mime="", kind=media_kind,
+                            filename=str(media.get("filename", "attachment"))[:256]))
     await project(session, key)
     await repo.commit()
+
+
+def sent_media(kind, content) -> tuple[str | None, dict | None]:
+    """(kind, media object) of a sent message's file sent by Meta media ID: the message itself, or
+    a header. Files sent by link have no ID to fetch, so they show as their caption only."""
+    if kind == "interactive":
+        kind, content = (content.get("header") or {}).get("type"), content.get("header") or {}
+    elif kind == "template":
+        header = next((c for c in content.get("components") or [] if c.get("type") == "header"), {})
+        parameter = (header.get("parameters") or [{}])[0]
+        kind, content = parameter.get("type"), parameter
+    else:
+        content = {kind: content}
+    media = content.get(kind) if kind in MEDIA_TYPES else None
+    return (kind, media) if isinstance(media, dict) and media.get("id") else (None, None)
 
 
 async def hydrate(session, c, keys, actor=None):

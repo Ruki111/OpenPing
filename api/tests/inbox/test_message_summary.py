@@ -1,6 +1,6 @@
 """How each inbound WhatsApp type reads in the conversation list. Offline."""
 
-from app.services.inbox import sent_snapshot, summary
+from app.services.inbox import sent_media, sent_snapshot, summary
 
 assert summary({"type": "contacts", "contacts": [{"name": {"formatted_name": "Anup"}}]}) == "Contact: Anup"
 assert summary({"type": "contacts", "contacts": []}) == "Contact card"
@@ -26,4 +26,12 @@ assert (buttons["text"], buttons["parts"]["buttons"]) == ("Hi Sir", ["Yes", "No"
 assert sent_snapshot("interactive", {"type": "list", "body": {"text": "Pick"}, "action": {"button": "Menu"}})["parts"]["buttons"] == ["Menu"]
 assert sent_snapshot("text", {"body": "plain"})["text"] == "plain"
 assert sent_snapshot("image", {"link": "https://x/y.png"})["text"] == ""
+# A file sent by Meta media ID is fetched back for the thread, wherever the message carries it.
+assert sent_media("image", {"id": "7", "caption": "c"}) == ("image", {"id": "7", "caption": "c"})
+assert sent_media("image", {"link": "https://x/y.png"}) == (None, None)
+assert sent_media("template", {"components": [{"type": "header", "parameters": [{"type": "image", "image": {"id": "8"}}]}]}) == ("image", {"id": "8"})
+assert sent_media("template", {"components": [{"type": "body", "parameters": []}]}) == (None, None)
+assert sent_media("interactive", {"header": {"type": "document", "document": {"id": "9", "filename": "a.pdf"}}}) == ("document", {"id": "9", "filename": "a.pdf"})
+assert sent_media("interactive", {"header": {"type": "text", "text": "Hi"}}) == (None, None)
+assert sent_media("text", {"body": "x"}) == (None, None)
 print("all checks passed")
