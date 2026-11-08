@@ -416,6 +416,61 @@ async def run():
                     session.add(key); await session.commit()
                 thread = (await client.get(f"/inbox/conversations/{cid}/messages")).json()["messages"]
                 check("an expired failed reply is not offered Send again", any(m["id"] == gone and m["state"] == "FAILED" and not m["resendable"] for m in thread))
+                # Automation flow messages: in the thread before the send, so even the first status finds them.
+                from app.services.inbox import queue_sent, settle_sent
+                async def flow_step(*args, **kwargs):
+                    async with AsyncSession(engine, expire_on_commit=False) as session:
+                        return await (queue_sent if len(args) == 5 else settle_sent)(session, *args, **kwargs)
+                other, sent, picked, refused_id = (str(uuid4()) for _ in range(4))
+                buttons = {"type": "button", "body": {"text": "Hi Sir"}, "action": {"buttons": [{"type": "reply", "reply": {"id": "y", "title": "Yes"}}]}}
+                skipped = await flow_step("other-number", "919876543210", other, "interactive", buttons)
+                async with AsyncSession(engine) as session:
+                    check("a flow message for another number stays out of the inbox", skipped is None and not await session.get(MessageKey, other))
+                unread = next(c for c in (await client.get("/inbox/conversations")).json()["conversations"] if c["id"] == cid)["unread_count"]
+                before_keys = await keys_in(cid)
+                callback = await flow_step(settings.meta_phone_number_id, "+919876543210", sent, "interactive", buttons)
+                again = await flow_step(settings.meta_phone_number_id, "919876543210", sent, "interactive", buttons)
+                check("a flow message joins the contact's thread once, retries included, without counting as unread",
+                      callback == again == f"inbox:v1:{cid}:{sent}" and await keys_in(cid) == before_keys + 1
+                      and next(c for c in (await client.get("/inbox/conversations")).json()["conversations"] if c["id"] == cid)["unread_count"] == unread)
+                check("a queued flow message shows QUEUED", await state(sent) == "QUEUED")
+                await process(payload(statuses=[{"id": "wamid.flow-buttons", "status": "read", "timestamp": "10",
+                                                 "recipient_id": "919876543210", "biz_opaque_callback_data": callback}]))
+                check("a status that beats the send's answer still finds the flow message", await state(sent) == "READ")
+                await flow_step(sent, "ACCEPTED", wamid="wamid.flow-buttons", kind="interactive", content=buttons)
+                async with AsyncSession(engine) as session:
+                    key = await session.get(MessageKey, sent)
+                thread = (await client.get(f"/inbox/conversations/{cid}/messages")).json()["messages"]
+                shown = next(m for m in thread if m["id"] == sent)
+                check("the send's answer keeps the earlier READ and binds the Meta ID",
+                      await state(sent) == "READ" and key.wamid == "wamid.flow-buttons"
+                      and shown["content"]["parts"]["buttons"] == ["Yes"] and not shown["resendable"])
+                picture = {"id": "meta-media-1", "caption": "Pic"}
+                await flow_step(settings.meta_phone_number_id, "919800000001", picked, "image", picture)
+                await flow_step(picked, "ACCEPTED", wamid="wamid.flow-image", kind="image", content=picture)
+                async with AsyncSession(engine) as session:
+                    key = await session.get(MessageKey, picked)
+                    fresh = await session.get(Conversation, key.conversation_id)
+                    asset = (await session.exec(select(MediaAsset).where(MediaAsset.message_id == picked))).one()
+                check("a flow message to a new number creates its conversation and contact", fresh.phone == "919800000001" and fresh.contact_id)
+                check("a flow image is queued for download from Meta", asset.provider_id == "meta-media-1" and asset.kind == "image" and asset.state == "PENDING")
+                await flow_step(settings.meta_phone_number_id, "919876543210", refused_id, "text", {"body": "Hi"})
+                await flow_step(refused_id, "FAILED", error="Message undeliverable")
+                thread = (await client.get(f"/inbox/conversations/{cid}/messages")).json()["messages"]
+                refused = next(m for m in thread if m["id"] == refused_id)
+                check("a refused flow message shows FAILED with the reason, without Send again",
+                      refused["state"] == "FAILED" and refused["event"]["error"] == "Message undeliverable" and not refused["resendable"])
+                stuck = str(uuid4())
+                await flow_step(settings.meta_phone_number_id, "919876543210", stuck, "text", {"body": "Lost"})
+                in_flight = await pending.flows_queued_before(utcnow() + timedelta(minutes=1))
+                check("only flow messages whose send hasn't reported back are tracked", stuck in in_flight
+                      and not {sent, picked, refused_id} & set(in_flight))
+                await jobs.settle_abandoned_flows()
+                check("a flow send still within its time isn't settled", await state(stuck) == "QUEUED")
+                with patch.object(jobs, "ABANDONED_AFTER", timedelta(0)):
+                    await jobs.settle_abandoned_flows()
+                check("an abandoned flow send shows UNKNOWN, not queued forever",
+                      await state(stuck) == "UNKNOWN" and stuck not in await pending.flows_queued_before(utcnow() + timedelta(minutes=1)))
                 old_waba, old_number = settings.meta_waba_id, settings.meta_phone_number_id
                 async with AsyncSession(engine) as session:
                     connection = (await session.exec(select(WhatsAppConnection))).one()

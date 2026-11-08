@@ -5,6 +5,7 @@ Meta, 429, 5xx, a transient Meta code) it is retried; if Meta refused it, or it 
 but no answer came back, it is not retried, so a contact never gets the same message twice, and the flow takes the
 step's error path."""
 
+import asyncio
 from dataclasses import dataclass, field
 
 import httpx
@@ -18,6 +19,7 @@ from app.core.whatsapp_client import WhatsApp
 from app.utils.flow_media import FlowObjects, needs_upload
 from app.models.flows import FlowMedia
 from app.repositories.flows import FlowRepository
+from app.services.inbox import queue_sent, settle_sent, stable
 from app.utils.flow_messages import MEDIA_REF, ContactInfo, build_message
 from app.models.templates import utcnow
 from app.core.whatsapp_connection import reload_into_settings
@@ -90,13 +92,18 @@ async def send_session_message(data: SendSessionMessageInput) -> str:
     async with AsyncSession(_engine()) as session:
         await reload_into_settings(session)
     meta = whatsapp.connect(settings.meta_access_token, timeout=httpx.Timeout(60.0, connect=10.0))
+    info = activity.info()
+    # The same thread message for every attempt of this step.
+    mid = stable("flow", info.workflow_id, info.workflow_run_id, info.activity_id)
     try:
         fresh = media is not None and needs_upload(media, data.phone_number_id)
         for attempt in range(2):
             if media is not None:
                 slot["id"] = await _upload(meta, data, media) if fresh else media.meta_media_id
+            # In the thread before it's sent, so the callback data lets even the first status find it.
+            callback = await _inbox(queue_sent, data.phone_number_id, data.to, mid, kind, content)
             try:
-                body = await meta.send(data.to, kind, content, reply_to=data.reply_to,
+                body = await meta.send(data.to, kind, content, reply_to=data.reply_to, callback_data=callback,
                                        phone_number_id=data.phone_number_id)
                 break
             except whatsapp.MetaApiError as error:
@@ -106,11 +113,28 @@ async def send_session_message(data: SendSessionMessageInput) -> str:
                 fresh = True
     except whatsapp.MetaApiError as error:
         if error.retryable:
+            if info.retry_policy and info.retry_policy.maximum_attempts and info.attempt >= info.retry_policy.maximum_attempts:
+                await _inbox(settle_sent, mid, "FAILED", error=error.message)
             raise  # never reached Meta, or Meta asked to retry
         if error.maybe_sent:
+            await _inbox(settle_sent, mid, "UNKNOWN", error="No answer from WhatsApp; it may or may not have arrived.")
             raise ApplicationError("No answer from WhatsApp; the message may or may not have been sent",
                                    type="Unknown", non_retryable=True) from error
+        await _inbox(settle_sent, mid, "FAILED", error=error.message, response={"error": error.payload})
         raise ApplicationError(error.message, {"status": error.status_code, "code": error.code},
                                type="Refused", non_retryable=True) from error
     messages = body.get("messages") or [{}]
-    return str(messages[0].get("id", ""))
+    wamid = str(messages[0].get("id", ""))
+    await _inbox(settle_sent, mid, "ACCEPTED", wamid=wamid, kind=kind, content=content)
+    return wamid
+
+
+async def _inbox(step, *args, **kwargs):
+    """Best effort: the thread copy of a step never fails or repeats the send. Bounded, as running
+    past the activity's timeout would make Temporal send it again."""
+    try:
+        async with AsyncSession(_engine(), expire_on_commit=False) as session:
+            return await asyncio.wait_for(step(session, *args, **kwargs), 15)
+    except Exception:
+        activity.logger.exception("Could not update the inbox copy of a flow message")
+        return None

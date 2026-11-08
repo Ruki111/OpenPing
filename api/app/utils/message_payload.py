@@ -319,26 +319,27 @@ def build_components(
 
 
 def render_text(stored: dict | None, components: list[dict]) -> str:
-    """The text one recipient sees: header, body and footer with their values filled in. A media or
-    location header shows as [image] etc."""
+    """The text one recipient sees: header, body and footer with their values filled in."""
+    return "\n\n".join(part for part in render_parts(stored, components) if part)
+
+
+def render_parts(stored: dict | None, components: list[dict]) -> tuple[str, str, str]:
+    """(header, body, footer) with values filled in. A media or location header shows as [image] etc."""
     stored = stored or {}
-    values = {
-        c["type"]: [p.get("text", "") for p in c["parameters"]]
-        for c in components if c["type"] in ("header", "body")
-    }
+    params = {c["type"]: c.get("parameters") or [] for c in components if c["type"] in ("header", "body")}
 
     def fill(text: str, kind: str) -> str:
-        filled = dict(zip(variable_tokens(text), values.get(kind, [])))
+        # As Meta fills them: named values by name, numbered ones by position.
+        filled = {p.get("parameter_name") or str(i): p.get("text", "") for i, p in enumerate(params.get(kind, []), 1)}
         return VARIABLE_PATTERN.sub(lambda m: filled.get(m.group(1), m.group(0)), text)
 
     header = stored.get("header") or {}
-    parts = [
+    return (
         fill(header.get("text") or "", "header") if header.get("format") == "TEXT"
         else f"[{header['format'].lower()}]" if header.get("format") else "",
         fill((stored.get("body") or {}).get("text") or "", "body"),
         (stored.get("footer") or {}).get("text") or "",
-    ]
-    return "\n\n".join(part for part in parts if part)
+    )
 
 
 def check_variables(value: dict) -> dict:

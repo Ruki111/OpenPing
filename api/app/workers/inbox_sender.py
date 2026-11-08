@@ -22,7 +22,7 @@ from app.utils.message_payload import MissingValue, build_components
 from app.services.messages import MessageService
 from app.models.inbox import MessageKey
 from app.repositories.inbox import InboxRepository
-from app.services.inbox import active_scope, changed, project, scoped_conversation, stable
+from app.services.inbox import active_scope, changed, project, scoped_conversation, stable, template_snapshot
 from app.models.templates import utcnow
 from app.repositories.templates import TemplateRepository
 from app.services.templates import TemplateService
@@ -126,15 +126,11 @@ async def stage(session, cid, actor, body):
         if state != "FAILED" and (state != "UNKNOWN" or not body.get("confirm_duplicate_risk")):
             raise HTTPException(409, "An unknown resend requires explicit duplicate-risk confirmation")
     key = MessageKey(conversation_id=cid, waba_id=conversation.waba_id, phone_number_id=conversation.phone_number_id, direction="OUT")
-    display_text = body.get("text", "")
+    shown = {"type": body["type"], "text": body.get("text", "")}
     if body["type"] == "template":
         template = await TemplateService(TemplateRepository(session)).get(body["template_id"])
-        display_text = (template.components.get("body") or {}).get("text") or template.name
-        body_component = next((c for c in dispatch["template"].get("components", []) if c.get("type") == "body"), {})
-        for index, parameter in enumerate(body_component.get("parameters", []), 1):
-            name = parameter.get("parameter_name") or str(index)
-            display_text = display_text.replace("{{" + name + "}}", str(parameter.get("text", "")))
-    snapshot = {"type": body["type"], "text": display_text, "sent_by": actor,
+        shown = template_snapshot(template.components, dispatch["template"].get("components", []), template.name)
+    snapshot = {**shown, "sent_by": actor,
                 "request": body, "dispatch": dispatch, "reply_to": body.get("reply_to"), "asset_id": body.get("asset_id")}
     # Content and the QUEUED state are stored before the key commits, so a visible reply has both.
     await storage.content(key, snapshot)

@@ -11,7 +11,7 @@ from app.core.settings import settings
 from app.core import inbox_pending as pending
 from app.core import queue as send_queue
 from app.repositories.inbox import InboxRepository
-from app.services.inbox import active_scope, changed
+from app.services.inbox import active_scope, changed, settle_sent
 from app.models.templates import utcnow
 from app.core import whatsapp_client as whatsapp
 from app.core.whatsapp_connection import uses_environment
@@ -84,6 +84,19 @@ async def acknowledge_read(cid):
         logger.warning("Read acknowledgement for conversation %s failed (%s)", cid, type(error).__name__)
 
 
+# ponytail: past the longest a flow send can take (3 attempts of up to 5 minutes, see
+# SESSION_SEND_OPTIONS); raise it if those limits grow.
+ABANDONED_AFTER = timedelta(minutes=30)
+
+
+async def settle_abandoned_flows():
+    """Flow messages whose send never reported back (the worker died, the attempt timed out, or the
+    run was stopped between retries) show UNKNOWN instead of a pending clock forever."""
+    for mid in await pending.flows_queued_before(utcnow() - ABANDONED_AFTER):
+        async with AsyncSession(engine, expire_on_commit=False) as session:
+            await settle_sent(session, mid, "UNKNOWN", error="The send never finished; WhatsApp may or may not have it.")
+
+
 async def cleanup():
     """Bounded cleanup; tombstones and unresolved receipts survive expiry."""
     from app.utils.inbox_media import LocalObjects
@@ -129,6 +142,7 @@ async def maintenance():
         try:
             await cleanup()
             await nudge_replies()
+            await settle_abandoned_flows()
         except asyncio.CancelledError:
             raise
         except Exception:

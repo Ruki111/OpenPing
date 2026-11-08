@@ -297,32 +297,63 @@ def others():
 
 
 def send_errors():
-    """Only what never reached Meta is retried; a refusal or a lost answer takes the error path."""
+    """Only what never reached Meta is retried; a refusal or a lost answer takes the error path. The
+    inbox copy is queued with the send's callback data and settled with how it ended."""
     import asyncio
+    import dataclasses
     from unittest.mock import AsyncMock, patch
 
+    from temporalio.common import RetryPolicy
     from temporalio.exceptions import ApplicationError
+    from temporalio.testing import ActivityEnvironment
 
     from app.core.whatsapp_client import MetaApiError, WhatsApp
     from app.temporal.activities import send_session_message as activity
 
     step = SendSessionMessageInput(phone_number_id="1", to="2", node_type="send_text", properties={"text": "hi"})
+    inbox = []
+
+    async def fake_inbox(work, *args, **kwargs):
+        inbox.append((work.__name__, args[1] if work.__name__ == "settle_sent" else None))
+        return "inbox:v1:c:m" if work.__name__ == "queue_sent" else None
+
+    def run(attempt=1):
+        env = ActivityEnvironment()
+        env.info = dataclasses.replace(env.info, attempt=attempt, retry_policy=RetryPolicy(maximum_attempts=3))
+        inbox.clear()
+        return asyncio.run(env.run(activity.send_session_message, step))
+
     cases = {"retried": MetaApiError(502, {}, retryable=True),
              "Unknown": MetaApiError(504, {}, retryable=False, maybe_sent=True),
              "Refused": MetaApiError(400, {"error": {"code": 131026}})}
-    with patch.object(activity, "reload_into_settings", AsyncMock()):
-        with patch.object(WhatsApp, "send", AsyncMock(return_value={"messages": [{"id": "wamid.1"}]})):
-            assert asyncio.run(activity.send_session_message(step)) == "wamid.1"
+    settled = {"retried": [], "Unknown": [("settle_sent", "UNKNOWN")], "Refused": [("settle_sent", "FAILED")]}
+    with patch.object(activity, "reload_into_settings", AsyncMock()), patch.object(activity, "_inbox", fake_inbox):
+        with patch.object(WhatsApp, "send", AsyncMock(return_value={"messages": [{"id": "wamid.1"}]})) as send:
+            assert run() == "wamid.1"
+            assert send.call_args.kwargs["callback_data"] == "inbox:v1:c:m"
+            assert inbox == [("queue_sent", None), ("settle_sent", "ACCEPTED")]
         for expected, error in cases.items():
             with patch.object(WhatsApp, "send", AsyncMock(side_effect=error)):
                 try:
-                    asyncio.run(activity.send_session_message(step))
+                    run()
                 except ApplicationError as raised:
                     assert raised.type == expected and raised.non_retryable, expected
                 except MetaApiError:
                     assert expected == "retried"
                 else:
                     raise AssertionError(expected)
+                assert inbox == [("queue_sent", None), *settled[expected]], (expected, inbox)
+        # The last retry gives up, so the thread shows it failed rather than queued.
+        with patch.object(WhatsApp, "send", AsyncMock(side_effect=cases["retried"])):
+            try:
+                run(attempt=3)
+            except MetaApiError:
+                pass
+            assert inbox == [("queue_sent", None), ("settle_sent", "FAILED")]
+
+    async def broken(session):
+        raise RuntimeError("database down")
+    assert asyncio.run(activity._inbox(broken)) is None  # the send goes on without its inbox copy
 
 
 def wait_routing():

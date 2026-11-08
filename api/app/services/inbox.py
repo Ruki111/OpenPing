@@ -11,6 +11,7 @@ from sqlalchemy.orm.attributes import set_committed_value
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.core import clickhouse
+from app.core import inbox_pending as pending
 from app.core.db import engine
 from app.core.security import decode_access_token
 from app.repositories.contacts import ContactRepository
@@ -130,6 +131,9 @@ async def inbound(session, waba, number, value, message, received_at):
     identity = message.get("from")
     if not isinstance(wamid, str) or not wamid or not isinstance(identity, str) or not identity:
         raise ValueError("Inbound message lacks id/from")
+    if kind == "unsupported" and (message.get("unsupported") or {}).get("type") == "poll_update":
+        # Every tap on a poll comes as a message without the choice: noise, so not kept.
+        return None
     # Opaque identifiers stay byte-for-byte; only a complete phone is a phone.
     phone = identity.lstrip("+") if re.fullmatch(r"\+?[0-9]{7,15}", identity) else None
     profile = next((c.get("profile", {}).get("name", "") for c in (value.get("contacts") if isinstance(value.get("contacts"), list) else [])
@@ -197,9 +201,112 @@ def summary(message):
     if kind == "unsupported":
         # Meta sends no content for these (polls, for one), only the type, on newer API versions.
         inner = body.get("type") if isinstance(body, dict) else None
-        label = {"poll_creation": "Poll", "poll_update": "Poll vote"}.get(inner) or "Message"
+        label = {"poll_creation": "Poll"}.get(inner) or "Message"
         return f"{label} (can't be shown here)"
     return {"contacts": "Contact card", "order": "Order", "system": "System update"}.get(kind, f"Unsupported message ({kind})")
+
+
+def template_snapshot(stored: dict | None, components: list[dict], name: str) -> dict:
+    """A sent template as the thread shows it: body as its text; header, footer and buttons beside."""
+    from app.utils.message_payload import render_parts
+    header, body, footer = render_parts(stored, components)
+    buttons = [b["text"] for b in (stored or {}).get("buttons") or [] if b.get("text")]
+    return {"type": "template", "text": body or name, "parts": {"header": header, "footer": footer, "buttons": buttons}}
+
+
+def sent_snapshot(kind: str, content, stored_template: dict | None = None) -> dict:
+    """What the thread shows for a message sent outside the inbox (an automation step)."""
+    if kind == "template":
+        return {**template_snapshot(stored_template, content.get("components") or [], content.get("name", "")),
+                "raw": {"type": kind, kind: content}}
+    snapshot = {"type": kind, "text": summary({"type": kind, kind: content}), "raw": {"type": kind, kind: content}}
+    if kind == "interactive":
+        header, action = content.get("header") or {}, content.get("action") or {}
+        snapshot["text"] = (content.get("body") or {}).get("text", "")
+        snapshot["parts"] = {
+            "header": header.get("text", "") if header.get("type") == "text" else f"[{header['type']}]" if header else "",
+            "footer": (content.get("footer") or {}).get("text", ""),
+            "buttons": [b["reply"]["title"] for b in action.get("buttons", []) if "reply" in b]
+                or [label for label in (action.get("button"), (action.get("parameters") or {}).get("display_text")) if label],
+        }
+    elif kind in MEDIA_TYPES:
+        snapshot["text"] = content.get("caption", "")
+    elif kind == "location":
+        # Flow steps hold coordinates as text; the thread's map needs numbers, as Meta sends them.
+        snapshot["raw"]["location"] = {**content, "latitude": float(content["latitude"]), "longitude": float(content["longitude"])}
+    return snapshot
+
+
+async def queue_sent(session, number, phone, mid, kind, content):
+    """Put a message sent outside the inbox (an automation step) in the contact's thread before it
+    goes to Meta. Returns the callback data to send with it, so even its first status finds it; None
+    if the thread can't show it. Calling it again for the same mid reuses the message."""
+    waba, active, _ = await active_scope(session)
+    phone = phone.lstrip("+")
+    if number != active or not re.fullmatch(r"[0-9]{7,15}", phone):
+        return None
+    repo = InboxRepository(session)
+    key = await repo.get_key(mid)
+    if key is None:
+        stored = None
+        if kind == "template":
+            from app.repositories.templates import TemplateRepository
+            stored = next((t.components for t in await TemplateRepository(session).approved(waba)
+                           if t.name == content.get("name") and t.language == (content.get("language") or {}).get("code")), None)
+        snapshot = sent_snapshot(kind, content, stored)
+        if sent_media(kind, content)[0] and snapshot.get("parts"):
+            snapshot["parts"]["header"] = ""  # the picture shows instead of "[image]"
+        conversation = await conversation_for(session, waba, number, phone, phone=phone)
+        key = MessageKey(id=mid, conversation_id=conversation.id, waba_id=waba, phone_number_id=number, direction="OUT")
+        await storage.content(key, snapshot)
+        await storage.event(key, stable("queued", mid), {"status": "QUEUED"})
+        repo.add(key)
+        await repo.flush()
+        await project(session, key)
+        # Before the commit, so a queued message is always one the abandoned-send sweep can settle.
+        await pending.flow_sending(mid, key.created_at)
+        await repo.commit()
+    return f"inbox:v1:{key.conversation_id}:{key.id}"
+
+
+async def settle_sent(session, mid, status, *, wamid=None, kind=None, content=None, error=None, response=None):
+    """Record how a queue_sent message's send ended: ACCEPTED with its Meta ID, FAILED or UNKNOWN."""
+    repo = InboxRepository(session)
+    key = await repo.get_key(mid)
+    if key is None or key.expired:
+        await pending.flow_done(mid)
+        return
+    await storage.event(key, stable("outcome", mid), {"status": status, **({"response": response} if response else {}),
+                                                      **({"error": error} if error else {})})
+    if wamid:
+        key.wamid = wamid  # an early status may already have set it, to the same ID
+        repo.add(key)
+    media_kind, media = sent_media(kind, content) if kind else (None, None)
+    asset_id = stable("asset", mid)
+    if media_kind and not await repo.get_asset(asset_id):
+        # Fetched back from Meta by the download worker, like a received file.
+        repo.add(MediaAsset(id=asset_id, waba_id=key.waba_id, phone_number_id=key.phone_number_id, message_id=key.id,
+                            provider_id=str(media["id"]), object_key=asset_id, mime="", kind=media_kind,
+                            filename=str(media.get("filename", "attachment"))[:256]))
+    conversation = await repo.lock_conversation(key.conversation_id)
+    await changed(session, conversation, "status", key.id)
+    await repo.commit()
+    await pending.flow_done(mid)
+
+
+def sent_media(kind, content) -> tuple[str | None, dict | None]:
+    """(kind, media object) of a sent message's file sent by Meta media ID: the message itself, or
+    a header. Files sent by link have no ID to fetch, so they show as their caption only."""
+    if kind == "interactive":
+        kind, content = (content.get("header") or {}).get("type"), content.get("header") or {}
+    elif kind == "template":
+        header = next((c for c in content.get("components") or [] if c.get("type") == "header"), {})
+        parameter = (header.get("parameters") or [{}])[0]
+        kind, content = parameter.get("type"), parameter
+    else:
+        content = {kind: content}
+    media = content.get(kind) if kind in MEDIA_TYPES else None
+    return (kind, media) if isinstance(media, dict) and media.get("id") else (None, None)
 
 
 async def hydrate(session, c, keys, actor=None):
@@ -255,7 +362,7 @@ async def hydrate(session, c, keys, actor=None):
             "created_at": key.created_at, "provider_at": key.provider_at,
             "content": content or {"type": "expired", "text": "Message content has expired or is unavailable"},
             "state": states.get(key.id), "event": event,
-            "resent": key.id in resent, "resendable": bool(content) and key.id not in resent
+            "resent": key.id in resent, "resendable": bool(content and content.get("request")) and key.id not in resent
                 and (states.get(key.id) == "UNKNOWN" or states.get(key.id) == "FAILED" and storage.resendable(event)), "reaction": reactions.get(key.id), "media": media.get(key.id), "quote": quote})
     return result
 
