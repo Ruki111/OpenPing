@@ -5,6 +5,7 @@ Meta, 429, 5xx, a transient Meta code) it is retried; if Meta refused it, or it 
 but no answer came back, it is not retried, so a contact never gets the same message twice, and the flow takes the
 step's error path."""
 
+import asyncio
 from dataclasses import dataclass, field
 
 import httpx
@@ -117,7 +118,8 @@ async def send_session_message(data: SendSessionMessageInput) -> str:
     wamid = str(messages[0].get("id", ""))
     try:
         async with AsyncSession(_engine(), expire_on_commit=False) as session:
-            await record_sent(session, data.phone_number_id, data.to, wamid, kind, content)
+            # Bounded: running past the activity's timeout would make Temporal send it again.
+            await asyncio.wait_for(record_sent(session, data.phone_number_id, data.to, wamid, kind, content), 15)
     except Exception:
         # Already sent: failing here would make Temporal send it again.
         activity.logger.exception("Could not show the sent message in the inbox")
