@@ -230,6 +230,9 @@ def sent_snapshot(kind: str, content, stored_template: dict | None = None) -> di
         }
     elif kind in MEDIA_TYPES:
         snapshot["text"] = content.get("caption", "")
+    elif kind == "location":
+        # Flow steps hold coordinates as text; the thread's map needs numbers, as Meta sends them.
+        snapshot["raw"]["location"] = {**content, "latitude": float(content["latitude"]), "longitude": float(content["longitude"])}
     return snapshot
 
 

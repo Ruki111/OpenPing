@@ -29,6 +29,8 @@ named = sent_snapshot("template", {"name": "n", "components": [{"type": "body", 
     {"type": "text", "text": "A-1", "parameter_name": "order"}, {"type": "text", "text": "Anup", "parameter_name": "name"}]}]},
     {"body": {"text": "Hi {{name}}, order {{order}}"}})
 assert named["text"] == "Hi Anup, order A-1"
+place = sent_snapshot("location", {"latitude": "20.5", "longitude": "82.6", "name": "Shop"})
+assert place["raw"]["location"] == {"latitude": 20.5, "longitude": 82.6, "name": "Shop"} and place["text"] == "Shop"
 assert sent_snapshot("image", {"link": "https://x/y.png"})["text"] == ""
 # A file sent by Meta media ID is fetched back for the thread, wherever the message carries it.
 assert sent_media("image", {"id": "7", "caption": "c"}) == ("image", {"id": "7", "caption": "c"})
