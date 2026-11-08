@@ -236,40 +236,56 @@ def sent_snapshot(kind: str, content, stored_template: dict | None = None) -> di
     return snapshot
 
 
-async def record_sent(session, number, phone, wamid, kind, content):
-    """Show a message sent outside the inbox in the contact's thread. Delivery statuses then find it
-    by its Meta ID, and the contact's quoted replies show it."""
+async def queue_sent(session, number, phone, mid, kind, content):
+    """Put a message sent outside the inbox (an automation step) in the contact's thread before it
+    goes to Meta. Returns the callback data to send with it, so even its first status finds it; None
+    if the thread can't show it. Calling it again for the same mid reuses the message."""
     waba, active, _ = await active_scope(session)
     phone = phone.lstrip("+")
-    if not wamid or number != active or not re.fullmatch(r"[0-9]{7,15}", phone):
-        return
-    stored = None
-    if kind == "template":
-        from app.repositories.templates import TemplateRepository
-        stored = next((t.components for t in await TemplateRepository(session).approved(waba)
-                       if t.name == content.get("name") and t.language == (content.get("language") or {}).get("code")), None)
-    snapshot = sent_snapshot(kind, content, stored)
-    media_kind, media = sent_media(kind, content)
-    if media_kind and snapshot.get("parts"):
-        snapshot["parts"]["header"] = ""  # the picture shows instead of "[image]"
+    if number != active or not re.fullmatch(r"[0-9]{7,15}", phone):
+        return None
     repo = InboxRepository(session)
-    await repo.lock("message", waba, number, wamid)
-    if await repo.find_key(waba, number, wamid):
+    key = await repo.get_key(mid)
+    if key is None:
+        stored = None
+        if kind == "template":
+            from app.repositories.templates import TemplateRepository
+            stored = next((t.components for t in await TemplateRepository(session).approved(waba)
+                           if t.name == content.get("name") and t.language == (content.get("language") or {}).get("code")), None)
+        snapshot = sent_snapshot(kind, content, stored)
+        if sent_media(kind, content)[0] and snapshot.get("parts"):
+            snapshot["parts"]["header"] = ""  # the picture shows instead of "[image]"
+        conversation = await conversation_for(session, waba, number, phone, phone=phone)
+        key = MessageKey(id=mid, conversation_id=conversation.id, waba_id=waba, phone_number_id=number, direction="OUT")
+        await storage.content(key, snapshot)
+        await storage.event(key, stable("queued", mid), {"status": "QUEUED"})
+        repo.add(key)
+        await repo.flush()
+        await project(session, key)
+        await repo.commit()
+    return f"inbox:v1:{key.conversation_id}:{key.id}"
+
+
+async def settle_sent(session, mid, status, *, wamid=None, kind=None, content=None, error=None, response=None):
+    """Record how a queue_sent message's send ended: ACCEPTED with its Meta ID, FAILED or UNKNOWN."""
+    repo = InboxRepository(session)
+    key = await repo.get_key(mid)
+    if key is None or key.expired:
         return
-    conversation = await conversation_for(session, waba, number, phone, phone=phone)
-    key = MessageKey(id=stable("sent", waba, number, wamid), conversation_id=conversation.id, waba_id=waba,
-                     phone_number_id=number, wamid=wamid, direction="OUT")
-    await storage.content(key, snapshot)
-    await storage.event(key, stable("outcome", key.id), {"status": "ACCEPTED"})
-    repo.add(key)
-    await repo.flush()
-    if media_kind:
+    await storage.event(key, stable("outcome", mid), {"status": status, **({"response": response} if response else {}),
+                                                      **({"error": error} if error else {})})
+    if wamid:
+        key.wamid = wamid  # an early status may already have set it, to the same ID
+        repo.add(key)
+    media_kind, media = sent_media(kind, content) if kind else (None, None)
+    asset_id = stable("asset", mid)
+    if media_kind and not await repo.get_asset(asset_id):
         # Fetched back from Meta by the download worker, like a received file.
-        asset_id = stable("asset", key.id)
-        repo.add(MediaAsset(id=asset_id, waba_id=waba, phone_number_id=number, message_id=key.id,
+        repo.add(MediaAsset(id=asset_id, waba_id=key.waba_id, phone_number_id=key.phone_number_id, message_id=key.id,
                             provider_id=str(media["id"]), object_key=asset_id, mime="", kind=media_kind,
                             filename=str(media.get("filename", "attachment"))[:256]))
-    await project(session, key)
+    conversation = await repo.lock_conversation(key.conversation_id)
+    await changed(session, conversation, "status", key.id)
     await repo.commit()
 
 
