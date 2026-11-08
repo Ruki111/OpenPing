@@ -25,6 +25,10 @@ buttons = sent_snapshot("interactive", {"type": "button", "body": {"text": "Hi S
 assert (buttons["text"], buttons["parts"]["buttons"]) == ("Hi Sir", ["Yes", "No"])
 assert sent_snapshot("interactive", {"type": "list", "body": {"text": "Pick"}, "action": {"button": "Menu"}})["parts"]["buttons"] == ["Menu"]
 assert sent_snapshot("text", {"body": "plain"})["text"] == "plain"
+named = sent_snapshot("template", {"name": "n", "components": [{"type": "body", "parameters": [
+    {"type": "text", "text": "A-1", "parameter_name": "order"}, {"type": "text", "text": "Anup", "parameter_name": "name"}]}]},
+    {"body": {"text": "Hi {{name}}, order {{order}}"}})
+assert named["text"] == "Hi Anup, order A-1"
 assert sent_snapshot("image", {"link": "https://x/y.png"})["text"] == ""
 # A file sent by Meta media ID is fetched back for the thread, wherever the message carries it.
 assert sent_media("image", {"id": "7", "caption": "c"}) == ("image", {"id": "7", "caption": "c"})
