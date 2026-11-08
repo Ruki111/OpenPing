@@ -153,7 +153,7 @@ function ContactCards({ contacts }: { contacts: SharedContact[] }) {
 }
 
 // WhatsApp's API doesn't deliver these (polls, for one): it only says one arrived, never what it held.
-const UNSUPPORTED: Record<string, string> = { poll_creation: "Poll", poll_update: "Poll vote" };
+const UNSUPPORTED: Record<string, string> = { poll_creation: "Poll" };
 
 function UnsupportedNote({ raw }: { raw?: Record<string, unknown> }) {
   const kind = (raw?.unsupported as { type?: string } | undefined)?.type;

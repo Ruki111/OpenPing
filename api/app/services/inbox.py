@@ -130,6 +130,9 @@ async def inbound(session, waba, number, value, message, received_at):
     identity = message.get("from")
     if not isinstance(wamid, str) or not wamid or not isinstance(identity, str) or not identity:
         raise ValueError("Inbound message lacks id/from")
+    if kind == "unsupported" and (message.get("unsupported") or {}).get("type") == "poll_update":
+        # Every tap on a poll comes as a message without the choice: noise, so not kept.
+        return None
     # Opaque identifiers stay byte-for-byte; only a complete phone is a phone.
     phone = identity.lstrip("+") if re.fullmatch(r"\+?[0-9]{7,15}", identity) else None
     profile = next((c.get("profile", {}).get("name", "") for c in (value.get("contacts") if isinstance(value.get("contacts"), list) else [])
@@ -197,7 +200,7 @@ def summary(message):
     if kind == "unsupported":
         # Meta sends no content for these (polls, for one), only the type, on newer API versions.
         inner = body.get("type") if isinstance(body, dict) else None
-        label = {"poll_creation": "Poll", "poll_update": "Poll vote"}.get(inner) or "Message"
+        label = {"poll_creation": "Poll"}.get(inner) or "Message"
         return f"{label} (can't be shown here)"
     return {"contacts": "Contact card", "order": "Order", "system": "System update"}.get(kind, f"Unsupported message ({kind})")
 
