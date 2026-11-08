@@ -341,7 +341,7 @@ async def hydrate(session, c, keys, actor=None):
             "created_at": key.created_at, "provider_at": key.provider_at,
             "content": content or {"type": "expired", "text": "Message content has expired or is unavailable"},
             "state": states.get(key.id), "event": event,
-            "resent": key.id in resent, "resendable": bool(content) and key.id not in resent
+            "resent": key.id in resent, "resendable": bool(content and content.get("request")) and key.id not in resent
                 and (states.get(key.id) == "UNKNOWN" or states.get(key.id) == "FAILED" and storage.resendable(event)), "reaction": reactions.get(key.id), "media": media.get(key.id), "quote": quote})
     return result
 
