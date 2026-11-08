@@ -22,7 +22,9 @@ type Conversation = {
 type Message = {
   id: string; seq: number; direction: "IN" | "OUT"; created_at: string; provider_at: string | null;
   wamid: string | null; state: string | null;
-  content: { type: string; text: string; reply_to?: string; raw?: Record<string, unknown>; request?: Record<string, unknown> };
+  content: { type: string; text: string; reply_to?: string; raw?: Record<string, unknown>; request?: Record<string, unknown>;
+    // A template or buttons message: the parts WhatsApp shows around the body.
+    parts?: { header?: string; footer?: string; buttons?: string[] } };
   event?: { error?: unknown; response?: { error?: unknown } };
   resent?: boolean;
   resendable?: boolean;
@@ -572,6 +574,9 @@ function Bubble({ m, first }: { m: Message; first: boolean }) {
   const flush = !!location || (!!ready && ready !== "sticker");
   const overPicture = !text && (ready === "image" || ready === "sticker");
   const stamp = <Stamp at={m.provider_at ?? m.created_at} state={out ? m.state : undefined} />;
+  const { header, footer, buttons = [] } = m.content.parts ?? {};
+  // Buttons sit under the time, so it can't float over the last line.
+  const inline = !!text && !buttons.length;
   return <article className={ready === "sticker" && !text ? "relative" : `${bubble(out, first)} ${flush ? "p-1" : "px-2 py-1.5"}`}>
     {m.quote && <blockquote className="m-0 mb-1 rounded-md border-l-4 border-[var(--wa-action)] bg-[var(--wa-code)] px-2 py-1 text-[13px] leading-[18px]">{m.quote.text}</blockquote>}
     {m.content.reply_to && !m.quote && <p className="m-0 mb-1 text-xs text-[var(--wa-muted)]">Quoted reply</p>}
@@ -579,10 +584,13 @@ function Bubble({ m, first }: { m: Message; first: boolean }) {
       : contacts ? <ContactCards contacts={m.content.raw!.contacts as SharedContact[]} />
       : unsupported ? <UnsupportedNote raw={m.content.raw} /> : null}
     {m.media && <Attachment media={m.media} />}
-    {text && <p className={`m-0 break-words whitespace-pre-wrap ${flush ? "px-1 pt-1 pb-0.5" : ""}`}>{text}<span aria-hidden="true" className={`inline-block h-3 ${out ? "w-[74px]" : "w-[54px]"}`} /></p>}
-    {text ? <span className={`absolute text-[var(--wa-muted)] ${flush ? "right-2 bottom-1.5" : "right-2 bottom-1"}`}>{stamp}</span>
+    {header && <p className="m-0 mb-1 font-semibold break-words">{header}</p>}
+    {text && <p className={`m-0 break-words whitespace-pre-wrap ${flush ? "px-1 pt-1 pb-0.5" : ""}`}>{text}{inline && !footer && <span aria-hidden="true" className={`inline-block h-3 ${out ? "w-[74px]" : "w-[54px]"}`} />}</p>}
+    {footer && <p className="m-0 mt-1 text-[12.5px] break-words text-[var(--wa-muted)]">{footer}{inline && <span aria-hidden="true" className={`inline-block h-3 ${out ? "w-[74px]" : "w-[54px]"}`} />}</p>}
+    {inline ? <span className={`absolute text-[var(--wa-muted)] ${flush ? "right-2 bottom-1.5" : "right-2 bottom-1"}`}>{stamp}</span>
       : overPicture ? <span className="absolute right-2 bottom-2 rounded bg-black/50 px-1.5 py-1 text-white">{stamp}</span>
       : <div className="mt-1 flex justify-end px-1 text-[var(--wa-muted)]">{stamp}</div>}
+    {buttons.length > 0 && <div className="-mx-2 -mb-1.5 mt-1 flex flex-col">{buttons.map((b, i) => <span key={i} className="border-t border-[var(--wa-line)] px-2 py-2 text-center text-[13.5px] font-medium text-[var(--wa-action)]">{b}</span>)}</div>}
     {m.reaction?.emoji && <span className={`absolute -bottom-3.5 ${out ? "right-2" : "left-2"} rounded-full border border-[var(--wa-chat)] bg-[var(--wa-bubble)] px-1.5 py-px text-[13px] leading-5 shadow-sm`}>{m.reaction.emoji}</span>}
   </article>;
 }

@@ -202,6 +202,14 @@ def summary(message):
     return {"contacts": "Contact card", "order": "Order", "system": "System update"}.get(kind, f"Unsupported message ({kind})")
 
 
+def template_snapshot(stored: dict | None, components: list[dict], name: str) -> dict:
+    """A sent template as the thread shows it: body as its text; header, footer and buttons beside."""
+    from app.utils.message_payload import render_parts
+    header, body, footer = render_parts(stored, components)
+    buttons = [b["text"] for b in (stored or {}).get("buttons") or [] if b.get("text")]
+    return {"type": "template", "text": body or name, "parts": {"header": header, "footer": footer, "buttons": buttons}}
+
+
 async def hydrate(session, c, keys, actor=None):
     repo = InboxRepository(session)
     try:
