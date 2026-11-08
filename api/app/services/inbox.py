@@ -210,6 +210,54 @@ def template_snapshot(stored: dict | None, components: list[dict], name: str) ->
     return {"type": "template", "text": body or name, "parts": {"header": header, "footer": footer, "buttons": buttons}}
 
 
+def sent_snapshot(kind: str, content, stored_template: dict | None = None) -> dict:
+    """What the thread shows for a message sent outside the inbox (an automation step)."""
+    if kind == "template":
+        return {**template_snapshot(stored_template, content.get("components") or [], content.get("name", "")),
+                "raw": {"type": kind, kind: content}}
+    snapshot = {"type": kind, "text": summary({"type": kind, kind: content}), "raw": {"type": kind, kind: content}}
+    if kind == "interactive":
+        header, action = content.get("header") or {}, content.get("action") or {}
+        snapshot["text"] = (content.get("body") or {}).get("text", "")
+        snapshot["parts"] = {
+            "header": header.get("text", "") if header.get("type") == "text" else f"[{header['type']}]" if header else "",
+            "footer": (content.get("footer") or {}).get("text", ""),
+            "buttons": [b["reply"]["title"] for b in action.get("buttons", []) if "reply" in b]
+                or [label for label in (action.get("button"), (action.get("parameters") or {}).get("display_text")) if label],
+        }
+    elif kind in MEDIA_TYPES:
+        snapshot["text"] = content.get("caption", "")
+    return snapshot
+
+
+async def record_sent(session, number, phone, wamid, kind, content):
+    """Show a message sent outside the inbox in the contact's thread. Delivery statuses then find it
+    by its Meta ID, and the contact's quoted replies show it."""
+    waba, active, _ = await active_scope(session)
+    phone = phone.lstrip("+")
+    if not wamid or number != active or not re.fullmatch(r"[0-9]{7,15}", phone):
+        return
+    stored = None
+    if kind == "template":
+        from app.repositories.templates import TemplateRepository
+        stored = next((t.components for t in await TemplateRepository(session).approved(waba)
+                       if t.name == content.get("name") and t.language == (content.get("language") or {}).get("code")), None)
+    snapshot = sent_snapshot(kind, content, stored)
+    repo = InboxRepository(session)
+    await repo.lock("message", waba, number, wamid)
+    if await repo.find_key(waba, number, wamid):
+        return
+    conversation = await conversation_for(session, waba, number, phone, phone=phone)
+    key = MessageKey(id=stable("sent", waba, number, wamid), conversation_id=conversation.id, waba_id=waba,
+                     phone_number_id=number, wamid=wamid, direction="OUT")
+    await storage.content(key, snapshot)
+    await storage.event(key, stable("outcome", key.id), {"status": "ACCEPTED"})
+    repo.add(key)
+    await repo.flush()
+    await project(session, key)
+    await repo.commit()
+
+
 async def hydrate(session, c, keys, actor=None):
     repo = InboxRepository(session)
     try:

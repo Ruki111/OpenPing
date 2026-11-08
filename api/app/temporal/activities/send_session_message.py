@@ -18,6 +18,7 @@ from app.core.whatsapp_client import WhatsApp
 from app.utils.flow_media import FlowObjects, needs_upload
 from app.models.flows import FlowMedia
 from app.repositories.flows import FlowRepository
+from app.services.inbox import record_sent
 from app.utils.flow_messages import MEDIA_REF, ContactInfo, build_message
 from app.models.templates import utcnow
 from app.core.whatsapp_connection import reload_into_settings
@@ -113,4 +114,11 @@ async def send_session_message(data: SendSessionMessageInput) -> str:
         raise ApplicationError(error.message, {"status": error.status_code, "code": error.code},
                                type="Refused", non_retryable=True) from error
     messages = body.get("messages") or [{}]
-    return str(messages[0].get("id", ""))
+    wamid = str(messages[0].get("id", ""))
+    try:
+        async with AsyncSession(_engine(), expire_on_commit=False) as session:
+            await record_sent(session, data.phone_number_id, data.to, wamid, kind, content)
+    except Exception:
+        # Already sent: failing here would make Temporal send it again.
+        activity.logger.exception("Could not show the sent message in the inbox")
+    return wamid
