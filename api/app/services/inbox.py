@@ -11,6 +11,7 @@ from sqlalchemy.orm.attributes import set_committed_value
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.core import clickhouse
+from app.core import inbox_pending as pending
 from app.core.db import engine
 from app.core.security import decode_access_token
 from app.repositories.contacts import ContactRepository
@@ -262,6 +263,8 @@ async def queue_sent(session, number, phone, mid, kind, content):
         repo.add(key)
         await repo.flush()
         await project(session, key)
+        # Before the commit, so a queued message is always one the abandoned-send sweep can settle.
+        await pending.flow_sending(mid, key.created_at)
         await repo.commit()
     return f"inbox:v1:{key.conversation_id}:{key.id}"
 
@@ -271,6 +274,7 @@ async def settle_sent(session, mid, status, *, wamid=None, kind=None, content=No
     repo = InboxRepository(session)
     key = await repo.get_key(mid)
     if key is None or key.expired:
+        await pending.flow_done(mid)
         return
     await storage.event(key, stable("outcome", mid), {"status": status, **({"response": response} if response else {}),
                                                       **({"error": error} if error else {})})
@@ -287,6 +291,7 @@ async def settle_sent(session, mid, status, *, wamid=None, kind=None, content=No
     conversation = await repo.lock_conversation(key.conversation_id)
     await changed(session, conversation, "status", key.id)
     await repo.commit()
+    await pending.flow_done(mid)
 
 
 def sent_media(kind, content) -> tuple[str | None, dict | None]:

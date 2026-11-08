@@ -37,3 +37,20 @@ async def interrupted(number):
 
 async def waiting(number):
     return await _redis().llen(_key(number, "waiting"))
+
+
+# Flow messages queued in the thread whose send hasn't reported back, scored by when they were queued.
+def _flows():
+    return f"{settings.database_url.rsplit('/', 1)[-1]}:inbox:flow-sending"
+
+
+async def flow_sending(message_id, at):
+    await _redis().zadd(_flows(), {message_id: at.timestamp()}, nx=True)
+
+
+async def flow_done(message_id):
+    await _redis().zrem(_flows(), message_id)
+
+
+async def flows_queued_before(at, limit=100):
+    return await _redis().zrangebyscore(_flows(), 0, at.timestamp(), start=0, num=limit)

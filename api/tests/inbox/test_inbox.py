@@ -460,6 +460,17 @@ async def run():
                 refused = next(m for m in thread if m["id"] == refused_id)
                 check("a refused flow message shows FAILED with the reason, without Send again",
                       refused["state"] == "FAILED" and refused["event"]["error"] == "Message undeliverable" and not refused["resendable"])
+                stuck = str(uuid4())
+                await flow_step(settings.meta_phone_number_id, "919876543210", stuck, "text", {"body": "Lost"})
+                in_flight = await pending.flows_queued_before(utcnow() + timedelta(minutes=1))
+                check("only flow messages whose send hasn't reported back are tracked", stuck in in_flight
+                      and not {sent, picked, refused_id} & set(in_flight))
+                await jobs.settle_abandoned_flows()
+                check("a flow send still within its time isn't settled", await state(stuck) == "QUEUED")
+                with patch.object(jobs, "ABANDONED_AFTER", timedelta(0)):
+                    await jobs.settle_abandoned_flows()
+                check("an abandoned flow send shows UNKNOWN, not queued forever",
+                      await state(stuck) == "UNKNOWN" and stuck not in await pending.flows_queued_before(utcnow() + timedelta(minutes=1)))
                 old_waba, old_number = settings.meta_waba_id, settings.meta_phone_number_id
                 async with AsyncSession(engine) as session:
                     connection = (await session.exec(select(WhatsAppConnection))).one()
