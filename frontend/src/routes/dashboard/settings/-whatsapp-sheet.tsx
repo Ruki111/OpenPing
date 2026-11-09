@@ -121,6 +121,7 @@ export function WhatsAppSheet({ conn, onClose, onChanged }: { conn: Connection; 
       title="WhatsApp account"
       sub="The number OpenPing sends from and receives on."
       onRequestClose={close}
+      onEnter={save}
       footer={
         fromServerConfig ? (
           <button type="button" onClick={onClose} className={sheetCancelBtn}>Done</button>
