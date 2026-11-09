@@ -46,6 +46,10 @@ def decode_access_token(token: str) -> tuple[str, str | None]:
         settings.jwt_secret_key,
         algorithms=[settings.jwt_algorithm],
     )
+    # Purpose tokens (magic links, which EE still sends) share the key and carry no session id, so
+    # without this they'd pass as pre-session cookies: a full sign-in nothing can revoke.
+    if "purpose" in payload:
+        raise InvalidTokenError("Not an access token")
     sub = payload.get("sub")
     if sub is None:
         raise InvalidTokenError("Missing subject")

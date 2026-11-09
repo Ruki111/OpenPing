@@ -12,9 +12,12 @@ Skips with exit 0 only if the database is unreachable.
 
 import asyncio
 import sys
+from datetime import UTC, datetime, timedelta
 
 import httpx
+import jwt
 
+from app.core.settings import settings
 from tests.auth import accounts
 
 ME = accounts.email("me", "profile")
@@ -72,6 +75,14 @@ async def checks(client: httpx.AsyncClient, fail) -> None:
     signed_in = await client.post("/auth/login", json={"email": changed, "password": PASSWORD})
     if signed_in.status_code != 200:
         fail(f"signing in with the new address: {signed_in.status_code}")
+
+    # A magic link (EE still sends them) carries no session id; it must never pass as a sign-in cookie.
+    magic = jwt.encode({"sub": me["id"], "purpose": "verify_email", "exp": datetime.now(UTC) + timedelta(hours=1)},
+                       settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
+    linked = httpx.AsyncClient(transport=client._transport, base_url="http://tests", cookies={settings.jwt_cookie_name: magic})
+    if (await linked.get("/auth/me")).status_code != 401:
+        fail("a magic-link token must not work as a session cookie")
+    await linked.aclose()
 
     anonymous = await httpx.AsyncClient(transport=client._transport, base_url="http://tests").patch("/auth/me", json=edit())
     if anonymous.status_code != 401:
