@@ -6,6 +6,7 @@ import { confirmAction } from "@/components/op"
 import { API } from "@/lib/api"
 import { formatError } from "@/lib/api-error"
 import type { MeUser } from "@/lib/auth"
+import { COUNTRIES } from "@/lib/countries"
 
 import { Field, FormCard, Sheet, SheetSave, field, sheetCancelBtn } from "./-parts"
 
@@ -57,7 +58,9 @@ export function BusinessSheet({ user, onClose }: { user: MeUser; onClose: () => 
     country: user.address?.country ?? "",
     zone: user.timezone ?? "",
   }
-  const [draft, setDraft] = useState(start)
+  // No zone saved yet: offer the browser's, so the first save is one click.
+  const detected = !start.zone ? Intl.DateTimeFormat().resolvedOptions().timeZone ?? "" : ""
+  const [draft, setDraft] = useState({ ...start, zone: start.zone || detected })
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState("")
   const set = (key: keyof typeof start) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setDraft((d) => ({ ...d, [key]: e.target.value.slice(0, key === "website" ? 200 : 120) }))
@@ -111,6 +114,7 @@ export function BusinessSheet({ user, onClose }: { user: MeUser; onClose: () => 
       title="Edit business details"
       sub="Your organization, as Meta and your customers know it."
       onRequestClose={close}
+      onEnter={save}
       footer={
         <>
           <button type="button" onClick={close} className={sheetCancelBtn}>Cancel</button>
@@ -138,9 +142,12 @@ export function BusinessSheet({ user, onClose }: { user: MeUser; onClose: () => 
           <input value={draft.pin} onChange={set("pin")} autoComplete="postal-code" className={field} />
         </Field>
         <Field label="Country">
-          <input value={draft.country} onChange={set("country")} autoComplete="country-name" className={field} />
+          <input value={draft.country} onChange={set("country")} autoComplete="country-name" list="business-countries" className={field} />
+          <datalist id="business-countries">
+            {COUNTRIES.map((c) => <option key={c.iso} value={c.name} />)}
+          </datalist>
         </Field>
-        <Field label="Time zone" span2 hint="Used for scheduled campaigns and reports.">
+        <Field label="Time zone" span2 hint={detected && draft.zone === detected ? "Detected from your browser. Save to keep it." : "Used for scheduled campaigns and reports."}>
           <select value={draft.zone} onChange={set("zone")} className={field}>
             {draft.zone === "" && <option value="">Choose a time zone</option>}
             {zoneList(start.zone).map((zone) => (
