@@ -32,8 +32,6 @@ async def create(*emails: str) -> list[str]:
                 address={"country": "IN", "postal_code": "560038", "address_line_1": "42 2nd Cross"},
                 email=address,
                 password=hash_password(PASSWORD),
-                email_verified=True,
-                phone_verified=True,
             )
             session.add(user)
             await session.commit()

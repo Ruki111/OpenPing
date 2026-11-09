@@ -7,7 +7,8 @@ _DEFAULT_JWT_SECRET = "change-me"
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8")
+    # ignore: an upgraded install's .env may still set retired keys (SMTP_*, EMAIL_VERIFICATION_REQUIRED).
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
     app_env: Literal["development", "production"] = "development"
     database_url: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/openping"
@@ -24,17 +25,8 @@ class Settings(BaseSettings):
     cookie_samesite: Literal["lax", "none", "strict"] | None = None
     cors_origins: str = ""
 
-    # Email verification (magic link). Required in production, skipped in
-    # development unless set explicitly.
-    email_verification_required: bool | None = None
-    # Where the magic link points: the frontend's public origin.
+    # The frontend's public origin: the inbox WebSocket accepts connections from it.
     frontend_url: str = "http://localhost:3000"
-    smtp_host: str = ""
-    smtp_port: int = 587
-    smtp_username: str = ""
-    smtp_password: str = ""
-    smtp_from: str = ""
-    smtp_starttls: bool = True
     # Public origin of this API, used to show the webhook URL during
     # onboarding. Falls back to the request's own base URL.
     public_api_url: str = ""
@@ -110,23 +102,6 @@ class Settings(BaseSettings):
                 "repository can mint a session for any user."
             )
         return self
-
-    @model_validator(mode="after")
-    def validate_email_settings(self) -> "Settings":
-        if self.resolved_email_verification_required and not (
-            self.smtp_host and self.smtp_from
-        ):
-            raise ValueError(
-                "Email verification is on, so SMTP_HOST and SMTP_FROM must be "
-                "set — otherwise no one can verify their address and sign in."
-            )
-        return self
-
-    @property
-    def resolved_email_verification_required(self) -> bool:
-        if self.email_verification_required is not None:
-            return self.email_verification_required
-        return self.app_env == "production"
 
     @property
     def resolved_cookie_secure(self) -> bool:
