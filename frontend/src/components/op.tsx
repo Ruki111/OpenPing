@@ -210,7 +210,7 @@ export function Skeleton({ className = "", size }: { className?: string; size?: 
 /** `n` list rows of avatar, title and subtitle, the shape most dashboard lists take. */
 export function SkeletonRows({ n = 3, avatar = 38 }: { n?: number; avatar?: number }) {
   return (
-    <div role="status" aria-label="Loading" className="flex flex-col">
+    <div role="status" aria-label="Loading" className="flex w-full flex-col">
       {Array.from({ length: n }, (_, i) => (
         <div key={i} className="flex items-center gap-3 py-2.5">
           <Skeleton className="flex-none rounded-full" size={avatar} />
