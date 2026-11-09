@@ -59,18 +59,15 @@ class AuthenticationMiddleware(BaseHTTPMiddleware):
             )
 
         async with AsyncSession(engine) as session:
-            # A cookie from before sessions were tracked has none; it dies with its hour.
-            signed_in = None
-            if session_id is not None:
-                sessions = SessionRepository(session)
-                signed_in = await sessions.get(session_id, user_id)
-                now = datetime.now(timezone.utc)
-                if signed_in is not None and now - signed_in.last_seen_at > _TOUCH_AFTER:
-                    await sessions.touch(session_id, now)
+            sessions = SessionRepository(session)
+            signed_in = await sessions.get(session_id, user_id)
+            now = datetime.now(timezone.utc)
+            if signed_in is not None and now - signed_in.last_seen_at > _TOUCH_AFTER:
+                await sessions.touch(session_id, now)
             # After the touch: its commit would expire a user loaded before it.
             user = await UserRepository(session).get(user_id)
 
-        if user is None or (session_id is not None and signed_in is None):
+        if user is None or signed_in is None:
             return JSONResponse(
                 status_code=401, content={"detail": "Not authenticated"}
             )

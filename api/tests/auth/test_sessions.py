@@ -11,9 +11,11 @@ Skips with exit 0 only if the database is unreachable.
 
 import asyncio
 import sys
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import httpx
+import jwt
 from sqlalchemy import text as sql_text
 
 from app.utils.devices import describe_device
@@ -111,10 +113,11 @@ async def checks(transport, fail) -> None:
         fail("signing out everywhere else must not touch another account")
 
     user_id = (await mac.get("/auth/me")).json()["id"]
-    legacy = httpx.AsyncClient(transport=transport, base_url="http://tests")
-    legacy.cookies.set(settings.jwt_cookie_name, create_access_token(user_id))
-    if (await legacy.get("/auth/me")).status_code != 200:
-        fail("a cookie from before sessions were tracked should still work until it expires")
+    sessionless = httpx.AsyncClient(transport=transport, base_url="http://tests")
+    sessionless.cookies.set(settings.jwt_cookie_name, jwt.encode({"sub": user_id, "exp": datetime.now(UTC) + timedelta(hours=1)},
+                                                                 settings.jwt_secret_key, algorithm=settings.jwt_algorithm))
+    if (await sessionless.get("/auth/me")).status_code != 401:
+        fail("a cookie naming no session could never be signed out, so it must be refused")
     forged = httpx.AsyncClient(transport=transport, base_url="http://tests")
     forged.cookies.set(settings.jwt_cookie_name, create_access_token(user_id, str(uuid4())))
     if (await forged.get("/auth/me")).status_code != 401:

@@ -486,7 +486,7 @@ async def authorized_scope(token):
     async with AsyncSession(engine) as session:
         if not await UserRepository(session).get(user_id):
             raise InvalidTokenError("Account no longer exists")
-        if session_id is not None and not await SessionRepository(session).get(session_id, user_id):
+        if not await SessionRepository(session).get(session_id, user_id):
             raise InvalidTokenError("Signed out")
         waba, number, _ = await active_scope(session)
         if not waba or not number:

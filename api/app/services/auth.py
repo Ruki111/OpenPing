@@ -98,7 +98,7 @@ class AuthService:
         return await self.users.save(user)
 
     async def change_password(
-        self, user_id: str, current_password: str, new_password: str, keep_session: str | None
+        self, user_id: str, current_password: str, new_password: str, keep_session: str
     ) -> User:
         user = await self.users.get(user_id)
         assert user is not None

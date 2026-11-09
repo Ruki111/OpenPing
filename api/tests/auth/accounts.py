@@ -7,8 +7,9 @@ from uuid import uuid4
 from sqlalchemy import text as sql_text
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from app.core.security import hash_password
+from app.core.security import create_access_token, hash_password
 from app.models.users import User
+from app.repositories.sessions import SessionRepository
 
 RUN = uuid4().hex[:8]
 PASSWORD = secrets.token_urlsafe(24)
@@ -38,6 +39,15 @@ async def create(*emails: str) -> list[str]:
             await session.refresh(user)
             ids.append(user.id)
     return ids
+
+
+async def login_cookie(user_id: str) -> str:
+    """A cookie for a device signed in to this account, with the session row it names."""
+    from app.core.db import engine
+
+    async with AsyncSession(engine) as session:
+        row = await SessionRepository(session).create(user_id, "Tests", "computer")
+    return create_access_token(user_id, row.id)
 
 
 async def remove(prefix: str) -> None:

@@ -24,7 +24,6 @@ from sqlmodel import SQLModel, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.core import clickhouse
-from app.core.security import create_access_token
 from app.core import queue as send_queue
 from app.core.db import engine, init_db
 from app.core.settings import settings
@@ -36,6 +35,7 @@ from app.models.templates import utcnow
 from app.workers import webhook_worker as ingress
 from app.core import whatsapp_client as whatsapp
 from app.models.whatsapp import WhatsAppConnection
+from tests.auth.accounts import login_cookie
 from tests.broadcasts.test_broadcasts_api import seed, UNLIMITED, use_clickhouse, drop_clickhouse
 
 
@@ -133,7 +133,7 @@ async def run():
              patch.object(send_queue, "publish_replies", new_callable=AsyncMock, return_value=True) as publish_job:
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://tests") as client:
                 check("unauthenticated inbox access is rejected", (await client.get("/inbox/conversations")).status_code == 401)
-                client.cookies.set(settings.jwt_cookie_name, create_access_token(actor))
+                client.cookies.set(settings.jwt_cookie_name, await login_cookie(actor))
                 fixture = message("wamid.signed")
                 check("invalid signature is rejected", (await client.post("/webhooks/whatsapp", json=payload(fixture))).status_code == 401)
                 with patch.object(ingress, "publish", side_effect=RuntimeError("broker down")):
@@ -314,7 +314,7 @@ async def run():
                 check("authenticated private file survives a new storage instance", response.content == pdf and response.headers.get("x-content-type-options") == "nosniff")
                 client.cookies.clear()
                 check("attachment access requires authentication", (await client.get(f"/inbox/media/{aid}")).status_code == 401)
-                client.cookies.set(settings.jwt_cookie_name, create_access_token(actor))
+                client.cookies.set(settings.jwt_cookie_name, await login_cookie(actor))
                 response = await client.post("/inbox/media?kind=image", files={"file": ("fake.png", pdf, "image/png")})
                 check("attachment MIME spoofing is rejected", response.status_code == 422)
                 def png(depth, color):  # signature + IHDR header is all the check reads
@@ -569,11 +569,11 @@ async def run():
                     other = User(**{**original.model_dump(exclude={"id"}), "email": "other-inbox-agent@tests.local"})
                     session.add(other); await session.commit()
                     other_actor = other.id
-                client.cookies.set(settings.jwt_cookie_name, create_access_token(other_actor))
+                client.cookies.set(settings.jwt_cookie_name, await login_cookie(other_actor))
                 page = (await client.get(f"/inbox/conversations/{cid}/messages")).json()
                 quoted = next(m for m in page["messages"] if m["wamid"] == "wamid.legacy-reply")
                 check("shared agents cannot see another actor's private campaign metadata", "Private legacy campaign" not in quoted["quote"]["text"] and "Diwali" not in quoted["quote"]["text"])
-                client.cookies.set(settings.jwt_cookie_name, create_access_token(actor))
+                client.cookies.set(settings.jwt_cookie_name, await login_cookie(actor))
                 # Expiry keeps message/key tombstones, so replay cannot resurrect content.
                 async with AsyncSession(engine) as session:
                     expiring = (await session.exec(select(MessageKey).where(MessageKey.wamid == "wamid.signed"))).one()
