@@ -157,6 +157,10 @@ async def checks(transport, fail) -> None:
     await _redis().delete(_attempts_key(OTHER))
     if (await attempt(accounts.PASSWORD)).status_code != 200:
         fail("the lock should lift once the minute is up")
+    burst = await asyncio.gather(*(attempt("wrong") for _ in range(20)))
+    if sum(r.status_code == 401 for r in burst) > 5 or sum(r.status_code == 429 for r in burst) < 15:
+        fail(f"parallel guesses should still stop at five: {sorted(r.status_code for r in burst)}")
+    await _redis().delete(_attempts_key(OTHER))
 
     # Production cookies are SameSite=None: another site's form posts with them, so Origin decides.
     hostile = {"Origin": "https://attacker.test"}

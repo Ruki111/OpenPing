@@ -69,13 +69,16 @@ class AuthService:
         return user
 
     async def login(self, email: str, password: str, user_agent: str | None) -> tuple[User, str]:
+        # Count before checking, so parallel guesses can't all slip under the limit. The window
+        # starts at the first guess and isn't extended by later ones.
         attempts = _attempts_key(email)
         try:
-            locked = int(await _redis().get(attempts) or 0) >= _LOGIN_ATTEMPTS
+            async with _redis().pipeline(transaction=True) as pipe:
+                count, _ = await pipe.incr(attempts).expire(attempts, _LOGIN_WINDOW_SECONDS, nx=True).execute()
         except RedisError:
             logger.warning("Redis unavailable; login attempts are not being counted")
-            locked = False
-        if locked:
+            count = 0
+        if count > _LOGIN_ATTEMPTS:
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                 detail="Too many attempts. Wait a minute and try again.",
@@ -84,9 +87,6 @@ class AuthService:
         # Hash either way: a quick refusal would tell the caller which emails have accounts.
         hashed = user.password if user else _NO_ACCOUNT
         if not await run_in_threadpool(verify_password, password, hashed) or not user:
-            with suppress(RedisError):
-                async with _redis().pipeline(transaction=True) as pipe:
-                    await pipe.incr(attempts).expire(attempts, _LOGIN_WINDOW_SECONDS).execute()
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid email or password",
