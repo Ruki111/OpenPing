@@ -12,11 +12,7 @@ export type MeUser = {
   address?: { address_line_1?: string; city?: string; state?: string; postal_code?: string; country?: string }
   timezone?: string | null
   phone?: { country_code: string; number: string }
-  email_verified?: boolean
-  phone_verified?: boolean
-  pending_email?: string | null
   password_changed_at?: string | null
-  email_change_needs_confirmation?: boolean
   created_at?: string
 }
 

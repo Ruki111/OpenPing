@@ -23,7 +23,7 @@ from app.routers.broadcasts import router as broadcasts_router
 def config(**values) -> Settings:
     defaults = dict(
         app_env="development", jwt_secret_key="test-secret-for-configuration-only",
-        email_verification_required=False, meta_credentials_source="auto",
+        meta_credentials_source="auto",
         meta_access_token="", meta_waba_id="", meta_phone_number_id="",
         meta_app_secret="", meta_webhook_verify_token="",
     )

@@ -18,8 +18,8 @@ signed webhooks.
   shared attachments, scheduling, pause/resume, and delivery reports.
 - **Consent handling:** apply phone-number opt-outs from STOP replies or
   manual changes in the contact list.
-- **Authentication:** cookie-based sessions for the workspace admin, and optional
-  email verification, enabled by default in production.
+- **Authentication:** cookie-based sessions for the workspace admin. A
+  self-hosted install needs no email or phone verification, so no SMTP server.
 
 ## Stack
 
@@ -124,13 +124,12 @@ The full development template is [api/.env.example](api/.env.example).
 | --- | --- |
 | `META_CREDENTIALS_SOURCE` | Choose `auto`, `database`, or `environment` credentials |
 | `PUBLIC_API_URL` | Public API origin displayed during webhook onboarding |
-| `FRONTEND_URL` | Frontend origin used in email verification links |
+| `FRONTEND_URL` | Frontend origin; the inbox WebSocket accepts connections from it |
 | `DEFAULT_COUNTRY_CODE` | Prefix for imported local numbers; defaults to `91` |
 | `BROADCAST_RATE_LIMIT` | Lower the sending rate; `0` follows the provider limit |
 | `BROADCAST_CONCURRENCY` | Cap in-flight sends; `0` selects automatically |
 | `INBOX_REPLIES_ENABLED` | Enable outbound inbox replies; defaults to `false` |
 | `INBOX_MEDIA_ENABLED` | Enable inbox media; defaults to `false` |
-| `EMAIL_VERIFICATION_REQUIRED` | Override email verification; requires SMTP when enabled |
 | `DISCORD_TOKEN` | Turn on the Discord bot; empty keeps it off |
 
 Compose supplies container-network URLs for PostgreSQL, RabbitMQ, ClickHouse,

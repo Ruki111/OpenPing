@@ -4,6 +4,8 @@ from pydantic import PositiveInt, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 _DEFAULT_JWT_SECRET = "change-me"
+# Settings removed with email verification.
+_RETIRED = {"email_verification_required", "smtp_host", "smtp_port", "smtp_username", "smtp_password", "smtp_from", "smtp_starttls"}
 
 
 class Settings(BaseSettings):
@@ -24,17 +26,8 @@ class Settings(BaseSettings):
     cookie_samesite: Literal["lax", "none", "strict"] | None = None
     cors_origins: str = ""
 
-    # Email verification (magic link). Required in production, skipped in
-    # development unless set explicitly.
-    email_verification_required: bool | None = None
-    # Where the magic link points: the frontend's public origin.
+    # The frontend's public origin: the inbox WebSocket accepts connections from it.
     frontend_url: str = "http://localhost:3000"
-    smtp_host: str = ""
-    smtp_port: int = 587
-    smtp_username: str = ""
-    smtp_password: str = ""
-    smtp_from: str = ""
-    smtp_starttls: bool = True
     # Public origin of this API, used to show the webhook URL during
     # onboarding. Falls back to the request's own base URL.
     public_api_url: str = ""
@@ -102,6 +95,12 @@ class Settings(BaseSettings):
             raise ValueError("SameSite=None requires Secure cookies (HTTPS)")
         return self
 
+    @model_validator(mode="before")
+    @classmethod
+    def drop_retired_keys(cls, data):
+        """An upgraded install's .env may still set these; any other unknown key still stops startup."""
+        return {k: v for k, v in data.items() if k.lower() not in _RETIRED} if isinstance(data, dict) else data
+
     @model_validator(mode="after")
     def validate_production_secrets(self) -> "Settings":
         if self.app_env == "production" and self.jwt_secret_key == _DEFAULT_JWT_SECRET:
@@ -110,23 +109,6 @@ class Settings(BaseSettings):
                 "repository can mint a session for any user."
             )
         return self
-
-    @model_validator(mode="after")
-    def validate_email_settings(self) -> "Settings":
-        if self.resolved_email_verification_required and not (
-            self.smtp_host and self.smtp_from
-        ):
-            raise ValueError(
-                "Email verification is on, so SMTP_HOST and SMTP_FROM must be "
-                "set — otherwise no one can verify their address and sign in."
-            )
-        return self
-
-    @property
-    def resolved_email_verification_required(self) -> bool:
-        if self.email_verification_required is not None:
-            return self.email_verification_required
-        return self.app_env == "production"
 
     @property
     def resolved_cookie_secure(self) -> bool:
@@ -160,3 +142,24 @@ class Settings(BaseSettings):
 
 
 settings = Settings()
+
+
+if __name__ == "__main__":
+    import tempfile
+
+    from pydantic import ValidationError
+
+    def load(text: str) -> Settings:
+        with tempfile.NamedTemporaryFile("w", suffix=".env") as env:
+            env.write(text)
+            env.flush()
+            return Settings(_env_file=env.name)
+
+    load("SMTP_HOST=mail\nsmtp_port=25\nEMAIL_VERIFICATION_REQUIRED=true\n")
+    try:
+        load("APP_ENVIRONMENT=production\n")
+    except ValidationError:
+        pass
+    else:
+        raise AssertionError("a misspelled key must still stop startup")
+    print("settings: retired keys are skipped, unknown ones still fail")

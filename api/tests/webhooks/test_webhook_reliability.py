@@ -37,7 +37,6 @@ async def run(report: Path | None = None) -> int:
     settings.meta_phone_number_id = f"phone-reliability-{RUN}"
     settings.meta_app_secret = "reliability-test-secret"
     settings.meta_webhook_verify_token = "reliability-verify-token"
-    settings.email_verification_required = False
     settings.meta_use_mm_lite = False
 
     from app import main

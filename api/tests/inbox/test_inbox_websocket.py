@@ -14,7 +14,7 @@ import uvicorn
 from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed, InvalidStatus
 
-from app.core.security import create_access_token, create_email_verification_token
+from app.core.security import create_access_token
 from app.core.db import engine, init_db
 from app.core.settings import settings
 from app.workers import inbox_realtime as realtime
@@ -65,7 +65,7 @@ async def run():
     async with AsyncSession(engine, expire_on_commit=False) as session:
         user = User(first_name="WebSocket", last_name="Test", phone={"country_code": "91", "number": "9876543210"},
                     org_name="Tests", address={"country": "IN", "postal_code": "000000", "city": "Test"},
-                    email="ws@example.test", password="unused", email_verified=True)
+                    email="ws@example.test", password="unused")
         session.add(user)
         await session.flush()
         actor = user.id
@@ -116,7 +116,9 @@ async def run():
         await rejected(token, "https://[bad")
         expired = jwt.encode({"sub": str(actor), "exp": utcnow() - timedelta(seconds=1)}, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
         await rejected(expired)
-        await rejected(create_email_verification_token(actor, "ws@example.test"))
+        magic = jwt.encode({"sub": str(actor), "purpose": "verify_email", "exp": utcnow() + timedelta(hours=1)},
+                           settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
+        await rejected(magic)
         check("missing/invalid/expired/magic-link cookies and hostile origins rejected")
 
         short_token = jwt.encode({"sub": str(actor), "exp": utcnow() + timedelta(seconds=1)}, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)

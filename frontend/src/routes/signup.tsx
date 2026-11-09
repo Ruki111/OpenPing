@@ -33,7 +33,6 @@ function SignupPage() {
   });
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
-  const [verifyEmail, setVerifyEmail] = useState(false);
 
   const set = (key: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) =>
     setForm((prev) => ({ ...prev, [key]: e.target.value }));
@@ -100,13 +99,6 @@ function SignupPage() {
         return;
       }
 
-      // Production signup creates no session until the email magic link is opened.
-      const signup = await signupRes.json().catch(() => ({}));
-      if (signup.verification_required) {
-        setVerifyEmail(true);
-        return;
-      }
-
       // Signup sets no cookie; log in to establish the session.
       const loginRes = await fetch(`${API}/auth/login`, {
         method: "POST",
@@ -124,19 +116,6 @@ function SignupPage() {
     } finally {
       setLoading(false);
     }
-  }
-
-  if (verifyEmail) {
-    return (
-      <AuthLayout
-        title="Check your email"
-        subtitle={<>We sent a verification link to <b className="font-semibold text-[var(--op-ink)]">{form.email}</b>. Open it to finish creating your account. The link expires in one hour.</>}
-      >
-        <Link to="/login" className={authLink}>
-          Back to sign in
-        </Link>
-      </AuthLayout>
-    );
   }
 
   return (

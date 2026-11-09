@@ -4,11 +4,9 @@ from jwt import InvalidTokenError
 from app.schemas.auth import (
     ChangePasswordRequest,
     LoginRequest,
-    ResendVerificationRequest,
     SignupRequest,
     UpdateBusinessRequest,
     UpdateProfileRequest,
-    VerifyEmailRequest,
 )
 from app.core.security import decode_access_token
 from app.services.auth import AuthService
@@ -20,27 +18,12 @@ from app.models.users import User
 
 async def admin_signup(request: SignupRequest, service: AuthService) -> dict:
     user = await service.admin_signup(request)
-    return {
-        "message": "Signup successful",
-        "verification_required": not user.email_verified,
-        "user": user.model_dump(exclude={"password"}),
-    }
+    return {"message": "Signup successful", "user": user.model_dump(exclude={"password"})}
 
 
 async def login(request: LoginRequest, http: Request, service: AuthService) -> tuple[dict, str]:
     user, access_token = await service.login(request.email, request.password, http.headers.get("user-agent"))
     return user.model_dump(exclude={"password"}), access_token
-
-
-async def verify_email(request: VerifyEmailRequest, http: Request, service: AuthService) -> tuple[dict, str | None]:
-    user, access_token = await service.verify_email(request.token, http.headers.get("user-agent"))
-    return user.model_dump(exclude={"password"}), access_token
-
-
-async def resend_verification(request: ResendVerificationRequest, service: AuthService) -> dict:
-    await service.resend_verification(request.email)
-    # Same answer whether or not the address exists or is already verified.
-    return {"message": "If that account needs verification, an email is on its way."}
 
 
 def profile(user: User) -> dict:
@@ -55,11 +38,7 @@ def profile(user: User) -> dict:
         "address": user.address,
         "timezone": user.timezone,
         "phone": user.phone,
-        "email_verified": user.email_verified,
-        "phone_verified": user.phone_verified,
-        "pending_email": user.pending_email,
         "password_changed_at": user.password_changed_at,
-        "email_change_needs_confirmation": settings.resolved_email_verification_required,
         "created_at": user.created_at,
     }
 

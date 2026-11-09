@@ -6,11 +6,9 @@ from app.utils.cookies import clear_access_token_cookie, set_access_token_cookie
 from app.schemas.auth import (
     ChangePasswordRequest,
     LoginRequest,
-    ResendVerificationRequest,
     SignupRequest,
     UpdateBusinessRequest,
     UpdateProfileRequest,
-    VerifyEmailRequest,
 )
 from app.services.auth import AuthService, get_auth_service
 from app.services.sessions import SessionService, get_session_service
@@ -33,28 +31,6 @@ async def login(
     user, access_token = await controller.login(request, http, service)
     set_access_token_cookie(response, access_token)
     return {"message": "Login successful", "user": user}
-
-
-@router.post("/verify-email")
-async def verify_email(
-    request: VerifyEmailRequest,
-    http: Request,
-    response: Response,
-    service: AuthService = Depends(get_auth_service),
-):
-    user, access_token = await controller.verify_email(request, http, service)
-    if access_token is None:
-        return {"message": "Email changed", "user": user, "signed_in": False}
-    set_access_token_cookie(response, access_token)
-    return {"message": "Email verified", "user": user, "signed_in": True}
-
-
-@router.post("/resend-verification")
-async def resend_verification(
-    request: ResendVerificationRequest,
-    service: AuthService = Depends(get_auth_service),
-):
-    return await controller.resend_verification(request, service)
 
 
 @router.post("/logout")

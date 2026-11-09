@@ -108,13 +108,7 @@ function Settings() {
             </span>
             <button type="button" onClick={() => setSheet("profile")} className={ghostBtn}>Edit</button>
           </div>
-          <SettingRow
-            icon={ICON.mail}
-            title="Email"
-            value={user.pending_email ?? user.email}
-            badge={user.pending_email ? <Badge tone="warn">Check your inbox</Badge> : user.email_verified ? <Badge tone="ok">Verified</Badge> : undefined}
-            onClick={() => setSheet("profile")}
-          />
+          <SettingRow icon={ICON.mail} title="Email" value={user.email} onClick={() => setSheet("profile")} />
           <SettingRow icon={ICON.phone} title="Phone" value={phoneText(user.phone) || "Not added"} onClick={() => setSheet("profile")} />
           <SettingRow
             icon={ICON.lock}
