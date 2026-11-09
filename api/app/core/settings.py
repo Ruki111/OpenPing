@@ -4,11 +4,12 @@ from pydantic import PositiveInt, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 _DEFAULT_JWT_SECRET = "change-me"
+# Settings removed with email verification.
+_RETIRED = {"email_verification_required", "smtp_host", "smtp_port", "smtp_username", "smtp_password", "smtp_from", "smtp_starttls"}
 
 
 class Settings(BaseSettings):
-    # ignore: an upgraded install's .env may still set retired keys (SMTP_*, EMAIL_VERIFICATION_REQUIRED).
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8")
 
     app_env: Literal["development", "production"] = "development"
     database_url: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/openping"
@@ -94,6 +95,12 @@ class Settings(BaseSettings):
             raise ValueError("SameSite=None requires Secure cookies (HTTPS)")
         return self
 
+    @model_validator(mode="before")
+    @classmethod
+    def drop_retired_keys(cls, data):
+        """An upgraded install's .env may still set these; any other unknown key still stops startup."""
+        return {k: v for k, v in data.items() if k.lower() not in _RETIRED} if isinstance(data, dict) else data
+
     @model_validator(mode="after")
     def validate_production_secrets(self) -> "Settings":
         if self.app_env == "production" and self.jwt_secret_key == _DEFAULT_JWT_SECRET:
@@ -135,3 +142,24 @@ class Settings(BaseSettings):
 
 
 settings = Settings()
+
+
+if __name__ == "__main__":
+    import tempfile
+
+    from pydantic import ValidationError
+
+    def load(text: str) -> Settings:
+        with tempfile.NamedTemporaryFile("w", suffix=".env") as env:
+            env.write(text)
+            env.flush()
+            return Settings(_env_file=env.name)
+
+    load("SMTP_HOST=mail\nsmtp_port=25\nEMAIL_VERIFICATION_REQUIRED=true\n")
+    try:
+        load("APP_ENVIRONMENT=production\n")
+    except ValidationError:
+        pass
+    else:
+        raise AssertionError("a misspelled key must still stop startup")
+    print("settings: retired keys are skipped, unknown ones still fail")
