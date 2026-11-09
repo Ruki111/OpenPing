@@ -157,7 +157,7 @@ function Overview() {
           ) : (
             <>
               <div className="op-display mt-1.5 text-[25px] leading-[1.15] font-semibold tracking-[-0.03em] text-[var(--op-rust-2)]">Nothing scheduled</div>
-              <div className="text-[13px] text-[var(--op-muted)]">{rows ? "Schedule a campaign and it shows up here." : "Loading…"}</div>
+              <div className="text-[13px] text-[var(--op-muted)]">{rows ? "Schedule a campaign and it shows up here." : <Skeleton className="h-3.5 w-56" />}</div>
               <div className="flex-1" />
               <Link to="/dashboard/broadcasts/new" className="flex min-h-12 items-center justify-center rounded-full bg-[#C2410C] text-[15px] font-semibold text-white no-underline">New campaign</Link>
             </>

@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { allTemplates } from "@/lib/all-templates";
 import { API } from "@/lib/api";
 import { formatError } from "@/lib/api-error";
+import { Skeleton } from "@/components/op";
 import { useTemplateBuilder } from "@/stores/template-builder";
 
 import { TemplateForm } from "./-template-form";
@@ -70,7 +71,10 @@ function EditTemplatePage() {
   return (
     <div className="flex flex-1 flex-col gap-4 px-6 pt-[26px] pb-6">
       {loading ? (
-        <p className="m-0 text-sm text-[var(--op-muted)]">Loading…</p>
+        <div role="status" aria-label="Loading" className="grid items-start gap-4 lg:grid-cols-[1fr_340px]">
+          <div className="flex flex-col gap-4">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-40 rounded-[22px]" />)}</div>
+          <Skeleton className="h-[420px] rounded-[22px]" />
+        </div>
       ) : loadError ? (
         <p role="alert" className="m-0 text-sm text-[var(--op-bad)]">{loadError}</p>
       ) : (
