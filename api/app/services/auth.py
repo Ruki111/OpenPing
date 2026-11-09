@@ -12,6 +12,8 @@ from app.repositories.sessions import SessionRepository
 from app.repositories.users import UserRepository
 from app.utils.devices import describe_device
 
+_NO_ACCOUNT = hash_password("no such account")
+
 
 class AuthService:
     def __init__(self, users: UserRepository, sessions: SessionRepository):
@@ -54,7 +56,9 @@ class AuthService:
 
     async def login(self, email: str, password: str, user_agent: str | None) -> tuple[User, str]:
         user = await self.users.get_by_email(email)
-        if not user or not await run_in_threadpool(verify_password, password, user.password):
+        # Hash either way: a quick refusal would tell the caller which emails have accounts.
+        hashed = user.password if user else _NO_ACCOUNT
+        if not await run_in_threadpool(verify_password, password, hashed) or not user:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid email or password",
