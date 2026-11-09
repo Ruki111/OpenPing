@@ -137,6 +137,17 @@ async def checks(transport, fail) -> None:
     if len(await listed(mac)) != 1:
         fail("signing in again should clear out sessions that have expired")
 
+    # Production cookies are SameSite=None: another site's form posts with them, so Origin decides.
+    hostile = {"Origin": "https://attacker.test"}
+    if (await mac.delete("/auth/sessions", headers=hostile)).status_code != 403:
+        fail("a write from another site's page should be refused")
+    if (await mac.get("/auth/sessions", headers=hostile)).status_code != 200:
+        fail("a read from another site is harmless; CORS already hides the response")
+    if (await mac.delete("/auth/sessions", headers={"Origin": "http://tests"})).status_code != 200:
+        fail("a write from our own origin should go through")
+    if (await mac.delete("/auth/sessions", headers={"Origin": settings.frontend_url})).status_code != 200:
+        fail("a write from the frontend's origin should go through")
+
     kept = mac.cookies[settings.jwt_cookie_name]
     out = await mac.post("/auth/logout")
     if out.status_code != 200:

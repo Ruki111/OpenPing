@@ -12,6 +12,7 @@ from app.core.db import engine
 from app.core.settings import settings
 from app.repositories.sessions import SessionRepository
 from app.repositories.users import UserRepository
+from app.utils.origins import allowed_origin
 
 _PUBLIC_PATHS = {
     "/health",
@@ -25,6 +26,8 @@ _PUBLIC_PATHS = {
     "/webhooks/whatsapp",
 }
 
+
+_SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 
 # "Last active" in Settings is only as exact as this, which saves a write on every request.
 _TOUCH_AFTER = timedelta(minutes=5)
@@ -42,6 +45,11 @@ class AuthenticationMiddleware(BaseHTTPMiddleware):
             return JSONResponse(
                 status_code=401, content={"detail": "Not authenticated"}
             )
+
+        # Production cookies are SameSite=None, so a form on another site posts with them. Browsers
+        # always send Origin on cross-site requests; anything without one isn't a browser.
+        if request.method not in _SAFE_METHODS and "origin" in request.headers and not allowed_origin(request):
+            return JSONResponse(status_code=403, content={"detail": "Cross-site request refused"})
 
         try:
             user_id, session_id = decode_access_token(token)
