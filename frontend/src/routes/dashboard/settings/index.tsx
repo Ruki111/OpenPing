@@ -2,7 +2,7 @@ import { Link, createFileRoute, useNavigate, useRouteContext, useRouterState } f
 import { useEffect, useState } from "react"
 
 import { API } from "@/lib/api"
-import { Avatar, PageHeader, Skeleton, confirmAction, primaryBtn } from "@/components/op"
+import { Avatar, PageHeader, Skeleton, primaryBtn } from "@/components/op"
 
 import { Badge, ICON, Icon, Panel, PanelHead, SettingRow, ghostBtn } from "./-parts"
 import { DevicesSheet, devicesText, type Device } from "./-devices-sheet"
@@ -37,18 +37,20 @@ function Settings() {
   const [conn, setConn] = useState<Connection | null>(null)
   const [room, setRoom] = useState<Allowance | null>(null)
   const [devices, setDevices] = useState<Device[] | null>(null)
+  // A check that errored must not look like one still running.
+  const [failed, setFailed] = useState(false)
 
   const loadConnection = () =>
     fetch(`${API}/whatsapp/connection`, { credentials: "include" })
       .then((r) => (r.ok ? r.json() : null))
-      .then((c) => c && setConn(c))
-      .catch(() => {})
+      .then((c) => (c ? setConn(c) : setFailed(true)))
+      .catch(() => setFailed(true))
 
   const loadDevices = () =>
     fetch(`${API}/auth/sessions`, { credentials: "include" })
       .then((r) => (r.ok ? r.json() : null))
-      .then((d) => d && setDevices(d.sessions))
-      .catch(() => {})
+      .then((d) => (d ? setDevices(d.sessions) : setFailed(true)))
+      .catch(() => setFailed(true))
 
   useEffect(() => {
     loadConnection()
@@ -65,6 +67,10 @@ function Settings() {
     if (linked) setSheet(linked as Sheet)
   }
   // Dropping the hash on close lets the same link open the sheet again.
+  // The sheet needs a connection to show; without one the fix is to connect.
+  useEffect(() => {
+    if (hash === "whatsapp" && conn && !conn.connected) navigate({ to: "/onboarding" })
+  }, [hash, conn, navigate])
   const close = () => {
     setSheet(null)
     if (hash) navigate({ to: "/dashboard/settings", hash: "", replace: true })
@@ -74,11 +80,10 @@ function Settings() {
   const org = user.org_name || "your business"
   const problem = problemOf(conn)
   const expired = !!problem && /expired/i.test(problem)
-  const note = !conn ? "Checking…" : problem ? (expired ? "Access token expired" : problem) : "Ready to send"
+  const note = !conn ? (failed ? "Couldn’t check" : "Checking…") : problem ? (expired ? "Access token expired" : problem) : "Ready to send"
   const capped = !!room?.known && !room.unlimited && !!room.limit
 
   async function logout() {
-    if (!(await confirmAction("Log out of this device?", "You’ll need your email and password to sign in again.", "Log out"))) return
     try {
       await fetch(`${API}/auth/logout`, { method: "POST", credentials: "include" })
     } finally {
@@ -120,7 +125,7 @@ function Settings() {
           <SettingRow
             icon={ICON.devices}
             title="Signed in on"
-            value={devices ? `${devicesText(Math.max(devices.length, 1))} · including this one` : "Checking…"}
+            value={devices ? `${devicesText(Math.max(devices.length, 1))} · including this one` : failed ? "Couldn’t check" : "Checking…"}
             action={devices && devices.length > 1 ? "Manage" : undefined}
             onClick={() => setSheet("devices")}
           />
@@ -139,7 +144,7 @@ function Settings() {
               </Link>
             )}
           </div>
-          <div className="op-display text-[50px] leading-none font-semibold tracking-[-0.04em]">{!conn ? <Skeleton className="my-[5px] h-10 w-24 bg-white/20!" /> : problem ? (expired ? "Expired" : "Off") : "Live"}</div>
+          <div className="op-display text-[50px] leading-none font-semibold tracking-[-0.04em]">{!conn ? (failed ? "–" : <Skeleton className="my-[5px] h-10 w-24 bg-white/20!" />) : problem ? (expired ? "Expired" : "Off") : "Live"}</div>
           <div className="flex items-center gap-2 text-[13px] text-[#FFE6D5]">
             {conn?.connected && <span className="rounded-md border border-[rgba(255,230,213,0.6)] px-[5px] py-px text-[11px] font-bold">{problem ? "0/1" : "1/1"}</span>}
             {note}
@@ -184,7 +189,7 @@ function Settings() {
               stack
               icon={ICON.wa}
               title="WhatsApp account"
-              value={!conn ? "Checking…" : conn.connected ? [conn.display_phone_number, conn.verified_name].filter(Boolean).join(" · ") || "Connected" : "Not connected"}
+              value={!conn ? (failed ? "Couldn’t check" : "Checking…") : conn.connected ? [conn.display_phone_number, conn.verified_name].filter(Boolean).join(" · ") || "Connected" : "Not connected"}
               badge={problem && conn?.connected ? <Badge tone="warn">{expired ? "Token expired" : "Needs fixing"}</Badge> : undefined}
               action={conn && !conn.connected ? "Connect" : undefined}
               onClick={() => (conn?.connected ? setSheet("whatsapp") : navigate({ to: "/onboarding" }))}
