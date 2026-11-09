@@ -2,7 +2,7 @@ import { Link, createFileRoute, useNavigate, useRouteContext, useRouterState } f
 import { useEffect, useState } from "react"
 
 import { API } from "@/lib/api"
-import { Avatar, PageHeader, confirmAction, primaryBtn } from "@/components/op"
+import { Avatar, PageHeader, Skeleton, confirmAction, primaryBtn } from "@/components/op"
 
 import { Badge, ICON, Icon, Panel, PanelHead, SettingRow, ghostBtn } from "./-parts"
 import { DevicesSheet, devicesText, type Device } from "./-devices-sheet"
@@ -139,7 +139,7 @@ function Settings() {
               </Link>
             )}
           </div>
-          <div className="op-display text-[50px] leading-none font-semibold tracking-[-0.04em]">{!conn ? "–" : problem ? (expired ? "Expired" : "Off") : "Live"}</div>
+          <div className="op-display text-[50px] leading-none font-semibold tracking-[-0.04em]">{!conn ? <Skeleton className="my-[5px] h-10 w-24 bg-white/20!" /> : problem ? (expired ? "Expired" : "Off") : "Live"}</div>
           <div className="flex items-center gap-2 text-[13px] text-[#FFE6D5]">
             {conn?.connected && <span className="rounded-md border border-[rgba(255,230,213,0.6)] px-[5px] py-px text-[11px] font-bold">{problem ? "0/1" : "1/1"}</span>}
             {note}

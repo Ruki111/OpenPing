@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { API } from "@/lib/api";
 import { formatError } from "@/lib/api-error";
 import { TEMPLATES_CHANGED } from "@/lib/inbox-live";
-import { Arrow, Pager, PageHeader, PlusDisc, card, confirmAction, outlineBtn, primaryBtn, usePage } from "@/components/op";
+import { Arrow, Pager, PageHeader, PlusDisc, Skeleton, SkeletonRows, card, confirmAction, outlineBtn, primaryBtn, usePage } from "@/components/op";
 import { allTemplates } from "@/lib/all-templates";
 import { TemplatePreview } from "@/components/template-preview";
 
@@ -153,7 +153,7 @@ function TemplatesPage() {
   }
 
   const count = (g: Group) => templates.filter((t) => GROUPS[g].match(t.status)).length;
-  const n = (g: Group) => (loading ? "–" : count(g).toLocaleString());
+  const n = (g: Group) => (loading ? <Skeleton className="my-[5px] h-10 w-24" /> : count(g).toLocaleString());
   const waiting = count("review");
   const attention = templates.filter((t) => GROUPS.attention.match(t.status));
   const allCategories = useMemo(() => [...new Set(templates.map((t) => t.category))].sort(), [templates]);
@@ -225,7 +225,7 @@ function TemplatesPage() {
 
         <Stat
           label="All templates"
-          value={loading ? "–" : templates.length.toLocaleString()}
+          value={loading ? <Skeleton className="my-[5px] h-10 w-24" /> : templates.length.toLocaleString()}
           chip="✓"
           note={syncedAt ? `Synced with Meta ${ago(new Date(syncedAt).toISOString())}` : "Synced with Meta"}
           aria="Show all templates"
@@ -334,7 +334,7 @@ function TemplatesPage() {
             {!shown.length && (
               <div className="flex flex-col items-center gap-2 px-[18px] py-7 text-center">
                 {loading ? (
-                  <span className="text-[13px] text-[var(--op-muted)]">Loading…</span>
+                  <SkeletonRows n={5} avatar={40} />
                 ) : loadError ? (
                   <span className="text-[13px] text-[var(--op-bad)]">{loadError}</span>
                 ) : templates.length ? (
@@ -398,7 +398,7 @@ function TemplatesPage() {
   );
 }
 
-function Stat({ label, value, chip, note, aria, onGo, bad = false }: { label: string; value: string; chip: string; note: string; aria: string; onGo: () => void; bad?: boolean }) {
+function Stat({ label, value, chip, note, aria, onGo, bad = false }: { label: string; value: React.ReactNode; chip: string; note: string; aria: string; onGo: () => void; bad?: boolean }) {
   return (
     <div className={`flex flex-col gap-3 rounded-[22px] border bg-[var(--op-card)] px-5 pt-5 pb-[18px] ${bad ? "border-[var(--op-bad-line)]" : "border-[var(--op-line)]"}`}>
       <div className="flex items-center justify-between">

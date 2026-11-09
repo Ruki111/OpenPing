@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { API } from "@/lib/api";
 import { formatError } from "@/lib/api-error";
 import { totals } from "@/lib/overview-stats";
-import { Pager, PageHeader, PlusDisc, card, outlineBtn, primaryBtn, usePage } from "@/components/op";
+import { Pager, PageHeader, PlusDisc, Skeleton, SkeletonRows, card, outlineBtn, primaryBtn, usePage } from "@/components/op";
 import {
   BROADCAST_STATUS_STYLES,
   broadcastStatusLabel,
@@ -109,7 +109,7 @@ function BroadcastsPage() {
   // A poll can shrink the filtered list under the page being read.
   const page = Math.min(wanted, Math.max(0, Math.ceil(shown.length / PAGE) - 1));
   const visible = shown.slice(page * PAGE, (page + 1) * PAGE);
-  const fmt = (n: number) => (loading ? "–" : n.toLocaleString());
+  const fmt = (n: number) => (loading ? <Skeleton className="my-1 h-8 w-20" /> : n.toLocaleString());
 
   return (
     <div className="flex flex-1 flex-col gap-4 px-6 pt-[26px] pb-6">
@@ -131,8 +131,8 @@ function BroadcastsPage() {
           <span className="text-[13px] text-[var(--op-peach)]">{total > LIMIT ? `Showing the latest ${LIMIT}` : "All time"}</span>
         </div>
         {[
-          { label: "Messages sent", value: fmt(t.sent), note: `${fmt(t.failed)} failed` },
-          { label: "Read rate", value: loading || readRate === null ? "–" : `${readRate}%`, note: `${fmt(t.read)} read` },
+          { label: "Messages sent", value: fmt(t.sent), note: loading ? "" : `${t.failed.toLocaleString()} failed` },
+          { label: "Read rate", value: loading ? fmt(0) : readRate === null ? "–" : `${readRate}%`, note: loading ? "" : `${t.read.toLocaleString()} read` },
           { label: "Scheduled", value: fmt(broadcasts.filter(VIEWS.scheduled.match).length), note: "Waiting for their send time" },
         ].map((s) => (
           <div key={s.label} className={`${card} flex flex-col gap-2 px-5 py-[18px]`}>
@@ -224,12 +224,15 @@ function BroadcastsPage() {
                   </td>
                 </tr>
               ))}
-              {!shown.length && (
+              {!shown.length && loading && (
+                <tr>
+                  <td colSpan={6} className="px-[18px]"><SkeletonRows n={5} avatar={30} /></td>
+                </tr>
+              )}
+              {!shown.length && !loading && (
                 <tr>
                   <td colSpan={6} className="px-6 py-12 text-center text-[var(--op-muted)]">
-                    {loading ? (
-                      "Loading…"
-                    ) : loadError ? (
+                    {loadError ? (
                       <span className="text-destructive">{loadError}</span>
                     ) : broadcasts.length ? (
                       "No campaigns match this filter."

@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { API } from "@/lib/api";
 import { formatError } from "@/lib/api-error";
 import { toast } from "sonner";
-import { PageHeader, PlusDisc, Soon, card, outlineBtn, primaryBtn } from "@/components/op";
+import { PageHeader, PlusDisc, Skeleton, SkeletonRows, Soon, card, outlineBtn, primaryBtn } from "@/components/op";
 import { CountryPicker } from "@/components/country-picker";
 import { COUNTRIES } from "@/lib/countries";
 import { ContactsTable } from "./-contacts-table";
@@ -69,7 +69,7 @@ function ContactsPage() {
       <section aria-label="Key numbers" className="grid grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-3.5">
         <div className="op-flame flex flex-col gap-3 rounded-[22px] px-5 pt-5 pb-[18px]">
           <span className="text-base font-semibold">All contacts</span>
-          <div className="op-display text-[50px] leading-none font-semibold tracking-[-0.04em]">{total === null ? "–" : total.toLocaleString()}</div>
+          <div className="op-display text-[50px] leading-none font-semibold tracking-[-0.04em]">{total === null ? <Skeleton className="my-[5px] h-10 w-24" /> : total.toLocaleString()}</div>
           <div className="text-[13px] text-[var(--op-peach)]">Shared across your team</div>
         </div>
         {[
@@ -193,7 +193,7 @@ function RecentImports({ refreshKey, onImport }: { refreshKey: number; onImport:
         <button type="button" onClick={onImport} className="cursor-pointer border-0 bg-transparent p-0 text-xs font-semibold text-[#C2410C] hover:underline">Import CSV</button>
       </div>
       {uploads === null ? (
-        <p className="m-0 text-[13px] text-[var(--op-muted)]">Loading…</p>
+        <SkeletonRows n={3} avatar={36} />
       ) : uploads.length ? (
         <ul className="m-0 flex list-none flex-col p-0">
           {uploads.map((u) => (
