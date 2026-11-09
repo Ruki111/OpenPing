@@ -4,7 +4,7 @@ import { toast } from "sonner";
 
 import { API } from "@/lib/api";
 import { formatError } from "@/lib/api-error";
-import { Chip, Avatar, card, confirmAction, Pager } from "@/components/op";
+import { Chip, Avatar, SkeletonRows, card, confirmAction, Pager } from "@/components/op";
 
 type Contact = {
   id: string;
@@ -237,10 +237,15 @@ export function ContactsTable({ refreshKey, initialSearch = "" }: { refreshKey?:
                 </td>
               </tr>
             ))}
-            {!data.length && (
+            {!data.length && loading && (
+              <tr>
+                <td colSpan={6} className="px-[18px]"><SkeletonRows n={5} /></td>
+              </tr>
+            )}
+            {!data.length && !loading && (
               <tr>
                 <td colSpan={6} className="h-24 text-center text-[var(--op-muted)]">
-                  {loading ? "Loading…" : debouncedSearch ? "No contacts match that search." : "No contacts yet. Add one or import a CSV."}
+                  {debouncedSearch ? "No contacts match that search." : "No contacts yet. Add one or import a CSV."}
                 </td>
               </tr>
             )}

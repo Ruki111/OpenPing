@@ -201,3 +201,25 @@ export function confirmAction(title: string, body: string, action: string, optio
     dialog.showModal()
   })
 }
+
+// Loading placeholders that hold the shape of what is coming, instead of "Loading…" text.
+export function Skeleton({ className = "", size }: { className?: string; size?: number }) {
+  return <span aria-hidden="true" className={`block animate-pulse rounded-lg bg-[var(--op-chip)] ${className}`} style={size ? { width: size, height: size } : undefined} />
+}
+
+/** `n` list rows of avatar, title and subtitle, the shape most dashboard lists take. */
+export function SkeletonRows({ n = 3, avatar = 38 }: { n?: number; avatar?: number }) {
+  return (
+    <div role="status" aria-label="Loading" className="flex w-full flex-col">
+      {Array.from({ length: n }, (_, i) => (
+        <div key={i} className="flex items-center gap-3 py-2.5">
+          <Skeleton className="flex-none rounded-full" size={avatar} />
+          <span className="flex min-w-0 flex-1 flex-col gap-1.5">
+            <Skeleton className="h-3.5 w-[45%]" />
+            <Skeleton className="h-3 w-[70%]" />
+          </span>
+        </div>
+      ))}
+    </div>
+  )
+}

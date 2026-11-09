@@ -143,10 +143,12 @@ export function SheetSave({ enabled, busy, children, onClick }: { enabled: boole
 // ours to treat as "outside" and must not close the sheet.
 const inConfirm = (e: Event) => (e.target as HTMLElement | null)?.closest?.("dialog") != null
 
-export function Sheet({ title, sub, onRequestClose, footer, children }: {
+export function Sheet({ title, sub, onRequestClose, onEnter, footer, children }: {
   title: string
   sub: string
   onRequestClose: () => void
+  // Enter in a text field saves, like a form would; the sheets have no <form> because Save lives in the footer.
+  onEnter?: () => void
   footer: React.ReactNode
   children: React.ReactNode
 }) {
@@ -167,7 +169,17 @@ export function Sheet({ title, sub, onRequestClose, footer, children }: {
             </button>
           </div>
           <Dialog.Description className="m-0 px-5 pb-2.5 text-[13px] leading-[1.45] text-[var(--op-muted)]">{sub}</Dialog.Description>
-          <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-5 pt-1.5 pb-4">{children}</div>
+          <div
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.nativeEvent.isComposing && onEnter && (e.target as HTMLElement).tagName === "INPUT") {
+                e.preventDefault()
+                onEnter()
+              }
+            }}
+            className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-5 pt-1.5 pb-4"
+          >
+            {children}
+          </div>
           <div className="flex flex-none justify-end gap-2.5 border-t border-[var(--op-line)] bg-[var(--op-card)] px-5 py-3.5">{footer}</div>
         </Dialog.Content>
       </Dialog.Portal>

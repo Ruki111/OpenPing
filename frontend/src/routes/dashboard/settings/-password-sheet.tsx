@@ -6,7 +6,7 @@ import { confirmAction } from "@/components/op"
 import { API } from "@/lib/api"
 import { formatError } from "@/lib/api-error"
 
-import { Field, FormCard, Sheet, SheetSave, field, sheetCancelBtn } from "./-parts"
+import { Field, FormCard, Sheet, SheetSave, field, ghostBtn, sheetCancelBtn } from "./-parts"
 
 const MIN = 8
 
@@ -20,6 +20,8 @@ export function PasswordSheet({ onClose, onChanged }: { onClose: () => void; onC
   const [next, setNext] = useState("")
   const [again, setAgain] = useState("")
   const [saving, setSaving] = useState(false)
+  const [shown, setShown] = useState(false)
+  const type = shown ? "text" : "password"
   const [wrongCurrent, setWrongCurrent] = useState("")
   const [error, setError] = useState("")
 
@@ -80,6 +82,7 @@ export function PasswordSheet({ onClose, onChanged }: { onClose: () => void; onC
       title="Change password"
       sub="Use one you don’t use anywhere else."
       onRequestClose={close}
+      onEnter={save}
       footer={
         <>
           <button type="button" onClick={close} className={sheetCancelBtn}>Cancel</button>
@@ -90,7 +93,7 @@ export function PasswordSheet({ onClose, onChanged }: { onClose: () => void; onC
       <FormCard className="flex flex-col gap-3">
         <Field label="Current password" hint={wrongCurrent} bad>
           <input
-            type="password"
+            type={type}
             value={current}
             onChange={(e) => { setCurrent(e.target.value); setWrongCurrent("") }}
             autoComplete="current-password"
@@ -99,7 +102,7 @@ export function PasswordSheet({ onClose, onChanged }: { onClose: () => void; onC
           />
         </Field>
         <Field label="New password">
-          <input type="password" value={next} onChange={(e) => setNext(e.target.value)} placeholder={`At least ${MIN} characters`} autoComplete="new-password" aria-invalid={tooShort || reused} className={field} />
+          <input type={type} value={next} onChange={(e) => setNext(e.target.value)} placeholder={`At least ${MIN} characters`} autoComplete="new-password" aria-invalid={tooShort || reused} className={field} />
         </Field>
         <span aria-hidden="true" className="flex gap-1">
           {[0, 1, 2, 3].map((i) => (
@@ -107,9 +110,12 @@ export function PasswordSheet({ onClose, onChanged }: { onClose: () => void; onC
           ))}
         </span>
         <Field label="Type it again">
-          <input type="password" value={again} onChange={(e) => setAgain(e.target.value)} autoComplete="new-password" aria-invalid={mismatch} className={field} />
+          <input type={type} value={again} onChange={(e) => setAgain(e.target.value)} autoComplete="new-password" aria-invalid={mismatch} className={field} />
         </Field>
-        <span role="status" className={`text-xs ${bad ? "text-[var(--op-bad)]" : "text-[var(--op-muted)]"}`}>{hint}</span>
+        <span className="flex items-center justify-between gap-3">
+          <span role="status" className={`text-xs ${bad ? "text-[var(--op-bad)]" : "text-[var(--op-muted)]"}`}>{hint}</span>
+          <button type="button" onClick={() => setShown((v) => !v)} aria-pressed={shown} className={ghostBtn}>{shown ? "Hide" : "Show"}</button>
+        </span>
       </FormCard>
       {error && <p role="alert" className="m-0 rounded-2xl bg-[var(--op-bad-bg)] px-4 py-3 text-[13px] text-[var(--op-bad)]">{error}</p>}
     </Sheet>

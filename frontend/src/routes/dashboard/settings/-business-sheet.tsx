@@ -6,6 +6,7 @@ import { confirmAction } from "@/components/op"
 import { API } from "@/lib/api"
 import { formatError } from "@/lib/api-error"
 import type { MeUser } from "@/lib/auth"
+import { COUNTRIES } from "@/lib/countries"
 
 import { Field, FormCard, Sheet, SheetSave, field, sheetCancelBtn } from "./-parts"
 
@@ -57,12 +58,19 @@ export function BusinessSheet({ user, onClose }: { user: MeUser; onClose: () => 
     country: user.address?.country ?? "",
     zone: user.timezone ?? "",
   }
-  const [draft, setDraft] = useState(start)
+  // No zone saved yet: offer the browser's, so the first save is one click. Browsers may report
+  // an old name, so it goes through RENAMED like the list does.
+  const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone ?? ""
+  const detected = !start.zone ? (RENAMED[browserZone] ?? browserZone) : ""
+  // The suggestion is not an edit: closing without touching anything must not ask about discarding it.
+  const base = { ...start, zone: start.zone || detected }
+  const [draft, setDraft] = useState(base)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState("")
   const set = (key: keyof typeof start) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setDraft((d) => ({ ...d, [key]: e.target.value.slice(0, key === "website" ? 200 : 120) }))
 
-  const dirty = (Object.keys(start) as (keyof typeof start)[]).some((k) => draft[k].trim() !== start[k])
+  const dirty = (Object.keys(base) as (keyof typeof base)[]).some((k) => draft[k].trim() !== base[k])
+  const saveable = dirty || !!detected
   const nameOk = draft.org.trim().length > 1
   const websiteOk = draft.website.trim() === "" || WEBSITE.test(draft.website.trim())
   const valid = nameOk && websiteOk
@@ -72,7 +80,7 @@ export function BusinessSheet({ user, onClose }: { user: MeUser; onClose: () => 
   }
 
   async function save() {
-    if (!dirty || !valid || saving) return
+    if (!saveable || !valid || saving) return
     setError("")
     setSaving(true)
     try {
@@ -111,10 +119,11 @@ export function BusinessSheet({ user, onClose }: { user: MeUser; onClose: () => 
       title="Edit business details"
       sub="Your organization, as Meta and your customers know it."
       onRequestClose={close}
+      onEnter={save}
       footer={
         <>
           <button type="button" onClick={close} className={sheetCancelBtn}>Cancel</button>
-          <SheetSave enabled={dirty && valid} busy={saving} onClick={save}>{saving ? "Saving…" : "Save changes"}</SheetSave>
+          <SheetSave enabled={saveable && valid} busy={saving} onClick={save}>{saving ? "Saving…" : "Save changes"}</SheetSave>
         </>
       }
     >
@@ -138,12 +147,15 @@ export function BusinessSheet({ user, onClose }: { user: MeUser; onClose: () => 
           <input value={draft.pin} onChange={set("pin")} autoComplete="postal-code" className={field} />
         </Field>
         <Field label="Country">
-          <input value={draft.country} onChange={set("country")} autoComplete="country-name" className={field} />
+          <input value={draft.country} onChange={set("country")} autoComplete="country-name" list="business-countries" className={field} />
+          <datalist id="business-countries">
+            {COUNTRIES.map((c) => <option key={c.iso} value={c.name} />)}
+          </datalist>
         </Field>
-        <Field label="Time zone" span2 hint="Used for scheduled campaigns and reports.">
+        <Field label="Time zone" span2 hint={detected && draft.zone === detected ? "Detected from your browser. Save to keep it." : "Used for scheduled campaigns and reports."}>
           <select value={draft.zone} onChange={set("zone")} className={field}>
             {draft.zone === "" && <option value="">Choose a time zone</option>}
-            {zoneList(start.zone).map((zone) => (
+            {zoneList(base.zone).map((zone) => (
               <option key={zone} value={zone}>{zoneLabel(zone)}</option>
             ))}
           </select>

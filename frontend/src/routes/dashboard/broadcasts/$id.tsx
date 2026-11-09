@@ -4,7 +4,7 @@ import { toast } from "sonner";
 
 import { API } from "@/lib/api";
 import { formatError } from "@/lib/api-error";
-import { Avatar, Pager, confirmAction } from "@/components/op";
+import { Avatar, Pager, Skeleton, SkeletonRows, confirmAction } from "@/components/op";
 import {
   BROADCAST_STATUS_STYLES,
   broadcastStatusLabel,
@@ -229,7 +229,7 @@ function BroadcastPage() {
               ) : loadError ? (
                 <span className="text-destructive">{loadError}</span>
               ) : (
-                "Loading…"
+                <Skeleton className="h-3.5 w-64" />
               )}
             </div>
             {broadcast?.status_reason && (
@@ -260,7 +260,7 @@ function BroadcastPage() {
       <section aria-label="Delivery numbers" className="grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] gap-3.5">
         <div className="op-flame flex flex-col gap-2 rounded-[22px] px-5 py-[18px]">
           <span className="text-[15px] font-semibold">Recipients</span>
-          <span className="op-display text-[40px] leading-none font-semibold tracking-[-0.04em]">{broadcast ? broadcast.total.toLocaleString() : "–"}</span>
+          <span className="op-display text-[40px] leading-none font-semibold tracking-[-0.04em]">{broadcast ? broadcast.total.toLocaleString() : <Skeleton className="my-1 h-8 w-20 bg-white/15!" />}</span>
           <span className="text-[13px] text-[var(--op-peach)]">{pending ? `${pending.toLocaleString()} still pending` : "Everyone in the list"}</span>
         </div>
         {[
@@ -271,7 +271,7 @@ function BroadcastPage() {
         ].map((x) => (
           <div key={x.label} className="flex flex-col gap-2 rounded-[22px] border border-[var(--op-line)] bg-[var(--op-card)] px-5 py-[18px]">
             <span className="text-[15px] font-semibold">{x.label}</span>
-            <span className={`op-display text-[40px] leading-none font-semibold tracking-[-0.04em] ${x.label === "Failed" && x.value ? "text-[var(--op-bad)]" : ""}`}>{broadcast ? x.value.toLocaleString() : "–"}</span>
+            <span className={`op-display text-[40px] leading-none font-semibold tracking-[-0.04em] ${x.label === "Failed" && x.value ? "text-[var(--op-bad)]" : ""}`}>{broadcast ? x.value.toLocaleString() : <Skeleton className="my-1 h-8 w-20" />}</span>
             <span className="text-[13px] text-[var(--op-rust)]">{x.note}</span>
           </div>
         ))}
@@ -371,9 +371,13 @@ function BroadcastPage() {
               ))}
               {!recipients.length && (
                 <tr>
-                  <td colSpan={4} className="h-24 text-center text-[var(--op-muted)]">
-                    {loadError ? <span className="text-destructive">{loadError}</span> : broadcast ? "No recipients match." : "Loading…"}
-                  </td>
+                  {!broadcast && !loadError ? (
+                    <td colSpan={4} className="px-[18px]"><SkeletonRows n={5} avatar={34} /></td>
+                  ) : (
+                    <td colSpan={4} className="h-24 text-center text-[var(--op-muted)]">
+                      {loadError ? <span className="text-destructive">{loadError}</span> : "No recipients match."}
+                    </td>
+                  )}
                 </tr>
               )}
             </tbody>

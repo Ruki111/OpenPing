@@ -73,6 +73,7 @@ export function ProfileSheet({ user, onClose }: { user: MeUser; onClose: () => v
       title="Edit profile"
       sub="How you appear to your team in the inbox and activity."
       onRequestClose={close}
+      onEnter={save}
       footer={
         <>
           <button type="button" onClick={close} className={sheetCancelBtn}>Cancel</button>

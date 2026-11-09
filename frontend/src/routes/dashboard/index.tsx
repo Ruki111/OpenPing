@@ -4,7 +4,7 @@ import { useEffect, useState } from "react"
 import { API } from "@/lib/api"
 import { formatError } from "@/lib/api-error"
 import { totals, week } from "@/lib/overview-stats"
-import { Arrow, Avatar, PageHeader, PlusDisc, card, outlineBtn, primaryBtn } from "@/components/op"
+import { Arrow, Avatar, PageHeader, PlusDisc, Skeleton, SkeletonRows, card, outlineBtn, primaryBtn } from "@/components/op"
 import type { Broadcast, Counts } from "./broadcasts/-delivery"
 
 export const Route = createFileRoute("/dashboard/")({ component: Overview })
@@ -53,7 +53,7 @@ function Overview() {
   const next = (rows ?? [])
     .filter((r) => r.status === "QUEUED" && new Date(r.run_after) > now)
     .sort((a, b) => a.run_after.localeCompare(b.run_after))[0]
-  const v = (n: number) => (rows ? fmt(n) : "–")
+  const v = (n: number) => (rows ? fmt(n) : <Skeleton className="my-[5px] h-10 w-24" />)
   const scope = total > LIMIT ? `Latest ${LIMIT} of ${total} campaigns` : "Across all campaigns"
 
   return (
@@ -98,7 +98,7 @@ function Overview() {
             <span className="text-base font-semibold">Unread chats</span>
             <Link to="/dashboard/inbox" aria-label="Open the Inbox" className="flex size-9 items-center justify-center rounded-full border border-[var(--op-line-3)]"><Arrow /></Link>
           </div>
-          <div className="op-display text-[50px] leading-none font-semibold tracking-[-0.04em]">{unread ? `${unread.n}${unread.more ? "+" : ""}` : "–"}</div>
+          <div className="op-display text-[50px] leading-none font-semibold tracking-[-0.04em]">{unread ? `${unread.n}${unread.more ? "+" : ""}` : <Skeleton className="my-[5px] h-10 w-24" />}</div>
           <div className="text-[13px] text-[var(--op-rust)]">{unread?.n ? "Waiting for a reply in the Inbox" : "You're all caught up"}</div>
         </div>
       </section>
@@ -157,7 +157,7 @@ function Overview() {
           ) : (
             <>
               <div className="op-display mt-1.5 text-[25px] leading-[1.15] font-semibold tracking-[-0.03em] text-[var(--op-rust-2)]">Nothing scheduled</div>
-              <div className="text-[13px] text-[var(--op-muted)]">{rows ? "Schedule a campaign and it shows up here." : "Loading…"}</div>
+              <div className="text-[13px] text-[var(--op-muted)]">{rows ? "Schedule a campaign and it shows up here." : <Skeleton className="h-3.5 w-56" />}</div>
               <div className="flex-1" />
               <Link to="/dashboard/broadcasts/new" className="flex min-h-12 items-center justify-center rounded-full bg-[#C2410C] text-[15px] font-semibold text-white no-underline">New campaign</Link>
             </>
@@ -190,7 +190,7 @@ function Overview() {
             )
           })}
           {rows && !rows.length && <p className="m-0 py-4 text-center text-[13px] text-[var(--op-muted)]">No campaigns yet.</p>}
-          {!rows && <p className="m-0 text-[13px] text-[var(--op-muted)]">Loading…</p>}
+          {!rows && <SkeletonRows n={4} avatar={30} />}
         </section>
       </div>
 
@@ -201,7 +201,7 @@ function Overview() {
             <Link to="/dashboard/inbox" className={smallOutline}>Inbox</Link>
           </div>
           {chats === null ? (
-            <p className="m-0 text-[13px] text-[var(--op-muted)]">Loading…</p>
+            <SkeletonRows n={4} avatar={42} />
           ) : chats.length ? (
             chats.map((c) => {
               const name = c.profile_name || (c.phone ? `+${c.phone}` : "Customer")
@@ -313,7 +313,7 @@ function WhatsAppCard() {
         )}
       </div>
       <div className="mt-1 font-mono text-[26px] font-medium tracking-[-0.02em] break-all">
-        {conn ? conn.display_phone_number || conn.phone_number_id || "—" : "–"}
+        {conn ? conn.display_phone_number || conn.phone_number_id || "—" : <Skeleton className="my-1 h-7 w-44 bg-white/15!" />}
       </div>
       {conn?.verified_name && <div className="text-[13px] text-[#D6CCC6]">{conn.verified_name}</div>}
       {!conn?.display_phone_number && conn?.phone_number_id && <div className="text-xs text-[#D6CCC6]">Phone number ID</div>}

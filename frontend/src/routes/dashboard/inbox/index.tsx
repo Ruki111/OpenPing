@@ -5,7 +5,7 @@ import { Dialog, Popover } from "radix-ui";
 import { API } from "@/lib/api";
 import { connectInboxLive, type InboxLiveState } from "@/lib/inbox-live";
 import type { TemplateComponents } from "@/lib/template-preview";
-import { Avatar, Soon, confirmAction } from "@/components/op";
+import { Avatar, Skeleton, SkeletonRows, Soon, confirmAction } from "@/components/op";
 import { TemplatePreview } from "@/components/template-preview";
 
 export const Route = createFileRoute("/dashboard/inbox/")({
@@ -232,6 +232,7 @@ function ImageViewer({ url, name }: { url: string; name: string }) {
 function Inbox() {
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [listCursor, setListCursor] = useState<string | null>(null);
+  const [listLoaded, setListLoaded] = useState(false);
   const [query, setQuery] = useState("");
   const [onlyUnread, setOnlyUnread] = useState(false);
   const { c: initial } = Route.useSearch();
@@ -276,6 +277,7 @@ function Inbox() {
     setConversations((old) => cursor ? [...old, ...data.conversations.filter((c) => !old.some((x) => x.id === c.id))] : data.conversations);
     setListCursor(data.next_cursor);
     setListError("");
+    setListLoaded(true);
   }, [query, onlyUnread]);
 
   useEffect(() => {
@@ -453,7 +455,8 @@ function Inbox() {
               {x.unread_count > 0 && <span className="flex h-5 min-w-5 flex-none items-center justify-center rounded-full bg-[#C2410C] px-1.5 text-[11px] font-bold text-white">{x.unread_count}</span>}</span>
           </span>
         </button>; })}
-        {!conversations.length && !listError && <p className="p-6 text-center text-sm text-[var(--op-muted)]">{onlyUnread ? "No unread conversations." : "No conversations yet. Incoming messages will appear here."}</p>}
+        {!conversations.length && !listError && !listLoaded && <div className="px-2.5"><SkeletonRows n={6} avatar={46} /></div>}
+        {!conversations.length && !listError && listLoaded && <p className="p-6 text-center text-sm text-[var(--op-muted)]">{onlyUnread ? "No unread conversations." : "No conversations yet. Incoming messages will appear here."}</p>}
         {listCursor && <button type="button" className="mt-1 w-full cursor-pointer rounded-full border border-[var(--op-line)] bg-[var(--op-card)] py-2 text-[13px] font-semibold" onClick={() => { void loadList(listCursor).catch((e: Error) => setListError(e.message)); }}>Load more</button>}
       </div>
     </section>
@@ -468,9 +471,9 @@ function Inbox() {
         <header className="flex items-center justify-between gap-3 bg-[var(--wa-bar)] px-4 py-2.5">
           <div className="flex min-w-0 items-center gap-3">
             <button type="button" aria-label="Back to conversations" className="flex size-9 flex-none cursor-pointer items-center justify-center rounded-full border border-[var(--op-line-3)] bg-[var(--op-card)] lg:hidden" onClick={() => selectConversation(null)}><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--op-ink)" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="m15 6-6 6 6 6" /></svg></button>
-            {c && <Avatar name={name} size={44} />}
+            {c ? <Avatar name={name} size={44} /> : <Skeleton className="rounded-full" size={44} />}
             <div className="min-w-0">
-              <div className="truncate text-base font-semibold tracking-[-0.01em]">{c ? name : "Loading…"}</div>
+              <div className="truncate text-base font-semibold tracking-[-0.01em]">{c ? name : <Skeleton className="my-1 h-4 w-40" />}</div>
               {c && <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--op-muted)]">{c.phone && <span>+{c.phone}</span>}<Session key={c.id} c={c} /></div>}
             </div>
           </div>
