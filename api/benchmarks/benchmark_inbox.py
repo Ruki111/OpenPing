@@ -17,7 +17,6 @@ from sqlmodel import SQLModel
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.core import clickhouse
-from app.core.security import create_access_token
 from app.workers import broadcast_sender
 from app.services import broadcasts as broadcast_service
 from app.core import queue as send_queue
@@ -31,6 +30,7 @@ from app.workers import webhook_worker as ingress
 from app.core import whatsapp_client as whatsapp
 from app.models.whatsapp import WhatsAppConnection
 from app.models.uploads import Upload
+from tests.auth.accounts import login_cookie
 from tests.broadcasts.test_broadcasts_api import seed, use_clickhouse, drop_clickhouse, UNLIMITED, VARIABLES
 
 
@@ -115,7 +115,7 @@ async def run(count, report):
              patch.object(send_queue, "publish_replies", new_callable=AsyncMock, return_value=True):
             backlog = await accept_and_drain()
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://load") as client:
-                client.cookies.set(settings.jwt_cookie_name, create_access_token(actor))
+                client.cookies.set(settings.jwt_cookie_name, await login_cookie(actor))
                 response = await client.get("/inbox/conversations")
                 cid = response.json()["conversations"][0]["id"]
                 response = await client.post("/broadcasts", json={"name": "Mixed workload", "template_id": template_id,
