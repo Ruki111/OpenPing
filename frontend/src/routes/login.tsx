@@ -4,7 +4,7 @@ import { useState } from "react";
 
 import { API } from "@/lib/api";
 import { redirectIfSignedIn } from "@/lib/auth";
-import { AuthLayout, authInput, authLabel, authLink, authPrimary, authSecondary } from "@/components/auth-layout";
+import { AuthLayout, authInput, authLabel, authLink, authPrimary } from "@/components/auth-layout";
 
 export const Route = createFileRoute("/login")({
   // Sign-in pages stay out of search results.
@@ -24,17 +24,6 @@ function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
-  const [unverified, setUnverified] = useState(false);
-  const [resent, setResent] = useState(false);
-
-  async function resend() {
-    await fetch(`${API}/auth/resend-verification`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email }),
-    }).catch(() => {});
-    setResent(true);
-  }
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -49,12 +38,7 @@ function LoginPage() {
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
-        const needsVerify = res.status === 403;
-        setUnverified(needsVerify);
-        setResent(false);
-        if (needsVerify) {
-          setError("Your email isn’t verified yet. Open the link we sent, or ask for a new one.");
-        } else if (res.status === 401) {
+        if (res.status === 401) {
           setError("That email or password doesn’t look right. Try again.");
         } else {
           setError(typeof data.detail === "string" ? data.detail : "Couldn’t sign you in. Try again.");
@@ -112,12 +96,6 @@ function LoginPage() {
         </div>
 
         {error && <p role="alert" className="m-0 rounded-xl bg-[var(--op-bad-bg)] px-3 py-2 text-sm text-[var(--op-bad)]">{error}</p>}
-
-        {unverified && (
-          <button type="button" className={authSecondary} onClick={resend} disabled={resent}>
-            {resent ? "New link sent — check your inbox" : "Send a new verification link"}
-          </button>
-        )}
 
         <button type="submit" className={`${authPrimary} mt-2`} disabled={loading}>
           {loading ? "Signing in…" : "Sign in"}

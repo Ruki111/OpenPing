@@ -7,7 +7,7 @@ import { API } from "@/lib/api"
 import { formatError } from "@/lib/api-error"
 import type { MeUser } from "@/lib/auth"
 
-import { Badge, Field, FormCard, Sheet, SheetSave, field, sheetCancelBtn } from "./-parts"
+import { Field, FormCard, Sheet, SheetSave, field, sheetCancelBtn } from "./-parts"
 
 // Signup took the number as free text; drop what PHONE rejects ("(555)") so a name-only save still validates.
 export const phoneText = (phone: MeUser["phone"]) =>
@@ -19,8 +19,7 @@ const phoneOk = (value: string) => PHONE.test(value.trim()) && value.replace(/\D
 
 export function ProfileSheet({ user, onClose }: { user: MeUser; onClose: () => void }) {
   const router = useRouter()
-  // Prefill a waiting change so saving a name or phone keeps that confirmation alive.
-  const start = { first: user.first_name ?? "", last: user.last_name ?? "", email: user.pending_email ?? user.email, phone: phoneText(user.phone) }
+  const start = { first: user.first_name ?? "", last: user.last_name ?? "", email: user.email, phone: phoneText(user.phone) }
   const [draft, setDraft] = useState(start)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState("")
@@ -31,9 +30,6 @@ export function ProfileSheet({ user, onClose }: { user: MeUser; onClose: () => v
   const email = draft.email.trim()
   const emailOk = EMAIL.test(email)
   const emailChanged = email !== user.email
-  const waiting = !!user.pending_email && email === user.pending_email
-  const cancelling = !!user.pending_email && email === user.email
-  const needsConfirm = user.email_change_needs_confirmation !== false
   const valid = draft.first.trim() !== "" && emailOk && phoneOk(draft.phone)
 
   async function close() {
@@ -56,13 +52,7 @@ export function ProfileSheet({ user, onClose }: { user: MeUser; onClose: () => v
         setError(formatError(data.detail, "Could not save your profile"))
         return
       }
-      toast.success(
-        data.pending_email && data.pending_email !== user.pending_email
-          ? `Saved. Check ${data.pending_email} for a link to confirm it.`
-          : user.pending_email && !data.pending_email
-            ? "Email change cancelled."
-            : "Profile saved.",
-      )
+      toast.success("Profile saved.")
       await router.invalidate()
       onClose()
     } catch {
@@ -72,24 +62,11 @@ export function ProfileSheet({ user, onClose }: { user: MeUser; onClose: () => v
     }
   }
 
-  const badge = !emailOk
-    ? null
-    : waiting || (emailChanged && needsConfirm)
-      ? <Badge tone="warn">{waiting ? "Check your inbox" : "Will need verifying"}</Badge>
-      : !emailChanged && user.email_verified
-        ? <Badge tone="ok">Verified</Badge>
-        : null
   const emailHint = !emailOk
     ? "Enter an email like name@business.com"
-    : waiting
-      ? `Waiting for a confirmation at this address. Change it back to ${user.email} to cancel.`
-      : cancelling
-        ? "This cancels the waiting confirmation and keeps your current sign-in address."
-        : emailChanged
-          ? needsConfirm
-            ? "We’ll email a link to the new address. You keep signing in with the old one until you click it."
-            : "You’ll sign in with this from now on."
-          : "You sign in with this."
+    : emailChanged
+      ? "You’ll sign in with this from now on."
+      : "You sign in with this."
 
   return (
     <Sheet
@@ -117,7 +94,7 @@ export function ProfileSheet({ user, onClose }: { user: MeUser; onClose: () => v
         <Field label="Last name">
           <input value={draft.last} onChange={set("last")} autoComplete="family-name" className={field} />
         </Field>
-        <Field label="Email" span2 badge={badge} hint={emailHint} bad={!emailOk}>
+        <Field label="Email" span2 hint={emailHint} bad={!emailOk}>
           <input type="email" value={draft.email} onChange={set("email")} autoComplete="email" aria-invalid={!emailOk} className={field} />
         </Field>
         <Field

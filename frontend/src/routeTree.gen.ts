@@ -17,7 +17,6 @@ import { Route as LoginRouteImport } from './routes/login'
 import { Route as OnboardingRouteImport } from './routes/onboarding'
 import { Route as RoadmapRouteImport } from './routes/roadmap'
 import { Route as SignupRouteImport } from './routes/signup'
-import { Route as VerifyEmailRouteImport } from './routes/verify-email'
 import { Route as DashboardIndexRouteImport } from './routes/dashboard/index'
 import { Route as DashboardAutomationIndexRouteImport } from './routes/dashboard/automation/index'
 import { Route as DashboardAutomationIdRouteImport } from './routes/dashboard/automation/$id'
@@ -69,11 +68,6 @@ const RoadmapRoute = RoadmapRouteImport.update({
 const SignupRoute = SignupRouteImport.update({
   id: '/signup',
   path: '/signup',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const VerifyEmailRoute = VerifyEmailRouteImport.update({
-  id: '/verify-email',
-  path: '/verify-email',
   getParentRoute: () => rootRouteImport,
 } as any)
 const DashboardIndexRoute = DashboardIndexRouteImport.update({
@@ -149,7 +143,6 @@ export interface FileRoutesByFullPath {
   '/onboarding': typeof OnboardingRoute
   '/roadmap': typeof RoadmapRoute
   '/signup': typeof SignupRoute
-  '/verify-email': typeof VerifyEmailRoute
   '/dashboard/': typeof DashboardIndexRoute
   '/dashboard/automation/$id': typeof DashboardAutomationIdRoute
   '/dashboard/broadcasts/$id': typeof DashboardBroadcastsIdRoute
@@ -171,7 +164,6 @@ export interface FileRoutesByTo {
   '/onboarding': typeof OnboardingRoute
   '/roadmap': typeof RoadmapRoute
   '/signup': typeof SignupRoute
-  '/verify-email': typeof VerifyEmailRoute
   '/dashboard': typeof DashboardIndexRoute
   '/dashboard/automation/$id': typeof DashboardAutomationIdRoute
   '/dashboard/broadcasts/$id': typeof DashboardBroadcastsIdRoute
@@ -195,7 +187,6 @@ export interface FileRoutesById {
   '/onboarding': typeof OnboardingRoute
   '/roadmap': typeof RoadmapRoute
   '/signup': typeof SignupRoute
-  '/verify-email': typeof VerifyEmailRoute
   '/dashboard/': typeof DashboardIndexRoute
   '/dashboard/automation/$id': typeof DashboardAutomationIdRoute
   '/dashboard/broadcasts/$id': typeof DashboardBroadcastsIdRoute
@@ -220,7 +211,6 @@ export interface FileRouteTypes {
     | '/onboarding'
     | '/roadmap'
     | '/signup'
-    | '/verify-email'
     | '/dashboard/'
     | '/dashboard/automation/$id'
     | '/dashboard/broadcasts/$id'
@@ -242,7 +232,6 @@ export interface FileRouteTypes {
     | '/onboarding'
     | '/roadmap'
     | '/signup'
-    | '/verify-email'
     | '/dashboard'
     | '/dashboard/automation/$id'
     | '/dashboard/broadcasts/$id'
@@ -265,7 +254,6 @@ export interface FileRouteTypes {
     | '/onboarding'
     | '/roadmap'
     | '/signup'
-    | '/verify-email'
     | '/dashboard/'
     | '/dashboard/automation/$id'
     | '/dashboard/broadcasts/$id'
@@ -289,7 +277,6 @@ export interface RootRouteChildren {
   OnboardingRoute: typeof OnboardingRoute
   RoadmapRoute: typeof RoadmapRoute
   SignupRoute: typeof SignupRoute
-  VerifyEmailRoute: typeof VerifyEmailRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -348,13 +335,6 @@ declare module '@tanstack/react-router' {
       path: '/signup'
       fullPath: '/signup'
       preLoaderRoute: typeof SignupRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/verify-email': {
-      id: '/verify-email'
-      path: '/verify-email'
-      fullPath: '/verify-email'
-      preLoaderRoute: typeof VerifyEmailRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/dashboard/': {
@@ -487,7 +467,6 @@ const rootRouteChildren: RootRouteChildren = {
   OnboardingRoute: OnboardingRoute,
   RoadmapRoute: RoadmapRoute,
   SignupRoute: SignupRoute,
-  VerifyEmailRoute: VerifyEmailRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

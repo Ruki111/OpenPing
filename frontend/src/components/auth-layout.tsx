@@ -3,7 +3,7 @@ import { Link } from "@tanstack/react-router"
 import { Logo } from "@/components/logo"
 import { ThemeToggle } from "@/components/theme-toggle"
 
-// Shared frame for sign-in, sign-up, email verification and onboarding.
+// Shared frame for sign-in, sign-up and onboarding.
 export function AuthLayout({
   title,
   subtitle,
