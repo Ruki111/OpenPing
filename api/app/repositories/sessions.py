@@ -42,10 +42,7 @@ class SessionRepository:
         await self.session.commit()
         return result.rowcount
 
-    async def delete_except(self, user_id: str, keep: str | None) -> int:
-        query = delete(UserSession).where(UserSession.user_id == user_id)
-        if keep is not None:
-            query = query.where(UserSession.id != keep)
-        result = await self.session.execute(query)
+    async def delete_except(self, user_id: str, keep: str) -> int:
+        result = await self.session.execute(delete(UserSession).where(UserSession.user_id == user_id, UserSession.id != keep))
         await self.session.commit()
         return result.rowcount

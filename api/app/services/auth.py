@@ -1,3 +1,5 @@
+import logging
+from contextlib import suppress
 from datetime import UTC, datetime
 
 from fastapi import Depends, HTTPException, status
@@ -5,12 +7,26 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
 from app.schemas.auth import SignupRequest, UpdateBusinessRequest, UpdateProfileRequest
+from app.core.audience import RedisError, _redis
 from app.core.security import create_access_token, hash_password, verify_password
 from app.core.db import get_session
+from app.core.settings import settings
 from app.models.users import User
 from app.repositories.sessions import SessionRepository
 from app.repositories.users import UserRepository
 from app.utils.devices import describe_device
+
+logger = logging.getLogger(__name__)
+
+_NO_ACCOUNT = hash_password("no such account")
+# ponytail: per email only, since a proxy hides client IPs. Five wrong guesses a minute caps a
+# brute force at ~7k/day while never locking the owner out for longer than that.
+_LOGIN_ATTEMPTS, _LOGIN_WINDOW_SECONDS = 5, 60
+
+
+def _attempts_key(email: str) -> str:
+    # Prefixed with the database name, as audience keys are, so tests never touch the app's.
+    return f"{settings.database_url.rsplit('/', 1)[-1]}:login-attempts:{email.lower()}"
 
 
 class AuthService:
@@ -53,12 +69,30 @@ class AuthService:
         return user
 
     async def login(self, email: str, password: str, user_agent: str | None) -> tuple[User, str]:
+        attempts = _attempts_key(email)
+        try:
+            locked = int(await _redis().get(attempts) or 0) >= _LOGIN_ATTEMPTS
+        except RedisError:
+            logger.warning("Redis unavailable; login attempts are not being counted")
+            locked = False
+        if locked:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Too many attempts. Wait a minute and try again.",
+            )
         user = await self.users.get_by_email(email)
-        if not user or not await run_in_threadpool(verify_password, password, user.password):
+        # Hash either way: a quick refusal would tell the caller which emails have accounts.
+        hashed = user.password if user else _NO_ACCOUNT
+        if not await run_in_threadpool(verify_password, password, hashed) or not user:
+            with suppress(RedisError):
+                async with _redis().pipeline(transaction=True) as pipe:
+                    await pipe.incr(attempts).expire(attempts, _LOGIN_WINDOW_SECONDS).execute()
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid email or password",
             )
+        with suppress(RedisError):
+            await _redis().delete(attempts)
         return await self._sign_in(user, user_agent)
 
     async def update_profile(self, user_id: str, request: UpdateProfileRequest) -> User:
@@ -94,7 +128,7 @@ class AuthService:
         return await self.users.save(user)
 
     async def change_password(
-        self, user_id: str, current_password: str, new_password: str, keep_session: str | None
+        self, user_id: str, current_password: str, new_password: str, keep_session: str
     ) -> User:
         user = await self.users.get(user_id)
         assert user is not None

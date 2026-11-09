@@ -9,6 +9,17 @@ from app.core.security import PASSWORD_MAX_BYTES, PASSWORD_MIN_LENGTH
 from app.models.users import Address, PhoneNumber
 
 
+def _new_password(value: str) -> str:
+    if len(value) < PASSWORD_MIN_LENGTH:
+        raise ValueError(f"Use at least {PASSWORD_MIN_LENGTH} characters")
+    if len(value.encode()) > PASSWORD_MAX_BYTES:
+        raise ValueError(
+            f"Password must be at most {PASSWORD_MAX_BYTES} bytes "
+            "(non-ASCII characters count for more than one)"
+        )
+    return value
+
+
 class SignupRequest(SQLModel):
     first_name: str
     last_name: str
@@ -19,15 +30,7 @@ class SignupRequest(SQLModel):
     email: str
     password: str
 
-    @field_validator("password")
-    @classmethod
-    def _validate_password(cls, value: str) -> str:
-        if len(value.encode()) > PASSWORD_MAX_BYTES:
-            raise ValueError(
-                f"Password must be at most {PASSWORD_MAX_BYTES} bytes "
-                "(non-ASCII characters count for more than one)"
-            )
-        return value
+    _password = field_validator("password")(_new_password)
 
 
 _EMAIL = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
@@ -138,17 +141,7 @@ class ChangePasswordRequest(SQLModel):
     current_password: str
     new_password: str
 
-    @field_validator("new_password")
-    @classmethod
-    def _validate_new_password(cls, value: str) -> str:
-        if len(value) < PASSWORD_MIN_LENGTH:
-            raise ValueError(f"Use at least {PASSWORD_MIN_LENGTH} characters")
-        if len(value.encode()) > PASSWORD_MAX_BYTES:
-            raise ValueError(
-                f"Password must be at most {PASSWORD_MAX_BYTES} bytes "
-                "(non-ASCII characters count for more than one)"
-            )
-        return value
+    _password = field_validator("new_password")(_new_password)
 
 
 class LoginRequest(SQLModel):

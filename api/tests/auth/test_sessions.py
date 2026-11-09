@@ -2,7 +2,7 @@
 
 Runs the real routes and middleware against a real Postgres, with a client per "device".
 
-    docker compose up -d db
+    docker compose up -d db redis
     DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/openping_tests_auth \
       .venv/bin/python -m tests.auth.test_sessions
 
@@ -11,9 +11,11 @@ Skips with exit 0 only if the database is unreachable.
 
 import asyncio
 import sys
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import httpx
+import jwt
 from sqlalchemy import text as sql_text
 
 from app.utils.devices import describe_device
@@ -111,10 +113,11 @@ async def checks(transport, fail) -> None:
         fail("signing out everywhere else must not touch another account")
 
     user_id = (await mac.get("/auth/me")).json()["id"]
-    legacy = httpx.AsyncClient(transport=transport, base_url="http://tests")
-    legacy.cookies.set(settings.jwt_cookie_name, create_access_token(user_id))
-    if (await legacy.get("/auth/me")).status_code != 200:
-        fail("a cookie from before sessions were tracked should still work until it expires")
+    sessionless = httpx.AsyncClient(transport=transport, base_url="http://tests")
+    sessionless.cookies.set(settings.jwt_cookie_name, jwt.encode({"sub": user_id, "exp": datetime.now(UTC) + timedelta(hours=1)},
+                                                                 settings.jwt_secret_key, algorithm=settings.jwt_algorithm))
+    if (await sessionless.get("/auth/me")).status_code != 401:
+        fail("a cookie naming no session could never be signed out, so it must be refused")
     forged = httpx.AsyncClient(transport=transport, base_url="http://tests")
     forged.cookies.set(settings.jwt_cookie_name, create_access_token(user_id, str(uuid4())))
     if (await forged.get("/auth/me")).status_code != 401:
@@ -136,6 +139,35 @@ async def checks(transport, fail) -> None:
     mac = await sign_in(transport, ME, MAC)
     if len(await listed(mac)) != 1:
         fail("signing in again should clear out sessions that have expired")
+
+    # Five wrong passwords in a minute lock that email until the minute is up, or until a sign-in.
+    from app.core.audience import _redis
+    from app.services.auth import _attempts_key
+    anonymous = httpx.AsyncClient(transport=transport, base_url="http://tests")
+    attempt = lambda password: anonymous.post("/auth/login", json={"email": OTHER, "password": password})
+    for _ in range(4):
+        await attempt("wrong")
+    if (await attempt(accounts.PASSWORD)).status_code != 200:
+        fail("four wrong passwords should not lock the account")
+    for _ in range(5):
+        if (await attempt("wrong")).status_code != 401:
+            fail("a wrong password should be refused, not locked, until the fifth")
+    if (await attempt(accounts.PASSWORD)).status_code != 429:
+        fail("five wrong passwords should lock the email for a minute, even for the right one")
+    await _redis().delete(_attempts_key(OTHER))
+    if (await attempt(accounts.PASSWORD)).status_code != 200:
+        fail("the lock should lift once the minute is up")
+
+    # Production cookies are SameSite=None: another site's form posts with them, so Origin decides.
+    hostile = {"Origin": "https://attacker.test"}
+    if (await mac.delete("/auth/sessions", headers=hostile)).status_code != 403:
+        fail("a write from another site's page should be refused")
+    if (await mac.get("/auth/sessions", headers=hostile)).status_code != 200:
+        fail("a read from another site is harmless; CORS already hides the response")
+    if (await mac.delete("/auth/sessions", headers={"Origin": "http://tests"})).status_code != 200:
+        fail("a write from our own origin should go through")
+    if (await mac.delete("/auth/sessions", headers={"Origin": settings.frontend_url})).status_code != 200:
+        fail("a write from the frontend's origin should go through")
 
     kept = mac.cookies[settings.jwt_cookie_name]
     out = await mac.post("/auth/logout")

@@ -9,7 +9,6 @@ from contextlib import suppress
 from datetime import datetime, timedelta
 from pathlib import Path
 from time import monotonic
-from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 import httpx
@@ -33,6 +32,7 @@ from app.models.inbox import MediaAsset
 from app.dependencies import current_user_id
 from app.models.templates import utcnow
 from app.core.whatsapp_connection import active_scope
+from app.utils.origins import allowed_origin
 
 logger = logging.getLogger(__name__)
 AUTH_INTERVAL = 15
@@ -166,19 +166,6 @@ async def download(session, asset_id: str):
 async def retry_download(session, asset_id):
     await service.retry_download(session, asset_id)
     return {"id": asset_id, "state": "PENDING"}
-
-
-def allowed_origin(websocket):
-    origin = websocket.headers.get("origin", "")
-    try:
-        parsed = urlsplit(origin)
-    except ValueError:
-        return False
-    if parsed.scheme not in {"http", "https"} or not parsed.netloc or parsed.path or parsed.query or parsed.fragment:
-        return False
-    allowed = {settings.frontend_url.rstrip("/"), *settings.resolved_cors_origins}
-    scheme = "https" if websocket.url.scheme == "wss" else "http"
-    return origin in allowed or (parsed.scheme == scheme and parsed.netloc == websocket.headers.get("host"))
 
 
 async def live(websocket: WebSocket):

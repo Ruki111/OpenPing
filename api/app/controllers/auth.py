@@ -82,5 +82,4 @@ async def logout(request: Request, service: SessionService) -> None:
         user_id, session_id = decode_access_token(request.cookies.get(settings.jwt_cookie_name, ""))
     except InvalidTokenError:
         return
-    if session_id is not None:
-        await service.end(user_id, session_id)
+    await service.end(user_id, session_id)

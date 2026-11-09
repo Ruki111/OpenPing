@@ -14,8 +14,8 @@ import uvicorn
 from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed, InvalidStatus
 
-from app.core.security import create_access_token
 from app.core.db import engine, init_db
+from app.core.security import decode_access_token
 from app.core.settings import settings
 from app.workers import inbox_realtime as realtime
 from app.routers import inbox as route
@@ -27,6 +27,7 @@ from app.models.templates import utcnow
 from app.models.users import User
 from app.core import whatsapp_connection as connections
 from app.models.whatsapp import WhatsAppConnection
+from tests.auth.accounts import login_cookie
 
 
 async def event(ws):
@@ -92,7 +93,8 @@ async def run():
     serving = asyncio.create_task(server.serve(sockets=[bound]))
     await wait_until(lambda: server.started)
     url = f"ws://127.0.0.1:{port}/inbox/live"
-    token = create_access_token(actor)
+    token = await login_cookie(actor)
+    sid = decode_access_token(token)[1]
     headers = {"Cookie": f"{settings.jwt_cookie_name}={token}"}
     checks = []
 
@@ -114,14 +116,14 @@ async def run():
         await rejected(token, "https://attacker.test")
         await rejected(token, "null")
         await rejected(token, "https://[bad")
-        expired = jwt.encode({"sub": str(actor), "exp": utcnow() - timedelta(seconds=1)}, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
+        expired = jwt.encode({"sub": str(actor), "sid": sid, "exp": utcnow() - timedelta(seconds=1)}, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
         await rejected(expired)
         magic = jwt.encode({"sub": str(actor), "purpose": "verify_email", "exp": utcnow() + timedelta(hours=1)},
                            settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
         await rejected(magic)
         check("missing/invalid/expired/magic-link cookies and hostile origins rejected")
 
-        short_token = jwt.encode({"sub": str(actor), "exp": utcnow() + timedelta(seconds=1)}, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
+        short_token = jwt.encode({"sub": str(actor), "sid": sid, "exp": utcnow() + timedelta(seconds=1)}, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
         async with connect(url, origin="https://app.test", additional_headers={"Cookie": f"{settings.jwt_cookie_name}={short_token}"}) as ws:
             assert await event(ws) == {"type": "ready"}
             try:
