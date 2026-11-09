@@ -171,7 +171,7 @@ export function Sheet({ title, sub, onRequestClose, onEnter, footer, children }:
           <Dialog.Description className="m-0 px-5 pb-2.5 text-[13px] leading-[1.45] text-[var(--op-muted)]">{sub}</Dialog.Description>
           <div
             onKeyDown={(e) => {
-              if (e.key === "Enter" && onEnter && (e.target as HTMLElement).tagName === "INPUT") {
+              if (e.key === "Enter" && !e.nativeEvent.isComposing && onEnter && (e.target as HTMLElement).tagName === "INPUT") {
                 e.preventDefault()
                 onEnter()
               }
