@@ -19,8 +19,9 @@ from app.utils.devices import describe_device
 logger = logging.getLogger(__name__)
 
 _NO_ACCOUNT = hash_password("no such account")
-# ponytail: per email only, since a proxy hides client IPs. Five wrong guesses a minute caps a
-# brute force at ~7k/day while never locking the owner out for longer than that.
+# ponytail: per email only, since a proxy hides client IPs. Five guesses a minute caps a brute force
+# at ~7k/day. The flip side: anyone who keeps guessing at the owner's email keeps the owner locked
+# out too. Add a per-IP key or a CAPTCHA if that is ever abused.
 _LOGIN_ATTEMPTS, _LOGIN_WINDOW_SECONDS = 5, 60
 
 
