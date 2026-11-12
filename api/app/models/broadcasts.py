@@ -39,6 +39,9 @@ class Broadcast(SQLModel, table=True):
     status: str = Field(default="QUEUED", index=True)
     # Why it is FAILED, PAUSED or WAITING, for the user; any status written without one clears it.
     status_reason: Optional[str] = None
+    # Meta error code the workflow paused on; NULL for any other pause. 132015 (template paused)
+    # resumes by itself when Meta reinstates the template.
+    pause_code: Optional[int] = None
     # When it starts (a schedule), or when a WAITING broadcast retries.
     run_after: datetime = Field(
         default_factory=utcnow, sa_column=Column(DateTime(timezone=True), nullable=False)

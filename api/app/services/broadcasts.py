@@ -593,7 +593,7 @@ class BroadcastService:
         """Conditionally pause/cancel, then tell the broadcast's workflow; sending stops after the
         current chunk."""
         broadcast = await self.owned(broadcast_id, owner_id)
-        values = {"status": new_status, "status_reason": None, "updated_at": utcnow()}
+        values = {"status": new_status, "status_reason": None, "pause_code": None, "updated_at": utcnow()}
         if new_status == "CANCELLED":
             values["completed_at"] = utcnow()
         if not await self.repo.set_status_if(broadcast_id, allowed, values):
@@ -663,13 +663,13 @@ class BroadcastService:
             await self.repo.rollback()
             return {"message": "Every recipient has already been sent to", "queued": 0}
 
-        broadcast.status, broadcast.status_reason = "QUEUED", None
+        broadcast.status, broadcast.status_reason, broadcast.pause_code = "QUEUED", None, None
         broadcast.run_after = utcnow()
         broadcast.updated_at = utcnow()
         self.repo.add(broadcast)
         await self.repo.commit()
         if not await start_broadcast(broadcast_id, resume=True):
-            # A paused workflow only wakes on this signal; the minute sweep can't do it.
+            # A paused workflow only wakes on this signal; the minute sweep resends it, but not at once.
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail="Sending is unavailable right now; press Resume again in a moment",

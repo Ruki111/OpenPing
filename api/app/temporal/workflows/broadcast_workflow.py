@@ -111,7 +111,7 @@ class BroadcastWorkflow:
                     # Back through prepare and the daily limit, which send the queued contacts.
                     break
                 if chunk.outcome == "account":
-                    await self._pause(chunk.reason or ACCOUNT_REASON)
+                    await self._pause(chunk.reason or ACCOUNT_REASON, chunk.code)
                 elif chunk.outcome == "paused" and not self.woken:
                     # Woken: a Resume arrived after the chunk read PAUSED from the row.
                     self.paused = True
@@ -131,11 +131,11 @@ class BroadcastWorkflow:
                     workflow.continue_as_new(self.id)
         await self._save("CANCELLED")
 
-    async def _pause(self, reason: str) -> None:
+    async def _pause(self, reason: str, code: int | None = None) -> None:
         """Pause on the workflow's own decision. An operator's pause is already on the row: writing
         it again could land after their Resume and undo it."""
         self.paused = True
-        await self._save("PAUSED", reason)
+        await self._save("PAUSED", reason, code=code)
 
     async def _wait(self, seconds: float) -> bool:
         """Sleep, waking early on pause, resume or cancel. True if cancelled."""
@@ -144,8 +144,9 @@ class BroadcastWorkflow:
             await workflow.wait_condition(lambda: self.cancelled or self.paused or self.woken, timeout=seconds)
         return self.cancelled
 
-    async def _save(self, status: str, reason: str | None = None, wait: float | None = None) -> None:
-        await self._act(broadcast_save_status, self.id, status, reason, wait)
+    async def _save(self, status: str, reason: str | None = None, wait: float | None = None,
+                    code: int | None = None) -> None:
+        await self._act(broadcast_save_status, self.id, status, reason, wait, code)
 
     async def _act(self, activity, *args, start_to_close_timeout=timedelta(minutes=1), **options):
         return await workflow.execute_activity(

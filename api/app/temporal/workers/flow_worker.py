@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import signal
+from datetime import timedelta
 
 from sqlmodel.ext.asyncio.session import AsyncSession
 from temporalio.worker import Worker
@@ -19,6 +20,7 @@ from app.temporal.client import FLOW_TASK_QUEUE, get_client
 from app.temporal.workflows.broadcast_workflow import BroadcastWorkflow
 from app.temporal.workflows.flow_workflow import FlowWorkflow
 from app.core.whatsapp_connection import load_into_settings
+from app.models.templates import utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -30,11 +32,14 @@ SWEEP_SECONDS = 60
 
 async def start_unfinished_broadcasts() -> None:
     """Start any broadcast whose workflow never started (Temporal was down when it was created or
-    resumed). A no-op for those already running. Paused ones wait for Resume."""
+    resumed). A no-op for those already running. One stuck QUEUED past its start missed its resume
+    signal (an operator's Resume, or a reinstated template), so it gets the signal again."""
     async with AsyncSession(engine) as session:
-        ids = await BroadcastRepository(session).unfinished_ids()
+        repo = BroadcastRepository(session)
+        ids = await repo.unfinished_ids()
+        stuck = set(await repo.stuck_queued_ids(utcnow() - timedelta(seconds=SWEEP_SECONDS)))
     for broadcast_id in ids:
-        if not await start_broadcast(broadcast_id):
+        if not await start_broadcast(broadcast_id, resume=broadcast_id in stuck):
             return  # Temporal is still down: try them all again next sweep
 
 

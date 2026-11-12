@@ -15,6 +15,7 @@ from app.core import clickhouse
 from app.repositories.contacts import ContactRepository
 from app.services.contacts import ContactService
 from app.core.db import engine
+from app.temporal.broadcasts import start_broadcast
 from app.core.settings import settings
 from app.workers.inbox_sender import apply_status
 from app.services.inbox import inbound, provider_time
@@ -133,7 +134,7 @@ async def process_batch(envelopes):
     """Apply every element in one transaction, a savepoint each; return the ids of webhooks to
     retry. Malformed elements are logged and skipped; nothing else is kept about a webhook."""
     from app.services.flow_trigger import start_flows
-    work, retry, flow_messages = {}, [], []
+    work, retry, flow_messages, resumed = {}, [], [], []
     for envelope in envelopes:
         raw = base64.b64decode(envelope["body"], validate=True)
         if hashlib.sha256(raw).hexdigest() != envelope["digest"]:
@@ -185,7 +186,7 @@ async def process_batch(envelopes):
                                 await marketing_preference(session, waba, preference.get("wa_id"), preference["value"] == "stop",
                                                            provider_time(preference.get("timestamp"), received_at))
                         elif family in service.TEMPLATE_FIELDS:
-                            await service._handle_change(session, family, value, budget, waba)
+                            await service._handle_change(session, family, value, budget, waba, resumed)
                         else:
                             raise ValueError("Unsupported event family")
                     events += rows
@@ -202,6 +203,9 @@ async def process_batch(envelopes):
             await start_flows(session, flow_messages)
         except Exception:
             logger.exception("Could not start flows for inbound messages")
+        # Never raises; one that misses its signal stays QUEUED and the worker's sweep wakes it.
+        for broadcast_id in resumed:
+            await start_broadcast(broadcast_id, resume=True)
     return retry
 
 

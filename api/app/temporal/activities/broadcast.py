@@ -24,6 +24,7 @@ class Chunk:
     outcome: str  # "more" | "done" | "busy" | "throttled" | "account" | "paused" | "cancelled"
     counted: int = 0  # sends Meta may count against the daily limit
     reason: str | None = None  # why an "account" outcome paused, shown on the broadcast
+    code: int | None = None  # Meta's error code behind an "account" outcome
 
 
 @dataclass
@@ -65,8 +66,8 @@ async def broadcast_send_chunk(broadcast_id: str, budget: int | None) -> Chunk:
 
 @activity.defn
 async def broadcast_save_status(broadcast_id: str, status: str, reason: str | None = None,
-                                wait: float | None = None) -> None:
-    await sender.save_status(broadcast_id, status, reason, wait)
+                                wait: float | None = None, code: int | None = None) -> None:
+    await sender.save_status(broadcast_id, status, reason, wait, code)
 
 
 @activity.defn

@@ -64,6 +64,7 @@ _COLUMN_ADDITIONS = (
     # Replaced by status_reason, which the workflow writes with each status.
     "ALTER TABLE broadcasts DROP COLUMN IF EXISTS error",
     "ALTER TABLE broadcasts ADD COLUMN IF NOT EXISTS status_reason VARCHAR",
+    "ALTER TABLE broadcasts ADD COLUMN IF NOT EXISTS pause_code INTEGER",
     "ALTER TABLE broadcasts ADD COLUMN IF NOT EXISTS upload_id UUID REFERENCES uploads (id)",
     "CREATE INDEX IF NOT EXISTS ix_broadcasts_upload_id ON broadcasts (upload_id)",
     "ALTER TABLE broadcasts ADD COLUMN IF NOT EXISTS taken_through VARCHAR NOT NULL DEFAULT ''",

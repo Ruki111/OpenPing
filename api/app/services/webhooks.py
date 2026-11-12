@@ -9,6 +9,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.core import clickhouse  # noqa: F401  (tests patch service.clickhouse)
 from app.models.analytics import RANKS, WEBHOOK_EVENTS
+from app.repositories.broadcasts import BroadcastRepository
 from app.services.broadcasts import broadcast_service_for
 from app.core.settings import settings
 from app.utils.template_payload import from_meta_components, merge_media_handles
@@ -174,8 +175,11 @@ async def _own_broadcasts(session: AsyncSession, rows: list[dict]) -> list[dict]
 
 
 async def _handle_change(
-    session: AsyncSession, field: str, value: dict, budget: list[int], waba_id: str
+    session: AsyncSession, field: str, value: dict, budget: list[int], waba_id: str,
+    resumed: list[str] | None = None,
 ) -> dict | None:
+    """Apply one template event. Broadcasts it re-queues are added to resumed, for the caller to
+    wake once committed."""
     meta_template_id = value.get("message_template_id")
     if meta_template_id is None:
         return None
@@ -199,11 +203,11 @@ async def _handle_change(
                 "name": template.name, "status": template.status, "field": field}
 
     if field == "message_template_status_update":
-        changed = apply_meta_state(
-            template,
-            new_status=_status_from_event(value.get("event")),
-            rejected_reason=value.get("reason"),
-        )
+        new_status = _status_from_event(value.get("event"))
+        changed = apply_meta_state(template, new_status=new_status, rejected_reason=value.get("reason"))
+        # Even if unchanged: a template sync may have seen the reinstatement first.
+        if new_status == "APPROVED" and resumed is not None:
+            resumed += await BroadcastRepository(session).queue_template_paused(template.id)
     elif field == "message_template_quality_update":
         changed = apply_meta_state(
             template, quality_score=value.get("new_quality_score")

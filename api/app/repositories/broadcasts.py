@@ -1,4 +1,5 @@
 import json
+from datetime import datetime
 
 from sqlalchemy import func, text, update
 from sqlmodel import select
@@ -78,6 +79,11 @@ class BroadcastRepository:
         return list((await self.session.exec(
             select(Broadcast.id).where(Broadcast.status.in_(("QUEUED", "SENDING", "WAITING"))))).all())
 
+    async def stuck_queued_ids(self, due_before: datetime) -> list[str]:
+        """QUEUED since before due_before: a running workflow would have moved them on by now."""
+        return list((await self.session.exec(
+            select(Broadcast.id).where(Broadcast.status == "QUEUED", Broadcast.run_after < due_before))).all())
+
     async def sending_numbers(self) -> set[str]:
         """Numbers an unfinished broadcast sends from."""
         return set((await self.session.exec(
@@ -99,6 +105,16 @@ class BroadcastRepository:
         await self.session.execute(
             update(Broadcast).where(Broadcast.id == broadcast_id, Broadcast.status.not_in(keep)).values(**values))
         await self.session.commit()
+
+    async def queue_template_paused(self, template_id: str) -> list[str]:
+        """Re-queue broadcasts the workflow paused because Meta paused this template (132015);
+        uncommitted. Their ids, to wake once committed."""
+        return list((await self.session.execute(
+            update(Broadcast)
+            .where(Broadcast.template_id == template_id, Broadcast.status == "PAUSED", Broadcast.pause_code == 132015)
+            .values(status="QUEUED", status_reason=None, pause_code=None, run_after=utcnow(), updated_at=utcnow())
+            .returning(Broadcast.id)
+        )).scalars().all())
 
     async def complete(self, broadcast_id: str) -> bool:
         """COMPLETED unless cancelled; uncommitted. False if it was cancelled."""
