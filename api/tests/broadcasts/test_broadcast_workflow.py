@@ -41,6 +41,7 @@ class Stub:
         self.log: list[str] = []
         self.statuses: list[str] = []
         self.reasons: list[str | None] = []
+        self.codes: list[int | None] = []
 
     def activities(self):
         @activity.defn(name="broadcast_due_in")
@@ -64,13 +65,16 @@ class Stub:
             self.log.append("chunk")
             await asyncio.sleep(self.chunk_seconds)
             outcome = self.chunks.pop(0) if len(self.chunks) > 1 else self.chunks[0]
-            return Chunk(outcome, reason="Fix the template, then press Resume." if outcome == "account" else None)
+            if outcome == "account":
+                return Chunk(outcome, reason="Fix the template, then press Resume.", code=132015)
+            return Chunk(outcome)
 
         @activity.defn(name="broadcast_save_status")
         async def save_status(broadcast_id: str, status: str, reason: str | None = None,
-                              wait: float | None = None) -> None:
+                              wait: float | None = None, code: int | None = None) -> None:
             self.statuses.append(status)
             self.reasons.append(reason)
+            self.codes.append(code)
 
         @activity.defn(name="broadcast_held_back")
         async def held_back(broadcast_id: str) -> HeldBack | None:
@@ -233,6 +237,7 @@ async def main() -> int:
                   stub.statuses == ["SENDING", "PAUSED"] and stub.log.count("chunk") == 1)
             check("account refused: the pause shows the chunk's reason",
                   stub.reasons[-1] == "Fix the template, then press Resume.")
+            check("account refused: the pause records Meta's error code", stub.codes[-1] == 132015)
             await handle.signal(BroadcastWorkflow.cancel)
 
         await run(env, stub, "account", account)

@@ -100,6 +100,16 @@ class BroadcastRepository:
             update(Broadcast).where(Broadcast.id == broadcast_id, Broadcast.status.not_in(keep)).values(**values))
         await self.session.commit()
 
+    async def queue_template_paused(self, template_id: str) -> list[str]:
+        """Re-queue broadcasts the workflow paused because Meta paused this template (132015);
+        uncommitted. Their ids, to wake once committed."""
+        return list((await self.session.execute(
+            update(Broadcast)
+            .where(Broadcast.template_id == template_id, Broadcast.status == "PAUSED", Broadcast.pause_code == 132015)
+            .values(status="QUEUED", status_reason=None, pause_code=None, run_after=utcnow(), updated_at=utcnow())
+            .returning(Broadcast.id)
+        )).scalars().all())
+
     async def complete(self, broadcast_id: str) -> bool:
         """COMPLETED unless cancelled; uncommitted. False if it was cancelled."""
         return (await self.session.execute(

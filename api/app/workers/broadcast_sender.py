@@ -88,6 +88,9 @@ _PAUSE_REASONS = {
     # The mapping was checked at create time, so the stored template no longer matches Meta's copy.
     132000: ("The template's variables no longer match Meta's copy of it. Sync templates, then press "
              "Resume; if the template gained variables, cancel and create the broadcast again."),
+    132015: ("Meta paused this template for low quality. Sending resumes by itself when Meta reinstates "
+             "it, usually within 3 to 6 hours."),
+    132016: "Meta disabled this template for low quality. Create a new template and a new broadcast.",
 }
 
 
@@ -102,6 +105,7 @@ class _Target:
     row: dict | None = None
     retry: str | None = None  # "throttled" or "account"
     error: str | None = None
+    code: int | None = None  # Meta's error code for an "account" retry
 
 
 @dataclass
@@ -189,7 +193,7 @@ async def _send_one(run: _Run, target: _Target) -> None:
                 target.retry, target.error = "throttled", error.message
             elif error.code in _ACCOUNT_CODES:
                 why = ERROR_LABELS.get(error.code) or f"Meta refused the send: {error.message}"
-                target.retry = "account"
+                target.retry, target.code = "account", error.code
                 target.error = _PAUSE_REASONS.get(error.code) or f"{why.rstrip('.')}. Fix it, then press Resume."
             elif _is_unknown_outcome(error):
                 target.row = _event(broadcast, contact_id, "UNKNOWN", error_code=error.code, text=text,
@@ -424,7 +428,7 @@ async def check_allowance(broadcast_id: str) -> tuple[str, int | None]:
 
 async def send_chunk(broadcast_id: str, budget: int | None) -> tuple:
     """Send the next chunk under the number's sender turn. Returns (outcome, counted), plus the
-    pause reason for "account": outcome is "more", "done", "busy" (the number is held),
+    pause reason and Meta's error code for "account": outcome is "more", "done", "busy" (the number is held),
     "throttled", "account", or "paused"/"cancelled" when the row says an operator stopped it;
     counted is what Meta may count against the daily limit. Raises if ClickHouse or Redis fails, so Temporal retries; the
     retry recovers whatever this attempt left in flight."""
@@ -534,7 +538,7 @@ async def _send_taken(session: AsyncSession, run: _Run, targets: list[_Target], 
         return stopped, counted
     if account := next((t for t in targets if t.retry == "account"), None):
         logger.warning("Broadcast %s paused: %s", broadcast_id, account.error)
-        return "account", counted, account.error
+        return "account", counted, account.error, account.code
     if any(t.retry == "throttled" for t in targets):
         pacing.forget(number)  # Meta's level may have changed
         logger.warning("Broadcast %s backing off: Meta rate-limited the send; %d contacts will be retried",
@@ -576,13 +580,14 @@ async def held_back(broadcast_id: str) -> tuple[float, str | None] | None:
         return 0.0, None
 
 
-async def save_status(broadcast_id: str, status: str, reason: str | None = None, wait: float | None = None) -> None:
-    """The workflow's status and why, for the UI. wait: seconds until a WAITING broadcast retries. A
-    cancelled broadcast stays cancelled, and an in-progress status never replaces a pause: Resume
-    sets QUEUED before it wakes the workflow."""
+async def save_status(broadcast_id: str, status: str, reason: str | None = None, wait: float | None = None,
+                      code: int | None = None) -> None:
+    """The workflow's status and why, for the UI. wait: seconds until a WAITING broadcast retries;
+    code: Meta's error code behind a pause. A cancelled broadcast stays cancelled, and an
+    in-progress status never replaces a pause: Resume sets QUEUED before it wakes the workflow."""
     if reason:
         logger.warning("Broadcast %s -> %s: %s", broadcast_id, status, reason)
-    values = {"status": status, "status_reason": reason, "updated_at": utcnow()}
+    values = {"status": status, "status_reason": reason, "pause_code": code, "updated_at": utcnow()}
     if wait is not None:
         values["run_after"] = utcnow() + timedelta(seconds=wait)
     if status in _TERMINAL:

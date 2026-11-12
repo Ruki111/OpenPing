@@ -3,7 +3,8 @@ real Postgres, Redis and ClickHouse, with only the Graph send stubbed.
 
 Covers: two broadcasts on one number never send at the same moment; two numbers send in parallel;
 starting a broadcast twice sends once; a scheduled broadcast waits and can be cancelled; a rate limit
-backs off as WAITING and resumes; pause and resume; a worker killed with SIGKILL mid-send is
+backs off as WAITING and resumes; pause and resume; a broadcast paused by Meta's template pause
+(132015) resumes on the REINSTATED webhook, while one paused by hand stays paused; a worker killed with SIGKILL mid-send is
 recovered without resending anyone; a worker stopped with SIGTERM hands its chunk back; unreadable
 inbox-reply jobs are dead-lettered.
 
@@ -16,6 +17,9 @@ run downloads Temporal's dev server. Rows and queues it creates are removed at t
 """
 
 import asyncio
+import base64
+import hashlib
+import json
 import os
 import secrets
 import signal
@@ -87,12 +91,15 @@ class SendStub:
         self.ok: list[str] = []  # phones Meta "accepted"
         self.sent_from: dict[str, str] = {}  # phone -> sending number
         self.rate_limit_once: set[str] = set()
+        self.template_paused = False  # every send fails with 132015 while set
 
     async def send(self, *, to, phone_number_id=None, **_):
         start = time.monotonic()
         await asyncio.sleep(SEND_SECONDS)
         self.calls.append((to, start, time.monotonic()))
         self.sent_from[to] = phone_number_id
+        if self.template_paused:
+            raise whatsapp.MetaApiError(400, {"error": {"code": 132015, "message": "Template is paused"}})
         if to in self.rate_limit_once:
             self.rate_limit_once.discard(to)
             raise whatsapp.MetaApiError(429, {"error": {"code": 130429, "message": "Rate limit hit"}})
@@ -328,6 +335,46 @@ async def test_schedule_backoff_pause(user_id, template_id, stub) -> None:
               (await state(later))[0].status == "CANCELLED" and not any(p.startswith(f"5{RUN_N}1") for p, _, _ in stub.calls))
 
 
+async def template_event(event: str) -> None:
+    """A message_template_status_update webhook for the seeded template, through the webhook worker."""
+    from app.workers import webhook_worker
+
+    raw = json.dumps({"object": "whatsapp_business_account", "entry": [{"id": settings.meta_waba_id, "changes": [{
+        "field": "message_template_status_update",
+        "value": {"event": event, "message_template_id": f"meta-c-{RUN}", "reason": "NONE"}}]}]}).encode()
+    envelope = {"id": str(uuid4()), "received_at": utcnow().isoformat(), "digest": hashlib.sha256(raw).hexdigest(),
+                "body": base64.b64encode(raw).decode(), "waba": settings.meta_waba_id, "number": NUMBER_A}
+    assert not await webhook_worker.process_batch([envelope])
+
+
+async def test_template_reinstated(user_id, template_id, stub) -> None:
+    prefix = f"8{RUN_N}1"
+    paused = await make_broadcast(user_id, template_id, NUMBER_A, prefix)
+    by_hand = await make_broadcast(user_id, template_id, NUMBER_B, f"8{RUN_N}2", count=5)
+    await sql("UPDATE broadcasts SET status = 'PAUSED' WHERE id = :b", b=by_hand)
+    async with worker_here():
+        await queue.start_broadcast(paused)
+        deadline = time.monotonic() + 20
+        while not any(p.startswith(prefix) for p in stub.ok) and time.monotonic() < deadline:
+            await asyncio.sleep(0.01)
+        stub.template_paused = True
+        await template_event("PAUSED")
+        check("template paused: broadcast PAUSED on 132015", await wait_for([paused], "PAUSED", 20))
+        row = (await state(paused))[0]
+        sent_before = sum(p.startswith(prefix) for p in stub.ok)
+        check("template paused: records the code and says it resumes by itself",
+              row.pause_code == 132015 and "resumes by itself" in (row.status_reason or "")
+              and 0 < sent_before < RECIPIENTS)
+
+        stub.template_paused = False
+        await template_event("REINSTATED")
+        check("template reinstated: the broadcast resumes and completes", await wait_for([paused], seconds=30))
+        check("template reinstated: every recipient sent exactly once", sent_once(stub, prefix))
+        by_hand_row = (await state(by_hand))[0]
+        check("template reinstated: a broadcast paused by hand stays paused",
+              by_hand_row.status == "PAUSED" and not any(p.startswith(f"8{RUN_N}2") for p, _, _ in stub.calls))
+
+
 async def start_worker() -> subprocess.Popen:
     """A separate worker process with slow sends."""
     child = subprocess.Popen(
@@ -497,6 +544,7 @@ async def main() -> int:
         await test_different_numbers(user_id, template_id, stub)
         await test_duplicate_starts(user_id, template_id, stub)
         await test_schedule_backoff_pause(user_id, template_id, stub)
+        await test_template_reinstated(user_id, template_id, stub)
         await test_crash_recovery(user_id, template_id, stub)
         await test_graceful_shutdown(user_id, template_id, stub)
         await test_dead_letter_and_temporal_down()
