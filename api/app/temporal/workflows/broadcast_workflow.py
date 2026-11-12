@@ -18,6 +18,7 @@ with workflow.unsafe.imports_passed_through():
         broadcast_check_allowance,
         broadcast_complete,
         broadcast_due_in,
+        broadcast_fail_template_paused,
         broadcast_held_back,
         broadcast_prepare,
         broadcast_save_status,
@@ -37,20 +38,23 @@ OVER_LIMIT_REASON = ("More recipients than Meta's daily limit for this number al
 # For histories recorded before chunks carried their own reason.
 ACCOUNT_REASON = ("Meta refused the send: the account or the template has a problem (for example, the "
                   "template was paused). Fix it in Meta, then press Resume.")
+# Meta lifts a template pause (132015) after 3 or 6 hours, so by 12 the reinstatement isn't coming.
+TEMPLATE_PAUSE_LIMIT = 12 * 3600
+TEMPLATE_PAUSE_REASON = "Meta didn't reinstate the template within 12 hours. Create the broadcast again."
 
 
 @workflow.defn
 class BroadcastWorkflow:
     def __init__(self) -> None:
-        self.paused = self.cancelled = self.woken = False
+        self.paused = self.cancelled = self.woken = self.template_paused = False
 
     @workflow.signal
     def pause(self) -> None:
-        self.paused = True
+        self.paused, self.template_paused = True, False
 
     @workflow.signal
     def resume(self) -> None:
-        self.paused, self.woken = False, True
+        self.paused, self.woken, self.template_paused = False, True, False
 
     @workflow.signal
     def cancel(self) -> None:
@@ -74,7 +78,15 @@ class BroadcastWorkflow:
         while not self.cancelled:
             self.woken = False
             if self.paused:
-                await workflow.wait_condition(lambda: not self.paused or self.cancelled)
+                try:
+                    await workflow.wait_condition(lambda: not self.paused or self.cancelled,
+                                                  timeout=TEMPLATE_PAUSE_LIMIT if self.template_paused else None)
+                except asyncio.TimeoutError:
+                    if self.template_paused and await self._act(
+                            broadcast_fail_template_paused, self.id, TEMPLATE_PAUSE_REASON):
+                        return
+                    # An operator's pause, Resume or cancel reached the row first; wait for its signal.
+                    self.template_paused = False
                 continue
             # Every (re)start: the template, connection or audience may have changed meanwhile.
             if problem := await self._act(broadcast_prepare, self.id):
@@ -134,7 +146,8 @@ class BroadcastWorkflow:
     async def _pause(self, reason: str, code: int | None = None) -> None:
         """Pause on the workflow's own decision. An operator's pause is already on the row: writing
         it again could land after their Resume and undo it."""
-        self.paused = True
+        # An operator's pause that landed during the chunk stays theirs: save_status keeps their row.
+        self.paused, self.template_paused = True, code == 132015 and not self.paused
         await self._save("PAUSED", reason, code=code)
 
     async def _wait(self, seconds: float) -> bool:

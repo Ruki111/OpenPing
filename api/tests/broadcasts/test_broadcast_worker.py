@@ -377,6 +377,13 @@ async def test_template_reinstated(user_id, template_id, stub) -> None:
         # A 132015 pause landing just after an operator's pause doesn't turn theirs into one that resumes.
         await sender.save_status(by_hand, "PAUSED", "Meta paused this template", None, 132015)
         check("operator pause: a later 132015 pause leaves it alone", (await state(by_hand))[0].pause_code is None)
+        check("12 hour limit: an operator's pause is never failed",
+              not await sender.fail_template_paused(by_hand, "x") and (await state(by_hand))[0].status == "PAUSED")
+        await sql("UPDATE broadcasts SET pause_code = 132015 WHERE id = :b", b=by_hand)
+        failed = await sender.fail_template_paused(by_hand, "x")
+        row = (await state(by_hand))[0]
+        check("12 hour limit: the workflow's own 132015 pause is FAILED",
+              failed and row.status == "FAILED" and row.pause_code is None and row.completed_at is not None)
 
         # The worker dies between committing the re-queue and waking the workflow: the sweep wakes it.
         from app.temporal.workers import flow_worker
