@@ -20,7 +20,7 @@ from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Replayer, Worker
 
 from app.temporal.activities.broadcast import Allowance, Chunk, HeldBack
-from app.temporal.workflows.broadcast_workflow import BroadcastWorkflow
+from app.temporal.workflows.broadcast_workflow import TEMPLATE_PAUSE_REASON, BroadcastWorkflow
 
 failures: list[str] = []
 HISTORIES = Path(__file__).parent / "workflow_histories"
@@ -241,6 +241,42 @@ async def main() -> int:
             await handle.signal(BroadcastWorkflow.cancel)
 
         await run(env, stub, "account", account)
+
+        # 7b. Meta paused the template (132015) and never reinstated it: FAILED after 12 hours.
+        stub = Stub(chunks=("account",))
+        before = await env.get_current_time()
+        await run(env, stub, "template_pause_timeout")
+        waited = await env.get_current_time() - before
+        check("template pause, no reinstatement: FAILED after 12 hours",
+              stub.statuses == ["SENDING", "PAUSED", "FAILED"] and waited >= timedelta(hours=12)
+              and stub.reasons[-1] == TEMPLATE_PAUSE_REASON and stub.log.count("chunk") == 1)
+
+        # 7c. Resumed (Resume or the reinstatement webhook) within the 12 hours: it finishes.
+        stub = Stub(chunks=("account", "done"))
+
+        async def resume_in_time(env, handle):
+            await asyncio.sleep(0.5)
+            await handle.signal(BroadcastWorkflow.resume)
+
+        await run(env, stub, "template_pause_resumed", resume_in_time)
+        check("template pause, resumed in time: finishes, never FAILED",
+              stub.statuses == ["SENDING", "PAUSED", "SENDING"] and stub.log[-1] == "complete")
+
+        # 7d. After that resume, a pause by hand has no time limit.
+        stub = Stub(chunks=("account", "more"))
+
+        async def hand_pause_after_resume(env, handle):
+            await asyncio.sleep(0.5)
+            await handle.signal(BroadcastWorkflow.resume)
+            await asyncio.sleep(0.3)
+            await handle.signal(BroadcastWorkflow.pause)
+            await asyncio.sleep(0.3)
+            await env.sleep(timedelta(hours=13))
+            check("pause by hand: still PAUSED after 12 hours", stub.statuses == ["SENDING", "PAUSED", "SENDING"])
+            await handle.signal(BroadcastWorkflow.cancel)
+
+        await run(env, stub, "hand_pause_no_limit", hand_pause_after_resume)
+        check("pause by hand: cancel still ends it", stub.statuses[-1] == "CANCELLED")
 
         # 8. Meta held some back (131049): WAITING a day, then they're queued and sent, then done.
         stub = Stub(held=(HeldBack(86400, "Held back"), HeldBack(0), None))
