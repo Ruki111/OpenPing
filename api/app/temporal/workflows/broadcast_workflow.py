@@ -49,7 +49,7 @@ class BroadcastWorkflow:
 
     @workflow.signal
     def pause(self) -> None:
-        self.paused = True
+        self.paused, self.template_paused = True, False
 
     @workflow.signal
     def resume(self) -> None:
@@ -141,7 +141,8 @@ class BroadcastWorkflow:
     async def _pause(self, reason: str, code: int | None = None) -> None:
         """Pause on the workflow's own decision. An operator's pause is already on the row: writing
         it again could land after their Resume and undo it."""
-        self.paused, self.template_paused = True, code == 132015
+        # An operator's pause that landed during the chunk stays theirs: save_status keeps their row.
+        self.paused, self.template_paused = True, code == 132015 and not self.paused
         await self._save("PAUSED", reason, code=code)
 
     async def _wait(self, seconds: float) -> bool:

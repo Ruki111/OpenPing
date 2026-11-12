@@ -278,6 +278,19 @@ async def main() -> int:
         await run(env, stub, "hand_pause_no_limit", hand_pause_after_resume)
         check("pause by hand: cancel still ends it", stub.statuses[-1] == "CANCELLED")
 
+        # 7e. Paused by hand while the chunk that hits 132015 is in flight: still the operator's pause.
+        stub = Stub(chunks=("account",), chunk_seconds=1.0)
+
+        async def hand_pause_during_chunk(env, handle):
+            await asyncio.sleep(0.3)
+            await handle.signal(BroadcastWorkflow.pause)
+            await asyncio.sleep(1.5)
+            await env.sleep(timedelta(hours=13))
+            check("pause by hand during a 132015 chunk: no time limit", "FAILED" not in stub.statuses)
+            await handle.signal(BroadcastWorkflow.cancel)
+
+        await run(env, stub, "hand_pause_during_template_pause", hand_pause_during_chunk)
+
         # 8. Meta held some back (131049): WAITING a day, then they're queued and sent, then done.
         stub = Stub(held=(HeldBack(86400, "Held back"), HeldBack(0), None))
         before = await env.get_current_time()
