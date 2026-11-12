@@ -35,8 +35,11 @@ def check(label: str, ok: bool) -> None:
 class Stub:
     """Scripted activity results, and a log of what the workflow did."""
 
-    def __init__(self, *, due=(0,), allowance=("ok",), chunks=("done",), held=(None,), broken=False, chunk_seconds=0.05):
+    def __init__(self, *, due=(0,), allowance=("ok",), chunks=("done",), held=(None,), broken=False, chunk_seconds=0.05,
+                 still_template_paused=True):
         self.due, self.allowance, self.chunks, self.held = list(due), list(allowance), list(chunks), list(held)
+        # Whether the row is still the workflow's 132015 pause when the 12 hour limit runs out.
+        self.still_template_paused = still_template_paused
         self.broken, self.chunk_seconds = broken, chunk_seconds
         self.log: list[str] = []
         self.statuses: list[str] = []
@@ -81,11 +84,19 @@ class Stub:
             self.log.append("held_back")
             return self.held.pop(0) if len(self.held) > 1 else self.held[0]
 
+        @activity.defn(name="broadcast_fail_template_paused")
+        async def fail_template_paused(broadcast_id: str, reason: str) -> bool:
+            self.log.append("fail_template_paused")
+            if self.still_template_paused:
+                self.statuses.append("FAILED")
+                self.reasons.append(reason)
+            return self.still_template_paused
+
         @activity.defn(name="broadcast_complete")
         async def complete(broadcast_id: str) -> None:
             self.log.append("complete")
 
-        return [due_in, prepare, check_allowance, send_chunk, save_status, held_back, complete]
+        return [due_in, prepare, check_allowance, send_chunk, save_status, held_back, fail_template_paused, complete]
 
 
 async def start(env: WorkflowEnvironment, queue: str) -> WorkflowHandle:
@@ -290,6 +301,22 @@ async def main() -> int:
             await handle.signal(BroadcastWorkflow.cancel)
 
         await run(env, stub, "hand_pause_during_template_pause", hand_pause_during_chunk)
+
+        # 7f. The row moved on just as the 12 hours ran out (an operator's pause whose signal was
+        # lost, or a Resume still on its way): not FAILED, no second limit, and the Resume still works.
+        stub = Stub(chunks=("account",), still_template_paused=False)
+
+        async def row_moved_on(env, handle):
+            await asyncio.sleep(0.5)
+            await env.sleep(timedelta(hours=13))
+            await env.sleep(timedelta(hours=13))
+            check("row moved on at 12 hours: not FAILED, limit tried once",
+                  "FAILED" not in stub.statuses and stub.log.count("fail_template_paused") == 1)
+            stub.chunks = ["done"]
+            await handle.signal(BroadcastWorkflow.resume)
+
+        await run(env, stub, "template_pause_row_moved_on", row_moved_on)
+        check("row moved on at 12 hours: the Resume finishes it", stub.log[-1] == "complete")
 
         # 8. Meta held some back (131049): WAITING a day, then they're queued and sent, then done.
         stub = Stub(held=(HeldBack(86400, "Held back"), HeldBack(0), None))

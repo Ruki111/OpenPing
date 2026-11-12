@@ -598,6 +598,15 @@ async def save_status(broadcast_id: str, status: str, reason: str | None = None,
         await BroadcastRepository(session).set_status_unless(broadcast_id, keep, values)
 
 
+async def fail_template_paused(broadcast_id: str, reason: str) -> bool:
+    """Fail a broadcast still paused for Meta's template pause; False if the row moved on."""
+    async with AsyncSession(engine) as session:
+        failed = await BroadcastRepository(session).fail_template_paused(broadcast_id, reason)
+    if failed:
+        logger.warning("Broadcast %s -> FAILED: %s", broadcast_id, reason)
+    return failed
+
+
 async def complete(broadcast_id: str) -> None:
     """Mark the broadcast COMPLETED."""
     async with AsyncSession(engine) as session:

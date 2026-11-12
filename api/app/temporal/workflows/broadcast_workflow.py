@@ -18,6 +18,7 @@ with workflow.unsafe.imports_passed_through():
         broadcast_check_allowance,
         broadcast_complete,
         broadcast_due_in,
+        broadcast_fail_template_paused,
         broadcast_held_back,
         broadcast_prepare,
         broadcast_save_status,
@@ -81,7 +82,11 @@ class BroadcastWorkflow:
                     await workflow.wait_condition(lambda: not self.paused or self.cancelled,
                                                   timeout=TEMPLATE_PAUSE_LIMIT if self.template_paused else None)
                 except asyncio.TimeoutError:
-                    return await self._save("FAILED", TEMPLATE_PAUSE_REASON)
+                    if self.template_paused and await self._act(
+                            broadcast_fail_template_paused, self.id, TEMPLATE_PAUSE_REASON):
+                        return
+                    # An operator's pause, Resume or cancel reached the row first; wait for its signal.
+                    self.template_paused = False
                 continue
             # Every (re)start: the template, connection or audience may have changed meanwhile.
             if problem := await self._act(broadcast_prepare, self.id):

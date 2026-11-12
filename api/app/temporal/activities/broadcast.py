@@ -76,9 +76,14 @@ async def broadcast_held_back(broadcast_id: str) -> HeldBack | None:
 
 
 @activity.defn
+async def broadcast_fail_template_paused(broadcast_id: str, reason: str) -> bool:
+    return await sender.fail_template_paused(broadcast_id, reason)
+
+
+@activity.defn
 async def broadcast_complete(broadcast_id: str) -> None:
     await sender.complete(broadcast_id)
 
 
 ACTIVITIES = [broadcast_due_in, broadcast_prepare, broadcast_check_allowance, broadcast_send_chunk,
-              broadcast_save_status, broadcast_held_back, broadcast_complete]
+              broadcast_save_status, broadcast_held_back, broadcast_fail_template_paused, broadcast_complete]

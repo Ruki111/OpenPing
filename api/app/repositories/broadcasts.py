@@ -116,6 +116,16 @@ class BroadcastRepository:
             .returning(Broadcast.id)
         )).scalars().all())
 
+    async def fail_template_paused(self, broadcast_id: str, reason: str) -> bool:
+        """FAILED only while still the workflow's 132015 pause; commits. False if an operator's
+        pause, a Resume, a reinstatement or a cancel changed the row first."""
+        result = await self.session.execute(
+            update(Broadcast)
+            .where(Broadcast.id == broadcast_id, Broadcast.status == "PAUSED", Broadcast.pause_code == 132015)
+            .values(status="FAILED", status_reason=reason, pause_code=None, completed_at=utcnow(), updated_at=utcnow()))
+        await self.session.commit()
+        return bool(result.rowcount)
+
     async def complete(self, broadcast_id: str) -> bool:
         """COMPLETED unless cancelled; uncommitted. False if it was cancelled."""
         return (await self.session.execute(
