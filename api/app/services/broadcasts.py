@@ -669,7 +669,7 @@ class BroadcastService:
         self.repo.add(broadcast)
         await self.repo.commit()
         if not await start_broadcast(broadcast_id, resume=True):
-            # A paused workflow only wakes on this signal; the minute sweep can't do it.
+            # A paused workflow only wakes on this signal; the minute sweep resends it, but not at once.
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail="Sending is unavailable right now; press Resume again in a moment",

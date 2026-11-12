@@ -1,4 +1,5 @@
 import json
+from datetime import datetime
 
 from sqlalchemy import func, text, update
 from sqlmodel import select
@@ -77,6 +78,11 @@ class BroadcastRepository:
     async def unfinished_ids(self) -> list[str]:
         return list((await self.session.exec(
             select(Broadcast.id).where(Broadcast.status.in_(("QUEUED", "SENDING", "WAITING"))))).all())
+
+    async def stuck_queued_ids(self, due_before: datetime) -> list[str]:
+        """QUEUED since before due_before: a running workflow would have moved them on by now."""
+        return list((await self.session.exec(
+            select(Broadcast.id).where(Broadcast.status == "QUEUED", Broadcast.run_after < due_before))).all())
 
     async def sending_numbers(self) -> set[str]:
         """Numbers an unfinished broadcast sends from."""

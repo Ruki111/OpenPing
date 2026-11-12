@@ -374,6 +374,38 @@ async def test_template_reinstated(user_id, template_id, stub) -> None:
         check("template reinstated: a broadcast paused by hand stays paused",
               by_hand_row.status == "PAUSED" and not any(p.startswith(f"8{RUN_N}2") for p, _, _ in stub.calls))
 
+        # A 132015 pause landing just after an operator's pause doesn't turn theirs into one that resumes.
+        await sender.save_status(by_hand, "PAUSED", "Meta paused this template", None, 132015)
+        check("operator pause: a later 132015 pause leaves it alone", (await state(by_hand))[0].pause_code is None)
+
+        # The worker dies between committing the re-queue and waking the workflow: the sweep wakes it.
+        from app.temporal.workers import flow_worker
+        from app.workers import webhook_worker
+
+        missed_prefix = f"8{RUN_N}3"
+        missed = await make_broadcast(user_id, template_id, NUMBER_A, missed_prefix)
+        await queue.start_broadcast(missed)
+        deadline = time.monotonic() + 20
+        while not any(p.startswith(missed_prefix) for p in stub.ok) and time.monotonic() < deadline:
+            await asyncio.sleep(0.01)
+        stub.template_paused = True
+        check("missed wake: PAUSED on 132015", await wait_for([missed], "PAUSED", 20))
+        stub.template_paused = False
+        wake, webhook_worker.start_broadcast = webhook_worker.start_broadcast, AsyncMock(return_value=True)
+        try:
+            await template_event("REINSTATED")
+        finally:
+            webhook_worker.start_broadcast = wake
+        sent_before = sum(p.startswith(missed_prefix) for p in stub.ok)
+        await asyncio.sleep(2)
+        check("missed wake: re-queued but not sending without its signal",
+              (await state(missed))[0].status == "QUEUED"
+              and sum(p.startswith(missed_prefix) for p in stub.ok) == sent_before)
+        await sql("UPDATE broadcasts SET run_after = now() - interval '2 minutes' WHERE id = :b", b=missed)
+        await flow_worker.start_unfinished_broadcasts()
+        check("missed wake: the sweep resumes it", await wait_for([missed], seconds=30))
+        check("missed wake: every recipient sent exactly once", sent_once(stub, missed_prefix))
+
 
 async def start_worker() -> subprocess.Popen:
     """A separate worker process with slow sends."""

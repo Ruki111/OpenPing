@@ -592,7 +592,8 @@ async def save_status(broadcast_id: str, status: str, reason: str | None = None,
         values["run_after"] = utcnow() + timedelta(seconds=wait)
     if status in _TERMINAL:
         values["completed_at"] = utcnow()
-    keep = ("CANCELLED", "PAUSED") if status in ("QUEUED", "SENDING", "WAITING") else ("CANCELLED",)
+    # A coded pause also leaves an operator's pause alone, or the template's reinstatement would resume it.
+    keep = ("CANCELLED", "PAUSED") if status in ("QUEUED", "SENDING", "WAITING") or code else ("CANCELLED",)
     async with AsyncSession(engine) as session:
         await BroadcastRepository(session).set_status_unless(broadcast_id, keep, values)
 
