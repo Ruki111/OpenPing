@@ -1,4 +1,5 @@
 import logging
+import re
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
@@ -447,14 +448,14 @@ class BroadcastService:
         _require_sending_configured()
         template = await self._sendable_template(body.template_id, waba_id, body.variables)
 
-        contact = await self.contacts.get(body.contact_id)
-        if contact is None:
+        contact = await self.contacts.get(body.contact_id) if body.contact_id else None
+        if body.contact_id and contact is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Contact not found")
-        to = phone_digits(contact.phone)
+        to = phone_digits(contact.phone) if contact else re.sub(r"\D", "", body.phone or "")
         if not to:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="This contact has no usable phone number",
+                detail="Enter a phone number for the test",
             )
         if await self.contacts.opted_out(waba_id, [to], marketing=template.category == "MARKETING"):
             raise HTTPException(
@@ -497,7 +498,7 @@ class BroadcastService:
                 status_code=status.HTTP_502_BAD_GATEWAY,
                 detail="Meta returned no message ID; the send outcome is unknown. Check the recipient before retrying.",
             )
-        return {"message": f"Test sent to {contact.name}", "message_id": message_id}
+        return {"message": f"Test sent to {contact.name if contact else '+' + to}", "message_id": message_id}
 
     async def list_page(self, owner_id: str, offset: int, limit: int) -> tuple[list[Broadcast], int]:
         return await self.repo.list_page(owner_id, offset, limit)
