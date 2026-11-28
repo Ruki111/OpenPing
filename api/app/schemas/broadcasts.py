@@ -48,8 +48,9 @@ class BroadcastPreview(TemplateVariables):
 
 
 class BroadcastTest(TemplateVariables):
-    """Send a real test message to a contact so contact.* variables resolve as they do in the
-    broadcast."""
+    """Send a real test message to a saved contact (so contact.* variables resolve as they do in
+    the broadcast) or to any typed phone number."""
 
     template_id: Id
-    contact_id: Id
+    contact_id: Optional[Id] = None
+    phone: Optional[str] = Field(default=None, max_length=40)

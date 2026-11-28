@@ -524,7 +524,7 @@ function NewBroadcastPage() {
   }
 
   async function onTest() {
-    if (!template || !testContact) return;
+    if (!template) return;
     setTesting(true);
     try {
       const res = await fetch(`${API}/broadcasts/test`, {
@@ -534,7 +534,7 @@ function NewBroadcastPage() {
         body: JSON.stringify({
           template_id: template.id,
           variables,
-          contact_id: testContact.id,
+          ...(testContact ? { contact_id: testContact.id } : { phone: testSearch }),
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -1043,7 +1043,7 @@ function NewBroadcastPage() {
                   variant="outline"
                   className="self-start"
                   onClick={onTest}
-                  disabled={!template.sendable || !testContact || missing.length > 0 || testing || uploadingMedia}
+                  disabled={testing || uploadingMedia}
                 >
                   {testing ? "Sending test…" : "Send test"}
                 </Button>
