@@ -1,10 +1,10 @@
 import { Link } from "@tanstack/react-router";
-import { useState, type PointerEvent as ReactPointerEvent } from "react";
 import { GalleryHorizontal, KeyRound, LayoutGrid, MessageSquareText, Package, PhoneCall, Store, Timer, type LucideIcon } from "lucide-react";
 
 import { BackHeader, BackIcon, backBtn, card } from "@/components/op";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { usePreviewWidth } from "@/lib/use-preview-width";
 import { TemplatePreview } from "@/components/template-preview";
 import type { PreviewValues, TemplateComponents } from "@/lib/template-preview";
 import {
@@ -63,28 +63,11 @@ export interface TemplateFormProps {
   onSubmit: () => void;
 }
 
-const PREVIEW_MIN = 340;
-const PREVIEW_MAX = 760;
-const clampPreview = (w: number) => Math.min(PREVIEW_MAX, Math.max(PREVIEW_MIN, w));
-
 export function TemplateForm({ title, subtitle, badge, submitLabel, saving, error, lockIdentity = false, notice, takenNames, onSubmit }: TemplateFormProps) {
   const s = useTemplateBuilder();
-  const [previewWidth, setPreviewWidth] = useState(PREVIEW_MIN);
+  const preview = usePreviewWidth();
   const rules = TYPE_RULES[s.templateType];
   const isAuth = s.templateType === "AUTHENTICATION";
-
-  function dragPreview(e: ReactPointerEvent<HTMLDivElement>) {
-    const startX = e.clientX;
-    const startWidth = previewWidth;
-    e.currentTarget.setPointerCapture(e.pointerId);
-    const move = (ev: PointerEvent) => setPreviewWidth(clampPreview(startWidth + startX - ev.clientX));
-    const stop = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", stop);
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", stop);
-  }
 
   const clean = cleanTemplateName(s.name);
   const taken = !lockIdentity && !!takenNames?.has(`${clean}:${s.language}`);
@@ -126,7 +109,7 @@ export function TemplateForm({ title, subtitle, badge, submitLabel, saving, erro
       )}
       {notice && <Note>{notice}</Note>}
 
-      <div className="grid items-start gap-4 lg:grid-cols-[1fr_var(--preview-w)]" style={{ "--preview-w": `${previewWidth}px` } as React.CSSProperties}>
+      <div className="grid items-start gap-4 lg:grid-cols-[1fr_var(--preview-w)]" style={preview.gridStyle}>
         <div className="flex min-w-0 flex-col gap-4">
           <Section n={1} title="Choose a type" sub="Most messages are Standard.">
             <div role="radiogroup" aria-label="Type of message" className="grid min-w-0 gap-2 sm:grid-cols-2 2xl:grid-cols-4">
@@ -273,22 +256,7 @@ export function TemplateForm({ title, subtitle, badge, submitLabel, saving, erro
         </div>
 
         <aside className="flex min-w-0 flex-col gap-4 lg:sticky lg:top-4">
-          <div
-            role="separator"
-            aria-orientation="vertical"
-            aria-label="Resize the preview"
-            aria-valuemin={PREVIEW_MIN}
-            aria-valuemax={PREVIEW_MAX}
-            aria-valuenow={previewWidth}
-            tabIndex={0}
-            onPointerDown={dragPreview}
-            onDoubleClick={() => setPreviewWidth(PREVIEW_MIN)}
-            onKeyDown={(e) => {
-              if (e.key === "ArrowLeft") setPreviewWidth((w) => clampPreview(w + 24));
-              if (e.key === "ArrowRight") setPreviewWidth((w) => clampPreview(w - 24));
-            }}
-            className="absolute -left-3 top-0 hidden h-full w-2 cursor-col-resize touch-none rounded-full hover:bg-[var(--op-line)] focus-visible:bg-[var(--op-line)] lg:block"
-          />
+          {preview.handle}
           <section aria-label="Preview" className={`${card} flex flex-col gap-3 p-5`}>
             <h2 className="m-0 text-sm font-medium">Preview</h2>
             <TemplatePreview components={{ ...payload, type: payload.template_type }} values={values} draft inbox />

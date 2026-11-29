@@ -1,10 +1,12 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { BackHeader, BackIcon, backBtn, card, confirmAction } from "@/components/op";
 import {
+  ChevronDownIcon,
   FileIcon,
   ImageIcon,
   MapPinIcon,
   MessageSquareIcon,
+  TagIcon,
   UploadIcon,
   UserIcon,
   UsersIcon,
@@ -18,6 +20,7 @@ import { API } from "@/lib/api";
 import { formatError } from "@/lib/api-error";
 import { MEDIA_DAYS_AHEAD, dayOptions, mediaScheduleLimit, timeOptions } from "@/lib/schedule-options";
 import type { PreviewValue, TemplateComponents } from "@/lib/template-preview";
+import { usePreviewWidth } from "@/lib/use-preview-width";
 import { TemplatePreview } from "@/components/template-preview";
 import { LocationPaste } from "@/components/location-paste";
 import { Extra, MEDIA_SIZE_NOTE, Note, Required, Switch, field, hintCls } from "../templates/-form-parts";
@@ -32,6 +35,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
+import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -305,6 +309,7 @@ const MEDIA_ACCEPT: Record<string, string> = {
 };
 
 function NewBroadcastPage() {
+  const preview = usePreviewWidth();
   const navigate = useNavigate();
 
   const [templates, setTemplates] = useState<SendableTemplate[]>([]);
@@ -332,7 +337,7 @@ function NewBroadcastPage() {
   const [audience, setAudience] = useState<"upload" | "selected">(pickedIds.length ? "selected" : "upload");
   const [uploads, setUploads] = useState<Upload[]>([]);
   const [allowance, setAllowance] = useState<Allowance | null>(null);
-  const [uploadId, setUploadId] = useState("");
+  const [uploadIds, setUploadIds] = useState<string[]>([]);
   const [openStep, setOpenStep] = useState(1);
 
   const [sendLater, setSendLater] = useState(false);
@@ -427,12 +432,15 @@ function NewBroadcastPage() {
   }
 
   const required = template?.variables;
-  const upload = uploads.find((u) => String(u.id) === uploadId) ?? null;
-  const recipientCount = audience === "upload" ? (upload?.contacts ?? 0) : pickedIds.length;
+  const chosenUploads = uploads.filter((u) => uploadIds.includes(String(u.id)));
+  // A person in two files is sent once, so with several files this is the most it can be.
+  const recipientCount = audience === "upload" ? chosenUploads.reduce((n, u) => n + u.contacts, 0) : pickedIds.length;
+  // Only what every chosen file has: the API keeps just those, so a variable is never empty for someone.
+  const sharedColumns = chosenUploads.map((u) => u.columns).reduce<string[]>((a, c) => a.filter((x) => c.includes(x)), chosenUploads[0]?.columns ?? []);
   const fields = [
     ...new Set([
       ...(required?.contact_fields ?? []),
-      ...(audience === "upload" && upload ? upload.columns : []),
+      ...(audience === "upload" ? sharedColumns : []),
     ]),
   ];
 
@@ -567,7 +575,9 @@ function NewBroadcastPage() {
           name: name.trim(),
           template_id: template.id,
           ...(audience === "upload"
-            ? { upload_id: uploadId }
+            ? uploadIds.length === 1
+              ? { upload_id: uploadIds[0] }
+              : { upload_ids: uploadIds }
             : { contact_ids: pickedIds }),
           variables,
           // toISOString carries the offset (Z), which the API insists on.
@@ -607,7 +617,7 @@ function NewBroadcastPage() {
         title="New campaign"
         subtitle="Send one approved WhatsApp message to a list of people."
       />
-      <div className="grid items-start gap-4 lg:grid-cols-[1fr_340px]">
+      <div className="grid items-start gap-4 lg:grid-cols-[1fr_var(--preview-w)]" style={preview.gridStyle}>
       <div className="flex min-w-0 flex-col gap-4">
       <Step
         n={1}
@@ -615,12 +625,16 @@ function NewBroadcastPage() {
         sub="Name this campaign and choose who gets it."
         open={openStep === 1}
         done={!todoWho.length}
-        summary={todoWho.length ? `To continue: ${todoWho.join(", ")}.` : `${name.trim()} · ${audience === "upload" ? `${upload?.file_name} · ` : ""}${contactCount(recipientCount)}`}
+        summary={todoWho.length ? `To continue: ${todoWho.join(", ")}.` : `${name.trim()} · ${audience === "upload" ? `${chosenUploads.length === 1 ? chosenUploads[0].file_name : `${chosenUploads.length} files`} · ` : ""}${contactCount(recipientCount)}`}
         alwaysEditable
         onEdit={() => setOpenStep(1)}
       >
+        <div className="grid gap-5">
         <div className="grid gap-1.5">
-          <Label htmlFor="broadcast-name">Campaign Name</Label>
+          <Label htmlFor="broadcast-name" className="flex items-center gap-1.5">
+            <TagIcon aria-hidden="true" className="size-3.5 text-[#C2410C]" />
+            Campaign Name
+          </Label>
           <Input
             id="broadcast-name"
             value={name}
@@ -631,7 +645,10 @@ function NewBroadcastPage() {
         </div>
 
         <div className="grid gap-2">
-          <Label htmlFor="broadcast-file">Send to</Label>
+          <Label className="flex items-center gap-1.5">
+            <UsersIcon aria-hidden="true" className="size-3.5 text-[#C2410C]" />
+            Send to
+          </Label>
           {audience === "selected" ? (
             <ChosenRow
               Icon={UsersIcon}
@@ -659,7 +676,7 @@ function NewBroadcastPage() {
                     key={`${importing.name}-${importing.lastModified}`}
                     picked={importing}
                     onDone={(u) => {
-                      void loadUploads().then(() => setUploadId(String(u.id)));
+                      void loadUploads().then(() => setUploadIds((ids) => [...ids, String(u.id)]));
                       setImporting(null);
                     }}
                   />
@@ -669,14 +686,36 @@ function NewBroadcastPage() {
                 </div>
               ) : uploads.length ? (
                 <div className="flex flex-wrap items-center gap-2">
-                  <Select value={uploadId} onValueChange={setUploadId}>
-                    <SelectTrigger id="broadcast-file" className="w-full sm:max-w-md">
-                      <SelectValue placeholder="Choose a contact file" />
-                    </SelectTrigger>
-                    <SelectContent position="popper" className={DROPDOWN}>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button id="broadcast-file" type="button" variant="outline" className="min-w-0 flex-1 justify-between font-normal sm:min-w-72">
+                        <span className="flex min-w-0 items-center gap-2">
+                          <FileIcon aria-hidden="true" className="size-4 flex-none text-[#C2410C]" />
+                          <span className={`truncate ${chosenUploads.length ? "" : "text-muted-foreground"}`}>
+                            {chosenUploads.length === 0
+                              ? "Choose contact files"
+                              : chosenUploads.length === 1
+                                ? chosenUploads[0].file_name
+                                : `${chosenUploads.length} files chosen`}
+                          </span>
+                        </span>
+                        <ChevronDownIcon aria-hidden="true" className="size-4 flex-none text-muted-foreground" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="start" className="max-h-72 w-(--radix-dropdown-menu-trigger-width) rounded-xl p-1">
                       {uploads.map((u) => (
-                        <SelectItem key={u.id} value={String(u.id)} disabled={u.status !== "DONE"} className={DROPDOWN_ROW}>
-                          <span className="truncate font-medium">{u.file_name}</span>
+                        <DropdownMenuCheckboxItem
+                          key={u.id}
+                          checked={uploadIds.includes(String(u.id))}
+                          disabled={u.status !== "DONE"}
+                          onSelect={(e) => e.preventDefault()}
+                          onCheckedChange={(on) => setUploadIds((ids) => (on ? [...ids, String(u.id)] : ids.filter((id) => id !== String(u.id))))}
+                          className="rounded-lg py-2 pl-2.5"
+                        >
+                          <span className="flex min-w-0 flex-1 items-center gap-2">
+                            <FileIcon aria-hidden="true" className="size-4 flex-none text-[#C2410C]" />
+                            <span className="truncate font-medium">{u.file_name}</span>
+                          </span>
                           <span className="flex-none text-xs text-muted-foreground">
                             {u.status === "DONE"
                               ? fileSummary(u)
@@ -684,10 +723,10 @@ function NewBroadcastPage() {
                                 ? `Importing, ${Math.floor((100 * u.rows_done) / u.rows_total)}%`
                                 : "Still uploading"}
                           </span>
-                        </SelectItem>
+                        </DropdownMenuCheckboxItem>
                       ))}
-                    </SelectContent>
-                  </Select>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
                   <Button type="button" variant="outline" onClick={() => filePicker.current?.click()}>
                     <UploadIcon aria-hidden="true" />
                     Upload a new file
@@ -711,7 +750,20 @@ function NewBroadcastPage() {
               )}
             </>
           )}
-          <p className={`m-0 ${hintCls}`}>Each number gets one message. People who opted out are skipped.</p>
+          {recipientCount ? (
+            <p className="m-0 flex items-center gap-2 rounded-xl bg-[var(--op-peach-2)] px-3 py-2 text-[13px] font-medium text-[var(--op-ink)]">
+              <UsersIcon aria-hidden="true" className="size-4 flex-none text-[#C2410C]" />
+              <span>
+                {chosenUploads.length > 1 ? "Up to " : ""}{contactCount(recipientCount)} will each get one message.{" "}
+                <span className="font-normal text-[var(--op-muted)]">
+                  {chosenUploads.length > 1 ? "Anyone in more than one file gets it once. " : ""}People who opted out are skipped.
+                </span>
+              </span>
+            </p>
+          ) : (
+            <p className={`m-0 ${hintCls}`}>Pick one or more files above. Each number gets one message, and people who opted out are skipped.</p>
+          )}
+        </div>
         </div>
 
         {overAllowance && available != null ? (
@@ -1004,6 +1056,7 @@ function NewBroadcastPage() {
 
       {/* The preview stays in view while the form scrolls; on phones it sits above the form. */}
       <aside className="order-first lg:sticky lg:top-4 lg:order-none">
+        {preview.handle}
         <div className={`${card} p-5`}>
           <p className="m-0 mb-3 text-sm font-medium">Preview</p>
           {template ? (
