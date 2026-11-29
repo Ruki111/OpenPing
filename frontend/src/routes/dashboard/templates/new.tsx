@@ -111,7 +111,7 @@ function NewTemplatePage() {
         <TemplateForm
           title="New template"
           subtitle="Choose a type, name it and write your message. Then send it to Meta for approval."
-          submitLabel="Submit to Meta"
+          submitLabel="Create template"
           saving={saving}
           error={error}
           takenNames={taken}
