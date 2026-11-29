@@ -310,16 +310,19 @@ class BroadcastService:
         return upload, contacts
 
     async def _merged_upload(self, owner_id: str, upload_ids: list[str]) -> tuple[Upload, dict[str, dict]]:
-        """Merge several finished uploads into one audience, each contact once (the first file's
-        values win). Only the fields every file has are kept, so a variable never comes up empty for
-        someone. Like a hand-picked selection, its audience is written after creation is assured."""
+        """Merge several finished uploads into one audience, each contact once (the oldest file's
+        values win: ids are time-ordered). Only the fields every file has are kept, so a variable
+        never comes up empty for someone. Like a hand-picked selection, its audience is written
+        after creation is assured."""
         rows: dict[str, dict] = {}
         columns: set[str] | None = None
+        names: list[str] = []
         for upload_id in sorted(upload_ids):  # same lock order everywhere, so two requests can't deadlock
             upload = await self.uploads.get_for_update(upload_id)
             if upload is None:
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Upload not found")
             self._require_done(upload)
+            names.append(upload.file_name)
             columns = set(upload.columns) if columns is None else columns & set(upload.columns)
             after = ""
             while ids := await audience.page(upload_id, after=after, limit=5_000):
@@ -327,7 +330,8 @@ class BroadcastService:
                 for contact_id, values in (await audience.fields(upload_id, ids)).items():
                     rows.setdefault(contact_id, values)
         merged = await self.uploads.add_uncommitted(Upload(
-            file_name=f"{len(upload_ids)} files", uploaded_by=owner_id, status="DONE",
+            file_name=" + ".join(names) if len(names) <= 3 else f"{names[0]} + {len(names) - 1} more files",
+            uploaded_by=owner_id, status="DONE",
             columns=sorted(columns or {"name"}), rows_done=len(rows), contacts=len(rows),
         )) # ponytail: whole audience in memory, fine to ~100k contacts; page it if files get bigger
         return merged, rows
@@ -364,7 +368,14 @@ class BroadcastService:
             self._require_done(upload)
             columns = upload.columns
         elif upload_ids:
-            upload, merged = await self._merged_upload(owner_id, upload_ids)
+            try:
+                upload, merged = await self._merged_upload(owner_id, upload_ids)
+            except audience.RedisError as error:
+                logger.warning("Redis unavailable merging uploads: %s", error)
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="The contact list store (Redis) is unavailable; try again shortly",
+                ) from error
             columns = upload.columns
         else:
             upload, columns = None, ["name"]
