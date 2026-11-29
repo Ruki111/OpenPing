@@ -4,6 +4,7 @@ import { GalleryHorizontal, KeyRound, LayoutGrid, MessageSquareText, Package, Ph
 import { BackHeader, BackIcon, backBtn, card } from "@/components/op";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { usePreviewWidth } from "@/lib/use-preview-width";
 import { TemplatePreview } from "@/components/template-preview";
 import type { PreviewValues, TemplateComponents } from "@/lib/template-preview";
 import {
@@ -64,6 +65,7 @@ export interface TemplateFormProps {
 
 export function TemplateForm({ title, subtitle, badge, submitLabel, saving, error, lockIdentity = false, notice, takenNames, onSubmit }: TemplateFormProps) {
   const s = useTemplateBuilder();
+  const preview = usePreviewWidth();
   const rules = TYPE_RULES[s.templateType];
   const isAuth = s.templateType === "AUTHENTICATION";
 
@@ -107,7 +109,7 @@ export function TemplateForm({ title, subtitle, badge, submitLabel, saving, erro
       )}
       {notice && <Note>{notice}</Note>}
 
-      <div className="grid items-start gap-4 lg:grid-cols-[1fr_340px]">
+      <div className="grid items-start gap-4 lg:grid-cols-[1fr_var(--preview-w)]" style={preview.gridStyle}>
         <div className="flex min-w-0 flex-col gap-4">
           <Section n={1} title="Choose a type" sub="Most messages are Standard.">
             <div role="radiogroup" aria-label="Type of message" className="grid min-w-0 gap-2 sm:grid-cols-2 2xl:grid-cols-4">
@@ -254,6 +256,7 @@ export function TemplateForm({ title, subtitle, badge, submitLabel, saving, erro
         </div>
 
         <aside className="flex min-w-0 flex-col gap-4 lg:sticky lg:top-4">
+          {preview.handle}
           <section aria-label="Preview" className={`${card} flex flex-col gap-3 p-5`}>
             <h2 className="m-0 text-sm font-medium">Preview</h2>
             <TemplatePreview components={{ ...payload, type: payload.template_type }} values={values} draft inbox />

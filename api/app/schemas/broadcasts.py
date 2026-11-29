@@ -18,6 +18,8 @@ class BroadcastCreate(TemplateVariables):
     # Who to send to: everyone in an upload, or contacts picked by hand (saved
     # as an upload of their own). Exactly one.
     upload_id: Optional[Id] = None
+    # Several files at once: their contacts are merged, and anyone in more than one is sent once.
+    upload_ids: list[Id] = Field(default=[], max_length=20)
     contact_ids: list[Id] = []
 
     # Send later instead of now. Must carry a timezone: a naive time would be
@@ -30,7 +32,7 @@ class BroadcastCreate(TemplateVariables):
 
     @model_validator(mode="after")
     def _validate_audience(self) -> "BroadcastCreate":
-        if (self.upload_id is None) == (not self.contact_ids):
+        if (self.upload_id is not None) + bool(self.upload_ids) + bool(self.contact_ids) != 1:
             raise ValueError("Choose an upload, or select at least one contact")
         if self.scheduled_at is not None:
             if self.scheduled_at.tzinfo is None:

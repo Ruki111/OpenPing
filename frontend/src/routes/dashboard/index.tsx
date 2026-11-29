@@ -315,18 +315,18 @@ function WhatsAppCard() {
       <div className="mt-1 font-mono text-[26px] font-medium tracking-[-0.02em] break-all">
         {conn ? conn.display_phone_number || conn.phone_number_id || "—" : <Skeleton className="my-1 h-7 w-44 bg-white/15!" />}
       </div>
-      {conn?.verified_name && <div className="text-[13px] text-[#D6CCC6]">{conn.verified_name}</div>}
-      {!conn?.display_phone_number && conn?.phone_number_id && <div className="text-xs text-[#D6CCC6]">Phone number ID</div>}
+      {conn?.verified_name && <div className="text-[17px] font-medium text-[#EFE6E0]">{conn.verified_name}</div>}
+      {!conn?.display_phone_number && conn?.phone_number_id && <div className="text-sm text-[#D6CCC6]">Phone number ID</div>}
       {short && <p className="m-0 line-clamp-3 text-[13px] text-[#FFD2B0]" title={problem || undefined}>{short}</p>}
       <div className="flex-1" />
       {room && (
-        <div className="flex flex-col gap-1.5">
-          <div className="flex justify-between text-xs text-[#D6CCC6]">
+        <div className="flex flex-col gap-2">
+          <div className="flex justify-between text-[15px] font-medium text-[#EFE6E0]">
             <span>Daily limit (24h)</span>
             <span>{!room.known ? "Unavailable" : room.unlimited ? "Unlimited" : `${room.used.toLocaleString()} / ${room.limit?.toLocaleString()}`}</span>
           </div>
           {room.known && !room.unlimited && room.limit ? (
-            <span className="h-1.5 overflow-hidden rounded-full bg-white/15">
+            <span className="h-3 overflow-hidden rounded-full bg-white/15">
               <span className="block h-full rounded-full bg-[#FF7638]" style={{ width: `${Math.min(100, (room.used / room.limit) * 100)}%` }} />
             </span>
           ) : null}

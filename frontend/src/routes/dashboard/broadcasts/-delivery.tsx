@@ -74,6 +74,14 @@ const BAR_COLORS: Record<string, string> = {
   SKIPPED: "bg-[var(--op-line-3)]",
 };
 
+// Rounded, but never 0% or 100% for a share that isn't quite that.
+function percent(value: number, whole: number): string {
+  const share = (100 * value) / whole;
+  if (share > 0 && share < 1) return "<1%";
+  if (share < 100 && share > 99) return "99%";
+  return `${Math.round(share)}%`;
+}
+
 export function DeliveryBar({ counts, total }: { counts: Counts; total: number }) {
   // Counts can precede total persistence; fall back to their sum to avoid dividing by zero.
   const sum = Object.values(counts ?? {}).reduce((a, b) => a + b, 0);
@@ -91,14 +99,14 @@ export function DeliveryBar({ counts, total }: { counts: Counts; total: number }
               key={status}
               className={BAR_COLORS[status]}
               style={{ width: `${(value / denominator) * 100}%` }}
-              title={`${recipientStatusLabel(status).toLowerCase()}: ${value}`}
+              title={`${recipientStatusLabel(status).toLowerCase()}: ${value.toLocaleString()} (${percent(value, denominator)})`}
             />
           );
         })}
       </span>
       <span className="text-xs text-muted-foreground">
         {RECIPIENT_STATUS_ORDER.filter((s) => counts?.[s])
-          .map((s) => `${counts[s]} ${recipientStatusLabel(s).toLowerCase()}`)
+          .map((s) => `${percent(counts[s], denominator)} ${recipientStatusLabel(s).toLowerCase()}`)
           .join(" · ") || "—"}
       </span>
     </span>

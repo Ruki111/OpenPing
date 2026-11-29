@@ -852,6 +852,27 @@ async def upload_flow(client, stub, template_id, fail) -> None:
     if contact["name"] != "Ada Lovelace":
         fail(f"the contact itself must not change: {contact['name']}")
 
+    # Two files at once: Grace is in both and is sent once, with the first file's values.
+    more = [["Name", "Phone", "Coupon"], ["Grace Again", "+919000000001", "GR99"], ["Linus", "+919000000002", "LI10"]]
+    held.clear()
+    with patch.object(importer, "publish", AsyncMock(side_effect=held.append)):
+        second_upload = await send_sheet(client, "more.csv", more)
+    for job in held:
+        await importer.handle(job)
+    stub.calls.clear()
+    merged = await client.post("/broadcasts", json={**body, "upload_id": None, "upload_ids": [upload["id"], second_upload["id"]]})
+    if merged.status_code != 200 or merged.json()["broadcast"]["total"] != 3:
+        fail(f"two files should merge to 3 people: {merged.status_code} {merged.text[:200]}")
+    else:
+        await drain()
+        sent = {c["to"]: [p["text"] for p in c["components"][0]["parameters"]] for c in stub.calls}
+        if sent != {"919876543210": ["Ada From File", "ADA20"], "919000000001": ["Grace", "GR30"],
+                    "919000000002": ["Linus", "LI10"]}:
+            fail(f"merged files should send each person once, first file winning: {sent}")
+    both = await client.post("/broadcasts", json={**body, "upload_id": upload["id"], "upload_ids": [second_upload["id"]]})
+    if both.status_code != 422:
+        fail(f"a file and a list of files together should be 422: {both.status_code}")
+
     broadcast_id = response.json()["broadcast"]["id"]
 
     async def listed(**params) -> tuple[list[str], int]:

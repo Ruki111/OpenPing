@@ -309,6 +309,44 @@ class BroadcastService:
         ))
         return upload, contacts
 
+    async def _merged_upload(self, owner_id: str, upload_ids: list[str]) -> tuple[Upload, dict[str, dict]]:
+        """Merge several finished uploads into one audience, each contact once (the oldest file's
+        values win: ids are time-ordered). Only the fields every file has are kept, so a variable
+        never comes up empty for someone. Like a hand-picked selection, its audience is written
+        after creation is assured."""
+        rows: dict[str, dict] = {}
+        columns: set[str] | None = None
+        names: list[str] = []
+        for upload_id in sorted(upload_ids):  # same lock order everywhere, so two requests can't deadlock
+            upload = await self.uploads.get_for_update(upload_id)
+            if upload is None:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Upload not found")
+            self._require_done(upload)
+            names.append(upload.file_name)
+            columns = set(upload.columns) if columns is None else columns & set(upload.columns)
+            after = ""
+            while ids := await audience.page(upload_id, after=after, limit=5_000):
+                after = ids[-1]
+                for contact_id, values in (await audience.fields(upload_id, ids)).items():
+                    rows.setdefault(contact_id, values)
+        merged = await self.uploads.add_uncommitted(Upload(
+            file_name=" + ".join(names) if len(names) <= 3 else f"{names[0]} + {len(names) - 1} more files",
+            uploaded_by=owner_id, status="DONE",
+            columns=sorted(columns or {"name"}), rows_done=len(rows), contacts=len(rows),
+        )) # ponytail: whole audience in memory, fine to ~100k contacts; page it if files get bigger
+        return merged, rows
+
+    @staticmethod
+    def _require_done(upload: Upload) -> None:
+        if upload.status != "DONE":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={
+                    "IMPORTING": "This upload is still importing",
+                    "EXPIRED": "This upload's contacts were cleared after its broadcasts finished; upload the file again",
+                }.get(upload.status, "This upload failed to import"),
+            )
+
     async def create(self, owner_id: str, body: BroadcastCreate, key: str | None) -> dict:
         if key and len(key) > 200:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Idempotency-Key is too long")
@@ -318,20 +356,26 @@ class BroadcastService:
         _require_sending_configured()
 
         selected: list[Contact] = []
-        if body.upload_id is not None:
+        merged: dict[str, dict] = {}
+        upload_ids = list(dict.fromkeys(body.upload_ids))
+        single_id = body.upload_id or (upload_ids[0] if len(upload_ids) == 1 else None)
+        if single_id is not None:
             # Locked until the broadcast is committed, so importer.cleanup can't
             # delete this upload's audience in between.
-            upload = await self.uploads.get_for_update(body.upload_id)
+            upload = await self.uploads.get_for_update(single_id)
             if upload is None:
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Upload not found")
-            if upload.status != "DONE":
+            self._require_done(upload)
+            columns = upload.columns
+        elif upload_ids:
+            try:
+                upload, merged = await self._merged_upload(owner_id, upload_ids)
+            except audience.RedisError as error:
+                logger.warning("Redis unavailable merging uploads: %s", error)
                 raise HTTPException(
-                    status_code=status.HTTP_409_CONFLICT,
-                    detail={
-                        "IMPORTING": "This upload is still importing",
-                        "EXPIRED": "This upload's contacts were cleared after its broadcasts finished; upload the file again",
-                    }.get(upload.status, "This upload failed to import"),
-                )
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="The contact list store (Redis) is unavailable; try again shortly",
+                ) from error
             columns = upload.columns
         else:
             upload, columns = None, ["name"]
@@ -349,7 +393,7 @@ class BroadcastService:
         # them, so a STOP after this moment counts too.
         try:
             skipped = await self._opted_out_count(
-                waba_id, None if selected else upload.id, [c.id for c in selected],
+                waba_id, None if selected or merged else upload.id, [c.id for c in selected] or list(merged),
                 marketing=template.category == "MARKETING")
         except audience.RedisError as error:
             logger.warning("Redis unavailable creating a broadcast: %s", error)
@@ -403,10 +447,12 @@ class BroadcastService:
             if key and (earlier := await self._created_by(owner_id, key)):
                 return earlier
             raise
-        if selected:
+        if selected or merged:
             # ponytail: if the commit below fails, these keys stay with no upload
             # row to clean them up; small (a hand-picked list) and rare.
-            await audience.add(upload.id, [(c.id, {"name": c.name}) for c in selected])
+            rows = [(c.id, {"name": c.name}) for c in selected] or list(merged.items())
+            for i in range(0, len(rows), 10_000):
+                await audience.add(upload.id, rows[i:i + 10_000])
 
         await self.repo.commit()
         await self.repo.refresh(broadcast)
