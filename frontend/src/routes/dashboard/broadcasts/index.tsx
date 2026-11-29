@@ -1,10 +1,12 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { EyeIcon, MegaphoneIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { API } from "@/lib/api";
 import { formatError } from "@/lib/api-error";
 import { totals } from "@/lib/overview-stats";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Pager, PageHeader, PlusDisc, Skeleton, SkeletonRows, card, outlineBtn, primaryBtn, usePage } from "@/components/op";
 import {
   BROADCAST_STATUS_STYLES,
@@ -38,7 +40,8 @@ const VIEWS = {
 type View = keyof typeof VIEWS;
 
 const th = "border-y border-[var(--op-line-2)] px-3 py-2.5 text-left font-medium";
-const td = "border-b border-[var(--op-chip)] px-3 py-3";
+const titleCase = (s: string) => `${s[0]?.toUpperCase() ?? ""}${s.slice(1).toLowerCase()}`;
+const td = "border-b border-[var(--op-chip)] px-3 py-2.5";
 
 function BroadcastsPage() {
   const navigate = useNavigate();
@@ -143,9 +146,14 @@ function BroadcastsPage() {
         ))}
       </section>
 
-      <section aria-label="Campaign list" className={`${card} flex min-w-0 flex-col overflow-hidden`}>
-        <div className="flex flex-wrap items-center justify-between gap-2.5 px-[18px] py-4">
-          <div role="group" aria-label="Filter campaigns" className="flex flex-wrap gap-1.5">
+      <section aria-label="Campaign list" className={`${card} flex min-w-0 flex-col pt-4 pb-1.5`}>
+        <div className="flex flex-wrap items-center justify-between gap-2.5 px-[18px] pb-3">
+          <label className="op-search flex min-h-9 min-w-0 flex-[0_1_240px] items-center gap-[7px] rounded-full bg-[var(--op-field)] px-3 text-[13px] shadow-[inset_0_1px_2px_rgba(20,20,20,0.07)] focus-within:bg-[var(--op-card)] focus-within:shadow-[0_0_0_1px_#E8A57E,0_0_0_4px_rgba(226,86,15,0.12)]">
+            <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--op-muted)" strokeWidth="1.7" strokeLinecap="round"><circle cx="11" cy="11" r="6.5" /><path d="m20 20-4-4" /></svg>
+            <span className="sr-only">Search campaigns</span>
+            <input type="search" placeholder="Search name or template" value={query} onChange={(e) => setQuery(e.target.value)} className="min-w-0 flex-1 border-0 bg-transparent text-[13px] text-[var(--op-ink)] outline-none" />
+          </label>
+          <div role="radiogroup" aria-label="Filter campaigns" className="flex max-w-full overflow-x-auto rounded-full bg-[var(--op-field)] p-[3px] shadow-[inset_0_1px_2px_rgba(20,20,20,0.06)]">
             {(Object.keys(VIEWS) as View[]).map((key) => {
               const on = view === key;
               const count = broadcasts.filter(VIEWS[key].match).length;
@@ -153,21 +161,17 @@ function BroadcastsPage() {
                 <button
                   key={key}
                   type="button"
-                  aria-pressed={on}
+                  role="radio"
+                  aria-checked={on}
                   onClick={() => setView(key)}
-                  className={`flex min-h-8 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-[13px] font-semibold ${on ? "border-[var(--op-ink)] bg-[var(--op-solid)] text-white" : "border-[var(--op-line)] bg-[var(--op-card)] text-[var(--op-ink)]"}`}
+                  className={`flex min-h-8 cursor-pointer items-center gap-[5px] rounded-full border-0 px-3 text-xs font-medium whitespace-nowrap text-[var(--op-ink)] ${on ? "bg-[var(--op-card)] shadow-[0_1px_2px_rgba(20,20,20,0.12)]" : "bg-transparent"}`}
                 >
                   {VIEWS[key].label}
-                  <span className="text-[11px] opacity-70">{count}</span>
+                  <span className={key === "attention" && count ? "text-[var(--op-bad)]" : "text-[var(--op-muted)]"}>{loading ? "–" : count}</span>
                 </button>
               );
             })}
           </div>
-          <label className="flex min-h-9 w-full max-w-[260px] items-center gap-2 rounded-full bg-[var(--op-field)] px-3 shadow-[inset_0_1px_2px_rgba(20,20,20,0.07)] focus-within:bg-[var(--op-card)] focus-within:shadow-[0_0_0_1px_#E8A57E,0_0_0_4px_rgba(226,86,15,0.12)]">
-            <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--op-muted)" strokeWidth="1.7" strokeLinecap="round"><circle cx="11" cy="11" r="6.5" /><path d="m20 20-4-4" /></svg>
-            <span className="sr-only">Search campaigns</span>
-            <input type="search" placeholder="Search name or template" value={query} onChange={(e) => setQuery(e.target.value)} className="min-w-0 flex-1 border-0 bg-transparent text-[13px] outline-none" />
-          </label>
         </div>
 
         <div className="overflow-x-auto">
@@ -179,7 +183,7 @@ function BroadcastsPage() {
                 <th className={th}>Status</th>
                 <th className={`${th} text-right`}>Recipients</th>
                 <th className={`${th} w-[260px]`}>Delivery</th>
-                <th className={`${th} w-10 pr-[18px]`}><span className="sr-only">Open</span></th>
+                <th className={`${th} w-10 pr-[18px]`}><span className="sr-only">View</span></th>
               </tr>
             </thead>
             <tbody>
@@ -187,25 +191,25 @@ function BroadcastsPage() {
                 <tr
                   key={b.id}
                   onClick={() => navigate({ to: "/dashboard/broadcasts/$id", params: { id: String(b.id) } })}
-                  className="cursor-pointer hover:bg-[var(--op-peach-4)]"
+                  className="cursor-pointer hover:bg-[var(--op-chip)]"
                 >
                   <td className={`${td} pl-[18px]`}>
-                    <Link
-                      to="/dashboard/broadcasts/$id"
-                      params={{ id: String(b.id) }}
-                      onClick={(e) => e.stopPropagation()}
-                      className="text-sm font-semibold text-[var(--op-ink)] no-underline hover:underline"
-                    >
-                      {b.name}
-                    </Link>
-                    <div className="mt-0.5 text-xs text-[var(--op-muted)]">
-                      {new Date(b.run_after).toLocaleString([], { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" })}
-                    </div>
+                    <span className="flex min-w-0 items-center gap-3">
+                      <span aria-hidden="true" className="flex size-10 flex-none items-center justify-center rounded-[12px] bg-[var(--op-peach)] text-[var(--op-rust)]">
+                        <MegaphoneIcon className="size-[18px]" strokeWidth={1.8} />
+                      </span>
+                      <span className="flex min-w-0 flex-col">
+                        <span className="text-sm font-medium break-words text-[var(--op-ink)]">{b.name}</span>
+                        <span className="text-xs text-[var(--op-muted)]">
+                          {new Date(b.run_after).toLocaleString([], { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" })}
+                        </span>
+                      </span>
+                    </span>
                   </td>
                   <td className={td}>
-                    <span className="flex flex-wrap items-center gap-1.5">
-                      <span className="font-mono text-xs">{b.template_name}</span>
-                      <span className="rounded-full bg-[var(--op-chip)] px-2 py-0.5 text-[11px] font-semibold text-[var(--op-ink-2)]">{b.category.toLowerCase()}</span>
+                    <span className="flex min-w-0 flex-col">
+                      <span className="text-[13px] break-all text-[var(--op-ink)]">{b.template_name}</span>
+                      <span className="text-xs text-[var(--op-muted)]">{titleCase(b.category)}</span>
                     </span>
                   </td>
                   <td className={td}>
@@ -218,9 +222,20 @@ function BroadcastsPage() {
                     <DeliveryBar counts={b.counts} total={b.total} />
                   </td>
                   <td className={`${td} pr-[18px]`}>
-                    <span aria-hidden="true" className="flex size-8 items-center justify-center rounded-full border border-[var(--op-line-3)]">
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--op-ink)" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="m9 6 6 6-6 6" /></svg>
-                    </span>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Link
+                          to="/dashboard/broadcasts/$id"
+                          params={{ id: String(b.id) }}
+                          aria-label={`View details for ${b.name}`}
+                          onClick={(e) => e.stopPropagation()}
+                          className="flex size-8 items-center justify-center rounded-full border border-[var(--op-line-3)] text-[var(--op-ink)] hover:border-[#C2410C] hover:text-[#C2410C]"
+                        >
+                          <EyeIcon aria-hidden="true" className="size-4" />
+                        </Link>
+                      </TooltipTrigger>
+                      <TooltipContent side="left">View campaign details</TooltipContent>
+                    </Tooltip>
                   </td>
                 </tr>
               ))}
