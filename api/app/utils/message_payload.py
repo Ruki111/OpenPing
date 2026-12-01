@@ -142,6 +142,8 @@ def required_variables(stored: dict | None) -> dict:
             "tokens": header_tokens,
             # Media headers always need an asset at send time, variables or not.
             "media": header_format in MEDIA_FORMATS,
+            # With a sample file on the template, uploading custom media is optional.
+            "sample": header_format in MEDIA_FORMATS and bool(sample_link(stored)),
             "location": header_format == "LOCATION",
         },
         "body": {"tokens": body_tokens},
@@ -150,10 +152,20 @@ def required_variables(stored: dict | None) -> dict:
     }
 
 
+def sample_link(stored: dict | None) -> str:
+    """The template's approved sample file, sent when the user picks no custom media."""
+    link = str((((stored or {}).get("header") or {}).get("example")) or "").strip()
+    return link if link.startswith("https://") else ""
+
+
 def media_missing(stored: dict | None, variables: dict | None) -> bool:
-    """The template's header needs a file and these variables have no uploaded one."""
+    """The template's header needs a file and there is neither an uploaded one nor a sample."""
     media_id = ((variables or {}).get("header") or {}).get("media_id")
-    return required_variables(stored)["header"]["media"] and not str(media_id or "").strip()
+    return (
+        required_variables(stored)["header"]["media"]
+        and not str(media_id or "").strip()
+        and not sample_link(stored)
+    )
 
 
 def media_outlives_upload(stored: dict | None, scheduled_at: datetime | None, now: datetime) -> bool:
@@ -245,9 +257,9 @@ def build_components(
     elif header_format in MEDIA_FORMATS:
         kind = MEDIA_FORMATS[header_format]
         media_id = str(header_vars.get("media_id") or "").strip()
-        if not media_id:
+        if not media_id and not sample_link(stored):
             raise MissingValue(f"{kind} header needs an uploaded file")
-        media = {"id": media_id}
+        media = {"id": media_id} if media_id else {"link": sample_link(stored)}
         if kind == "document":
             media["filename"] = header_vars.get("filename") or "document.pdf"
         components.append({"type": "header", "parameters": [{"type": kind, kind: media}]})

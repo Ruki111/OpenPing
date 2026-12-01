@@ -58,7 +58,7 @@ export const Route = createFileRoute("/dashboard/broadcasts/new")({
 // Use API-declared variables so placeholder rules stay in the backend.
 type RequiredVariables = {
   parameter_format: "POSITIONAL" | "NAMED";
-  header: { format: string | null; tokens: string[]; media: boolean; location: boolean };
+  header: { format: string | null; tokens: string[]; media: boolean; sample: boolean; location: boolean };
   body: { tokens: string[] };
   buttons: { index: number; type: string; label: string; url?: string; default?: string }[];
   contact_fields: string[];
@@ -289,7 +289,7 @@ function missingValues(required: RequiredVariables, { header, body, buttons }: V
   const missing: string[] = [];
   for (const token of required.header.tokens)
     if (!header[token]?.trim()) missing.push(`fill in title {{${token}}}`);
-  if (required.header.media && !header.media_id?.trim())
+  if (required.header.media && !required.header.sample && !header.media_id?.trim())
     missing.push(`add the ${(required.header.format ?? "media").toLowerCase()}`);
   for (const token of required.body.tokens)
     if (!body[token]?.trim()) missing.push(`fill in message {{${token}}}`);
@@ -861,7 +861,7 @@ function NewBroadcastPage() {
 
         {required?.header.media ? (
           <div className="grid gap-2">
-            <Label>{titleCase(mediaKind)} to send</Label>
+            <Label>{required.header.sample ? "Custom media (optional)" : `${titleCase(mediaKind)} to send`}</Label>
             <input
               ref={mediaPicker}
               type="file"
@@ -905,7 +905,9 @@ function NewBroadcastPage() {
                 {mediaError} The preview shows your file, but it can&rsquo;t be sent until the upload works.
               </p>
             ) : (
-              <p className={`m-0 ${hintCls}`}>The preview shows the template&rsquo;s sample until you add yours.</p>
+              <p className={`m-0 ${hintCls}`}>
+                {required.header.sample ? "Leave empty to send the template\u2019s own file. Add one to replace it for this campaign." : "The preview shows the template\u2019s sample until you add yours."}
+              </p>
             )}
           </div>
         ) : null}
