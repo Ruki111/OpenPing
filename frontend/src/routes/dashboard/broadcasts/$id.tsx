@@ -31,10 +31,16 @@ type Recipient = {
   phone: string;
   status: string;
   message_id: string | null;
+  sent_at: string | null;
+  updated_at: string | null;
   error_code: number | null;
   error: string | null;
   error_label: string | null;
 };
+
+// ClickHouse sends UTC times as "YYYY-MM-DD HH:mm:ss.SSS" with no zone.
+const when = (v: string | null) =>
+  v ? new Date(`${v.replace(" ", "T")}Z`).toLocaleString([], { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : "—";
 
 const POLL_MS = 4000;
 // Poll recipient states after fan-out ends because delivery/read webhooks can arrive later.
@@ -335,13 +341,15 @@ function BroadcastPage() {
           </div>
         )}
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[640px] border-collapse text-[13px]">
+          <table className="w-full min-w-[860px] border-collapse text-[13px]">
             <thead>
               <tr className="text-left text-[var(--op-muted)]">
                 <th className="border-y border-[var(--op-line-2)] py-2.5 pr-3 pl-[18px] font-medium">Name</th>
                 <th className="border-y border-[var(--op-line-2)] px-3 py-2.5 font-medium">Phone</th>
                 <th className="border-y border-[var(--op-line-2)] px-3 py-2.5 font-medium">Status</th>
-                <th className="border-y border-[var(--op-line-2)] py-2.5 pr-[18px] pl-3 font-medium">Detail</th>
+                <th className="border-y border-[var(--op-line-2)] px-3 py-2.5 font-medium">Sent</th>
+                <th className="border-y border-[var(--op-line-2)] px-3 py-2.5 font-medium">Last update</th>
+                <th className="border-y border-[var(--op-line-2)] py-2.5 pr-[18px] pl-3 font-medium">Note</th>
               </tr>
             </thead>
             <tbody>
@@ -357,6 +365,8 @@ function BroadcastPage() {
                   <td className="border-b border-[var(--op-chip)] px-3 py-2.5">
                     <span className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${RECIPIENT_STATUS_STYLES[r.status] ?? ""}`}>{recipientStatusLabel(r.status)}</span>
                   </td>
+                  <td className="border-b border-[var(--op-chip)] px-3 py-2.5 whitespace-nowrap text-[var(--op-muted)]">{when(r.sent_at)}</td>
+                  <td className="border-b border-[var(--op-chip)] px-3 py-2.5 whitespace-nowrap text-[var(--op-muted)]">{when(r.updated_at)}</td>
                   <td className="max-w-[360px] border-b border-[var(--op-chip)] py-2.5 pr-[18px] pl-3 text-xs text-[var(--op-muted)]">
                     {r.error_label ? (
                       <span className={r.status === "SKIPPED" ? "" : "text-[var(--op-bad)]"} title={r.error ?? undefined}>
@@ -364,7 +374,7 @@ function BroadcastPage() {
                         {r.error_code ? ` (${r.error_code})` : ""}
                       </span>
                     ) : (
-                      <span className="block truncate font-mono text-[11px]" title={r.message_id ?? undefined}>{r.message_id ?? "—"}</span>
+                      <span title={r.message_id ?? undefined}>—</span>
                     )}
                   </td>
                 </tr>
@@ -372,9 +382,9 @@ function BroadcastPage() {
               {!recipients.length && (
                 <tr>
                   {!broadcast && !loadError ? (
-                    <td colSpan={4} className="px-[18px]"><SkeletonRows n={5} avatar={34} /></td>
+                    <td colSpan={6} className="px-[18px]"><SkeletonRows n={5} avatar={34} /></td>
                   ) : (
-                    <td colSpan={4} className="h-24 text-center text-[var(--op-muted)]">
+                    <td colSpan={6} className="h-24 text-center text-[var(--op-muted)]">
                       {loadError ? <span className="text-destructive">{loadError}</span> : "No recipients match."}
                     </td>
                   )}
