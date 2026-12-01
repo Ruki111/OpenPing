@@ -212,7 +212,7 @@ function BroadcastPage() {
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2.5">
               <h1 className="op-display m-0 text-[30px] leading-tight font-bold tracking-[0.011em] break-words">{broadcast?.name ?? "Campaign"}</h1>
-              {broadcast && (
+              {broadcast && !scheduled && (
                 <span className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap ${BROADCAST_STATUS_STYLES[broadcast.status] ?? ""}`}>
                   {broadcastStatusLabel(broadcast)}
                 </span>
@@ -264,15 +264,15 @@ function BroadcastPage() {
           <span className="text-[13px] text-[var(--op-peach)]">{pending ? `${pending.toLocaleString()} still pending` : "Everyone in the list"}</span>
         </div>
         {[
-          { label: "Sent", value: sent, note: `${pct(sent, broadcast?.total ?? 0)} of recipients` },
-          { label: "Delivered", value: delivered, note: `${pct(delivered, sent)} of sent` },
-          { label: "Read", value: counts.READ ?? 0, note: `${pct(counts.READ ?? 0, delivered)} of delivered` },
-          { label: "Failed", value: counts.FAILED ?? 0, note: counts.SKIPPED ? `${counts.SKIPPED} skipped` : "Not delivered" },
+          { label: "Sent", value: sent },
+          { label: "Delivered", value: delivered },
+          { label: "Read", value: counts.READ ?? 0 },
+          { label: "Failed", value: counts.FAILED ?? 0 },
         ].map((x) => (
           <div key={x.label} className="flex flex-col gap-2 rounded-[22px] border border-[var(--op-line)] bg-[var(--op-card)] px-5 py-[18px]">
             <span className="text-[15px] font-semibold">{x.label}</span>
             <span className={`op-display text-[40px] leading-none font-semibold tracking-[-0.04em] ${x.label === "Failed" && x.value ? "text-[var(--op-bad)]" : ""}`}>{broadcast ? x.value.toLocaleString() : <Skeleton className="my-1 h-8 w-20" />}</span>
-            <span className="text-[13px] text-[var(--op-rust)]">{x.note}</span>
+            <span className="text-[13px] text-[var(--op-rust)]">{pct(x.value, broadcast?.total ?? 0)} of recipients{x.label === "Failed" && counts.SKIPPED ? ` · ${counts.SKIPPED} skipped` : ""}</span>
           </div>
         ))}
       </section>
