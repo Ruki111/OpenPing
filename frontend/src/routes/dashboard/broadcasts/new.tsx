@@ -1033,7 +1033,7 @@ function NewBroadcastPage() {
           ) : null}
           <div className="flex flex-wrap items-center justify-end gap-3">
             {blocked ? (
-              <p className={`m-0 min-w-52 flex-1 ${hintCls}`}>To send: {[...todoWho, ...todoMessage, ...todoSend].join(", ")}.</p>
+              <p className="m-0 min-w-52 flex-1 text-sm font-medium text-primary">To send: {[...todoWho, ...todoMessage, ...todoSend].join(", ")}.</p>
             ) : null}
             <Link to="/dashboard/broadcasts" className="px-1 text-[13px] font-semibold text-[var(--op-muted)] no-underline hover:text-[var(--op-ink)]">Cancel</Link>
             <Button type="button" variant="outline" className="h-12 px-5 text-sm" onClick={() => (sendLater ? setSendLater(false) : startScheduling())}>
