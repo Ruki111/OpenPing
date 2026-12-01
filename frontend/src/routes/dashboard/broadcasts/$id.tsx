@@ -371,7 +371,6 @@ function BroadcastPage() {
                     {r.error_label ? (
                       <span className={r.status === "SKIPPED" ? "" : "text-[var(--op-bad)]"} title={r.error ?? undefined}>
                         {r.error_label}
-                        {r.error_code ? ` (${r.error_code})` : ""}
                       </span>
                     ) : (
                       <span title={r.message_id ?? undefined}>—</span>
