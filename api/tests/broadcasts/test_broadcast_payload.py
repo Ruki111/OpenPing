@@ -119,6 +119,20 @@ check(
     "a link no longer satisfies the image header requirement",
     missing_variables(media, link_only) == ["image header asset"],
 )
+sampled = standard(
+    header={"format": "IMAGE", "text": None, "example": "https://scontent.whatsapp.net/v/a.jpg"},
+    body={"text": "Doors open at {{1}}.", "examples": ["9am"]},
+)
+check("a template with a sample file makes custom media optional", required_variables(sampled)["header"]["sample"] is True)
+check("no custom media is fine when there is a sample", missing_variables(sampled, {"body": {"1": "9am"}}) == [])
+check(
+    "the sample link is sent when no media is chosen",
+    build_components(sampled, {"body": {"1": "9am"}})[0]["parameters"][0]["image"] == {"link": "https://scontent.whatsapp.net/v/a.jpg"},
+)
+check(
+    "custom media wins over the sample",
+    build_components(sampled, {"header": {"media_id": "123"}, "body": {"1": "9am"}})[0]["parameters"][0]["image"] == {"id": "123"},
+)
 try:
     build_components(media, link_only)
     check("a link is refused when building the message", False)
