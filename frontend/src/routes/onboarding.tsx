@@ -1,7 +1,9 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { API } from "@/lib/api";
+import { formatError } from "@/lib/api-error";
+import { loadFacebookSdk, startEmbeddedSignup, type EmbeddedSignupConfig } from "@/lib/embedded-signup";
 import { requireUser } from "@/lib/auth";
 import { AuthLayout, authInput, authLabel, authPrimary, authSecondary } from "@/components/auth-layout";
 
@@ -19,6 +21,8 @@ type Connection = {
   token_hint?: string;
   webhook_url?: string;
   webhook_verify_token?: string;
+  // Present only when IS_WHATSAPP_EMBEDDED_SIGNUP_TURNED_ON and its Meta app settings are set.
+  embedded_signup?: EmbeddedSignupConfig | null;
 };
 
 type Step = "intro" | "credentials" | "webhook";
@@ -41,11 +45,26 @@ function OnboardingPage() {
   });
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [signup, setSignup] = useState<EmbeddedSignupConfig | null>(null);
+  const [pin, setPin] = useState("");
+  // FB.login must run inside the click, so the SDK is loaded before it.
+  const fb = useRef<Awaited<ReturnType<typeof loadFacebookSdk>> | null>(null);
+  const [fbReady, setFbReady] = useState(false);
 
   useEffect(() => {
     fetch(`${API}/whatsapp/connection`, { credentials: "include" })
       .then((res) => (res.ok ? res.json() : null))
       .then((data: Connection | null) => {
+        if (data?.embedded_signup) {
+          const config = data.embedded_signup;
+          setSignup(config);
+          loadFacebookSdk(config)
+            .then((sdk) => {
+              fb.current = sdk;
+              setFbReady(true);
+            })
+            .catch((err: Error) => setError(err.message));
+        }
         if (data?.connected) {
           setConnection(data);
           setForm((f) => ({
@@ -93,6 +112,34 @@ function OnboardingPage() {
     }
   }
 
+  async function connectWithFacebook(e: React.FormEvent) {
+    e.preventDefault();
+    if (!signup || !fb.current) return;
+    setError("");
+    setLoading(true);
+    try {
+      const result = await startEmbeddedSignup(fb.current, signup);
+      const res = await fetch(`${API}/whatsapp/embedded-signup`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ ...result, pin }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(formatError(data.detail, "Could not connect WhatsApp"));
+        return;
+      }
+      setConnection(data);
+      setPin("");
+      setStep("webhook");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not reach the server");
+    } finally {
+      setLoading(false);
+    }
+  }
+
   const stepIndex = STEPS.findIndex((s) => s.key === step);
   const code = "rounded-md bg-[var(--op-chip)] px-1.5 py-0.5 font-mono text-[12px]";
 
@@ -111,9 +158,47 @@ function OnboardingPage() {
         ))}
       </ol>
 
+      {step === "intro" && signup && (
+        <form onSubmit={connectWithFacebook} className="mb-6 flex flex-col gap-3 border-b border-[var(--op-line)] pb-6 text-sm leading-relaxed text-[var(--op-ink-2)]">
+          <p className="m-0">
+            <b className="text-[var(--op-ink)]">Connect with Facebook.</b> Meta's window lets you pick or create your business, WhatsApp Business
+            Account and phone number. Nothing to copy.
+          </p>
+          {connection?.connected && (
+            <p className="m-0 rounded-xl bg-[var(--op-peach-2)] p-3 text-[var(--op-rust-2)] shadow-[inset_0_0_0_1px_var(--op-peach-line)]">
+              Currently connected: {connection.display_phone_number ?? connection.phone_number_id}. Connecting again replaces it.
+            </p>
+          )}
+          <label htmlFor="pin" className={authLabel}>
+            Two-step verification PIN (6 digits)
+            <input
+              id="pin"
+              type="password"
+              inputMode="numeric"
+              autoComplete="off"
+              pattern="[0-9]{6}"
+              maxLength={6}
+              required
+              value={pin}
+              onChange={(e) => setPin(e.target.value.replace(/[^0-9]/g, ""))}
+              aria-describedby="pin-help"
+              className={authInput}
+            />
+          </label>
+          <p id="pin-help" className="m-0 text-[var(--op-muted)]">
+            A new number gets this PIN. If the number already has a PIN, enter that one. After you connect, add a payment method in WhatsApp
+            Manager before you send.
+          </p>
+          {error && <p role="alert" className="m-0 rounded-xl bg-[var(--op-bad-bg)] px-3 py-2 text-[var(--op-bad)]">{error}</p>}
+          <button type="submit" disabled={loading || !fbReady} className={`${authPrimary} sm:w-auto sm:self-start`}>
+            {!fbReady ? "Loading Facebook…" : loading ? "Connecting…" : "Connect with Facebook"}
+          </button>
+        </form>
+      )}
+
       {step === "intro" && (
         <div className="flex flex-col gap-4 text-sm leading-relaxed text-[var(--op-ink-2)]">
-          <p className="m-0">Have these four things ready from the Meta developer dashboard:</p>
+          <p className="m-0">{signup ? "Or connect by hand. " : ""}Have these four things ready from the Meta developer dashboard:</p>
           <ol className="m-0 flex flex-col gap-3 pl-5">
             <li>
               <b className="text-[var(--op-ink)]">Access token</b>: create a <i>System User</i> in Business Manager and generate a permanent token with{" "}

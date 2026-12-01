@@ -45,6 +45,12 @@ class Settings(BaseSettings):
     meta_app_secret: str = ""
     # Echoed back during the webhook subscription handshake.
     meta_webhook_verify_token: str = ""
+    # Embedded Signup: businesses connect through Meta's pop-up instead of pasting a token. Needs
+    # this flag, META_APP_ID, META_APP_SECRET and META_EMBEDDED_SIGNUP_CONFIG_ID of one Meta app.
+    is_whatsapp_embedded_signup_turned_on: bool = False
+    meta_app_id: str = ""
+    # The Facebook Login for Business configuration that runs the WhatsApp signup flow.
+    meta_embedded_signup_config_id: str = ""
     # Enable MM Lite only after WABA onboarding; otherwise marketing sends receive 403s.
     meta_use_mm_lite: bool = False
     # Follow Meta throughput by default; rate_limit lowers sends/s and concurrency caps in-flight

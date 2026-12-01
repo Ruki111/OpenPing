@@ -15,7 +15,7 @@ The checks keep their existing assertions, fixtures, and database safeguards.
 | `templates/` | Meta payload round trips and template API behavior |
 | `uploads/` | Batch imports, audience retention, expiry, and recovery |
 | `webhooks/` | Reliability, signatures, and access-log redaction |
-| `whatsapp/` | Credential sources and connection handling |
+| `whatsapp/` | Credential sources, connection handling, and Embedded Signup |
 
 ## Offline checks
 
@@ -32,6 +32,7 @@ uv run python -m tests.broadcasts.test_broadcast_media
 uv run python -m tests.webhooks.test_webhook_logging
 uv run python -m tests.webhooks.test_template_webhooks
 uv run python -m tests.whatsapp.test_whatsapp_connection
+uv run python -m tests.whatsapp.test_embedded_signup
 uv run python -m tests.inbox.test_failure_reason
 uv run python -m tests.inbox.test_message_summary
 uv run python -m tests.flows.test_flow_messages

@@ -123,6 +123,7 @@ The full development template is [api/.env.example](api/.env.example).
 | Setting | Purpose |
 | --- | --- |
 | `META_CREDENTIALS_SOURCE` | Choose `auto`, `database`, or `environment` credentials |
+| `IS_WHATSAPP_EMBEDDED_SIGNUP_TURNED_ON` | Show "Connect with Facebook" (Meta Embedded Signup) in onboarding; defaults to `false`. Also set `META_APP_ID`, `META_APP_SECRET` and `META_EMBEDDED_SIGNUP_CONFIG_ID` |
 | `PUBLIC_API_URL` | Public API origin displayed during webhook onboarding |
 | `FRONTEND_URL` | Frontend origin; the inbox WebSocket accepts connections from it |
 | `DEFAULT_COUNTRY_CODE` | Prefix for imported local numbers; defaults to `91` |
