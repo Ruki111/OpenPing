@@ -474,7 +474,7 @@ function NewBroadcastPage() {
   const todoWho = [
     !name.trim() && "add a campaign name",
     !recipientCount && "choose who to send to",
-    limitChoiceMissing && "choose what to do about Meta's daily limit",
+    limitChoiceMissing && "choose what to do about your daily sending limit",
   ].filter(Boolean);
   const todoMessage = [
     !template && "choose a template",
@@ -616,7 +616,7 @@ function NewBroadcastPage() {
       <BackHeader
         back={<Link to="/dashboard/broadcasts" aria-label="Back to campaigns" className={backBtn}><BackIcon /></Link>}
         title="New campaign"
-        subtitle="Send one approved WhatsApp message to a list of people."
+        subtitle="Send a WhatsApp message to a list of people."
       />
       <div className="grid items-start gap-4 lg:grid-cols-[1fr_var(--preview-w)]" style={preview.gridStyle}>
       <div className="flex min-w-0 flex-col gap-4">
@@ -770,8 +770,8 @@ function NewBroadcastPage() {
         {overAllowance && available != null ? (
           <div className="grid gap-2 rounded-xl bg-[var(--op-warn-bg)] p-3.5 text-sm shadow-[inset_0_0_0_1px_var(--op-warn-line)]">
             <p className="m-0 font-medium">
-              Meta&rsquo;s daily limit only has room for {available.toLocaleString()} of these{" "}
-              {recipientCount.toLocaleString()} contacts right now. What should happen?
+              You can only message {available.toLocaleString()} more people today, but this campaign has{" "}
+              {recipientCount.toLocaleString()} contacts. What should happen?
             </p>
             <label className="flex items-start gap-2">
               <input
@@ -784,8 +784,8 @@ function NewBroadcastPage() {
               />
               <span>
                 {overDailyLimit
-                  ? `Wait for room: not possible, ${recipientCount.toLocaleString()} is more than Meta allows in any 24 hours (${allowance?.limit?.toLocaleString()}).`
-                  : "Wait until there's room for everyone, then send them all. Checks every hour."}
+                  ? `Wait for room: not possible, ${recipientCount.toLocaleString()} is more than WhatsApp allows in one day (${allowance?.limit?.toLocaleString()}).`
+                  : "Wait until everyone fits, then send to all of them. We check every hour."}
               </span>
             </label>
             <label className="flex items-start gap-2">
@@ -798,8 +798,8 @@ function NewBroadcastPage() {
                 onChange={() => setOnLimit("skip")}
               />
               <span>
-                Send to the first {available.toLocaleString()} now and skip the rest. Skipped
-                numbers show in the report.
+                Send to the first {available.toLocaleString()} now and skip the rest. You'll see the
+                skipped numbers in the report.
                 {available === 0 ? " (Nothing is left today.)" : ""}
               </span>
             </label>
@@ -807,7 +807,7 @@ function NewBroadcastPage() {
         ) : null}
         {recipientCount > LARGE_SEND ? (
           <Note>
-            Large send. Meta&rsquo;s limits may hold some of these back; the campaign keeps retrying the rest by itself.
+            Big campaign. WhatsApp may delay some messages. We keep retrying them for you.
           </Note>
         ) : null}
 
@@ -820,7 +820,7 @@ function NewBroadcastPage() {
       <Step
         n={2}
         title="Message"
-        sub="Choose an approved template and fill in any blanks."
+        sub="Pick a message template and fill in the blanks."
         open={openStep === 2}
         done={!todoMessage.length}
         summary={template?.name ?? ""}
@@ -988,7 +988,7 @@ function NewBroadcastPage() {
             <span>
               These contacts agreed to get marketing messages from us on WhatsApp.<Required />
               <span className={`block ${hintCls}`}>
-                Meta requires this. Messaging people who didn&rsquo;t agree can get your number blocked.
+                WhatsApp requires this. If you message people who didn&rsquo;t agree, your number can get blocked.
               </span>
             </span>
           </label>
@@ -997,12 +997,12 @@ function NewBroadcastPage() {
         {marketing ? (
           <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--op-line)] px-3.5 py-3">
             <span className="min-w-0">
-              <span className="block text-sm font-medium">Do you want to retry after 24 hours?</span>
+              <span className="block text-sm font-medium">Try again tomorrow for delayed messages?</span>
               <span className={`block ${hintCls}`}>
-                If Meta holds a message back because someone has had a lot of them, they get it once more a day later.
+                WhatsApp sometimes delays marketing messages to people who got many recently. Turn this on to send those once more the next day.
               </span>
             </span>
-            <Switch on={retryHeldBack} label="Retry after 24 hours" onChange={setRetryHeldBack} />
+            <Switch on={retryHeldBack} label="Try again tomorrow for delayed messages" onChange={setRetryHeldBack} />
           </div>
         ) : null}
       </Step>
@@ -1027,7 +1027,7 @@ function NewBroadcastPage() {
               </div>
               <p className={`m-0 ${hintCls}`}>
                 Your local time. You can cancel it until it starts.
-                {hasMedia ? ` Up to ${MEDIA_DAYS_AHEAD} days ahead, because Meta deletes uploaded files after 30 days.` : ""}
+                {hasMedia ? ` Up to ${MEDIA_DAYS_AHEAD} days ahead, because WhatsApp deletes uploaded files after 30 days.` : ""}
               </p>
             </div>
           ) : null}
