@@ -18,6 +18,7 @@ import { toast } from "sonner";
 
 import { API } from "@/lib/api";
 import { formatError } from "@/lib/api-error";
+import { ClockTimePicker } from "@/components/clock-time-picker";
 import { MEDIA_DAYS_AHEAD, dayOptions, mediaScheduleLimit, timeOptions } from "@/lib/schedule-options";
 import type { PreviewValue, TemplateComponents } from "@/lib/template-preview";
 import { usePreviewWidth } from "@/lib/use-preview-width";
@@ -134,9 +135,6 @@ const phoneOf = (c: Contact) => `+${[c.phone?.country_code, c.phone?.number].fil
 const titleCase = (s: string) => `${s[0]?.toUpperCase() ?? ""}${s.slice(1).toLowerCase()}`;
 
 const DROPDOWN = "max-h-72 w-(--radix-select-trigger-width) rounded-xl p-1";
-const HOURS_12 = Array.from({ length: 12 }, (_, i) => String(i + 1));
-const MINUTES = ["00", "15", "30", "45"];
-const pad2 = (n: number) => String(n).padStart(2, "0");
 const DROPDOWN_ROW = "rounded-lg py-2 pl-2.5 *:[span]:last:min-w-0 *:[span]:last:flex-1 *:[span]:last:justify-between";
 
 type RowProps = { Icon: LucideIcon; title: string; sub?: string };
@@ -491,9 +489,6 @@ function NewBroadcastPage() {
     marketing && !consent && "confirm these contacts agreed to marketing messages",
   ].filter(Boolean);
   const blocked = todoWho.length + todoMessage.length + todoSend.length > 0;
-
-  const [schedHour, schedMinute] = (scheduleTime || "09:00").split(":").map(Number);
-  const setTimeParts = (hour: number, minute: number) => setScheduleTime(`${pad2(hour)}:${pad2(minute)}`);
 
   function pickDay(day: string) {
     const times = timeOptions(day, new Date(), scheduleLimit);
@@ -1026,22 +1021,7 @@ function NewBroadcastPage() {
                     ))}
                   </SelectContent>
                 </Select>
-                {[
-                  { label: "Hour", value: String(schedHour % 12 || 12), options: HOURS_12, pick: (v: string) => setTimeParts((Number(v) % 12) + (schedHour >= 12 ? 12 : 0), schedMinute) },
-                  { label: "Minute", value: pad2(schedMinute), options: MINUTES, pick: (v: string) => setTimeParts(schedHour, Number(v)) },
-                  { label: "AM or PM", value: schedHour >= 12 ? "PM" : "AM", options: ["AM", "PM"], pick: (v: string) => setTimeParts((schedHour % 12) + (v === "PM" ? 12 : 0), schedMinute) },
-                ].map((part) => (
-                  <Select key={part.label} value={part.value} onValueChange={part.pick}>
-                    <SelectTrigger aria-label={part.label} className="w-20">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent position="popper" className={DROPDOWN}>
-                      {part.options.map((o) => (
-                        <SelectItem key={o} value={o} className={DROPDOWN_ROW}>{o}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                ))}
+                <ClockTimePicker value={scheduleTime} onChange={setScheduleTime} />
               </div>
               <p className={`m-0 ${hintCls}`}>
                 Your local time. You can cancel it until it starts.
