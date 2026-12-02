@@ -267,6 +267,8 @@ function BroadcastPage() {
         </div>
       </header>
 
+      <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
+      <div className="flex min-w-0 flex-col gap-4">
       <section aria-label="Delivery numbers" className="grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] gap-3.5">
         <div className="op-flame flex flex-col gap-2 rounded-[22px] px-5 py-[18px]">
           <span className="text-[15px] font-semibold">Recipients</span>
@@ -287,7 +289,6 @@ function BroadcastPage() {
         ))}
       </section>
 
-      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
       <section aria-label="Delivery breakdown" className="flex flex-col gap-3 rounded-[22px] border border-[var(--op-line)] bg-[var(--op-card)] px-[22px] py-5">
         <h2 className="m-0 text-[17px] font-semibold tracking-[-0.01em]">Delivery</h2>
         <DeliveryBar counts={counts} total={broadcast?.total ?? 0} />
@@ -311,17 +312,6 @@ function BroadcastPage() {
         </p>
       </section>
 
-        <section aria-label="Message sent" className="flex flex-col gap-3 rounded-[22px] border border-[var(--op-line)] bg-[var(--op-card)] px-[22px] py-5">
-          <h2 className="m-0 text-[17px] font-semibold tracking-[-0.01em]">Message sent</h2>
-          {templateComponents ? (
-            <TemplatePreview components={templateComponents} inbox />
-          ) : broadcast ? (
-            <p className="m-0 text-xs text-[var(--op-muted)]">The template <span className="font-mono">{broadcast.template_name}</span> is no longer available.</p>
-          ) : (
-            <Skeleton className="h-32 w-full" />
-          )}
-        </section>
-      </div>
 
       <section aria-label="Recipients" className="flex min-w-0 flex-col overflow-hidden rounded-[22px] border border-[var(--op-line)] bg-[var(--op-card)]">
         <div className="flex flex-wrap items-center justify-between gap-2.5 px-[18px] pt-5 pb-4">
@@ -411,6 +401,19 @@ function BroadcastPage() {
         </div>
         {recipientsTotal > PAGE && <Pager page={page} size={PAGE} count={recipients.length} total={recipientsTotal} onPage={setPage} />}
       </section>
+      </div>
+
+        <section aria-label="Message sent" className="flex xl:sticky xl:top-4 flex-col gap-3 rounded-[22px] border border-[var(--op-line)] bg-[var(--op-card)] px-[22px] py-5">
+          <h2 className="m-0 text-[17px] font-semibold tracking-[-0.01em]">Message sent</h2>
+          {templateComponents ? (
+            <TemplatePreview components={templateComponents} inbox />
+          ) : broadcast ? (
+            <p className="m-0 text-xs text-[var(--op-muted)]">The template <span className="font-mono">{broadcast.template_name}</span> is no longer available.</p>
+          ) : (
+            <Skeleton className="h-32 w-full" />
+          )}
+        </section>
+      </div>
     </div>
   );
 }
