@@ -5,6 +5,8 @@ import { toast } from "sonner";
 import { API } from "@/lib/api";
 import { formatError } from "@/lib/api-error";
 import { Avatar, Pager, Skeleton, SkeletonRows, confirmAction } from "@/components/op";
+import { TemplatePreview } from "@/components/template-preview";
+import type { TemplateComponents } from "@/lib/template-preview";
 import {
   BROADCAST_STATUS_STYLES,
   broadcastStatusLabel,
@@ -54,6 +56,7 @@ function BroadcastPage() {
   const [broadcast, setBroadcast] = useState<Detail | null>(null);
   const [counts, setCounts] = useState<Counts>({});
   const [recipients, setRecipients] = useState<Recipient[]>([]);
+  const [templateComponents, setTemplateComponents] = useState<TemplateComponents | null>(null);
   const [loadError, setLoadError] = useState("");
   const [busy, setBusy] = useState(false);
   const [tick, setTick] = useState(0);
@@ -94,6 +97,7 @@ function BroadcastPage() {
         if (!res.ok) throw new Error(formatError(data.detail, "Could not load broadcast"));
         setBroadcast(data.broadcast);
         setCounts(data.counts ?? {});
+        setTemplateComponents(data.template_components ?? null);
         setRecipients(data.recipients ?? []);
         setRecipientsTotal(data.recipients_total ?? 0);
         // Recipients move between statuses while a filter is on, so this page can empty out.
@@ -283,6 +287,7 @@ function BroadcastPage() {
         ))}
       </section>
 
+      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
       <section aria-label="Delivery breakdown" className="flex flex-col gap-3 rounded-[22px] border border-[var(--op-line)] bg-[var(--op-card)] px-[22px] py-5">
         <h2 className="m-0 text-[17px] font-semibold tracking-[-0.01em]">Delivery</h2>
         <DeliveryBar counts={counts} total={broadcast?.total ?? 0} />
@@ -305,6 +310,18 @@ function BroadcastPage() {
           ) : null}
         </p>
       </section>
+
+        <section aria-label="Message sent" className="flex flex-col gap-3 rounded-[22px] border border-[var(--op-line)] bg-[var(--op-card)] px-[22px] py-5">
+          <h2 className="m-0 text-[17px] font-semibold tracking-[-0.01em]">Message sent</h2>
+          {templateComponents ? (
+            <TemplatePreview components={templateComponents} inbox />
+          ) : broadcast ? (
+            <p className="m-0 text-xs text-[var(--op-muted)]">The template <span className="font-mono">{broadcast.template_name}</span> is no longer available.</p>
+          ) : (
+            <Skeleton className="h-32 w-full" />
+          )}
+        </section>
+      </div>
 
       <section aria-label="Recipients" className="flex min-w-0 flex-col overflow-hidden rounded-[22px] border border-[var(--op-line)] bg-[var(--op-card)]">
         <div className="flex flex-wrap items-center justify-between gap-2.5 px-[18px] pt-5 pb-4">
