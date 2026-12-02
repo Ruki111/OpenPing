@@ -28,12 +28,14 @@ type Message = {
   event?: { error?: unknown; response?: { error?: unknown } };
   resent?: boolean;
   resendable?: boolean;
-  media?: { id: string; kind: string; state: string; filename: string; size?: number | null };
+  media?: Media;
   quote?: { text: string };
   reaction?: { emoji: string };
 };
 // A broadcast template sent to this contact; it lives in the broadcast's history, not the thread.
-type BroadcastMessage = { broadcast_id: string; name: string | null; text: string; sent_at: string; state: string };
+// `url` is set for a file Meta hosts publicly (a template's sample); the rest are served by /inbox/media.
+type Media = { id?: string; url?: string; kind: string; state: string; filename: string; size?: number | null };
+type BroadcastMessage = { broadcast_id: string; name: string | null; text: string; media: Media | null; sent_at: string; state: string };
 type Thread = { conversation: Conversation; messages: Message[]; broadcasts: BroadcastMessage[]; revision: number; through_seq: number; before_seq: number | null };
 // From GET /broadcasts/templates: the API derives which values each template needs.
 type Template = {
@@ -85,9 +87,9 @@ function Delivery({ state }: { state: string | null }) {
     : <Clock size={12} />;
   return <span role="img" aria-label={label} title={label} className="flex">{icon}</span>;
 }
-function Attachment({ media }: { media: NonNullable<Message["media"]> }) {
+function Attachment({ media }: { media: Media }) {
   const [error, setError] = useState("");
-  const url = `${API}/inbox/media/${media.id}`;
+  const url = media.url ?? `${API}/inbox/media/${media.id}`;
   if (media.state !== "READY") return <div className="text-xs text-muted-foreground"><p>Attachment: {media.state.toLowerCase()}</p>{media.state === "FAILED" && <button className="underline" onClick={() => { void api(`/inbox/media/${media.id}/retry`, { method: "POST" }).catch((e: Error) => setError(e.message)); }}>Retry download</button>}{error && <p role="alert">{error}</p>}</div>;
   if (media.kind === "sticker") return <img src={url} alt="Sticker" className="block max-h-40 max-w-40 rounded-lg" loading="lazy" />;
   if (media.kind === "document") return <FileCard url={url} name={media.filename} size={media.size} />;
@@ -489,6 +491,7 @@ function Inbox() {
             {newDay && <div className="my-2.5 self-center rounded-lg bg-[var(--wa-bubble)] px-3 py-1 text-[12.5px] text-[var(--wa-muted)] shadow-[0_1px_0.5px_rgba(11,20,26,0.13)]">{dayLabel(newDay)}</div>}
             {"broadcast_id" in m ? <article className={`${bubble(true, first)} ${first ? "mt-2" : ""} w-[330px] max-w-[85%] self-end px-2 py-1.5`}>
               <div className="mb-1 flex items-center gap-1.5 text-xs font-semibold opacity-75"><Megaphone size={13} className="flex-none" /><span className="truncate">Campaign · {m.name ?? "Broadcast"}</span></div>
+              {m.media && <div className="-mx-1 mb-1"><Attachment media={m.media} /></div>}
               <p className="m-0 break-words whitespace-pre-wrap">{m.text}</p>
               <div className="mt-1 flex justify-end text-[var(--wa-muted)]"><Stamp at={m.sent_at} state={m.state} /></div>
             </article> : <div className={`group flex max-w-[85%] flex-col gap-1 sm:max-w-[65%] ${m.direction === "OUT" ? "items-end self-end" : "items-start self-start"} ${first ? "mt-2" : ""} ${m.reaction?.emoji ? "mb-3.5" : ""}`}>

@@ -160,7 +160,15 @@ class InboxRepository:
             "SELECT owner_id::text, name, waba_id FROM broadcasts WHERE id = :id"), {"id": broadcast_id})).first()
 
     async def recent_broadcasts(self, waba: str, number: str, limit: int) -> list:
-        """(id, owner_id, name), newest first."""
+        """(id, owner_id, name, header media ID, header filename, template header format, its sample link), newest first."""
         return list((await self.session.execute(text(
-            "SELECT id::text, owner_id::text, name FROM broadcasts WHERE waba_id = :waba AND phone_number_id = :number "
-            "ORDER BY created_at DESC, id DESC LIMIT :limit"), {"waba": waba, "number": number, "limit": limit})).all())
+            "SELECT b.id::text, b.owner_id::text, b.name, b.variables->'header'->>'media_id', b.variables->'header'->>'filename', t.components->'header'->>'format', "
+            "COALESCE(t.components->'header'->>'sample_url', t.components->'header'->>'example') "
+            "FROM broadcasts b LEFT JOIN templates t ON t.id = b.template_id "
+            "WHERE b.waba_id = :waba AND b.phone_number_id = :number "
+            "ORDER BY b.created_at DESC, b.id DESC LIMIT :limit"), {"waba": waba, "number": number, "limit": limit})).all())
+
+    async def add_asset_once(self, asset: MediaAsset) -> None:
+        """Insert it unless a row with its id exists; two readers may race to add the same one."""
+        from sqlalchemy.dialects.postgresql import insert
+        await self.session.execute(insert(MediaAsset).values(**asset.model_dump()).on_conflict_do_nothing(index_elements=["id"]))

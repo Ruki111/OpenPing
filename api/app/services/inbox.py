@@ -309,6 +309,10 @@ def sent_media(kind, content) -> tuple[str | None, dict | None]:
     return (kind, media) if isinstance(media, dict) and media.get("id") else (None, None)
 
 
+def media_json(a):
+    return {"id": a.id, "state": a.state, "kind": a.kind, "mime": a.mime, "filename": a.filename, "size": a.size}
+
+
 async def hydrate(session, c, keys, actor=None):
     repo = InboxRepository(session)
     try:
@@ -322,8 +326,6 @@ async def hydrate(session, c, keys, actor=None):
     states = {k.id: storage.status(event_map.get(k.id)) for k in keys if k.direction == "OUT"}
     refs = {body.get("asset_id") for body in bodies.values() if body.get("asset_id")}
     assets = await repo.assets_for(c.waba_id, c.phone_number_id, [k.id for k in keys], refs) if keys else []
-    def media_json(a):
-        return {"id": a.id, "state": a.state, "kind": a.kind, "mime": a.mime, "filename": a.filename, "size": a.size}
     media = {a.message_id: media_json(a) for a in assets}
     by_id = {a.id: a for a in assets}
     for mid, body in bodies.items():
@@ -387,25 +389,47 @@ async def broadcast_messages(session, c, actor) -> list[dict]:
     its owner only."""
     if c.contact_id is None:
         return []
-    campaigns = {b_id: (owner, name) for b_id, owner, name in
-                 await InboxRepository(session).recent_broadcasts(c.waba_id, c.phone_number_id, _BROADCAST_SCAN)}
+    repo = InboxRepository(session)
+    campaigns = {b_id: rest for b_id, *rest in await repo.recent_broadcasts(c.waba_id, c.phone_number_id, _BROADCAST_SCAN)}
     if not campaigns:
         return []
     try:
         rows = await clickhouse.execute(_BROADCAST_SENT, params={"ids": reports._ids(campaigns), "contact": c.contact_id})
     except (httpx.HTTPError, RuntimeError) as error:
         raise HTTPException(503, "Message history is temporarily unavailable") from error
-    result = []
+    from app.utils.message_payload import MEDIA_FORMATS
+    result, added = [], False
     for row in map(json.loads, rows.splitlines()):
-        owner, name = campaigns[row["broadcast_id"]]
+        owner, name, media_id, filename, header_format, sample = campaigns[row["broadcast_id"]]
         state = clickhouse.STATES[row["state"]]
+        text, media = row["sent_text"], None
+        kind, media_id = MEDIA_FORMATS.get(header_format or ""), (media_id or "").strip()
+        if kind and media_id:
+            # One copy per campaign, fetched back from Meta by the download worker like a received file.
+            asset_id = stable("asset", "broadcast", row["broadcast_id"])
+            asset = await repo.get_asset(asset_id)
+            if asset is None:
+                asset = MediaAsset(id=asset_id, waba_id=c.waba_id, phone_number_id=c.phone_number_id, provider_id=media_id,
+                                   object_key=asset_id, mime="", kind=kind,
+                                   filename=(filename or "attachment")[:256])
+                await repo.add_asset_once(asset)
+                added = True
+            media = media_json(asset)
+        elif kind and (sample or "").startswith("https://"):
+            # Sent with the template's own sample file, which Meta hosts at a public link.
+            media = {"kind": kind, "url": sample, "filename": filename or kind, "state": "READY"}
+        if media:
+            text = text.removeprefix(f"[{kind}]").lstrip("\n")
         result.append({
             "broadcast_id": row["broadcast_id"],
             "name": name if owner == actor else None,
-            "text": row["sent_text"],
+            "text": text,
+            "media": media,
             "sent_at": row["sent_at"].replace(" ", "T") + "Z",
             "state": "UNKNOWN" if state == "IN_FLIGHT" else state,
         })
+    if added:
+        await repo.commit()
     return result
 
 
