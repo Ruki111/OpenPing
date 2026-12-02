@@ -399,6 +399,14 @@ def _is_upload_handle(value) -> bool:
     return isinstance(value, str) and not value.lower().startswith(("http://", "https://"))
 
 
+def without_sample_url(components: dict | None) -> dict | None:
+    """Components minus the header's sample link, which Meta re-signs on every read."""
+    if not isinstance(components, dict) or not isinstance(components.get("header"), dict):
+        return components
+    header = {k: v for k, v in components["header"].items() if k != "sample_url"}
+    return {**components, "header": header}
+
+
 def merge_media_handles(mapped: dict, stored: dict | None) -> dict:
     """Preserve uploaded handles when Meta returns CDN URLs; those URLs cannot be resubmitted as
     header handles."""
@@ -406,7 +414,12 @@ def merge_media_handles(mapped: dict, stored: dict | None) -> dict:
         return mapped
 
     def keep(new: dict | None, old) -> None:
-        if not isinstance(new, dict) or not isinstance(old, dict):
+        if not isinstance(new, dict):
+            return
+        # Meta's link to the approved file; the handle below stays for resubmitting edits.
+        if isinstance(new.get("example"), str) and not _is_upload_handle(new["example"]):
+            new["sample_url"] = new["example"]
+        if not isinstance(old, dict):
             return
         if new.get("format") != old.get("format"):
             return

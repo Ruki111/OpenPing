@@ -154,7 +154,8 @@ def required_variables(stored: dict | None) -> dict:
 
 def sample_link(stored: dict | None) -> str:
     """The template's approved sample file, sent when the user picks no custom media."""
-    link = str((((stored or {}).get("header") or {}).get("example")) or "").strip()
+    header = (stored or {}).get("header") or {}
+    link = str(header.get("sample_url") or header.get("example") or "").strip()
     return link if link.startswith("https://") else ""
 
 

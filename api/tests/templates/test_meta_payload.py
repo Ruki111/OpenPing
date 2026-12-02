@@ -8,6 +8,7 @@ from pydantic import ValidationError
 from app.utils.template_payload import (
     from_meta_components,
     merge_media_handles,
+    without_sample_url,
     to_meta_components,
     to_stored_components,
 )
@@ -307,6 +308,16 @@ def main() -> int:
     )
     if moved["header"]["example"] != "https://scontent.whatsapp.net/v/b.jpg":
         failures.append("a replaced header image kept the old URL")
+
+    # Meta's link is kept beside the upload handle, so sends and previews can use the file.
+    kept = merge_media_handles(
+        {"header": {"format": "IMAGE", "example": cdn + "new"}},
+        {"header": {"format": "IMAGE", "example": "4::aW1h"}},
+    )
+    if kept["header"] != {"format": "IMAGE", "example": "4::aW1h", "sample_url": cdn + "new"}:
+        failures.append(f"sample link not saved beside the handle: {kept['header']}")
+    if without_sample_url(kept) != {"header": {"format": "IMAGE", "example": "4::aW1h"}}:
+        failures.append("a re-signed sample link counted as an edit")
 
     for line in failures:
         print("FAIL", line)

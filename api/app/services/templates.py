@@ -9,6 +9,7 @@ from app.core.db import get_session
 from app.core.settings import settings
 from app.utils.template_payload import (
     from_meta_components,
+    without_sample_url,
     merge_media_handles,
     to_meta_components,
     to_stored_components,
@@ -127,8 +128,9 @@ def apply_meta_state(
     # Assign a new dict rather than mutating: a plain JSONB column has no
     # mutation tracking, so an in-place edit would silently never persist.
     if components is not None and components != template.components:
+        # A refreshed sample link alone is saved quietly, not reported as an edit.
+        changed = changed or without_sample_url(components) != without_sample_url(template.components)
         template.components = components
-        changed = True
 
     if changed:
         template.updated_at = utcnow()
@@ -380,6 +382,7 @@ class TemplateService:
 
         updated_rows: list[Template] = []
         imported_rows: list[Template] = []
+        refreshed = False  # a sample link re-signed by Meta still needs saving
 
         for meta_id, item in remote.items():
             mapped = _map_components(item)
@@ -397,6 +400,7 @@ class TemplateService:
                     adopted = True
 
             if template is not None:
+                before = template.components
                 changed = apply_meta_state(
                     template,
                     new_status=item.get("status"),
@@ -408,8 +412,10 @@ class TemplateService:
                     else None,
                 )
                 if changed or adopted:
-                    self.repo.add(template)
                     (imported_rows if adopted else updated_rows).append(template)
+                if changed or adopted or template.components is not before:
+                    self.repo.add(template)
+                    refreshed = True
                 continue
 
             # Unknown locally — created in WhatsApp Manager or by another tool.
@@ -428,6 +434,7 @@ class TemplateService:
 
         if updated_rows or imported_rows:
             await self.repo.notify_changed(waba_id, "sync")
+        if updated_rows or imported_rows or refreshed:
             try:
                 await self.repo.commit()
             except IntegrityError:
