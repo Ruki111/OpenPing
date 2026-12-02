@@ -146,10 +146,11 @@ class InboxRepository:
             or_(MediaAsset.message_id.in_(message_ids), MediaAsset.id.in_(asset_ids))))).all())
 
     async def assets_to_expire(self, limit: int) -> list[MediaAsset]:
-        """Past the 13-month TTL, or uploaded a day ago and never attached to a message."""
+        """Past the 13-month TTL, or uploaded a day ago and never attached to a message. A campaign's
+        file has no message but came from Meta (a provider ID), so it keeps the 13 months."""
         return list((await self.session.exec(select(MediaAsset).where(MediaAsset.state != "EXPIRED", or_(
             MediaAsset.created_at < text("now() - interval '13 months'"),
-            and_(MediaAsset.message_id.is_(None), MediaAsset.created_at < utcnow() - timedelta(days=1)),
+            and_(MediaAsset.message_id.is_(None), MediaAsset.provider_id.is_(None), MediaAsset.created_at < utcnow() - timedelta(days=1)),
         )).limit(limit))).all())
 
     # Broadcasts, read by table so inbox never imports the broadcasts module above it.
