@@ -25,6 +25,7 @@ export const Route = createFileRoute("/dashboard/broadcasts/$id")({
 
 type Detail = Broadcast & {
   completed_at: string | null;
+  on_limit: string;
 };
 
 type Recipient = {
@@ -403,7 +404,8 @@ function BroadcastPage() {
       </section>
       </div>
 
-        <section aria-label="Message sent" className="flex xl:sticky xl:top-4 flex-col gap-3 rounded-[22px] border border-[var(--op-line)] bg-[var(--op-card)] px-[22px] py-5">
+        <aside className="flex flex-col gap-4 xl:sticky xl:top-4">
+        <section aria-label="Message sent" className="flex flex-col gap-3 rounded-[22px] border border-[var(--op-line)] bg-[var(--op-card)] px-[22px] py-5">
           <h2 className="m-0 text-[17px] font-semibold tracking-[-0.01em]">Message sent</h2>
           {templateComponents ? (
             <TemplatePreview components={templateComponents} inbox />
@@ -413,6 +415,29 @@ function BroadcastPage() {
             <Skeleton className="h-32 w-full" />
           )}
         </section>
+        {broadcast && (
+          <section aria-label="Campaign details" className="rounded-[22px] border border-[var(--op-line)] bg-[var(--op-card)] px-[22px] py-5">
+            <h2 className="m-0 mb-3 text-[17px] font-semibold tracking-[-0.01em]">Details</h2>
+            <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2.5 text-[13px]">
+              {[
+                ["Template", <span className="font-mono text-[12px]">{broadcast.template_name}</span>],
+                ["Category", broadcast.category.charAt(0) + broadcast.category.slice(1).toLowerCase()],
+                ["Language", broadcast.language],
+                ["Recipients", broadcast.total.toLocaleString()],
+                ["Created", new Date(broadcast.created_at).toLocaleString([], { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })],
+                ["Started", new Date(broadcast.run_after).toLocaleString([], { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })],
+                ["Finished", broadcast.completed_at ? new Date(broadcast.completed_at).toLocaleString([], { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : "—"],
+                ["At Meta's limit", broadcast.on_limit === "skip" ? "Skip the person" : "Wait and retry"],
+              ].map(([label, value]) => (
+                <div key={label as string} className="contents">
+                  <dt className="text-[var(--op-muted)]">{label}</dt>
+                  <dd className="m-0 truncate text-right font-medium">{value}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+        )}
+        </aside>
       </div>
     </div>
   );
