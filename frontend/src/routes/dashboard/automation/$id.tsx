@@ -3,6 +3,8 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router"
 import { useEffect, useState } from "react"
 import { toast } from "sonner"
 
+import { confirmAction } from "@/components/op"
+
 import { Canvas, DRAG_TYPE, type Selection } from "./-canvas"
 import {
   ICONS,
@@ -149,7 +151,17 @@ function FlowBuilder() {
     }
   }
 
-  const saveDraft = () => save({ name: name.trim() || "Untitled flow", graph }, "Flow saved")
+  const saveDraft = async () => {
+    const fields = { name: name.trim() || "Untitled flow", graph }
+    // People save and forget to switch it on, so offer it. Closing the dialog still saves.
+    if (flow?.status !== "live" && !problems.size && await confirmAction(
+      "Turn this flow on?",
+      "Your flow is saved either way. While it's off it won't reply to anyone; turn it on to start answering customers.",
+      "Save and go live",
+      { cancel: "Just save" },
+    )) return save({ ...fields, status: "live" }, "Flow is live")
+    return save(fields, "Flow saved")
+  }
 
   const toggleLive = () => {
     if (flow?.status === "live") return save({ status: "draft" }, "Flow switched off")

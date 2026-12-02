@@ -78,6 +78,7 @@ async def get_broadcast(
         "delivery_outcome": delivery_outcome(counts),
         "recipients": [{**row, "error_label": error_label(row)} for row in recipients],
         "recipients_total": recipients_total,
+        "template_components": template.components if (template := await service.templates.get(broadcast.template_id)) else None,
     }
 
 

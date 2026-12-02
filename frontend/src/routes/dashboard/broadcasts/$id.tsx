@@ -4,7 +4,10 @@ import { toast } from "sonner";
 
 import { API } from "@/lib/api";
 import { formatError } from "@/lib/api-error";
-import { Avatar, Pager, Skeleton, SkeletonRows, confirmAction } from "@/components/op";
+import { Avatar, Pager, Skeleton, SkeletonRows, card, confirmAction } from "@/components/op";
+import { usePreviewWidth } from "@/lib/use-preview-width";
+import { TemplatePreview } from "@/components/template-preview";
+import type { TemplateComponents } from "@/lib/template-preview";
 import {
   BROADCAST_STATUS_STYLES,
   broadcastStatusLabel,
@@ -23,6 +26,7 @@ export const Route = createFileRoute("/dashboard/broadcasts/$id")({
 
 type Detail = Broadcast & {
   completed_at: string | null;
+  on_limit: string;
 };
 
 type Recipient = {
@@ -54,6 +58,7 @@ function BroadcastPage() {
   const [broadcast, setBroadcast] = useState<Detail | null>(null);
   const [counts, setCounts] = useState<Counts>({});
   const [recipients, setRecipients] = useState<Recipient[]>([]);
+  const [templateComponents, setTemplateComponents] = useState<TemplateComponents | null>(null);
   const [loadError, setLoadError] = useState("");
   const [busy, setBusy] = useState(false);
   const [tick, setTick] = useState(0);
@@ -65,6 +70,7 @@ function BroadcastPage() {
   const [refreshing, setRefreshing] = useState(false);
   // Set only by the button: a failed background poll stays quiet, a failed click must say so.
   const clicked = useRef(false);
+  const preview = usePreviewWidth();
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -94,6 +100,7 @@ function BroadcastPage() {
         if (!res.ok) throw new Error(formatError(data.detail, "Could not load broadcast"));
         setBroadcast(data.broadcast);
         setCounts(data.counts ?? {});
+        setTemplateComponents(data.template_components ?? null);
         setRecipients(data.recipients ?? []);
         setRecipientsTotal(data.recipients_total ?? 0);
         // Recipients move between statuses while a filter is on, so this page can empty out.
@@ -263,6 +270,8 @@ function BroadcastPage() {
         </div>
       </header>
 
+      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_var(--preview-w)]" style={preview.gridStyle}>
+      <div className="flex min-w-0 flex-col gap-4">
       <section aria-label="Delivery numbers" className="grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] gap-3.5">
         <div className="op-flame flex flex-col gap-2 rounded-[22px] px-5 py-[18px]">
           <span className="text-[15px] font-semibold">Recipients</span>
@@ -305,6 +314,7 @@ function BroadcastPage() {
           ) : null}
         </p>
       </section>
+
 
       <section aria-label="Recipients" className="flex min-w-0 flex-col overflow-hidden rounded-[22px] border border-[var(--op-line)] bg-[var(--op-card)]">
         <div className="flex flex-wrap items-center justify-between gap-2.5 px-[18px] pt-5 pb-4">
@@ -394,6 +404,44 @@ function BroadcastPage() {
         </div>
         {recipientsTotal > PAGE && <Pager page={page} size={PAGE} count={recipients.length} total={recipientsTotal} onPage={setPage} />}
       </section>
+      </div>
+
+        <aside className="flex flex-col gap-4 lg:sticky lg:top-4">
+          {preview.handle}
+        <section aria-label="Preview" className={`${card} p-5`}>
+          <h2 className="m-0 mb-3 text-sm font-medium">Preview</h2>
+          {templateComponents ? (
+            <TemplatePreview components={templateComponents} inbox />
+          ) : broadcast ? (
+            <p className="m-0 text-xs text-[var(--op-muted)]">The template <span className="font-mono">{broadcast.template_name}</span> is no longer available.</p>
+          ) : (
+            <Skeleton className="h-32 w-full" />
+          )}
+        </section>
+        {broadcast && (
+          <section aria-label="Campaign details" className={`${card} p-5`}>
+            <h2 className="m-0 mb-3 text-sm font-medium">Details</h2>
+            <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2.5 text-[13px]">
+              {[
+                ["Template", <span className="font-mono text-[12px]">{broadcast.template_name}</span>],
+                ["Category", broadcast.category.charAt(0) + broadcast.category.slice(1).toLowerCase()],
+                ["Language", broadcast.language],
+                ["Recipients", broadcast.total.toLocaleString()],
+                ["Created", new Date(broadcast.created_at).toLocaleString([], { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })],
+                ["Started", new Date(broadcast.run_after).toLocaleString([], { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })],
+                ["Finished", broadcast.completed_at ? new Date(broadcast.completed_at).toLocaleString([], { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : "—"],
+                ["At Meta's limit", broadcast.on_limit === "skip" ? "Skip the person" : "Wait and retry"],
+              ].map(([label, value]) => (
+                <div key={label as string} className="contents">
+                  <dt className="text-[var(--op-muted)]">{label}</dt>
+                  <dd className="m-0 truncate text-right font-medium">{value}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+        )}
+        </aside>
+      </div>
     </div>
   );
 }
