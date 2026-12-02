@@ -34,6 +34,7 @@ uv run python -m tests.webhooks.test_template_webhooks
 uv run python -m tests.whatsapp.test_whatsapp_connection
 uv run python -m tests.inbox.test_failure_reason
 uv run python -m tests.inbox.test_message_summary
+uv run python -m tests.inbox.test_campaign_media
 uv run python -m tests.flows.test_flow_messages
 uv run python -m tests.flows.test_flow_workflow
 # Downloads Temporal's dev server on first run.
