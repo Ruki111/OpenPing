@@ -4,7 +4,8 @@ import { toast } from "sonner";
 
 import { API } from "@/lib/api";
 import { formatError } from "@/lib/api-error";
-import { Avatar, Pager, Skeleton, SkeletonRows, confirmAction } from "@/components/op";
+import { Avatar, Pager, Skeleton, SkeletonRows, card, confirmAction } from "@/components/op";
+import { usePreviewWidth } from "@/lib/use-preview-width";
 import { TemplatePreview } from "@/components/template-preview";
 import type { TemplateComponents } from "@/lib/template-preview";
 import {
@@ -69,6 +70,7 @@ function BroadcastPage() {
   const [refreshing, setRefreshing] = useState(false);
   // Set only by the button: a failed background poll stays quiet, a failed click must say so.
   const clicked = useRef(false);
+  const preview = usePreviewWidth();
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -268,7 +270,7 @@ function BroadcastPage() {
         </div>
       </header>
 
-      <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
+      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_var(--preview-w)]" style={preview.gridStyle}>
       <div className="flex min-w-0 flex-col gap-4">
       <section aria-label="Delivery numbers" className="grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] gap-3.5">
         <div className="op-flame flex flex-col gap-2 rounded-[22px] px-5 py-[18px]">
@@ -404,9 +406,10 @@ function BroadcastPage() {
       </section>
       </div>
 
-        <aside className="flex flex-col gap-4 xl:sticky xl:top-4">
-        <section aria-label="Message sent" className="flex flex-col gap-3 rounded-[22px] border border-[var(--op-line)] bg-[var(--op-card)] px-[22px] py-5">
-          <h2 className="m-0 text-[17px] font-semibold tracking-[-0.01em]">Message sent</h2>
+        <aside className="flex flex-col gap-4 lg:sticky lg:top-4">
+          {preview.handle}
+        <section aria-label="Preview" className={`${card} p-5`}>
+          <h2 className="m-0 mb-3 text-sm font-medium">Preview</h2>
           {templateComponents ? (
             <TemplatePreview components={templateComponents} inbox />
           ) : broadcast ? (
@@ -416,8 +419,8 @@ function BroadcastPage() {
           )}
         </section>
         {broadcast && (
-          <section aria-label="Campaign details" className="rounded-[22px] border border-[var(--op-line)] bg-[var(--op-card)] px-[22px] py-5">
-            <h2 className="m-0 mb-3 text-[17px] font-semibold tracking-[-0.01em]">Details</h2>
+          <section aria-label="Campaign details" className={`${card} p-5`}>
+            <h2 className="m-0 mb-3 text-sm font-medium">Details</h2>
             <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2.5 text-[13px]">
               {[
                 ["Template", <span className="font-mono text-[12px]">{broadcast.template_name}</span>],
