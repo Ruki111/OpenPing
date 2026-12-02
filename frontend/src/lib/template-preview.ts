@@ -166,7 +166,7 @@ const MEDIA = new Set<string>(["IMAGE", "VIDEO", "DOCUMENT", "LOCATION", "PRODUC
 export const samplePreviews = new Map<string, string>()
 
 function header(
-  raw: { format?: string | null; text?: string | null; example?: string | null } | null | undefined,
+  raw: { format?: string | null; text?: string | null; example?: string | null; sample_url?: string | null } | null | undefined,
   values: PreviewValues | undefined,
 ): PreviewHeader | null {
   const format = String(raw?.format ?? "").toUpperCase()
@@ -178,7 +178,7 @@ function header(
   // The sample uploaded for Meta's review comes back from sync as a CDN link; a handle with no
   // picked image to show falls back to the placeholder.
   const sent = values?.media?.url
-  const sample = raw?.example
+  const sample = raw?.sample_url || raw?.example
   const url = isUrl(sent) ? sent.trim() : isUrl(sample) ? sample.trim() : samplePreviews.get(sample ?? "")
   return { kind: "media", format: format as MediaFormat, url, name: values?.media?.name?.trim() || undefined }
 }

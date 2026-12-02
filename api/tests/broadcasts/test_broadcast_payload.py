@@ -133,6 +133,15 @@ check(
     "custom media wins over the sample",
     build_components(sampled, {"header": {"media_id": "123"}, "body": {"1": "9am"}})[0]["parameters"][0]["image"] == {"id": "123"},
 )
+handled = standard(
+    header={"format": "IMAGE", "text": None, "example": "4::aW1h", "sample_url": "https://scontent.whatsapp.net/v/c.jpg"},
+    body={"text": "Doors open at {{1}}.", "examples": ["9am"]},
+)
+check("a synced sample link makes media optional even with a handle", missing_variables(handled, {"body": {"1": "9am"}}) == [])
+check(
+    "the synced sample link is what gets sent",
+    build_components(handled, {"body": {"1": "9am"}})[0]["parameters"][0]["image"] == {"link": "https://scontent.whatsapp.net/v/c.jpg"},
+)
 try:
     build_components(media, link_only)
     check("a link is refused when building the message", False)
