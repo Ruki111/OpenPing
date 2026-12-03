@@ -1,5 +1,4 @@
 import logging
-import re
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
@@ -19,6 +18,7 @@ from app.services.contacts import ContactService
 from app.core.db import get_session
 from app.core.settings import settings
 from app.utils import allowance
+from app.utils.contact_parser import normalize_phone
 from app.utils.message_errors import ERROR_LABELS
 from app.utils.message_payload import (
     MissingValue,
@@ -497,7 +497,7 @@ class BroadcastService:
         contact = await self.contacts.get(body.contact_id) if body.contact_id else None
         if body.contact_id and contact is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Contact not found")
-        to = phone_digits(contact.phone) if contact else re.sub(r"\D", "", body.phone or "")
+        to = phone_digits(contact.phone if contact else normalize_phone(None, body.phone))
         if not to:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
