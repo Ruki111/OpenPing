@@ -1045,6 +1045,13 @@ async def lifecycle_flow(client, stub, template_id, contact_ids, fail) -> None:
         fail(f"test send did not resolve contact variables: {stub.calls[0]['components']}")
     if (await client.get("/broadcasts")).json()["total"] != before:
         fail("a test send created a broadcast row")
+    # A typed number works with or without its country code.
+    typed_variables = {**VARIABLES, "body": {"1": "Ada", "2": "50%"}}
+    for typed in ("98765 43210", "+91 98765 43210"):
+        stub.calls.clear()
+        response = await client.post("/broadcasts/test", json={"template_id": template_id, "variables": typed_variables, "phone": typed})
+        if response.status_code != 200 or [c["to"] for c in stub.calls] != ["919876543210"]:
+            fail(f"test send to {typed!r}: {response.status_code} {response.text[:200]}, {stub.calls}")
 
     # --- CSV export ---------------------------------------------------------
     response = await client.get(f"/broadcasts/{paused_id}/export.csv")
