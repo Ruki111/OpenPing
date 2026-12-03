@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 from fastapi import FastAPI
+from pydantic import ValidationError
 
 from app.core import whatsapp_connection as connection
 from app.core.db import get_session
@@ -108,13 +109,12 @@ async def run():
         public = (await status_of(config()))["embedded_signup"]
         assert public == {"app_id": "1001", "config_id": "2002", "graph_version": "v21.0"}
 
-        # On but incomplete: hidden from the browser; the endpoint names what is missing.
-        incomplete = config(meta_embedded_signup_config_id=" ", meta_app_secret="")
-        assert (await status_of(incomplete))["embedded_signup"] is None
-        response, _, exchange, _ = await post(incomplete)
-        assert response.status_code == 503, response.text
-        assert "META_APP_SECRET" in response.json()["detail"] and "META_EMBEDDED_SIGNUP_CONFIG_ID" in response.json()["detail"]
-        exchange.assert_not_awaited()
+        # On but incomplete: startup stops and names what is missing.
+        try:
+            config(meta_embedded_signup_config_id=" ", meta_app_secret="")
+            raise AssertionError("incomplete Embedded Signup settings were accepted")
+        except ValidationError as error:
+            assert "META_APP_SECRET" in str(error) and "META_EMBEDDED_SIGNUP_CONFIG_ID" in str(error)
 
         # Credentials from the environment cannot be replaced by a signup.
         env_source = config(meta_credentials_source="environment", meta_access_token="t", meta_waba_id="1", meta_phone_number_id="2")
@@ -131,15 +131,15 @@ async def run():
             exchange.assert_not_awaited()
             save.assert_not_awaited()
 
-        # Success: exchange, check, subscribe, register, then save; secrets never in the reply.
+        # Success: exchange, check, register, subscribe, then save; secrets never in the reply.
         response, graph, exchange, save = await post(config())
         assert response.status_code == 200, response.text
         exchange.assert_awaited_once_with("meta-code", app_id="1001", app_secret=APP_SECRET, graph_version="v21.0")
-        assert graph.paths() == ["GET 444/phone_numbers", "GET 555", "POST 444/subscribed_apps", "POST 555/register"]
+        assert graph.paths() == ["GET 444/phone_numbers", "GET 555", "POST 555/register", "POST 444/subscribed_apps"]
         proof = hmac.new(APP_SECRET.encode(), b"business-token", hashlib.sha256).hexdigest()
         assert all(call["token"] == "business-token" for _, _, call in graph.calls)
         assert graph.calls[0][2]["proof"] == proof
-        assert graph.calls[-1][2]["json"] == {"messaging_product": "whatsapp", "pin": "123456"}
+        assert graph.calls[2][2]["json"] == {"messaging_product": "whatsapp", "pin": "123456"}
         kwargs = save.await_args.kwargs
         assert kwargs["access_token"] == "business-token" and kwargs["app_secret"] == APP_SECRET
         assert kwargs["waba_id"] == "444" and kwargs["phone_number_id"] == "555" and kwargs["user_id"] == "user-1"
@@ -176,10 +176,11 @@ async def run():
         save.assert_not_awaited()
 
         # A PIN that does not match the number's two-step PIN: not saved, so the number is not
-        # shown as ready to send.
+        # shown as ready to send, and webhooks are not turned on for it.
         wrong_pin = MetaApiError(400, {"error": {"code": 133005, "message": "Two step verification PIN Mismatch."}})
-        response, _, _, save = await post(config(), graph=FakeGraph(register_error=wrong_pin))
+        response, graph, _, save = await post(config(), graph=FakeGraph(register_error=wrong_pin))
         assert response.status_code == 400 and "PIN" in response.json()["detail"], response.text
+        assert "POST 444/subscribed_apps" not in graph.paths()
         save.assert_not_awaited()
 
     print("Embedded Signup: all checks passed (offline)")

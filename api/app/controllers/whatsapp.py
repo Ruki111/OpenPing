@@ -107,12 +107,6 @@ async def embedded_signup_token(body: EmbeddedSignupRequest) -> tuple[str, dict]
     """Finish Meta's side of Embedded Signup: (business token, phone record), or an HTTP error.
     EE saves the result through its own per-organization connect."""
     _require_database_source()
-    missing = connections.embedded_signup_missing()
-    if missing:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=f"Embedded Signup is turned on but not configured: set {', '.join(missing)}",
-        )
     try:
         return await connections.exchange_embedded_signup_code(
             code=body.code, waba_id=body.waba_id, phone_number_id=body.phone_number_id, pin=body.pin

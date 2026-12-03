@@ -116,6 +116,16 @@ class Settings(BaseSettings):
             )
         return self
 
+    @model_validator(mode="after")
+    def validate_embedded_signup(self) -> "Settings":
+        """Turned on but incomplete would only hide the button, with no reason given anywhere."""
+        if self.is_whatsapp_embedded_signup_turned_on:
+            missing = [key for key in ("META_APP_ID", "META_APP_SECRET", "META_EMBEDDED_SIGNUP_CONFIG_ID")
+                       if not getattr(self, key.lower()).strip()]
+            if missing:
+                raise ValueError(f"IS_WHATSAPP_EMBEDDED_SIGNUP_TURNED_ON is true; set {', '.join(missing)}")
+        return self
+
     @property
     def resolved_cookie_secure(self) -> bool:
         if self.cookie_secure is not None:
