@@ -31,6 +31,7 @@ signed webhooks.
 | RabbitMQ | Durable broadcast jobs, import batches, and webhook intake |
 | ClickHouse | Message content, event history, and delivery reports |
 | Redis | Upload audiences and their per-contact field values |
+| CMS | Payload on Next.js, at `/cms`, with its own PostgreSQL database. See `cms/README.md` |
 
 The API process runs broadcast, inbox, and webhook workers. Contact imports
 run in a separate `worker` service. Redis audiences and ClickHouse history
