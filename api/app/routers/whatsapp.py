@@ -3,7 +3,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.core.db import get_session
 from app.controllers import whatsapp as controller
-from app.schemas.whatsapp import ConnectionRequest
+from app.schemas.whatsapp import ConnectionRequest, EmbeddedSignupRequest
 
 router = APIRouter(prefix="/whatsapp", tags=["whatsapp"])
 
@@ -20,6 +20,14 @@ async def put_connection(
     request: Request, body: ConnectionRequest, session: AsyncSession = Depends(get_session)
 ):
     return await controller.put_connection(request, body, session)
+
+
+@router.post("/embedded-signup", dependencies=[Depends(controller.require_embedded_signup_on)])
+async def embedded_signup(
+    request: Request, body: EmbeddedSignupRequest, session: AsyncSession = Depends(get_session)
+):
+    """Finish Meta's Embedded Signup: the browser sends the pop-up's code and IDs."""
+    return await controller.embedded_signup(request, body, session)
 
 
 @router.delete("/connection")

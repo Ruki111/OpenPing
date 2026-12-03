@@ -143,6 +143,48 @@ async def validate_credentials(
     )
 
 
+def embedded_signup_public(config: Settings | None = None) -> dict | None:
+    """What the browser needs to open Meta's pop-up, or None while the feature is off. All of it
+    is public: Meta's SDK puts the same values in the page."""
+    config = config or _configured
+    if not config.is_whatsapp_embedded_signup_turned_on or uses_environment(config):
+        return None
+    return {
+        "app_id": config.meta_app_id.strip(),
+        "config_id": config.meta_embedded_signup_config_id.strip(),
+        "graph_version": config.meta_graph_version,
+    }
+
+
+async def exchange_embedded_signup_code(
+    *, code: str, waba_id: str, phone_number_id: str, pin: str, config: Settings | None = None
+) -> tuple[str, dict]:
+    """Trade the pop-up's code for the business token, check the IDs the browser sent, then
+    register the number on Cloud API. Returns (token, phone record)."""
+    config = config or _configured
+    # The env app's secret, never the stored row's: the row may hold another app pasted in earlier.
+    app_id, app_secret = config.meta_app_id.strip(), config.meta_app_secret.strip()
+    token = await whatsapp.exchange_code(
+        code, app_id=app_id, app_secret=app_secret, graph_version=config.meta_graph_version
+    )
+    # The IDs come from the browser; this proves the new token can reach that WABA and number.
+    phone = await validate_credentials(
+        access_token=token, waba_id=waba_id, phone_number_id=phone_number_id, app_secret=app_secret
+    )
+    graph = whatsapp.connect(token, app_secret=app_secret)
+    # Meta: a WhatsApp Business app (coexistence) number is already registered and must not be
+    # registered again. OpenPing does not do the history sync coexistence needs, so refuse it.
+    if (await graph.get_phone_number(phone_number_id, fields="is_on_biz_app")).get("is_on_biz_app") is True:
+        raise whatsapp.MetaApiError(400, {"error": {"code": 100, "message": (
+            "This number is on the WhatsApp Business app. OpenPing supports Cloud API numbers only.")}})
+    # A new number cannot send until it is registered; the PIN becomes its two-step PIN, or must
+    # match the one already set. Register before subscribing, so a wrong PIN leaves no webhooks
+    # pointed at a number OpenPing did not save.
+    await graph.register_phone_number(pin, phone_number_id=phone_number_id)
+    await subscribe_waba(access_token=token, waba_id=waba_id)
+    return token, phone
+
+
 async def subscribe_waba(*, access_token: str, waba_id: str) -> None:
     """Turn on webhook delivery for the token's app on this WABA."""
     await whatsapp.connect(access_token).subscribe_app_to_waba(waba_id=waba_id)

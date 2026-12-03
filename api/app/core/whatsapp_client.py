@@ -1,12 +1,12 @@
 """OpenPing's WhatsApp calls: the SDK bound to the stored connection settings."""
 
 import httpx
-from whatsapp_sdk import TEMPLATE_FIELDS, WhatsApp
+from whatsapp_sdk import TEMPLATE_FIELDS, WhatsApp, exchange_code
 from whatsapp_sdk import WhatsAppError as MetaApiError
 
 from app.core.settings import settings
 
-__all__ = ["TEMPLATE_FIELDS", "MetaApiError", "WhatsApp", "connect"]
+__all__ = ["TEMPLATE_FIELDS", "MetaApiError", "WhatsApp", "connect", "exchange_code"]
 
 
 def connect(access_token: str | None = None, **options) -> WhatsApp:
