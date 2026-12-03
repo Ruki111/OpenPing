@@ -1009,6 +1009,45 @@ function NewBroadcastPage() {
 
       {openStep === 2 ? (
         <div className="flex flex-col gap-3">
+          {template ? (
+            <div className={card}>
+              <Extra title="Send a test first" hint="See it on one phone before everyone gets it." filled={!!testContact}>
+                {testContact ? (
+                  <ChosenRow
+                    Icon={UserIcon}
+                    title={testContact.name}
+                    sub={phoneOf(testContact)}
+                    action="Change"
+                    onAction={() => setTestContact(null)}
+                  />
+                ) : (
+                  <>
+                    <Input
+                      aria-label="Search contacts for the test"
+                      value={testSearch}
+                      placeholder="Type any number, or search contacts"
+                      onChange={(e) => setTestSearch(e.target.value)}
+                    />
+                    <div className="grid max-h-48 gap-2 overflow-y-auto">
+                      {contacts.filter((c) => !c.opted_out).map((c) => (
+                        <PickRow key={c.id} Icon={UserIcon} title={c.name} sub={phoneOf(c)} onClick={() => setTestContact(c)} />
+                      ))}
+                    </div>
+                  </>
+                )}
+                {todoMessage.length && !uploadingMedia ? <p className={`m-0 ${hintCls}`}>Finish the message first.</p> : null}
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="self-start"
+                  onClick={onTest}
+                  disabled={testing || uploadingMedia}
+                >
+                  {testing ? "Sending test…" : "Send test"}
+                </Button>
+              </Extra>
+            </div>
+          ) : null}
           {sendLater ? (
             <div className={`${card} grid gap-2 p-4`}>
               <Label>Send on</Label>
@@ -1058,45 +1097,6 @@ function NewBroadcastPage() {
           ) : (
             <p className={`m-0 ${hintCls}`}>Your message shows here once you choose a template.</p>
           )}
-          {template ? (
-            <div className="mt-3">
-              <Extra title="Send a test first" hint="See it on one phone before everyone gets it." filled={!!testContact}>
-                {testContact ? (
-                  <ChosenRow
-                    Icon={UserIcon}
-                    title={testContact.name}
-                    sub={phoneOf(testContact)}
-                    action="Change"
-                    onAction={() => setTestContact(null)}
-                  />
-                ) : (
-                  <>
-                    <Input
-                      aria-label="Search contacts for the test"
-                      value={testSearch}
-                      placeholder="Search by name or number"
-                      onChange={(e) => setTestSearch(e.target.value)}
-                    />
-                    <div className="grid max-h-48 gap-2 overflow-y-auto">
-                      {contacts.filter((c) => !c.opted_out).map((c) => (
-                        <PickRow key={c.id} Icon={UserIcon} title={c.name} sub={phoneOf(c)} onClick={() => setTestContact(c)} />
-                      ))}
-                    </div>
-                  </>
-                )}
-                {todoMessage.length && !uploadingMedia ? <p className={`m-0 ${hintCls}`}>Finish the message first.</p> : null}
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="self-start"
-                  onClick={onTest}
-                  disabled={testing || uploadingMedia}
-                >
-                  {testing ? "Sending test…" : "Send test"}
-                </Button>
-              </Extra>
-            </div>
-          ) : null}
         </div>
       </aside>
       </div>
