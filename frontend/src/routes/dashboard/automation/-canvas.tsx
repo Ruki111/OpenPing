@@ -11,6 +11,7 @@ import {
   portLabel,
   portsOf,
   newId,
+  pauseText,
   tileStyle,
   type Catalog,
   type ContactsProps,
@@ -520,6 +521,7 @@ function messageSummary(node: FlowNode, catalog: Catalog, media: Map<string, Med
     ;({ title, bubble } = interactiveSummary(node, label, meta))
   }
   const s = node.properties as SessionProps
+  if (s.pause) meta.push(`Then pauses ${pauseText(s.pause)}`)
   if (s.reply_to_trigger) meta.push("Quotes their message")
   const note = FALLBACK_NOTE[s.if_window_closed]?.(s)
   if (note) meta.push(note)
@@ -597,7 +599,8 @@ function NodeBody({ node, trigger, catalog, templates, media, problem }: {
     kicker = "Trigger · Keyword"
     title = MODE_TITLE[p.match_mode] ?? MODE_TITLE.contains
     chips = p.keywords.length > 6 ? [...p.keywords.slice(0, 6), `+${p.keywords.length - 6}`] : p.keywords
-    meta = [MODE_LABEL[p.match_mode], p.match_mode !== "regex" && p.whole_words && "whole word"].filter(Boolean).join(" · ")
+    meta = [MODE_LABEL[p.match_mode], p.match_mode !== "regex" && p.whole_words && "whole word", p.pause && `then pauses ${pauseText(p.pause)}`]
+      .filter(Boolean).join(" · ")
   } else if (catalog[node.type]?.group === "templates") {
     const p = node.properties as TemplateProps
     const t = findTemplate(templates, p)
@@ -609,6 +612,7 @@ function NodeBody({ node, trigger, catalog, templates, media, problem }: {
         : [{ label: "Not found", ok: false }]
       if (t) meta = templateSummary(t, p)
     }
+    if (p.pause) meta = [meta, `Then pauses ${pauseText(p.pause)}`].filter(Boolean).join(" · ")
   } else if (catalog[node.type]?.window === "session") {
     ;({ kicker, title, bubble, meta } = messageSummary(node, catalog, media))
   } else {

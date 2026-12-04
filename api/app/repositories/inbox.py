@@ -42,6 +42,11 @@ class InboxRepository:
             query = query.execution_options(populate_existing=True)
         return (await self.session.exec(query)).one()
 
+    async def last_inbound_at(self, number: str, phone: str) -> datetime | None:
+        """When this contact last wrote to this number, from its inbox conversation."""
+        return (await self.session.execute(select(func.max(Conversation.last_inbound_at)).where(
+            Conversation.phone_number_id == number, Conversation.phone == phone))).scalar_one_or_none()
+
     async def find_scoped_conversation(
         self, cid: str, waba: str, number: str, *, for_update: bool = False
     ) -> Conversation | None:

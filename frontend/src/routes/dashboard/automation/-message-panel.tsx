@@ -32,7 +32,7 @@ import {
 } from "./-flow"
 import { Heading, Switch, label } from "./-inspector"
 import { TemplateFields } from "./-template-panel"
-import { InteractiveFields } from "./-interactive-panel"
+import { InteractiveFields, NextStep } from "./-interactive-panel"
 import { VariablePicker, insertAtCursor, selection, touch } from "./-variables"
 
 type Props = {
@@ -99,6 +99,9 @@ export function MessagePanel({ node, entry, templates, media, onMedia, problem, 
           onFlip={(on) => set({ reply_to_trigger: on })}
         />
       </div>
+
+      {/* Steps the contact can answer say it with their reply settings (Reply). */}
+      {!entry.waits && <NextStep props={props} set={set} />}
 
       <WindowFields
         props={props}

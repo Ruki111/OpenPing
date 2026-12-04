@@ -4,10 +4,14 @@
 import { useContext, useEffect, useRef, useState } from "react"
 
 import {
+  PAUSE_MAX_MINUTES,
   SAVE_AS_MAX,
   TEXT_MAX,
   api,
   newId,
+  pauseMinutes,
+  type Pause,
+  type PauseUnit,
   type AddressRequestProps,
   type ButtonsProps,
   type CarouselCard,
@@ -35,7 +39,7 @@ import {
   type WhatsAppFlow,
 } from "./-flow"
 import { label } from "./-inspector"
-import { MediaFields, Segmented, ToggleRow, field, hint, optional, required } from "./-message-panel"
+import { MediaFields, RadioCard, Segmented, ToggleRow, field, hint, optional, required } from "./-message-panel"
 import { VariablePicker, Variables, insertAtCursor, suggestAnswerName, touch } from "./-variables"
 
 type Set = (patch: Record<string, unknown>) => void
@@ -187,11 +191,79 @@ const TIMEOUTS: [WaitTimeout, string][] = [["30m", "30 min"], ["1h", "1 hour"], 
 /** An answer's name: lower-case letters, digits and _, starting with a letter (SAVE_AS in the API). */
 const answerName = (s: string) => s.toLowerCase().replace(/[^a-z0-9_]+/g, "_").replace(/^[^a-z]+/, "").slice(0, SAVE_AS_MAX)
 
+const PAUSE_UNITS: [PauseUnit, string][] = [["minutes", "Minutes"], ["hours", "Hours"], ["days", "Days"]]
+
+/** When the run goes on to the next step. One choice per step: right away, after a pause, or (steps
+ *  the contact can answer; paths says what that adds) when they reply. The API keeps it to one too
+ *  (node_catalog.py NextStep). trigger: the keyword trigger, which sends nothing itself. */
+export function NextStep({ props, set, paths, trigger }: {
+  props: { wait_for_reply?: boolean; pause?: Pause | null }
+  set: Set
+  paths?: string
+  trigger?: boolean
+}) {
+  const mode = paths && props.wait_for_reply ? "reply" : props.pause ? "pause" : "now"
+  // Steps without a reply setting don't get one.
+  const noReply = "wait_for_reply" in props ? { wait_for_reply: false } : {}
+  const pause = props.pause
+  const minutes = pause ? pauseMinutes(pause) : 0
+  return (
+    <>
+      <Section title="Next step" />
+      <div role="radiogroup" aria-label="Next step" className="flex flex-col gap-2">
+        <RadioCard
+          on={mode === "now"}
+          label="Right away"
+          hint={trigger ? "Starts the first step as soon as a message matches." : "Goes on as soon as this message is sent."}
+          onPick={() => set({ ...noReply, pause: null })}
+        />
+        <RadioCard
+          on={mode === "pause"}
+          label="After a pause"
+          hint={`${trigger ? "Waits, then starts the first step." : "Sends this message, waits, then goes on."} Messages they send in the meantime go to the inbox.`}
+          onPick={() => set({ ...noReply, pause: pause ?? { amount: 1, unit: "hours" } })}
+        />
+        {paths && (
+          <RadioCard
+            on={mode === "reply"}
+            label="When they reply"
+            hint={`Waits for their answer. ${paths}`}
+            onPick={() => set({ wait_for_reply: true, pause: null })}
+          />
+        )}
+      </div>
+      {mode === "pause" && pause && (
+        <div className="flex flex-col gap-1.5">
+          <span className={label}>Pause for</span>
+          <div className="flex gap-2">
+            <input
+              type="number"
+              inputMode="numeric"
+              aria-label="Pause length"
+              min={1}
+              value={pause.amount || ""}
+              onChange={(e) => set({ pause: { ...pause, amount: Math.max(0, Math.min(PAUSE_MAX_MINUTES, Math.floor(Number(e.target.value) || 0))) } })}
+              className={`${field} w-20 flex-none`}
+            />
+            <div className="min-w-0 flex-1">
+              <Segmented name="Pause unit" value={pause.unit} onPick={(unit) => set({ pause: { ...pause, unit } })} options={PAUSE_UNITS} />
+            </div>
+          </div>
+          <span className={hint}>
+            {minutes < 1 || minutes > PAUSE_MAX_MINUTES ? "Choose 1 minute to 30 days. " : ""}
+            {trigger ? "" : "If this message isn’t sent, the flow takes “Not sent” at once. "}A long pause can close the 24-hour window: session steps after it then follow their “If the 24-hour window has closed” setting.
+          </span>
+        </div>
+      )}
+    </>
+  )
+}
+
 /** type: the step's, to suggest an answer name. always: the step can't be sent without waiting (a
- *  question). saves: what {{vars.<name>}} holds. */
+ *  question). saves: what {{vars.<name>}} holds. Also says when the run goes on (NextStep). */
 export function Reply({ type, props, set, paths, saves, always, children }: {
   type: string
-  props: Pick<WaitingProps, "wait_for_reply" | "reply_timeout" | "save_as">
+  props: Pick<WaitingProps, "wait_for_reply" | "reply_timeout" | "save_as"> & { pause?: Pause | null }
   set: Set
   paths?: string
   saves: string
@@ -201,16 +273,13 @@ export function Reply({ type, props, set, paths, saves, always, children }: {
   const { saved } = useContext(Variables)
   return (
     <>
-      <Section title="Reply" />
-      {!always && (
-        <div className="flex flex-col rounded-[14px] shadow-[inset_0_0_0_1px_var(--op-line)] [&>button:first-child]:border-t-0">
-          <ToggleRow
-            on={props.wait_for_reply}
-            label="Wait for the reply here"
-            hint={`${paths} Off: the flow moves on right after sending.`}
-            onFlip={(on) => set({ wait_for_reply: on })}
-          />
-        </div>
+      {always ? (
+        <>
+          <Section title="Next step" />
+          <span className={hint}>A question always waits for their answer, then takes “Answered” or “No reply”.</span>
+        </>
+      ) : (
+        <NextStep props={props} set={set} paths={paths ?? "Adds a path for each answer, plus “Other reply” and “No reply”."} />
       )}
       {props.wait_for_reply && (
         <>

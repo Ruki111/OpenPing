@@ -1,6 +1,7 @@
 // Right-hand panel: settings for the selected step, or the flow's to-do list when nothing is selected.
 import { useState } from "react"
 
+import { NextStep } from "./-interactive-panel"
 import { MessagePanel } from "./-message-panel"
 import { TemplatePanel } from "./-template-panel"
 
@@ -269,6 +270,8 @@ function KeywordPanel({ props, onChange }: { props: KeywordProps; onChange: (p: 
       <div className="px-0.5 text-[11px] leading-normal text-[var(--op-muted)]">
         STOP, UNSUBSCRIBE and similar opt-out words are handled before any flow, so they can't be used as keywords.
       </div>
+
+      <NextStep props={props} set={(patch) => onChange({ ...props, ...patch } as KeywordProps)} trigger />
     </>
   )
 }

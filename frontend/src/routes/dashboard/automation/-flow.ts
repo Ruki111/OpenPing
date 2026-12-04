@@ -41,6 +41,8 @@ export type KeywordProps = {
   ignore_case_accents: boolean
   ignore_spaces_emoji: boolean
   look_in: Source[]
+  /** "After a pause" before the first step. */
+  pause?: Pause | null
 }
 // ---- Template steps (API: node_catalog.py SendTemplateMessageProperties) ----
 export type TemplateType = "STANDARD" | "AUTHENTICATION" | "CAROUSEL" | "LIMITED_TIME_OFFER" | "CATALOG" | "MPM" | "SPM" | "CALL_PERMISSION_REQUEST"
@@ -77,15 +79,28 @@ export type TemplateProps = {
   wait_for_reply: boolean
   reply_timeout: WaitTimeout
   save_as: string
+  pause?: Pause | null
   /** One-time passwords only. */
   code_source?: "generate" | "variable"
   code_length?: "4" | "6" | "8"
   code?: string
 }
 
+/** "After a pause": how long the run waits after this step is sent (node_catalog.py Pause). */
+export type PauseUnit = "minutes" | "hours" | "days"
+export type Pause = { amount: number; unit: PauseUnit }
+/** The longest pause, in minutes (PAUSE_MAX in the API: 30 days). */
+export const PAUSE_MAX_MINUTES = 30 * 24 * 60
+const PAUSE_MINUTES: Record<PauseUnit, number> = { minutes: 1, hours: 60, days: 24 * 60 }
+export const pauseMinutes = (p: Pause) => p.amount * PAUSE_MINUTES[p.unit]
+/** "2 hours", "1 day". */
+export const pauseText = (p: Pause) => `${p.amount} ${p.amount === 1 ? p.unit.slice(0, -1) : p.unit}`
+
 export type WindowFallback = "template" | "skip" | "error"
 /** Settings every session message step shares. */
 export type SessionProps = {
+  /** Set only when the step goes on "After a pause"; a step that waits for a reply has none. */
+  pause?: Pause | null
   reply_to_trigger: boolean
   if_window_closed: WindowFallback
   fallback_template: TemplateProps

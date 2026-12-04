@@ -553,7 +553,39 @@ def templates():
     assert g.saved_answers() == {"otp"}
 
 
+def next_step():
+    """One way on per step: right away, after a pause, or (steps that wait) when they reply."""
+    def model(node_type, **props):
+        return NODE_CATALOG[node_type].properties.model_validate(props)
+
+    assert model("send_text", text="Hi").pause is None
+    two_hours = model("send_text", text="Hi", pause={"amount": 2, "unit": "hours"})
+    assert two_hours.pause.seconds() == 7200 and two_hours.problems() == []
+    # A pause doesn't change the step's paths.
+    assert ports("send_text", text="Hi", pause={"amount": 2, "unit": "hours"}) == ("out", "error")
+    assert problems("send_text", text="Hi", pause={"amount": 0, "unit": "minutes"}) == ["a pause is between 1 minute and 30 days"]
+    assert problems("send_text", text="Hi", pause={"amount": 31, "unit": "days"}) == ["a pause is between 1 minute and 30 days"]
+    assert problems("send_text", text="Hi", pause={"amount": 30, "unit": "days"}) == []
+    # A step that waits for the reply keeps no pause; off, it may pause.
+    buttons = {"body": "Offers?", "buttons": [{"key": "k1", "title": "Yes", "id": "yes"}]}
+    assert model("send_buttons", **buttons, pause={"amount": 1, "unit": "hours"}).pause is None
+    assert model("send_buttons", **buttons, wait_for_reply=False, pause={"amount": 1, "unit": "hours"}).pause.seconds() == 3600
+    assert model("send_question", text="Size?", pause={"amount": 1, "unit": "hours"}).pause is None
+    # Templates: one that waits on its quick replies has no pause; one with nothing to wait on keeps it.
+    quick = {"template_name": "t", "language_code": "en", "buttons": [{"index": 0, "type": "quick_reply", "label": "Yes"}]}
+    assert model("send_template_message", **quick, wait_for_reply=True, pause={"amount": 1, "unit": "days"}).pause is None
+    assert model("send_template_message", template_name="t", language_code="en", wait_for_reply=True,
+                 pause={"amount": 1, "unit": "days"}).pause.seconds() == 86400
+    assert problems("send_template_otp", template_name="t", language_code="en", pause={"amount": 0, "unit": "hours"}) == [
+        "a pause is between 1 minute and 30 days"]
+    # The trigger can pause before the first step too.
+    assert problems("keyword_trigger", keywords=["hi"], pause={"amount": 10, "unit": "minutes"}) == []
+    assert problems("keyword_trigger", keywords=["hi"], pause={"amount": 0, "unit": "minutes"}) == [
+        "a pause is between 1 minute and 30 days"]
+
+
 def run():
+    next_step()
     templates()
     variables()
     text()
