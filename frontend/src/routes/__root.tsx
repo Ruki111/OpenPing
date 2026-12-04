@@ -2,6 +2,7 @@ import { HeadContent, Outlet, Scripts, createRootRoute } from "@tanstack/react-r
 
 import { ThemeProvider } from "next-themes";
 
+import { PhoneSystemTheme } from "@/components/theme-toggle";
 import { SITE_URL } from "@/lib/seo";
 
 import appCss from "../styles.css?url";
@@ -49,8 +50,9 @@ function RootDocument({ children }: { children: React.ReactNode }) {
         <HeadContent />
       </head>
       <body className="min-h-full flex flex-col">
-        {/* Follows the OS light/dark setting until the user picks one with the toggle. */}
+        {/* Follows the OS light/dark setting until the user picks one with the toggle (not shown on phones). */}
         <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
+          <PhoneSystemTheme />
           {children}
         </ThemeProvider>
         <Scripts />
