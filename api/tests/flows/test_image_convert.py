@@ -99,6 +99,8 @@ def sticker(folder: Path, name: str, data: bytes, *, animated: bool, same: bool 
 
 
 def stickers(folder: Path, photo: Image.Image) -> None:
+    from app.utils.image_convert import _frames
+
     square = photo.resize((512, 512)).convert("RGBA")
     sticker(folder, "ready.webp", encode(square, "WEBP", quality=60), animated=False, same=True)
     # Any shape or type: fitted into the transparent square.
@@ -119,9 +121,21 @@ def stickers(folder: Path, photo: Image.Image) -> None:
     # A long animation keeps its length when frames are dropped.
     many = [Image.new("RGB", (64, 64), (i, 0, 0)) for i in range(200)]
     source = Image.open(io.BytesIO(encode(many[0], "GIF", save_all=True, append_images=many[1:], duration=50)))
-    from app.utils.image_convert import _frames
     kept_frames, durations = _frames(source)
     assert len(kept_frames) <= 120 and abs(sum(durations) - 200 * 50) <= 200 * 10, (len(kept_frames), sum(durations))
+    # Each WebP frame keeps its own timing.
+    timed = [Image.new("RGB", (32, 32), (i * 40, 0, 0)) for i in range(4)]
+    source = Image.open(io.BytesIO(encode(timed[0], "WEBP", save_all=True, append_images=timed[1:], duration=[100, 200, 300, 400])))
+    assert _frames(source)[1] == [100, 200, 300, 400], _frames(source)[1]
+    # An animated PNG's separate still poster isn't a frame of the sticker.
+    poster = Image.new("RGB", (32, 32), "blue")
+    apng = Image.open(io.BytesIO(encode(poster, "PNG", save_all=True, append_images=timed, default_image=True, duration=50)))
+    assert len(_frames(apng)[0]) == 4, len(_frames(apng)[0])
+    # A long, narrow transparent banner over 5 MB shrinks and stays a transparent PNG.
+    banner = Image.frombytes("RGBA", (9000, 400), os.urandom(9000 * 400 * 4))
+    big_banner = encode(banner, "PNG")
+    assert len(big_banner) > TARGET
+    check(folder, "banner.png", big_banner, "image/png")
     long = [Image.frombytes("RGB", (256, 256), os.urandom(256 * 256 * 3)) for _ in range(150)]
     sticker(folder, "long.gif", encode(long[0], "GIF", save_all=True, append_images=long[1:], duration=40), animated=True)
     try:

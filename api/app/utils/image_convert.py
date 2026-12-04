@@ -80,7 +80,8 @@ def _encode(image: Image.Image, mime: str, quality: int) -> bytes:
 
 def _smaller(image: Image.Image) -> Image.Image | None:
     width, height = image.size
-    if min(width, height) * 0.75 < MIN_SIDE:
+    # The long side decides: a long, narrow image (a banner) can still shrink.
+    if max(width, height) * 0.75 < MIN_SIDE:
         return None
     return image.resize((round(width * 0.75), round(height * 0.75)), Image.Resampling.LANCZOS)
 
@@ -155,11 +156,14 @@ def _square(frame: Image.Image) -> Image.Image:
 
 
 def _frames(image: Image.Image) -> tuple[list[Image.Image], list[int]]:
-    count = getattr(image, "n_frames", 1)
+    # An animated PNG may start with a still "default image" that isn't part of the animation.
+    first = 1 if image.format == "PNG" and image.info.get("default_image") else 0
+    count = getattr(image, "n_frames", 1) - first
     step = max(1, -(-count // MAX_FRAMES))  # a long animation keeps every step-th frame, each shown longer
     frames, durations = [], []
     for index in range(count):
-        image.seek(index)
+        image.seek(first + index)
+        image.load()  # WebP sets a frame's duration only once the frame is loaded
         duration = max(20, int(image.info.get("duration") or 100))
         if index % step:
             durations[-1] += duration  # a skipped frame's time goes to the kept frame before it

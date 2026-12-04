@@ -57,9 +57,12 @@ export function StickerCrop({ file, onDone, onCancel }: {
     const img = new Image()
     img.onload = () => setImage(img)
     // HEIC and some other types don't open in most browsers: upload as is, the API fits it.
-    img.onerror = () => onDone(null)
+    img.onerror = () => active.current && onDone(null)
     img.src = url
-    return () => URL.revokeObjectURL(url)
+    return () => {
+      img.onload = img.onerror = null
+      URL.revokeObjectURL(url)
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per file
   }, [file])
 
