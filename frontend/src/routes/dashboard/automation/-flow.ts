@@ -242,8 +242,16 @@ export const MEDIA_NODES: Record<string, MediaKind> = {
 }
 
 /** What WhatsApp accepts per kind (Cloud API supported media types). The API checks files on upload. */
-export const MEDIA_SPECS: Record<MediaKind, { accept: string; types: string; limit: string; note: string }> = {
-  image: { accept: "image/jpeg,image/png", types: "JPEG or PNG", limit: "5 MB", note: "Images must be 8-bit RGB or RGBA." },
+export const MEDIA_SPECS: Record<MediaKind, {
+  accept: string
+  types: string
+  limit: string
+  note: string
+  /** Kinds the API converts on upload: any image works, so an upload shows only this size limit.
+   *  A link isn't converted, so the Link tab still shows the types and limit above. */
+  upload?: string
+}> = {
+  image: { accept: "image/*,.heic,.heif,.avif", types: "JPEG or PNG", limit: "5 MB", note: "Images must be 8-bit RGB or RGBA.", upload: "25 MB" },
   video: {
     accept: "video/mp4,video/3gpp",
     types: "MP4 or 3GP",
@@ -263,7 +271,8 @@ export const MEDIA_SPECS: Record<MediaKind, { accept: string; types: string; lim
     note: "",
   },
   sticker: {
-    accept: "image/webp",
+    accept: "image/*,.heic,.heif,.avif",
+    upload: "25 MB",
     types: "WebP, 512 × 512 px",
     limit: "100 KB static, 500 KB animated",
     note: "Animated or static is read from the file.",

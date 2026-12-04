@@ -6,7 +6,6 @@ when a step first sends it. Meta media IDs expire after 30 days, so an ID is reu
 REUSE_FOR and then the file is uploaded again."""
 
 import asyncio
-import hashlib
 import json
 import os
 import tempfile
@@ -19,6 +18,7 @@ from fastapi.responses import FileResponse
 
 from app.core.settings import settings
 from app.models.flows import FlowMedia
+from app.utils import image_convert
 from app.utils.node_catalog import MEDIA_NODES, NODE_CATALOG, MediaKind  # noqa: F401  (route imports MediaKind from here)
 from app.utils.inbox_media import LIMITS as INBOX_LIMITS
 from app.utils.inbox_media import (
@@ -98,36 +98,43 @@ async def upload(owner_id: str, kind: str, file: UploadFile, service) -> dict:
     """service: FlowService (imported there; it imports this module)."""
     if kind not in LIMITS:
         raise HTTPException(422, "Unknown file kind")
+    # Images and stickers of any type are converted to one WhatsApp sends, so their type isn't checked here.
+    convert = {"image": image_convert.to_whatsapp_image, "sticker": image_convert.to_whatsapp_sticker}.get(kind)
     mime = (file.content_type or "").split(";", 1)[0].lower()
     mime = MIME_ALIASES.get(mime, mime)
-    if mime not in MIMES[kind]:
+    if not convert and mime not in MIMES[kind]:
         # Some browsers send no type (or a generic one) for .amr, .opus and Office files.
         mime = BY_EXTENSION.get(Path(file.filename or "").suffix.lower(), mime)
-    if mime not in MIMES[kind]:
+    if not convert and mime not in MIMES[kind]:
         raise HTTPException(422, f"WhatsApp can't send this file type as {'a' if kind != 'image' else 'an'} {kind}")
+    limit = image_convert.UPLOAD_LIMIT if convert else LIMITS[kind]
+    filename = Path(file.filename or kind).name[:240]
     objects, key = FlowObjects(), str(uuid4())
     fd, temporary = tempfile.mkstemp(dir=objects.root)
-    size, digest = 0, hashlib.sha256()
+    kept = Path(temporary)
+    size = 0
     try:
         with os.fdopen(fd, "wb") as output:
             while chunk := await file.read(65536):
                 size += len(chunk)
-                if size > LIMITS[kind]:
+                if size > limit:
                     raise HTTPException(413, "The file is bigger than WhatsApp allows for this type")
-                digest.update(chunk)
                 output.write(chunk)
             output.flush()
             os.fsync(output.fileno())
         try:
-            animated = await check_file(temporary, mime, kind, size)
+            if convert:
+                kept, mime, size, filename = await asyncio.to_thread(convert, kept, filename)
+            animated = await check_file(kept, mime, kind, size)
         except (ValueError, asyncio.TimeoutError) as error:
             raise HTTPException(422, str(error) or "The file could not be checked") from error
-        objects.commit(temporary, key)
+        objects.commit(kept, key)
     finally:
         Path(temporary).unlink(missing_ok=True)
+        kept.unlink(missing_ok=True)
         await file.close()
     media = await service.save_media(FlowMedia(owner_id=owner_id, kind=kind, mime=mime, size=size, animated=animated,
-                                               filename=Path(file.filename or kind).name[:240], object_key=key))
+                                               filename=filename[:240], object_key=key))
     return media_json(media)
 
 

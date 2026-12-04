@@ -1,7 +1,8 @@
 // Settings for session message steps: text, media, location and contact cards, plus what every
 // one shares (quoting, and what to do once the 24-hour window has closed). Every setting here is
 // one the WhatsApp Cloud API documents for that message type.
-import { useEffect, useRef, useState } from "react"
+import { Popover } from "radix-ui"
+import { useEffect, useRef, useState, type ReactNode } from "react"
 
 import { Dropdown } from "@/components/ui/dropdown"
 import { LocationPaste } from "@/components/location-paste"
@@ -34,6 +35,7 @@ import {
 import { Heading, Switch, label } from "./-inspector"
 import { TemplateFields } from "./-template-panel"
 import { InteractiveFields, NextStep } from "./-interactive-panel"
+import { StickerCrop, isAnimated } from "./-sticker-crop"
 import { VariablePicker, insertAtCursor, selection, touch } from "./-variables"
 
 type Props = {
@@ -83,6 +85,7 @@ export function MessagePanel({ node, entry, templates, media, onMedia, problem, 
             label="Show link preview"
             hint="Previews the first http(s) link in the message, when WhatsApp can fetch one."
             onFlip={(on) => set({ preview_url: on })}
+            preview={<LinkPreviewExample />}
           />
         )}
         {node.type === "send_audio" && (
@@ -98,6 +101,7 @@ export function MessagePanel({ node, entry, templates, media, onMedia, problem, 
           label="Reply to their message"
           hint="Quotes the message that started this flow."
           onFlip={(on) => set({ reply_to_trigger: on })}
+          preview={<ReplyExample />}
         />
       </div>
 
@@ -119,18 +123,119 @@ export function MessagePanel({ node, entry, templates, media, onMedia, problem, 
   )
 }
 
-export function ToggleRow({ on, label: text, hint: help, onFlip }: { on: boolean; label: string; hint: string; onFlip: (on: boolean) => void }) {
+export function ToggleRow({ on, label: text, hint: help, onFlip, preview }: {
+  on: boolean
+  label: string
+  hint: string
+  onFlip: (on: boolean) => void
+  /** Shown from an (i) button beside the switch: how the setting looks in WhatsApp. */
+  preview?: ReactNode
+}) {
+  const row = "flex min-h-12 items-center gap-2.5 border-0 border-t border-[var(--op-chip)] bg-transparent px-3 py-1.5 text-left"
+  const words = <span className="flex flex-1 flex-col"><span className="text-[13px] font-medium text-[var(--op-ink)]">{text}</span><span className="text-[11px] leading-[1.4] text-[var(--op-muted)]">{help}</span></span>
+  if (!preview) {
+    return (
+      <button type="button" role="switch" aria-checked={on} onClick={() => onFlip(!on)} className={`${row} cursor-pointer`}>
+        {words}
+        <Switch on={on} />
+      </button>
+    )
+  }
+  // A button can't hold another button, so the (i) sits beside the switch, not inside it.
   return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={on}
-      onClick={() => onFlip(!on)}
-      className="flex min-h-12 cursor-pointer items-center gap-2.5 border-0 border-t border-[var(--op-chip)] bg-transparent px-3 py-1.5 text-left"
-    >
-      <span className="flex flex-1 flex-col"><span className="text-[13px] font-medium text-[var(--op-ink)]">{text}</span><span className="text-[11px] leading-[1.4] text-[var(--op-muted)]">{help}</span></span>
-      <Switch on={on} />
-    </button>
+    <div className={row}>
+      <button type="button" role="switch" aria-checked={on} onClick={() => onFlip(!on)} className="flex flex-1 cursor-pointer items-center gap-2.5 border-0 bg-transparent p-0 text-left">
+        {words}
+      </button>
+      <PreviewInfo label={text}>{preview}</PreviewInfo>
+      <button type="button" role="switch" aria-checked={on} aria-label={text} onClick={() => onFlip(!on)} className="flex cursor-pointer border-0 bg-transparent p-0">
+        <Switch on={on} />
+      </button>
+    </div>
+  )
+}
+
+/** An (i) button that shows a preview on hover, focus or click (click for touch screens). */
+function PreviewInfo({ label: name, children }: { label: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false)
+  const timer = useRef<number | undefined>(undefined)
+  const hover = (next: boolean) => {
+    window.clearTimeout(timer.current)
+    timer.current = window.setTimeout(() => setOpen(next), next ? 120 : 150)
+  }
+  useEffect(() => () => window.clearTimeout(timer.current), [])
+  return (
+    <Popover.Root open={open} onOpenChange={setOpen}>
+      <Popover.Trigger
+        aria-label={`Preview: ${name}`}
+        onMouseEnter={() => hover(true)}
+        onMouseLeave={() => hover(false)}
+        className="flex size-6 flex-none cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 text-[var(--op-muted)] hover:bg-[var(--op-field)] hover:text-[var(--op-ink)] data-[state=open]:bg-[var(--op-field)] data-[state=open]:text-[var(--op-ink)]"
+      >
+        <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round"><circle cx="12" cy="12" r="9" /><path d="M12 11v5.5M12 7.6v.2" /></svg>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content
+          side="left"
+          align="center"
+          sideOffset={10}
+          collisionPadding={12}
+          onMouseEnter={() => hover(true)}
+          onMouseLeave={() => hover(false)}
+          onOpenAutoFocus={(e) => e.preventDefault()}
+          className="z-50 w-[300px] rounded-2xl bg-[var(--op-card)] p-3 shadow-[0_12px_32px_rgba(20,20,20,0.18),0_0_0_1px_var(--op-line)]"
+        >
+          <div className="mb-2 text-xs font-semibold text-[var(--op-ink-2)]">How it looks in WhatsApp</div>
+          {children}
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
+  )
+}
+
+/** A WhatsApp chat backdrop for previews. Example content only: the names and links are made up. */
+function Chat({ children }: { children: ReactNode }) {
+  return <div className="flex flex-col gap-1.5 rounded-xl bg-[#EFEAE2] p-2.5 text-[13px] leading-[1.35] text-[#111B21]">{children}</div>
+}
+
+const sentBubble = "ml-auto max-w-[88%] rounded-lg rounded-tr-none bg-[#D9FDD3] p-1 shadow-[0_1px_0.5px_rgba(11,20,26,0.13)]"
+const time = <span className="float-right mt-1.5 ml-2 text-[10px] text-[#667781]">10:42 ✓✓</span>
+
+export function LinkPreviewExample() {
+  return (
+    <Chat>
+      <div className={sentBubble}>
+        <div className="overflow-hidden rounded-md bg-[#CFF0C8]">
+          <img src="/previews/link-preview.jpg" alt="" width={480} height={250} className="block h-[120px] w-full object-cover" />
+          <div className="px-2 py-1.5">
+            <div className="text-[12.5px] font-semibold">Weekend hill retreats – 20% off</div>
+            <div className="text-[11.5px] text-[#54656F]">Book a stay in the hills this month.</div>
+            <div className="mt-0.5 text-[11px] text-[#667781]">example.com</div>
+          </div>
+        </div>
+        <div className="px-1.5 pt-1">
+          Hi Riya, see our new offers: <span className="text-[#027EB5] underline">https://example.com/offers</span>{time}
+        </div>
+      </div>
+      <p className="m-0 text-[11px] text-[#667781]">Off: the link shows as plain text, with no card.</p>
+    </Chat>
+  )
+}
+
+export function ReplyExample() {
+  return (
+    <Chat>
+      <div className="max-w-[80%] rounded-lg rounded-tl-none bg-white px-2 py-1 shadow-[0_1px_0.5px_rgba(11,20,26,0.13)]">
+        PRICE<span className="float-right mt-1.5 ml-2 text-[10px] text-[#667781]">10:41</span>
+      </div>
+      <div className={sentBubble}>
+        <div className="rounded-md border-l-4 border-[#06CF9C] bg-[#CFF0C8] px-2 py-1">
+          <div className="text-[12px] font-semibold text-[#06CF9C]">Riya</div>
+          <div className="text-[12px] text-[#54656F]">PRICE</div>
+        </div>
+        <div className="px-1.5 pt-1">Hi Riya, thanks for writing to us! Here is our price list.{time}</div>
+      </div>
+    </Chat>
   )
 }
 
@@ -321,6 +426,8 @@ export function MediaFields({ kind, props, media, onMedia, set, fileOnly, linkOn
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const [over, setOver] = useState(false)
+  // A sticker image waiting in the square-crop editor.
+  const [cropping, setCropping] = useState<File | null>(null)
   const input = useRef<HTMLInputElement>(null)
   const captionRef = useRef<HTMLTextAreaElement>(null)
   const file = props.source === "file" && props.media_id ? media.get(props.media_id) : undefined
@@ -347,6 +454,17 @@ export function MediaFields({ kind, props, media, onMedia, set, fileOnly, linkOn
     set(patch)
   }
 
+  // A still sticker image is placed in its square first; an animation goes up as is.
+  const pick = async (f: File) => {
+    if (input.current) input.current.value = ""
+    if (kind === "sticker" && !(await isAnimated(f))) {
+      setError("")
+      setCropping(f)
+      return
+    }
+    void upload(f)
+  }
+
   const upload = async (f: File) => {
     setBusy(true)
     setError("")
@@ -355,7 +473,7 @@ export function MediaFields({ kind, props, media, onMedia, set, fileOnly, linkOn
       body.append("file", f)
       const res = await fetch(`${API}/flows/media?kind=${kind}`, { method: "POST", credentials: "include", body })
       const data = await res.json().catch(() => ({}))
-      if (!res.ok) throw new Error(res.status === 413 ? `The file is bigger than WhatsApp allows (${spec.limit})` : formatError(data.detail))
+      if (!res.ok) throw new Error(res.status === 413 ? `The file is too big (up to ${spec.upload ?? spec.limit})` : formatError(data.detail))
       const m = data as Media
       onMedia([m])
       setLibrary((prev) => [m, ...(prev ?? [])])
@@ -385,7 +503,17 @@ export function MediaFields({ kind, props, media, onMedia, set, fileOnly, linkOn
           <div className="rounded-xl bg-[var(--op-warn-bg)] px-3 py-2 text-xs text-[var(--op-warn)] shadow-[inset_0_0_0_1px_var(--op-warn-line)]">The chosen file is gone. Upload or pick another.</div>
         )}
 
-        {tab === "upload" && (
+        {tab === "upload" && cropping && (
+          <StickerCrop
+            file={cropping}
+            onCancel={() => setCropping(null)}
+            onDone={(png) => {
+              setCropping(null)
+              void upload(png ?? cropping)
+            }}
+          />
+        )}
+        {tab === "upload" && !cropping && (
           <>
             <button
               type="button"
@@ -401,7 +529,7 @@ export function MediaFields({ kind, props, media, onMedia, set, fileOnly, linkOn
                 e.preventDefault()
                 setOver(false)
                 const f = e.dataTransfer.files[0]
-                if (f) void upload(f)
+                if (f) void pick(f)
               }}
               className="flex cursor-pointer flex-col items-center gap-1.5 rounded-2xl border-[1.5px] border-dashed px-3.5 py-[22px] text-[var(--op-ink)] disabled:cursor-wait"
               style={{
@@ -413,9 +541,9 @@ export function MediaFields({ kind, props, media, onMedia, set, fileOnly, linkOn
                 <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#C2410C" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M12 15V4.5M7.5 9 12 4.5 16.5 9M5 15.5v2.5A1.5 1.5 0 0 0 6.5 19.5h11a1.5 1.5 0 0 0 1.5-1.5v-2.5" /></svg>
               </span>
               <span className="text-[13px] font-semibold">{busy ? "Checking and uploading…" : <>Drop a file or <span className="text-[#C2410C]">browse</span></>}</span>
-              <span className="text-center text-[11px] text-[var(--op-muted)]">{spec.types} · up to {spec.limit}</span>
+              <span className="text-center text-[11px] text-[var(--op-muted)]">{spec.upload ? `Up to ${spec.upload}` : `${spec.types} · up to ${spec.limit}`}</span>
             </button>
-            <input ref={input} type="file" accept={spec.accept} className="hidden" onChange={(e) => e.target.files?.[0] && void upload(e.target.files[0])} />
+            <input ref={input} type="file" accept={spec.accept} className="hidden" onChange={(e) => e.target.files?.[0] && void pick(e.target.files[0])} />
           </>
         )}
         {error && <div role="alert" className="rounded-xl bg-[var(--op-bad-bg)] px-3 py-2 text-xs text-[var(--op-bad)] shadow-[inset_0_0_0_1px_var(--op-bad-line)]">{error}</div>}
@@ -455,13 +583,23 @@ export function MediaFields({ kind, props, media, onMedia, set, fileOnly, linkOn
           </label>
         )}
 
-        <div className="flex flex-wrap gap-1.5">
-          <span className="rounded-md bg-[var(--op-chip)] px-2 py-0.5 text-[11px] font-semibold text-[var(--op-ink-2)]">{spec.types}</span>
-          <span className="rounded-md bg-[var(--op-peach)] px-2 py-0.5 text-[11px] font-semibold text-[var(--op-rust-2)]">Max {spec.limit}</span>
-        </div>
-        <div className={hint}>
-          {spec.note} Uploaded files are sent to WhatsApp once and reused for up to 30 days, then uploaded again automatically.
-        </div>
+        {spec.upload && tab !== "url" ? (
+          // Uploads are converted to what WhatsApp needs, so only the size limit matters here.
+          <div className={hint}>
+            {kind === "sticker" && "You place a still image in the square. Animated GIFs and WebPs stay animated. "}
+            Uploaded files are sent to WhatsApp once and reused for up to 30 days, then uploaded again automatically.
+          </div>
+        ) : (
+          <>
+            <div className="flex flex-wrap gap-1.5">
+              <span className="rounded-md bg-[var(--op-chip)] px-2 py-0.5 text-[11px] font-semibold text-[var(--op-ink-2)]">{spec.types}</span>
+              <span className="rounded-md bg-[var(--op-peach)] px-2 py-0.5 text-[11px] font-semibold text-[var(--op-rust-2)]">Max {spec.limit}</span>
+            </div>
+            <div className={hint}>
+              {spec.note} {tab === "url" ? "WhatsApp downloads the link as is, so it must already match." : "Uploaded files are sent to WhatsApp once and reused for up to 30 days, then uploaded again automatically."}
+            </div>
+          </>
+        )}
         {kind === "audio" && props.voice && file && file.mime !== "audio/ogg" && (
           <div className="rounded-xl bg-[var(--op-warn-bg)] px-3 py-2 text-xs text-[var(--op-warn)] shadow-[inset_0_0_0_1px_var(--op-warn-line)]">Voice messages need an OGG file with the Opus codec. Upload one, or switch voice off.</div>
         )}
@@ -548,22 +686,41 @@ function SelectedFile({ file }: { file: Media }) {
 
 function LocationFields({ props, set }: { props: LocationProps; set: (p: Record<string, unknown>) => void }) {
   const valid = /^-?\d{1,3}(\.\d+)?$/.test(props.latitude.trim()) && /^-?\d{1,3}(\.\d+)?$/.test(props.longitude.trim())
+  const point = valid ? `${props.latitude.trim()},${props.longitude.trim()}` : ""
+  // Wait for typing to stop, so the map doesn't reload on every digit.
+  const [shown, setShown] = useState(point)
+  useEffect(() => {
+    const t = window.setTimeout(() => setShown(point), 600)
+    return () => window.clearTimeout(t)
+  }, [point])
 
   return (
     <div className="flex flex-col gap-2.5">
       <div
-        className="relative h-[120px] overflow-hidden rounded-2xl shadow-[inset_0_0_0_1px_var(--op-line)]"
+        className="relative h-[160px] overflow-hidden rounded-2xl shadow-[inset_0_0_0_1px_var(--op-line)]"
         style={{ background: "repeating-linear-gradient(0deg, rgba(214,199,188,0.35) 0 1px, transparent 1px 22px), repeating-linear-gradient(90deg, rgba(214,199,188,0.35) 0 1px, transparent 1px 22px), var(--op-peach-4)" }}
       >
-        <svg aria-hidden="true" width="34" height="34" viewBox="0 0 24 24" className="absolute top-1/2 left-1/2 -mt-[30px] -ml-[17px]" style={{ opacity: valid ? 1 : 0.35 }}><path d="M12 22s7-6.5 7-12a7 7 0 0 0-14 0c0 5.5 7 12 7 12z" fill="#E2560F" /><circle cx="12" cy="10" r="2.6" fill="#FFFFFF" /></svg>
+        {shown ? (
+          // Google's keyless embed: free, no API key, no billing.
+          <iframe
+            key={shown}
+            title="Map preview of this location"
+            src={`https://maps.google.com/maps?q=${encodeURIComponent(shown)}&z=15&output=embed`}
+            loading="lazy"
+            referrerPolicy="no-referrer-when-downgrade"
+            className="absolute inset-0 size-full border-0"
+          />
+        ) : (
+          <svg aria-hidden="true" width="34" height="34" viewBox="0 0 24 24" className="absolute top-1/2 left-1/2 -mt-[30px] -ml-[17px] opacity-35"><path d="M12 22s7-6.5 7-12a7 7 0 0 0-14 0c0 5.5 7 12 7 12z" fill="#E2560F" /><circle cx="12" cy="10" r="2.6" fill="#FFFFFF" /></svg>
+        )}
         {valid && (
           <a
-            href={`https://www.google.com/maps/search/?api=1&query=${props.latitude.trim()},${props.longitude.trim()}`}
+            href={`https://www.google.com/maps/search/?api=1&query=${point}`}
             target="_blank"
             rel="noreferrer"
             className="absolute right-2 bottom-2 flex min-h-8 items-center rounded-full bg-[var(--op-card)] px-3 text-xs font-semibold text-[var(--op-ink)] shadow-[0_1px_3px_rgba(20,20,20,0.12)]"
           >
-            Check on Google Maps ↗
+            Open in Google Maps ↗
           </a>
         )}
       </div>
@@ -580,6 +737,30 @@ function LocationFields({ props, set }: { props: LocationProps; set: (p: Record<
 }
 
 // ---- Contact cards ----
+
+function RemoveField({ label: name, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={name}
+      title={name}
+      className="ml-auto flex size-6 flex-none cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 text-[var(--op-muted)] hover:bg-[var(--op-bad-bg)] hover:text-[var(--op-bad)]"
+    >
+      <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 7h16M9 7V4.5h6V7M6.5 7l1 12.5h9l1-12.5" /></svg>
+    </button>
+  )
+}
+
+/** The label of an optional field, with a button to take the field out. */
+function FieldHead({ text, onRemove }: { text: string; onRemove: () => void }) {
+  return (
+    <div className="flex min-h-6 items-center">
+      <span className={label}>{text}</span>
+      <RemoveField label={`Remove ${text.toLowerCase()}`} onClick={onRemove} />
+    </div>
+  )
+}
 
 const PHONE_TYPES: [string, string][] = [["CELL", "Mobile"], ["WORK", "Work"], ["HOME", "Home"], ["MAIN", "Main"]]
 const blankCard = (): ContactCard => ({ name: "", phones: [{ phone: "", type: "CELL", on_whatsapp: true }], emails: [], company: "", title: "", website: "", addresses: [], birthday: "" })
@@ -616,6 +797,10 @@ function ContactEditor({ n, card, onChange, onRemove }: { n: number; card: Conta
   const address = card.addresses[0] ?? { street: "", city: "", state: "", zip: "", country: "", type: "WORK" }
   const problem = contactProblem(card)
   const add = "min-h-8 cursor-pointer rounded-full border border-dashed border-[#E2C3AE] bg-[var(--op-peach-4)] px-2.5 text-[11px] font-semibold text-[var(--op-rust)]"
+  // Fields added with the + buttons can be taken out again; their value goes with them.
+  const removeTitle = () => { setExtra({ ...extra, title: false }); put({ title: "" }) }
+  const removeAddress = () => { setExtra({ ...extra, address: false }); put({ addresses: [] }) }
+  const removeBirthday = () => { setExtra({ ...extra, birthday: false }); put({ birthday: "" }) }
 
   return (
     <div className="flex flex-col gap-2.5 rounded-2xl p-3 shadow-[inset_0_0_0_1px_var(--op-line)]">
@@ -660,9 +845,7 @@ function ContactEditor({ n, card, onChange, onRemove }: { n: number; card: Conta
             >
               {p.on_whatsapp ? "✓ On WhatsApp · shows a Message button" : "Not on WhatsApp · shows Invite to WhatsApp"}
             </button>
-            {card.phones.length > 1 && (
-              <button type="button" onClick={() => put({ phones: card.phones.filter((_, j) => j !== i) })} aria-label={`Remove phone ${i + 1}`} className="cursor-pointer border-0 bg-transparent p-0 text-[13px] text-[var(--op-muted-2)]">×</button>
-            )}
+            <RemoveField label={`Remove phone ${card.phones.length > 1 ? i + 1 : ""}`.trim()} onClick={() => put({ phones: card.phones.filter((_, j) => j !== i) })} />
           </div>
         </div>
       ))}
@@ -676,11 +859,14 @@ function ContactEditor({ n, card, onChange, onRemove }: { n: number; card: Conta
         <label className="flex flex-col gap-[5px]"><span className={label}>Website</span><input type="url" value={card.website} maxLength={500} onChange={(e) => put({ website: e.target.value })} placeholder="https://" className={field} /></label>
       </div>
       {extra.title && (
-        <label className="flex flex-col gap-[5px]"><span className={label}>Job title</span><input type="text" value={card.title} maxLength={200} onChange={(e) => put({ title: e.target.value })} className={field} /></label>
+        <div className="flex flex-col gap-[5px]">
+          <FieldHead text="Job title" onRemove={removeTitle} />
+          <input type="text" aria-label="Job title" value={card.title} maxLength={200} onChange={(e) => put({ title: e.target.value })} className={field} />
+        </div>
       )}
       {extra.address && (
         <div className="flex flex-col gap-2">
-          <span className={label}>Address</span>
+          <FieldHead text="Address" onRemove={removeAddress} />
           <input type="text" aria-label="Street" value={address.street} onChange={(e) => put({ addresses: [{ ...address, street: e.target.value }] })} placeholder="Street" className={field} />
           <div className="grid grid-cols-2 gap-2">
             <input type="text" aria-label="City" value={address.city} onChange={(e) => put({ addresses: [{ ...address, city: e.target.value }] })} placeholder="City" className={field} />
@@ -691,7 +877,10 @@ function ContactEditor({ n, card, onChange, onRemove }: { n: number; card: Conta
         </div>
       )}
       {extra.birthday && (
-        <label className="flex flex-col gap-[5px]"><span className={label}>Birthday</span><input type="date" value={card.birthday} onChange={(e) => put({ birthday: e.target.value })} className={field} /></label>
+        <div className="flex flex-col gap-[5px]">
+          <FieldHead text="Birthday" onRemove={removeBirthday} />
+          <input type="date" aria-label="Birthday" value={card.birthday} onChange={(e) => put({ birthday: e.target.value })} className={field} />
+        </div>
       )}
       <div className="flex flex-wrap gap-1.5">
         {card.phones.length < 10 && <button type="button" onClick={() => put({ phones: [...card.phones, { phone: "", type: "WORK", on_whatsapp: true }] })} className={add}>+ Phone</button>}

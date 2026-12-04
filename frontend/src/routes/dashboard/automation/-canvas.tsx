@@ -66,6 +66,14 @@ const curve = (x1: number, y1: number, x2: number, y2: number) => {
   return `M${x1} ${y1} C${x1} ${y1 + dy} ${x2} ${y2 - dy} ${x2} ${y2}`
 }
 
+// Arrowheads: every link enters its step from above, so the head points down at the step's input dot.
+const ARROW_GAP = 7 // from the tip to the step's top edge, clear of the input dot
+const ARROW_LEN = 10
+const arrowHead = (x: number, y: number) => {
+  const tip = y - ARROW_GAP
+  return `M${x - 6} ${tip - ARROW_LEN} L${x} ${tip} L${x + 6} ${tip - ARROW_LEN} Z`
+}
+
 const PORT_HINTS: Record<string, string> = {
   error: "Where to go if it couldn't be sent. Leave empty to end the flow there",
   other: "Where to go if they reply with something else",
@@ -290,7 +298,7 @@ export function Canvas({ graph, catalog, templates, problems, media, selection, 
     const p = portAt(a, x.source_port)
     const q = { x: b.position.x + w(b) / 2, y: b.position.y }
     const labelled = outsOf(a).length > 1
-    return [{ ...x, p, q, d: curve(p.x, p.y, q.x, q.y), port: labelled ? portTone(x.source_port) : undefined }]
+    return [{ ...x, p, q, d: curve(p.x, p.y, q.x, q.y - ARROW_GAP - ARROW_LEN + 2), port: labelled ? portTone(x.source_port) : undefined }]
   })
   const selEdge = edges.find((x) => x.id === selection.edge)
   const linkFrom = drag?.kind === "link" ? byId.get(drag.from) : undefined
@@ -337,7 +345,7 @@ export function Canvas({ graph, catalog, templates, problems, media, selection, 
                 }}
               />
               <path d={x.d} fill="none" stroke={on ? "#E2560F" : (x.port?.edge ?? "#C9B6A8")} strokeWidth={on ? 2.5 : 2} strokeDasharray={x.port?.dash} strokeLinecap="round" />
-              <circle cx={x.q.x} cy={x.q.y} r={4} fill={on ? "#E2560F" : (x.port?.edge ?? "#C9B6A8")} />
+              <path d={arrowHead(x.q.x, x.q.y)} fill={on ? "#E2560F" : (x.port?.edge ?? "#C9B6A8")} stroke={on ? "#E2560F" : (x.port?.edge ?? "#C9B6A8")} strokeWidth={1.5} strokeLinejoin="round" />
             </svg>
           )
         })}

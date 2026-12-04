@@ -201,17 +201,30 @@ function FlowBuilder() {
           </Link>
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <label>
+              {/* Click-to-rename title: a pencil and a dashed underline show it is editable. The hidden
+                  copy of the text sizes the field to the name (field-sizing isn't in every browser). */}
+              <label title="Rename flow" className="group flex min-w-0 cursor-text items-center gap-1.5 rounded-lg px-1.5 py-0.5 hover:bg-[var(--op-field)] focus-within:bg-[var(--op-field)] focus-within:shadow-[inset_0_0_0_1.5px_#E2560F]">
                 <span className="sr-only">Flow name</span>
-                <input
-                  value={name}
-                  onChange={(e) => {
-                    setName(e.target.value)
-                    setDirty(true)
-                  }}
-                  maxLength={120}
-                  className="op-display w-[min(320px,60vw)] rounded-lg border-0 bg-transparent px-1 text-xl font-semibold tracking-[-0.03em] text-[var(--op-ink)] outline-none hover:bg-[var(--op-field)] focus:bg-[var(--op-field)]"
-                />
+                <span className="op-display grid min-w-0 max-w-[min(420px,55vw)] text-xl font-semibold tracking-[-0.03em]">
+                  <span aria-hidden="true" className="invisible col-start-1 row-start-1 overflow-hidden whitespace-pre">{name || "Untitled flow"}</span>
+                  <input
+                    value={name}
+                    placeholder="Untitled flow"
+                    onChange={(e) => {
+                      setName(e.target.value)
+                      setDirty(true)
+                    }}
+                    onFocus={(e) => e.target.select()}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === "Escape") e.currentTarget.blur()
+                    }}
+                    maxLength={120}
+                    className="col-start-1 row-start-1 w-full min-w-0 border-0 border-b border-dashed border-[var(--op-muted)]/50 bg-transparent p-0 text-[var(--op-ink)] outline-none placeholder:text-[var(--op-muted)] group-hover:border-transparent focus:border-transparent"
+                  />
+                </span>
+                <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className="flex-none text-[var(--op-muted)] group-hover:text-[var(--op-ink)] group-focus-within:hidden">
+                  <path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" />
+                </svg>
               </label>
               {live ? (
                 <span className="flex items-center gap-[5px] rounded-md bg-[var(--op-ok-bg)] px-[7px] py-0.5 text-[11px] font-semibold text-[var(--op-ok)] shadow-[inset_0_0_0_1px_var(--op-ok-line)]">
@@ -224,7 +237,7 @@ function FlowBuilder() {
                 <span className="rounded-md bg-[var(--op-peach-2)] px-[7px] py-0.5 text-[11px] font-semibold text-[var(--op-rust)] shadow-[inset_0_0_0_1px_var(--op-peach-line)]">Unsaved changes</span>
               )}
             </div>
-            <div className="mt-0.5 px-1 text-xs text-[var(--op-muted)]">Flow · 1 trigger · {steps} {steps === 1 ? "step" : "steps"}</div>
+            <div className="mt-0.5 px-1.5 text-xs text-[var(--op-muted)]">Flow · 1 trigger · {steps} {steps === 1 ? "step" : "steps"}</div>
           </div>
         </div>
 
