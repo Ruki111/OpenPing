@@ -95,7 +95,7 @@ function SelectContent({
         sideOffset={position === "popper" ? sideOffset : undefined}
         collisionPadding={12}
         className={cn(
-          "relative z-50 overflow-hidden rounded-2xl border border-[var(--op-line-3)]/70 bg-[var(--op-card)]/95 text-[var(--op-ink)] backdrop-blur-xl backdrop-saturate-150",
+          "relative z-50 overflow-hidden rounded-2xl border border-[var(--op-line-3)]/70 bg-[var(--op-card)] text-[var(--op-ink)]",
           "shadow-[0_1px_2px_rgba(0,0,0,0.06),0_12px_32px_-4px_rgba(0,0,0,0.18)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.4),0_16px_40px_-4px_rgba(0,0,0,0.55)]",
           "origin-(--radix-select-content-transform-origin) duration-150 ease-out data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95",
           "data-[side=bottom]:slide-in-from-top-1 data-[side=top]:slide-in-from-bottom-1 motion-reduce:animate-none",

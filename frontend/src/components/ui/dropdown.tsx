@@ -32,6 +32,8 @@ type Props<T extends string> = {
   /** Trigger classes, for width and layout. */
   className?: string
   menuClassName?: string
+  /** Which edge of the button the menu lines up with. */
+  align?: "start" | "end"
   id?: string
   disabled?: boolean
   invalid?: boolean
@@ -54,6 +56,7 @@ export function Dropdown<T extends string>({
   size = "md",
   className,
   menuClassName,
+  align = "start",
   id,
   disabled,
   invalid,
@@ -64,7 +67,7 @@ export function Dropdown<T extends string>({
       <SelectTrigger id={id} look={look} size={size} aria-label={ariaLabel} aria-invalid={invalid || undefined} className={cn("w-full", className)}>
         <SelectValue placeholder={placeholder} />
       </SelectTrigger>
-      <SelectContent className={menuClassName}>
+      <SelectContent align={align} className={menuClassName}>
         {options.length === 0 ? (
           <div className="px-3 py-2.5 text-[13px] text-[var(--op-muted)]">{empty}</div>
         ) : (

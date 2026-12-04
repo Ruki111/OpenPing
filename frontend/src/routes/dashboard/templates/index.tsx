@@ -286,6 +286,7 @@ function TemplatesPage() {
                 onChange={setSort}
                 options={SORTS.map(([id, label]) => ({ value: id, label }))}
                 className="w-auto"
+                align="end"
                 menuClassName="min-w-44"
               />
             </div>
