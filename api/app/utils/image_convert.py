@@ -55,12 +55,18 @@ def _has_alpha(image: Image.Image) -> bool:
 def _flatten(image: Image.Image) -> Image.Image:
     """8-bit RGB, with any transparency on white."""
     if image.mode.startswith("I") or image.mode == "F":
-        # 16/32-bit greyscale: scale to 8 bits instead of clipping to white. Through float first:
+        # 16/32-bit greyscale to 8 bits by its bit depth, so white stays white. Through float first:
         # Pillow can't read the range of a big-endian 16-bit image (I;16B, from some TIFFs).
+        sixteen = image.mode.startswith("I;16")
         image = image.convert("F")
         low, high = image.getextrema()
-        span = (high - low) or 1
-        image = image.point(lambda v: (v - low) * 255 / span).convert("L")
+        if sixteen or 0 <= low and high <= 65535:
+            top = 255 if high <= 255 and not sixteen else 65535
+            image = image.point(lambda v: v * 255 / top)
+        else:  # values outside any usual range: stretch what's there
+            span = (high - low) or 1
+            image = image.point(lambda v: (v - low) * 255 / span)
+        image = image.convert("L")
     if image.mode in ("RGBA", "LA", "PA", "P", "RGBa", "La") or "transparency" in image.info:
         rgba = image.convert("RGBA")
         background = Image.new("RGB", rgba.size, "white")

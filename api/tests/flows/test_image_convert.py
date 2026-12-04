@@ -59,6 +59,10 @@ def main() -> None:
         check(folder, "deep.png", encode(photo.convert("I;16"), "PNG"), "image/jpeg")
         big_endian = Image.frombytes("I;16B", (64, 64), bytes(range(256)) * 32)
         check(folder, "deep.tiff", encode(big_endian, "TIFF"), "image/jpeg")
+        # A plain white 16-bit image stays white.
+        kept = check(folder, "white.tiff", encode(Image.new("I;16", (64, 64), 65535), "TIFF"), "image/jpeg")
+        with Image.open(kept) as white:
+            assert white.convert("L").getextrema()[0] > 245, "16-bit white turned dark"
         check(folder, "palette.png", encode(photo.convert("P"), "PNG"), "image/jpeg")
         # An opaque RGBA PNG has nothing to keep transparent but is still valid as is.
         check(folder, "opaque.png", encode(photo.convert("RGBA"), "PNG"), "image/png", same=True)
