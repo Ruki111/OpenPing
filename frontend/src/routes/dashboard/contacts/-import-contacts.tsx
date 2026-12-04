@@ -5,13 +5,7 @@ import { API } from "@/lib/api";
 import { formatError } from "@/lib/api-error";
 import { primaryBtn } from "@/components/op";
 import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { Dropdown } from "@/components/ui/dropdown";
 
 const FIELDS = [
   { key: "name", label: "Name", required: true },
@@ -206,9 +200,10 @@ export function ImportContacts({ onDone, picked }: { onDone: (upload: { id: stri
                 {field.label}
                 {field.required && <span className="text-destructive"> *</span>}
               </Label>
-              <Select
-                value={mapping[field.key] ?? NONE}
-                onValueChange={(value) =>
+              <Dropdown
+                id={field.key}
+                value={mapping[field.key] ?? (field.required ? "" : NONE)}
+                onChange={(value) =>
                   setMapping((prev) => {
                     const next = { ...prev };
                     if (value === NONE) delete next[field.key];
@@ -216,19 +211,12 @@ export function ImportContacts({ onDone, picked }: { onDone: (upload: { id: stri
                     return next;
                   })
                 }
-              >
-                <SelectTrigger id={field.key} className="w-full">
-                  <SelectValue placeholder="Select a column" />
-                </SelectTrigger>
-                <SelectContent>
-                  {!field.required && <SelectItem value={NONE}>— none —</SelectItem>}
-                  {headers.map((header) => (
-                    <SelectItem key={header} value={header}>
-                      {header}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+                placeholder="Select a column"
+                options={[
+                  ...(field.required ? [] : [{ value: NONE, label: "Don’t import" }]),
+                  ...headers.map((header) => ({ value: header, label: header })),
+                ]}
+              />
             </div>
           ))}
 

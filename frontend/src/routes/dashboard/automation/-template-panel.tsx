@@ -1,6 +1,7 @@
 // Settings for template steps: pick an approved template, then fill in what it takes when sent
 // (header, variables, link endings, codes, cards, products). The API checks them again in
 // node_catalog.py and builds Meta's components in messages.py.
+import { Dropdown } from "@/components/ui/dropdown"
 import { LocationPaste } from "@/components/location-paste"
 import { TemplatePreview } from "@/components/template-preview"
 import type { PreviewValue } from "@/lib/template-preview"
@@ -138,22 +139,19 @@ export function TemplateFields({ id, props, templates, fits = fitsFallback, none
     <>
       <div className="flex flex-col gap-2">
         <label htmlFor={id} className={label}>Template</label>
-        <select
+        <Dropdown
           id={id}
+          look="filled"
+          size="lg"
           value={selected ? key(selected) : ""}
-          onChange={(e) => pick(e.target.value)}
-          className="min-h-10 cursor-pointer rounded-xl border-0 bg-[var(--op-field)] px-3 text-sm text-[var(--op-ink)] shadow-[inset_0_1px_2px_rgba(20,20,20,0.06)] outline-none"
-        >
-          <option value="">{listed.length ? "Choose an approved template…" : `No approved ${none} yet`}</option>
-          {listed.map((t) => {
+          onChange={pick}
+          placeholder={listed.length ? "Choose an approved template…" : `No approved ${none} yet`}
+          empty={`No approved ${none} yet`}
+          options={listed.map((t) => {
             const reason = unsupportedReason(t)
-            return (
-              <option key={key(t)} value={key(t)} disabled={!!reason}>
-                {t.name} · {t.language}{reason ? ` (can’t send: ${reason})` : ""}
-              </option>
-            )
+            return { value: key(t), label: `${t.name} · ${t.language}`, hint: reason ? `Can’t send: ${reason}` : undefined, disabled: !!reason }
           })}
-        </select>
+        />
         {props.template_name && !selected && (
           <Note warn>“{props.template_name}” ({props.language_code}) is no longer an approved template. Pick another.</Note>
         )}
