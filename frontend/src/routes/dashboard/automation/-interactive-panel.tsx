@@ -3,6 +3,7 @@
 // expected answer, plus "Other reply" and "No reply".
 import { useContext, useEffect, useRef, useState } from "react"
 
+import { Dropdown } from "@/components/ui/dropdown"
 import {
   PAUSE_MAX_MINUTES,
   SAVE_AS_MAX,
@@ -561,23 +562,27 @@ function FlowFields({ props, set }: { props: FlowProps; set: Set }) {
   const chosen = flows?.find((f) => f.id === props.flow_id)
   return (
     <>
-      <label className="flex flex-col gap-1.5">
+      <div className="flex flex-col gap-1.5">
         <span className={label}>WhatsApp Flow {required}</span>
-        <select
+        <Dropdown
+          look="filled"
+          size="lg"
+          aria-label="WhatsApp Flow"
           value={props.flow_id}
-          onChange={(e) => {
-            const f = flows?.find((x) => x.id === e.target.value)
+          onChange={(id) => {
+            const f = flows?.find((x) => x.id === id)
             set({ flow_id: f?.id ?? "", flow_name: f?.name ?? "" })
           }}
-          className={`${field} cursor-pointer`}
-        >
-          <option value="">{flows === null && !error ? "Loading your Flows…" : flows?.length ? "Choose a Flow…" : "No Flows yet"}</option>
-          {flows?.map((f) => <option key={f.id} value={f.id}>{f.name} · {f.status.toLowerCase()}</option>)}
-          {props.flow_id && !chosen && flows && <option value={props.flow_id}>{props.flow_name || props.flow_id} (not found)</option>}
-        </select>
+          placeholder={flows === null && !error ? "Loading your Flows…" : flows?.length ? "Choose a Flow…" : "No Flows yet"}
+          empty={flows === null && !error ? "Loading your Flows…" : "No Flows yet"}
+          options={[
+            ...(flows ?? []).map((f) => ({ value: f.id, label: f.name, hint: f.status.charAt(0) + f.status.slice(1).toLowerCase().replace(/_/g, " ") })),
+            ...(props.flow_id && !chosen && flows ? [{ value: props.flow_id, label: props.flow_name || props.flow_id, hint: "Not found in your WhatsApp account" }] : []),
+          ]}
+        />
         {error && <span className="text-[11px] text-[var(--op-warn)]">{error}</span>}
         {flows?.length === 0 && <span className={hint}>Create a Flow in WhatsApp Manager → Account tools → Flows, then pick it here.</span>}
-      </label>
+      </div>
       <div className="flex flex-col gap-1.5">
         <span className={label}>Version to send</span>
         <Segmented name="Version to send" value={props.mode} onPick={(mode) => set({ mode })} options={[["published", "Published"], ["draft", "Draft"]]} />
@@ -673,13 +678,19 @@ export function CatalogSelect({ value, onChange }: { value: string; onChange: (i
     return <Note warn>No catalog is connected to this WhatsApp account. Connect one in Commerce Manager, or in WhatsApp Manager → Catalog.</Note>
   }
   return (
-    <label className="flex flex-col gap-1.5">
+    <div className="flex flex-col gap-1.5">
       <span className={label}>Catalog {required}</span>
-      <select value={value} onChange={(e) => onChange(e.target.value)} className={`${field} cursor-pointer`}>
-        <option value="">{catalogs === null ? "Loading catalogs…" : "Choose a catalog…"}</option>
-        {catalogs?.map((c) => <option key={c.id} value={c.id}>{c.name}{c.product_count != null ? ` · ${c.product_count} items` : ""}</option>)}
-      </select>
-    </label>
+      <Dropdown
+        look="filled"
+        size="lg"
+        aria-label="Catalog"
+        value={value}
+        onChange={onChange}
+        placeholder={catalogs === null ? "Loading catalogs…" : "Choose a catalog…"}
+        empty="Loading catalogs…"
+        options={(catalogs ?? []).map((c) => ({ value: c.id, label: c.name, hint: c.product_count != null ? `${c.product_count} items` : undefined }))}
+      />
+    </div>
   )
 }
 

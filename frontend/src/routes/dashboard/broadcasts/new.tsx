@@ -39,13 +39,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { Dropdown } from "@/components/ui/dropdown";
 
 export const Route = createFileRoute("/dashboard/broadcasts/new")({
   // ?contacts=1,2,3 comes from selecting people on the Contacts page.
@@ -134,8 +128,6 @@ const phoneOf = (c: Contact) => `+${[c.phone?.country_code, c.phone?.number].fil
 
 const titleCase = (s: string) => `${s[0]?.toUpperCase() ?? ""}${s.slice(1).toLowerCase()}`;
 
-const DROPDOWN = "max-h-72 w-(--radix-select-trigger-width) rounded-xl p-1";
-const DROPDOWN_ROW = "rounded-lg py-2 pl-2.5 *:[span]:last:min-w-0 *:[span]:last:flex-1 *:[span]:last:justify-between";
 
 type RowProps = { Icon: LucideIcon; title: string; sub?: string };
 
@@ -237,22 +229,16 @@ function VariableInput({
     <div className="grid gap-1.5">
       <Label className="font-mono text-xs">{label}</Label>
       <div className="flex gap-2">
-        <Select
+        <Dropdown
+          aria-label={`Value for ${label}`}
           value={isReference ? value : CUSTOM}
-          onValueChange={(next) => onChange(next === CUSTOM ? "" : next)}
-        >
-          <SelectTrigger className="w-52">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value={CUSTOM}>Same text for everyone</SelectItem>
-            {fields.map((field) => (
-              <SelectItem key={field} value={`contact.${field}`}>
-                {CONTACT_FIELD_LABELS[field] ?? field}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+          onChange={(next) => onChange(next === CUSTOM ? "" : next)}
+          options={[
+            { value: CUSTOM, label: "Same text for everyone" },
+            ...fields.map((field) => ({ value: `contact.${field}`, label: CONTACT_FIELD_LABELS[field] ?? field })),
+          ]}
+          className="w-52 flex-none"
+        />
         {isReference ? (
           <div className="flex flex-1 items-center text-sm text-muted-foreground">
             Filled in per recipient.
@@ -831,21 +817,20 @@ function NewBroadcastPage() {
         <div className="grid gap-2">
           <Label htmlFor="broadcast-template">Template</Label>
           {templates.length ? (
-            <Select value={templateId} onValueChange={pickTemplate}>
-              <SelectTrigger id="broadcast-template" className="w-full sm:max-w-md">
-                <SelectValue placeholder="Choose a template" />
-              </SelectTrigger>
-              <SelectContent position="popper" className={DROPDOWN}>
-                {templates.map((t) => (
-                  <SelectItem key={t.id} value={String(t.id)} disabled={!t.sendable} className={DROPDOWN_ROW}>
-                    <span className="truncate font-medium">{t.name}</span>
-                    <span className="flex-none text-xs text-muted-foreground">
-                      {t.sendable ? `${titleCase(t.category)} · ${t.language}` : "Can't be sent"}
-                    </span>
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <Dropdown
+              id="broadcast-template"
+              value={templateId}
+              onChange={pickTemplate}
+              placeholder="Choose a template"
+              options={templates.map((t) => ({
+                value: String(t.id),
+                label: t.name,
+                hint: t.sendable ? `${titleCase(t.category)} · ${t.language}` : "Can't be sent",
+                disabled: !t.sendable,
+              }))}
+              className="sm:max-w-md"
+              menuClassName="max-h-80"
+            />
           ) : !templatesLoaded ? (
             <p className="m-0 text-sm text-muted-foreground">Loading templates…</p>
           ) : loadError ? null : (
@@ -1052,16 +1037,15 @@ function NewBroadcastPage() {
             <div className={`${card} grid gap-2 p-4`}>
               <Label>Send on</Label>
               <div className="flex flex-wrap gap-2">
-                <Select value={scheduleDay} onValueChange={pickDay}>
-                  <SelectTrigger aria-label="Day to send" className="w-full sm:w-52">
-                    <SelectValue placeholder="Choose a day" />
-                  </SelectTrigger>
-                  <SelectContent position="popper" className={DROPDOWN}>
-                    {dayOptions(new Date(), scheduleLimit).map((d) => (
-                      <SelectItem key={d.value} value={d.value} className={DROPDOWN_ROW}>{d.label}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <Dropdown
+                  aria-label="Day to send"
+                  value={scheduleDay}
+                  onChange={pickDay}
+                  placeholder="Choose a day"
+                  options={dayOptions(new Date(), scheduleLimit)}
+                  className="sm:w-52"
+                  menuClassName="max-h-72"
+                />
                 <ClockTimePicker value={scheduleTime} onChange={setScheduleTime} />
               </div>
               <p className={`m-0 ${hintCls}`}>

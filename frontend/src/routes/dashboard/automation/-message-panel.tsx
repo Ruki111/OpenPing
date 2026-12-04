@@ -3,6 +3,7 @@
 // one the WhatsApp Cloud API documents for that message type.
 import { useEffect, useRef, useState } from "react"
 
+import { Dropdown } from "@/components/ui/dropdown"
 import { LocationPaste } from "@/components/location-paste"
 import { API } from "@/lib/api"
 import { formatError } from "@/lib/api-error"
@@ -635,12 +636,18 @@ function ContactEditor({ n, card, onChange, onRemove }: { n: number; card: Conta
               <span className={label}>Phone {card.phones.length > 1 ? i + 1 : ""}</span>
               <input type="tel" value={p.phone} maxLength={32} onChange={(e) => setPhone(i, { phone: e.target.value })} placeholder="+91 98200 00000" className={field} />
             </label>
-            <label className="flex flex-col gap-[5px]">
+            <div className="flex flex-col gap-[5px]">
               <span className={label}>Type</span>
-              <select value={p.type} onChange={(e) => setPhone(i, { type: e.target.value })} className={`${field} cursor-pointer px-2`}>
-                {PHONE_TYPES.map(([v, t]) => <option key={v} value={v}>{t}</option>)}
-              </select>
-            </label>
+              <Dropdown
+                look="filled"
+                size="lg"
+                aria-label={`Phone ${i + 1} type`}
+                value={p.type}
+                onChange={(type) => setPhone(i, { type })}
+                options={PHONE_TYPES.map(([value, text]) => ({ value, label: text }))}
+                className="px-2.5"
+              />
+            </div>
           </div>
           <div className="flex items-center gap-2">
             <button

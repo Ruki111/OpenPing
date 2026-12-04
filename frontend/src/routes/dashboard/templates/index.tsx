@@ -8,6 +8,7 @@ import { TEMPLATES_CHANGED } from "@/lib/inbox-live";
 import { Arrow, Pager, PageHeader, PlusDisc, Skeleton, SkeletonRows, card, confirmAction, outlineBtn, primaryBtn, usePage } from "@/components/op";
 import { allTemplates } from "@/lib/all-templates";
 import { TemplatePreview } from "@/components/template-preview";
+import { Dropdown } from "@/components/ui/dropdown";
 
 import { SEND_ICON, StatusChip, TemplateTile, metaLine } from "./-template-parts";
 import { TemplateSheet } from "./-template-sheet";
@@ -275,14 +276,19 @@ function TemplatesPage() {
                 );
               })}
             <span className="flex-1" />
-            <label className="flex items-center gap-1.5 text-xs text-[var(--op-muted)]">
-              Sort by
-              <select value={sort} onChange={(e) => setSort(e.target.value as Sort)} className="min-h-7 cursor-pointer rounded-full border-0 bg-[var(--op-field)] px-2 text-xs font-medium text-[var(--op-ink)]">
-                {SORTS.map(([id, label]) => (
-                  <option key={id} value={id}>{label}</option>
-                ))}
-              </select>
-            </label>
+            <div className="flex items-center gap-1.5 text-xs text-[var(--op-muted)]">
+              <span aria-hidden>Sort by</span>
+              <Dropdown<Sort>
+                look="pill"
+                size="sm"
+                aria-label="Sort by"
+                value={sort}
+                onChange={setSort}
+                options={SORTS.map(([id, label]) => ({ value: id, label }))}
+                className="w-auto"
+                menuClassName="min-w-44"
+              />
+            </div>
           </div>
 
           <div className="overflow-x-auto">

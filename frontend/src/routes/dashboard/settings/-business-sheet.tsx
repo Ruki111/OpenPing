@@ -3,6 +3,7 @@ import { useState } from "react"
 import { toast } from "sonner"
 
 import { confirmAction } from "@/components/op"
+import { Dropdown } from "@/components/ui/dropdown"
 import { API } from "@/lib/api"
 import { formatError } from "@/lib/api-error"
 import type { MeUser } from "@/lib/auth"
@@ -67,7 +68,7 @@ export function BusinessSheet({ user, onClose }: { user: MeUser; onClose: () => 
   const [draft, setDraft] = useState(base)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState("")
-  const set = (key: keyof typeof start) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setDraft((d) => ({ ...d, [key]: e.target.value.slice(0, key === "website" ? 200 : 120) }))
+  const set = (key: keyof typeof start) => (e: React.ChangeEvent<HTMLInputElement>) => setDraft((d) => ({ ...d, [key]: e.target.value.slice(0, key === "website" ? 200 : 120) }))
 
   const dirty = (Object.keys(base) as (keyof typeof base)[]).some((k) => draft[k].trim() !== base[k])
   const saveable = dirty || !!detected
@@ -153,12 +154,16 @@ export function BusinessSheet({ user, onClose }: { user: MeUser; onClose: () => 
           </datalist>
         </Field>
         <Field label="Time zone" span2 hint={detected && draft.zone === detected ? "Detected from your browser. Save to keep it." : "Used for scheduled campaigns and reports."}>
-          <select value={draft.zone} onChange={set("zone")} className={field}>
-            {draft.zone === "" && <option value="">Choose a time zone</option>}
-            {zoneList(base.zone).map((zone) => (
-              <option key={zone} value={zone}>{zoneLabel(zone)}</option>
-            ))}
-          </select>
+          <Dropdown
+            look="filled"
+            size="lg"
+            aria-label="Time zone"
+            value={draft.zone}
+            onChange={(zone) => setDraft((d) => ({ ...d, zone }))}
+            placeholder="Choose a time zone"
+            options={zoneList(base.zone).map((zone) => ({ value: zone, label: zoneLabel(zone) }))}
+            className="min-h-11 text-sm"
+          />
         </Field>
       </FormCard>
       {error && <p role="alert" className="m-0 rounded-2xl bg-[var(--op-bad-bg)] px-4 py-3 text-[13px] text-[var(--op-bad)]">{error}</p>}

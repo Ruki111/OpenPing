@@ -3,7 +3,7 @@ import { GalleryHorizontal, KeyRound, LayoutGrid, MessageSquareText, Package, Ph
 
 import { BackHeader, BackIcon, backBtn, card } from "@/components/op";
 import { Button } from "@/components/ui/button";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Dropdown } from "@/components/ui/dropdown";
 import { usePreviewWidth } from "@/lib/use-preview-width";
 import { TemplatePreview } from "@/components/template-preview";
 import type { PreviewValues, TemplateComponents } from "@/lib/template-preview";
@@ -161,19 +161,13 @@ export function TemplateForm({ title, subtitle, badge, submitLabel, saving, erro
 
             <div className="flex flex-col gap-1.5">
               <label htmlFor="template-category" className={labelCls}>Category</label>
-              <Select value={s.category} onValueChange={(next) => pickCategory(next as TemplateCategory)}>
-                <SelectTrigger id="template-category" className="w-full sm:max-w-md">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent position="popper" className="w-(--radix-select-trigger-width) rounded-xl p-1">
-                  {CATEGORIES.map((c) => (
-                    <SelectItem key={c.id} value={c.id} disabled={!canPickCategory(c.id)} className="rounded-lg py-2 pl-2.5">
-                      {c.label}
-                      {canPickCategory(c.id) ? null : <span className="text-xs text-muted-foreground">Not for {kind?.label}</span>}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <Dropdown
+                id="template-category"
+                value={s.category}
+                onChange={(next) => pickCategory(next as TemplateCategory)}
+                options={CATEGORIES.map((c) => ({ value: c.id, label: c.label, disabled: !canPickCategory(c.id), hint: canPickCategory(c.id) ? undefined : `Not for ${kind?.label}` }))}
+                className="sm:max-w-md"
+              />
               <span className={hintCls}>{CATEGORIES.find((c) => c.id === s.category)?.hint}</span>
             </div>
 
@@ -200,23 +194,33 @@ export function TemplateForm({ title, subtitle, badge, submitLabel, saving, erro
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 {!isAuth && (
-                  <label className="flex flex-col gap-1.5">
+                  <div className="flex flex-col gap-1.5">
                     <span className={labelCls}>Personal detail style</span>
-                    <select value={s.parameterFormat} onChange={(e) => s.setParameterFormat(e.target.value as ParameterFormat)} className={field}>
-                      <option value="POSITIONAL">Numbered: {"{{1}}"}</option>
-                      <option value="NAMED">Named: {"{{first_name}}"}</option>
-                    </select>
-                  </label>
+                    <Dropdown<ParameterFormat>
+                      aria-label="Personal detail style"
+                      value={s.parameterFormat}
+                      onChange={s.setParameterFormat}
+                      options={[
+                        { value: "POSITIONAL", label: <>Numbered: {"{{1}}"}</> },
+                        { value: "NAMED", label: <>Named: {"{{first_name}}"}</> },
+                      ]}
+                    />
+                  </div>
                 )}
                 {s.category === "UTILITY" && (
-                  <label className="flex flex-col gap-1.5">
+                  <div className="flex flex-col gap-1.5">
                     <span className={labelCls}>Sub-category <span className="font-normal text-[var(--op-muted)]">optional</span></span>
-                    <select value={s.subCategory || "NONE"} onChange={(e) => s.setSubCategory(e.target.value === "NONE" ? "" : e.target.value)} className={field}>
-                      <option value="NONE">None</option>
-                      <option value="ORDER_DETAILS">Order details</option>
-                      <option value="ORDER_STATUS">Order status</option>
-                    </select>
-                  </label>
+                    <Dropdown
+                      aria-label="Sub-category"
+                      value={s.subCategory || "NONE"}
+                      onChange={(next) => s.setSubCategory(next === "NONE" ? "" : next)}
+                      options={[
+                        { value: "NONE", label: "None" },
+                        { value: "ORDER_DETAILS", label: "Order details" },
+                        { value: "ORDER_STATUS", label: "Order status" },
+                      ]}
+                    />
+                  </div>
                 )}
                 <label className="flex flex-col gap-1.5">
                   <span className={labelCls}>Stop trying to deliver after <span className="font-normal text-[var(--op-muted)]">optional</span></span>

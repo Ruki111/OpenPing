@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { toast } from "sonner";
 
+import { Dropdown } from "@/components/ui/dropdown";
 import { API } from "@/lib/api";
 import { samplePreviews } from "@/lib/template-preview";
 import {
@@ -277,15 +278,16 @@ export function ButtonFields({ allowed }: { allowed: ButtonType[] }) {
             {button.type === "FLOW" && (
               <>
                 <input value={button.flow_id ?? ""} placeholder="Flow ID" aria-label="Flow ID" onChange={(e) => s.updateButton(index, { flow_id: e.target.value })} className={`${field} min-w-0 flex-[1_1_120px]`} />
-                <select
+                <Dropdown<"NAVIGATE" | "DATA_EXCHANGE">
                   aria-label="Flow action"
                   value={button.flow_action ?? "NAVIGATE"}
-                  onChange={(e) => s.updateButton(index, { flow_action: e.target.value as "NAVIGATE" | "DATA_EXCHANGE" })}
-                  className={`${field} min-w-0 flex-[1_1_140px]`}
-                >
-                  <option value="NAVIGATE">Navigate to screen</option>
-                  <option value="DATA_EXCHANGE">Data exchange</option>
-                </select>
+                  onChange={(flow_action) => s.updateButton(index, { flow_action })}
+                  options={[
+                    { value: "NAVIGATE", label: "Navigate to screen" },
+                    { value: "DATA_EXCHANGE", label: "Data exchange" },
+                  ]}
+                  className="w-auto min-w-0 flex-[1_1_140px]"
+                />
                 {(button.flow_action ?? "NAVIGATE") === "NAVIGATE" && (
                   <input value={button.navigate_screen ?? ""} placeholder="First screen ID" aria-label="First screen ID" onChange={(e) => s.updateButton(index, { navigate_screen: e.target.value })} className={`${field} min-w-0 flex-[1_1_120px]`} />
                 )}
@@ -456,16 +458,18 @@ export function CarouselFields() {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className={labelCls}>Cards ({s.cards.length}/10)</span>
         <div className="flex items-center gap-2">
-          <select
+          <Dropdown<CardHeaderFormat>
             aria-label="Card type"
             value={cardFormat}
-            onChange={(e) => s.cards.forEach((_, index) => s.updateCard(index, { headerFormat: e.target.value as CardHeaderFormat }))}
-            className={`${field} w-auto!`}
-          >
-            <option value="IMAGE">Image cards</option>
-            <option value="VIDEO">Video cards</option>
-            <option value="PRODUCT">Product cards</option>
-          </select>
+            onChange={(headerFormat) => s.cards.forEach((_, index) => s.updateCard(index, { headerFormat }))}
+            options={[
+              { value: "IMAGE", label: "Image cards" },
+              { value: "VIDEO", label: "Video cards" },
+              { value: "PRODUCT", label: "Product cards" },
+            ]}
+            className="w-auto"
+            menuClassName="min-w-40"
+          />
           <button type="button" disabled={s.cards.length >= 10} onClick={s.addCard} className={smallChip}>+ Add card</button>
         </div>
       </div>
