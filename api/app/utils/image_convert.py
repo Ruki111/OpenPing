@@ -55,7 +55,9 @@ def _has_alpha(image: Image.Image) -> bool:
 def _flatten(image: Image.Image) -> Image.Image:
     """8-bit RGB, with any transparency on white."""
     if image.mode.startswith("I") or image.mode == "F":
-        # 16/32-bit greyscale: scale to 8 bits instead of clipping to white.
+        # 16/32-bit greyscale: scale to 8 bits instead of clipping to white. Through float first:
+        # Pillow can't read the range of a big-endian 16-bit image (I;16B, from some TIFFs).
+        image = image.convert("F")
         low, high = image.getextrema()
         span = (high - low) or 1
         image = image.point(lambda v: (v - low) * 255 / span).convert("L")
@@ -146,7 +148,9 @@ def _square(frame: Image.Image) -> Image.Image:
         scale = STICKER / max(frame.size)
         frame = frame.resize((max(1, round(frame.width * scale)), max(1, round(frame.height * scale))), Image.Resampling.LANCZOS)
     canvas = Image.new("RGBA", (STICKER, STICKER), (0, 0, 0, 0))
-    canvas.paste(frame, ((STICKER - frame.width) // 2, (STICKER - frame.height) // 2), frame)
+    # No mask: the canvas is empty, so the frame's pixels (and their transparency) are copied as they are.
+    # A mask would blend semi-transparent edges with the empty canvas and fade them.
+    canvas.paste(frame, ((STICKER - frame.width) // 2, (STICKER - frame.height) // 2))
     return canvas
 
 
@@ -154,10 +158,14 @@ def _frames(image: Image.Image) -> tuple[list[Image.Image], list[int]]:
     count = getattr(image, "n_frames", 1)
     step = max(1, -(-count // MAX_FRAMES))  # a long animation keeps every step-th frame, each shown longer
     frames, durations = [], []
-    for index in range(0, count, step):
+    for index in range(count):
         image.seek(index)
-        frames.append(_square(image))
-        durations.append(max(20, int(image.info.get("duration") or 100)) * step)
+        duration = max(20, int(image.info.get("duration") or 100))
+        if index % step:
+            durations[-1] += duration  # a skipped frame's time goes to the kept frame before it
+        else:
+            frames.append(_square(image))
+            durations.append(duration)
     return frames, durations
 
 

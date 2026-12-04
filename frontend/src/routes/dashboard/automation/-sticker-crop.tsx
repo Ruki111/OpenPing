@@ -8,15 +8,25 @@ const OUT = 512 // WhatsApp's sticker size
 
 /** True for files the editor shouldn't touch: animations (kept animated by the API). */
 export async function isAnimated(file: File): Promise<boolean> {
-  const head = new Uint8Array(await file.slice(0, 65536).arrayBuffer())
+  const head = new Uint8Array(await file.slice(0, 64).arrayBuffer())
   const all = new TextDecoder("latin1").decode(head)
   const text = (from: number, to: number) => all.slice(from, to)
   if (text(0, 3) === "GIF") return true
   if (text(0, 4) === "RIFF" && text(8, 12) === "WEBP") return text(12, 16) === "VP8X" && (head[20] & 0x02) !== 0
-  if (head[0] === 0x89 && text(1, 4) === "PNG") {
-    // An animated PNG has an acTL chunk before its first IDAT.
-    const actl = all.indexOf("acTL")
-    return actl !== -1 && (all.indexOf("IDAT") === -1 || actl < all.indexOf("IDAT"))
+  if (head[0] === 0x89 && text(1, 4) === "PNG") return isAnimatedPng(file)
+  return false
+}
+
+/** An animated PNG has an acTL chunk before its first IDAT. Walks the chunks (length, type, data,
+ *  CRC) rather than searching the bytes, so text inside a chunk can't be mistaken for one. */
+async function isAnimatedPng(file: File): Promise<boolean> {
+  let at = 8 // after the signature
+  while (at + 8 <= file.size) {
+    const header = new DataView(await file.slice(at, at + 8).arrayBuffer())
+    const type = String.fromCharCode(header.getUint8(4), header.getUint8(5), header.getUint8(6), header.getUint8(7))
+    if (type === "acTL") return true
+    if (type === "IDAT" || type === "IEND") return false
+    at += 12 + header.getUint32(0) // length + type + data + CRC
   }
   return false
 }
@@ -33,6 +43,14 @@ export function StickerCrop({ file, onDone, onCancel }: {
   const [view, setView] = useState<View>({ zoom: 1, x: 0, y: 0 })
   const canvas = useRef<HTMLCanvasElement>(null)
   const drag = useRef<{ x: number; y: number; view: View } | null>(null)
+  // False once the editor closes, so a PNG still being made doesn't upload after Cancel.
+  const active = useRef(true)
+  useEffect(() => {
+    active.current = true
+    return () => {
+      active.current = false
+    }
+  }, [])
 
   useEffect(() => {
     const url = URL.createObjectURL(file)
@@ -94,11 +112,17 @@ export function StickerCrop({ file, onDone, onCancel }: {
     if (d) setView({ ...d.view, x: d.view.x + e.clientX - d.x, y: d.view.y + e.clientY - d.y })
   }
 
+  const cancel = () => {
+    active.current = false
+    onCancel()
+  }
+
   const finish = () => {
     const out = document.createElement("canvas")
     out.width = out.height = OUT
     draw(out, OUT)
     out.toBlob((blob) => {
+      if (!active.current) return
       if (!blob) return onDone(null)
       const stem = file.name.replace(/\.[^.]+$/, "") || "sticker"
       onDone(new File([blob], `${stem}.png`, { type: "image/png" }))
@@ -144,7 +168,7 @@ export function StickerCrop({ file, onDone, onCancel }: {
         <button type="button" onClick={() => setView({ zoom: fill, x: 0, y: 0 })} className={`${preset} bg-[var(--op-chip)] text-[var(--op-ink-2)]`}>Fill the square</button>
       </div>
       <div className="flex w-full gap-2">
-        <button type="button" onClick={onCancel} className={`${preset} flex-1 bg-[var(--op-card)] py-2 text-[var(--op-ink)] shadow-[inset_0_0_0_1px_var(--op-line)]`}>Cancel</button>
+        <button type="button" onClick={cancel} className={`${preset} flex-1 bg-[var(--op-card)] py-2 text-[var(--op-ink)] shadow-[inset_0_0_0_1px_var(--op-line)]`}>Cancel</button>
         <button type="button" disabled={!image} onClick={finish} className={`${preset} flex-1 bg-[#E2560F] py-2 text-white disabled:opacity-50`}>Use this sticker</button>
       </div>
     </div>

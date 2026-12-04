@@ -57,6 +57,8 @@ def main() -> None:
         check(folder, "print.jpg", encode(photo.convert("CMYK"), "JPEG"), "image/jpeg")
         check(folder, "grey.jpg", encode(photo.convert("L"), "JPEG"), "image/jpeg")
         check(folder, "deep.png", encode(photo.convert("I;16"), "PNG"), "image/jpeg")
+        big_endian = Image.frombytes("I;16B", (64, 64), bytes(range(256)) * 32)
+        check(folder, "deep.tiff", encode(big_endian, "TIFF"), "image/jpeg")
         check(folder, "palette.png", encode(photo.convert("P"), "PNG"), "image/jpeg")
         # An opaque RGBA PNG has nothing to keep transparent but is still valid as is.
         check(folder, "opaque.png", encode(photo.convert("RGBA"), "PNG"), "image/png", same=True)
@@ -105,9 +107,21 @@ def stickers(folder: Path, photo: Image.Image) -> None:
     sticker(folder, "phone.heic", encode(photo, "HEIF"), animated=False)
     noise = Image.frombytes("RGB", (512, 512), os.urandom(512 * 512 * 3))
     sticker(folder, "noisy.png", encode(noise, "PNG"), animated=False)
+    # A soft edge keeps its colour and transparency (a masked paste would fade it).
+    edge = Image.new("RGBA", (512, 512), (255, 0, 0, 128))
+    kept, *_ = to_whatsapp_sticker(write(folder, "edge.png", encode(edge, "PNG")), "edge.png")
+    with Image.open(kept) as out:
+        r, g, b, a = out.convert("RGBA").getpixel((256, 256))
+    assert r > 230 and 110 < a < 146, (r, g, b, a)
     # Animations stay animated, even long ones.
     frames = [Image.new("RGB", (300, 200), (i * 8 % 256, 90, 160)).convert("P") for i in range(40)]
     sticker(folder, "wave.gif", encode(frames[0], "GIF", save_all=True, append_images=frames[1:], duration=50, loop=0), animated=True)
+    # A long animation keeps its length when frames are dropped.
+    many = [Image.new("RGB", (64, 64), (i, 0, 0)) for i in range(200)]
+    source = Image.open(io.BytesIO(encode(many[0], "GIF", save_all=True, append_images=many[1:], duration=50)))
+    from app.utils.image_convert import _frames
+    kept_frames, durations = _frames(source)
+    assert len(kept_frames) <= 120 and abs(sum(durations) - 200 * 50) <= 200 * 10, (len(kept_frames), sum(durations))
     long = [Image.frombytes("RGB", (256, 256), os.urandom(256 * 256 * 3)) for _ in range(150)]
     sticker(folder, "long.gif", encode(long[0], "GIF", save_all=True, append_images=long[1:], duration=40), animated=True)
     try:
