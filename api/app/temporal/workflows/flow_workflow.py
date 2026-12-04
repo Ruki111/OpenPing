@@ -8,8 +8,8 @@ from temporalio.exceptions import ActivityError
 
 with workflow.unsafe.imports_passed_through():
     from app.utils.flow_messages import classify_reply, saved_answer
-    from app.utils.node_catalog import NODE_CATALOG, WAIT_TIMEOUTS
-    from app.temporal.activities.flow_waits import RegisterWaitInput, clear_wait, register_wait
+    from app.utils.node_catalog import NODE_CATALOG, WAIT_TIMEOUTS, Pause
+    from app.temporal.activities.flow_waits import LastInboundInput, RegisterWaitInput, clear_wait, last_inbound, register_wait
     from app.temporal.activities.one_time_code import one_time_code
     from app.temporal.activities.send_session_message import (
         SendSessionMessageInput,
@@ -94,6 +94,8 @@ class FlowWorkflow:
         node = next(n for n in nodes.values() if NODE_CATALOG[n["type"]].kind == "trigger")
         for _ in range(MAX_STEPS):
             port = await self._run_node(node, data)
+            if port == "out" and (pause := node["properties"].get("pause")):
+                await self._pause(Pause.model_validate(pause).seconds(), data)
             target = next_node.get((node["id"], port)) if port else None
             if target is None:
                 return
@@ -108,7 +110,8 @@ class FlowWorkflow:
                 KeywordTriggerInput(
                     message_from_potential_contact_or_contact=data.message,
                     source=data.source,
-                    **props,
+                    # The pause is the run's to take (run), not the keyword match's.
+                    **{k: v for k, v in props.items() if k != "pause"},
                 ),
                 **ACTIVITY_OPTIONS,
             )
@@ -118,6 +121,22 @@ class FlowWorkflow:
         if NODE_CATALOG[node["type"]].window == "session":
             return await self._send_session_message(node, data)
         raise ValueError(f"no runner for node type {node['type']!r}")
+
+    async def _pause(self, seconds: int, data: FlowWorkflowInput) -> None:
+        """A step's "After a pause". Messages the contact sends meanwhile go to the inbox, not this
+        run, but they keep the 24-hour window open: read when they last wrote before going on."""
+        await workflow.sleep(timedelta(seconds=seconds))
+        try:
+            latest = await workflow.execute_activity(
+                last_inbound, LastInboundInput(data.phone_number_id, data.contact_phone), **ACTIVITY_OPTIONS)
+        except ActivityError as error:
+            # The window as last known: a session step may then take its closed-window path.
+            workflow.logger.warning("Could not read the contact's last message: %s", error.cause or error)
+            return
+        if latest:
+            at = datetime.fromisoformat(latest)
+            if self._last_inbound is None or at > self._last_inbound:
+                self._last_inbound = at
 
     def _window_open(self, data: FlowWorkflowInput) -> bool:
         if self._last_inbound is None:

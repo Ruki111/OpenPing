@@ -121,6 +121,8 @@ export function freshProps(t: Template, prev: TemplateProps, waits: boolean): Te
     save_as: "",
   }
   next.wait_for_reply = waits && (type === "CALL_PERMISSION_REQUEST" || [...next.buttons, ...(cards[0]?.buttons ?? [])].some((b) => b.type === "quick_reply"))
+  // One way on: a step that now waits for a reply has no pause.
+  next.pause = next.wait_for_reply ? null : (prev.pause ?? null)
   if (type === "AUTHENTICATION") next.save_as = prev.save_as || "otp"
   return next
 }

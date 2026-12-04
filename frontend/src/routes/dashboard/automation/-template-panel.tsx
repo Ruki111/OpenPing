@@ -24,7 +24,7 @@ import {
   type TemplateValue,
 } from "./-flow"
 import { Heading, label } from "./-inspector"
-import { CatalogSelect, Items, Note, ProductPicker, Reply, Section, Text } from "./-interactive-panel"
+import { CatalogSelect, Items, NextStep, Note, ProductPicker, Reply, Section, Text } from "./-interactive-panel"
 import { MediaFields, Segmented, field, hint, required } from "./-message-panel"
 import { TEMPLATE_STEPS, findTemplate, fitsFallback, freshProps, templateFormat, unsupportedReason } from "./-template-steps"
 
@@ -71,7 +71,7 @@ export function TemplatePanel({ node, entry, templates, media, onMedia, problem,
 
       {t && callPermission && <Note>Turn on WhatsApp calling for this number before using this step. WhatsApp lets the customer allow or decline calls from you.</Note>}
 
-      {t && (callPermission || quick.length > 0) && (
+      {t && (callPermission || quick.length > 0) ? (
         <Reply
           type={node.type}
           props={p}
@@ -83,6 +83,8 @@ export function TemplatePanel({ node, entry, templates, media, onMedia, problem,
           }
           saves={callPermission ? "Allowed or Declined." : "the button they tapped."}
         />
+      ) : (
+        <NextStep props={p} set={set} />
       )}
 
       <div className={`${hint} px-0.5`}>

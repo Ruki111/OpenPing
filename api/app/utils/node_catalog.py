@@ -33,7 +33,41 @@ TEXT_MAX = 4096
 CAPTION_MAX = 1024
 
 
-class KeywordTriggerProperties(BaseModel):
+PauseUnit = Literal["minutes", "hours", "days"]
+PAUSE_UNITS: dict[str, int] = {"minutes": 60, "hours": 60 * 60, "days": 24 * 60 * 60}
+# The longest pause a step can take before the next one, in seconds.
+PAUSE_MAX = 30 * 24 * 60 * 60
+
+
+class Pause(BaseModel):
+    amount: int = Field(default=1, ge=0, le=PAUSE_MAX // 60)
+    unit: PauseUnit = "hours"
+
+    def seconds(self) -> int:
+        return self.amount * PAUSE_UNITS[self.unit]
+
+
+class NextStep(BaseModel):
+    """When the run goes on to the next step: right away, after a pause, or (steps that wait,
+    see WaitingProperties) when the contact replies. Only one of them: a step that waits for a
+    reply has no pause."""
+
+    pause: Pause | None = None
+
+    @model_validator(mode="after")
+    def _one_way_on(self):
+        ports = getattr(self, "ports", None)
+        if self.pause is not None and ports is not None and "out" not in ports():
+            self.pause = None
+        return self
+
+    def pause_problems(self) -> list[str]:
+        if self.pause is None or 60 <= self.pause.seconds() <= PAUSE_MAX:
+            return []
+        return ["a pause is between 1 minute and 30 days"]
+
+
+class KeywordTriggerProperties(NextStep):
     keywords: list[str] = []
     match_mode: MatchMode = "contains"
     whole_words: bool = True
@@ -47,7 +81,7 @@ class KeywordTriggerProperties(BaseModel):
             out.append("add at least one keyword")
         if not self.look_in:
             out.append("pick at least one place to look for keywords")
-        return out
+        return out + self.pause_problems()
 
 
 def _unknown_variables(text: str) -> list[str]:
@@ -68,7 +102,7 @@ def saved_names_used(value) -> set[str]:
     return set().union(*(saved_names_used(v) for v in value))
 
 
-class SessionMessageProperties(BaseModel):
+class SessionMessageProperties(NextStep):
     """Settings every free-form (session) message shares. WhatsApp only delivers these within 24
     hours of the contact's last message; outside it only templates can be sent."""
 
@@ -79,7 +113,7 @@ class SessionMessageProperties(BaseModel):
     fallback_template: "SendTemplateMessageProperties" = Field(default_factory=lambda: SendTemplateMessageProperties())
 
     def problems(self) -> list[str]:
-        out = self.content_problems()
+        out = self.content_problems() + self.pause_problems()
         if self.if_window_closed == "template":
             out += [f"fallback template: {p}" for p in self.fallback_template.problems()]
         return out
@@ -659,7 +693,7 @@ class TemplateCard(BaseModel):
         return out + _values_problems(self.body) + [p for b in self.buttons for p in b.problems()]
 
 
-class SendTemplateMessageProperties(BaseModel):
+class SendTemplateMessageProperties(NextStep):
     """An approved template and the values it's sent with. The builder lists the values the template
     takes when it's picked; the template's own type decides how they're sent (messages.py)."""
 
@@ -724,7 +758,7 @@ class SendTemplateMessageProperties(BaseModel):
         out += [p for b in self.buttons for p in b.problems()]
         many = len(self.cards) > 1
         out += [f"card {i}: {p}" if many else p for i, c in enumerate(self.cards, 1) for p in c.problems()]
-        out += self.product_problems() + self.offer_problems()
+        out += self.product_problems() + self.offer_problems() + self.pause_problems()
         if self.wait_for_reply and self.save_as and not SAVE_AS.fullmatch(self.save_as):
             out.append("an answer's name starts with a lower-case letter and has only lower-case letters, digits and _")
         return list(dict.fromkeys(out))

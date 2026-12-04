@@ -11,7 +11,7 @@ from app.repositories.broadcasts import BroadcastRepository
 from app.temporal.broadcasts import start_broadcast
 from app.core.db import engine
 from app.temporal.activities.broadcast import ACTIVITIES as BROADCAST_ACTIVITIES
-from app.temporal.activities.flow_waits import clear_wait, register_wait
+from app.temporal.activities.flow_waits import clear_wait, last_inbound, register_wait
 from app.temporal.activities.one_time_code import one_time_code
 from app.temporal.activities.send_session_message import send_session_message
 from app.temporal.activities.send_template_message import send_template_message
@@ -63,7 +63,7 @@ async def main() -> None:
         await get_client(),
         task_queue=FLOW_TASK_QUEUE,
         workflows=[FlowWorkflow, BroadcastWorkflow],
-        activities=[send_template_message, send_session_message, keyword_trigger, register_wait, clear_wait, one_time_code,
+        activities=[send_template_message, send_session_message, keyword_trigger, register_wait, clear_wait, last_inbound, one_time_code,
                     *BROADCAST_ACTIVITIES],
     )
     stop = asyncio.Event()
