@@ -44,7 +44,7 @@ function ContactsPage() {
 
   return (
     <div className="flex flex-1 flex-col gap-4 px-6 pt-[26px] pb-6">
-      <PageHeader title="CRM" subtitle="Everyone who has said hello, in one place.">
+      <PageHeader title="Contacts" subtitle="Everyone who has said hello, in one place. The full CRM, with custom fields and filters, is in the Enterprise Edition.">
         <button type="button" className={primaryBtn} onClick={() => setPanel(panel === "add" ? null : "add")} aria-expanded={panel === "add"}>
           <PlusDisc />
           Add contact

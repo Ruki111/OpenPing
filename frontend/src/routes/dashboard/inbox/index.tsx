@@ -741,6 +741,6 @@ function StartConversation({ onOpen }: { onOpen: (contactId: string) => Promise<
       <Avatar name={x.name} size={30} />
       <span className="flex min-w-0 flex-col"><span className="truncate text-[13px] font-semibold">{x.name}</span><span className="text-[11px] text-[var(--op-muted)]">+{[x.phone?.country_code, x.phone?.number].filter(Boolean).join(" ")}</span></span>
     </button>)}
-    {found && !found.length && <p className="m-0 px-1 py-1 text-xs text-[var(--op-muted)]">No contacts match. Add them on the <Link to="/dashboard/contacts" className="font-semibold text-[#C2410C]">CRM</Link> page.</p>}
+    {found && !found.length && <p className="m-0 px-1 py-1 text-xs text-[var(--op-muted)]">No contacts match. Add them on the <Link to="/dashboard/contacts" className="font-semibold text-[#C2410C]">Contacts</Link> page.</p>}
   </div>;
 }

@@ -640,7 +640,7 @@ function NewBroadcastPage() {
             <ChosenRow
               Icon={UsersIcon}
               title={`${contactCount(pickedIds.length)} selected`}
-              sub="Chosen on your CRM page"
+              sub="Chosen on your Contacts page"
               action="Use a file instead"
               onAction={() => setAudience("upload")}
             />
