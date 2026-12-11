@@ -6,7 +6,7 @@ The checks keep their existing assertions, fixtures, and database safeguards.
 | Package | Coverage |
 | --- | --- |
 | `analytics/` | Campaign reports, ClickHouse schema, event deduplication, and outages |
-| `auth/` | Editing your profile and business details, the address you sign in with, changing your password, and the devices you're signed in on |
+| `auth/` | Editing your profile and business details, the address you sign in with, changing your password, the devices you're signed in on, and API tokens |
 | `broadcasts/` | Payloads, media, pacing, API behavior, the Temporal workflow, crash recovery, and duplicate sends |
 | `contacts/` | Sheet parsing, phone normalization, and shared contact uniqueness |
 | `discord/` | Bot startup, reconnects, a rejected token, shutdown, and `/ping` registration |
@@ -67,6 +67,9 @@ DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/openping_test
 
 DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/openping_tests_auth \
   uv run python -m tests.auth.test_sessions
+
+DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/openping_tests_auth \
+  uv run python -m tests.auth.test_api_tokens
 
 DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/openping_tests \
   uv run python -m tests.broadcasts.test_broadcasts_api

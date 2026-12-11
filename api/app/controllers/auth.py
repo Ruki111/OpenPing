@@ -3,12 +3,14 @@ from jwt import InvalidTokenError
 
 from app.schemas.auth import (
     ChangePasswordRequest,
+    CreateApiTokenRequest,
     LoginRequest,
     SignupRequest,
     UpdateBusinessRequest,
     UpdateProfileRequest,
 )
 from app.core.security import decode_access_token
+from app.services.api_tokens import ApiTokenService
 from app.services.auth import AuthService
 from app.services.sessions import SessionService
 from app.dependencies import current_user, current_user_id
@@ -74,6 +76,19 @@ async def revoke_session(request: Request, session_id: str, service: SessionServ
 
 async def revoke_other_sessions(request: Request, service: SessionService) -> dict:
     return {"signed_out": await service.revoke_others(current_user_id(request), request.state.session_id)}
+
+
+async def api_tokens(request: Request, service: ApiTokenService) -> dict:
+    return {"tokens": await service.list(current_user_id(request))}
+
+
+async def create_api_token(request: Request, body: CreateApiTokenRequest, service: ApiTokenService) -> dict:
+    return await service.create(current_user_id(request), body.name, body.expires_in_days)
+
+
+async def revoke_api_token(request: Request, token_id: str, service: ApiTokenService) -> dict:
+    await service.revoke(current_user_id(request), token_id)
+    return {"message": "Token revoked"}
 
 
 async def logout(request: Request, service: SessionService) -> None:

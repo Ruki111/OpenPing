@@ -5,11 +5,13 @@ from app.models.ids import Id
 from app.utils.cookies import clear_access_token_cookie, set_access_token_cookie
 from app.schemas.auth import (
     ChangePasswordRequest,
+    CreateApiTokenRequest,
     LoginRequest,
     SignupRequest,
     UpdateBusinessRequest,
     UpdateProfileRequest,
 )
+from app.services.api_tokens import ApiTokenService, get_api_token_service
 from app.services.auth import AuthService, get_auth_service
 from app.services.sessions import SessionService, get_session_service
 
@@ -85,3 +87,18 @@ async def revoke_other_sessions(request: Request, service: SessionService = Depe
 @router.delete("/sessions/{session_id}")
 async def revoke_session(session_id: Id, request: Request, service: SessionService = Depends(get_session_service)):
     return await controller.revoke_session(request, session_id, service)
+
+
+@router.get("/tokens")
+async def api_tokens(request: Request, service: ApiTokenService = Depends(get_api_token_service)):
+    return await controller.api_tokens(request, service)
+
+
+@router.post("/tokens", status_code=201)
+async def create_api_token(request: Request, body: CreateApiTokenRequest, service: ApiTokenService = Depends(get_api_token_service)):
+    return await controller.create_api_token(request, body, service)
+
+
+@router.delete("/tokens/{token_id}")
+async def revoke_api_token(token_id: Id, request: Request, service: ApiTokenService = Depends(get_api_token_service)):
+    return await controller.revoke_api_token(request, token_id, service)

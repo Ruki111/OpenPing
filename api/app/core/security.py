@@ -1,3 +1,5 @@
+import hashlib
+import secrets
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
@@ -24,6 +26,18 @@ def verify_password(password: str, hashed_password: str) -> bool:
         # Over the byte ceiling, or a stored hash bcrypt cannot parse. Either
         # way this is a failed login, not a server error.
         return False
+
+
+API_TOKEN_PREFIX = "op_pat_"
+
+
+def new_api_token() -> str:
+    return API_TOKEN_PREFIX + secrets.token_urlsafe(32)
+
+
+def hash_api_token(token: str) -> str:
+    # 256 random bits need no salt or slow hash; SHA-256 keeps the per-request lookup cheap.
+    return hashlib.sha256(token.encode()).hexdigest()
 
 
 def create_access_token(user_id: str, session_id: str) -> str:

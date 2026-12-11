@@ -148,3 +148,24 @@ class LoginRequest(SQLModel):
     email: str
     password: str
 
+
+
+class CreateApiTokenRequest(SQLModel):
+    name: str
+    # None never expires.
+    expires_in_days: Optional[int] = None
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def _name(cls, value) -> str:
+        value = " ".join(str(value or "").split())
+        if not value or len(value) > 100:
+            raise ValueError("Name the token in 1 to 100 characters")
+        return value
+
+    @field_validator("expires_in_days")
+    @classmethod
+    def _expiry(cls, value: Optional[int]) -> Optional[int]:
+        if value is not None and not 1 <= value <= 365:
+            raise ValueError("Pick between 1 and 365 days, or no expiry")
+        return value

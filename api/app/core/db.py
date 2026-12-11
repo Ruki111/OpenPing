@@ -222,6 +222,7 @@ _COLUMN_ADDITIONS = (
 def load_models() -> None:
     """Register every table with SQLModel.metadata. Needed before create_all, and in any process
     that inserts rows, so foreign keys to tables it never imports (users) resolve."""
+    from app.models import api_tokens as api_tokens_model  # noqa: F401
     from app.models import broadcasts as broadcasts_model  # noqa: F401
     from app.models import contacts as contacts_model  # noqa: F401
     from app.models import flows as flow_workflow_model  # noqa: F401

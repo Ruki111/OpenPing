@@ -29,7 +29,7 @@ const mono = "font-mono text-xs"
 const secretField = `${field} font-mono !text-[13px]`
 const isId = (value: string) => /^\d+$/.test(value.trim())
 
-function CopyRow({ label, where, value, shown = true, onToggle }: { label: string; where: string; value: string; shown?: boolean; onToggle?: () => void }) {
+export function CopyRow({ label, where, value, shown = true, onToggle }: { label: string; where: string; value: string; shown?: boolean; onToggle?: () => void }) {
   const copy = () => navigator.clipboard.writeText(value).then(() => toast.success(`Copied ${label.toLowerCase()}.`), () => toast.error("Couldn’t copy. Select it and copy by hand."))
   return (
     <div className="flex flex-col gap-1.5 border-b border-[var(--op-line-2)] py-2.5 last:border-b-0">
