@@ -175,6 +175,7 @@ const SHORTCUTS: { label: string; sub: string; words: string; to: string; hash?:
   { label: "Profile", sub: "Settings", words: "name email phone account edit", to: "/dashboard/settings", hash: "profile" },
   { label: "Password", sub: "Settings", words: "change security login", to: "/dashboard/settings", hash: "password" },
   { label: "Signed-in devices", sub: "Settings", words: "sessions log out logout security", to: "/dashboard/settings", hash: "devices" },
+  { label: "API tokens", sub: "Settings", words: "api sdk token key developer python typescript rust go golang php", to: "/dashboard/settings", hash: "tokens" },
   { label: "Business details", sub: "Settings", words: "company organisation organization website address time zone timezone", to: "/dashboard/settings", hash: "business" },
   { label: "WhatsApp connection", sub: "Settings", words: "number token meta waba connect", to: "/dashboard/settings", hash: "whatsapp" },
   { label: "New template", sub: "Templates", words: "create add", to: "/dashboard/templates/new" },

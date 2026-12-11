@@ -9,13 +9,14 @@ import { DevicesSheet, devicesText, type Device } from "./-devices-sheet"
 import { BusinessSheet, addressText, zoneLabel } from "./-business-sheet"
 import { PasswordSheet } from "./-password-sheet"
 import { ProfileSheet, phoneText } from "./-profile-sheet"
+import { ApiPanel, TokensSheet, type ApiToken } from "./-tokens-sheet"
 import { WhatsAppSheet, problemOf, type Connection } from "./-whatsapp-sheet"
 
 export const Route = createFileRoute("/dashboard/settings/")({ component: Settings })
 
 type Allowance = { known: boolean; unlimited: boolean; limit: number | null; used: number }
-const SHEETS = ["profile", "password", "devices", "business"]
-type Sheet = "profile" | "password" | "devices" | "business" | "whatsapp" | null
+const SHEETS = ["profile", "password", "devices", "business", "tokens"]
+type Sheet = "profile" | "password" | "devices" | "business" | "tokens" | "whatsapp" | null
 
 const joined = (iso?: string) => (iso ? new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "")
 
@@ -59,9 +60,21 @@ function Settings() {
       })
       .catch(() => setDevicesFailed(true))
 
+  const [tokens, setTokens] = useState<ApiToken[] | null>(null)
+  const [tokensFailed, setTokensFailed] = useState(false)
+  const loadTokens = () =>
+    fetch(`${API}/auth/tokens`, { credentials: "include" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        setTokensFailed(!d)
+        if (d) setTokens(d.tokens)
+      })
+      .catch(() => setTokensFailed(true))
+
   useEffect(() => {
     loadConnection()
     loadDevices()
+    loadTokens()
     fetch(`${API}/broadcasts/allowance`, { credentials: "include" }).then((r) => (r.ok ? r.json() : null)).then(setRoom).catch(() => {})
   }, [])
 
@@ -183,49 +196,50 @@ function Settings() {
           <PanelHead title="Business" sub="Keep it the same as on Meta, so verification goes smoothly.">
             <button type="button" onClick={() => setSheet("business")} className={ghostBtn}>Edit</button>
           </PanelHead>
-          <SettingRow icon={ICON.store} title="Business name" value={user.org_name || "Not added"} onClick={() => setSheet("business")} />
-          <SettingRow icon={ICON.globe} title="Website" value={user.org_website || "Not added"} onClick={() => setSheet("business")} />
-          <SettingRow icon={ICON.pin} title="Address" value={addressText(user.address) || "Not added"} onClick={() => setSheet("business")} />
-          <SettingRow icon={ICON.clock} title="Time zone" value={user.timezone ? zoneLabel(user.timezone) : "Not set"} onClick={() => setSheet("business")} />
+          <SettingRow icon={ICON.store} title="Business name" value={user.org_name || "Not added"} />
+          <SettingRow icon={ICON.globe} title="Website" value={user.org_website || "Not added"} />
+          <SettingRow icon={ICON.pin} title="Address" value={addressText(user.address) || "Not added"} />
+          <SettingRow icon={ICON.clock} title="Time zone" value={user.timezone ? zoneLabel(user.timezone) : "Not set"} />
         </Panel>
 
-        <div className="flex min-w-0 flex-[1_1_300px] flex-col gap-3.5">
-          <Panel label="Workspace">
-            <PanelHead title="Workspace" sub="What OpenPing sends and receives through." />
-            <SettingRow
-              stack
-              icon={ICON.wa}
-              title="WhatsApp account"
-              value={!conn ? (connFailed ? "Couldn’t check" : "Checking…") : conn.connected ? [conn.display_phone_number, conn.verified_name].filter(Boolean).join(" · ") || "Connected" : "Not connected"}
-              badge={problem && conn?.connected ? <Badge tone="warn">{expired ? "Token expired" : "Needs fixing"}</Badge> : undefined}
-              action={conn && !conn.connected ? "Connect" : undefined}
-              onClick={() => (conn?.connected ? setSheet("whatsapp") : navigate({ to: "/onboarding" }))}
-            />
-          </Panel>
+        <ApiPanel tokens={tokens} failed={tokensFailed} onOpen={() => setSheet("tokens")} />
+      </div>
 
-          <section aria-label="Account" className="flex min-w-0 flex-col rounded-[22px] bg-[var(--op-chip)] px-[22px] pt-5 pb-2">
-            <h2 className="m-0 pb-1.5 text-[17px] font-semibold tracking-[-0.01em]">Account</h2>
-            <button type="button" onClick={logout} className="flex cursor-pointer items-center gap-3 border-0 border-t border-[var(--op-line-4)] bg-transparent py-2.5 text-left font-[inherit]">
-              <span className="flex flex-1 flex-col gap-0.5">
-                <span className="text-sm font-semibold text-[#D70015]">Log out</span>
-                <span className="text-xs text-[var(--op-muted)]">Of this device only</span>
-              </span>
-            </button>
-            <div className="flex items-center gap-3 border-t border-[var(--op-line-4)] py-2.5">
-              <span className="flex flex-1 flex-col gap-0.5">
-                <span className="text-sm font-semibold text-[var(--op-ink-2)]">Export everything</span>
-                <span className="text-xs text-[var(--op-muted)]">Contacts, chats and campaigns as files</span>
-              </span>
-              <span className="rounded-md bg-[var(--op-card)] px-2 py-0.5 text-[11px] font-semibold text-[var(--op-ink-3)]">Soon</span>
-            </div>
-          </section>
-        </div>
+      <div className="flex flex-wrap items-stretch gap-3.5">
+        <Panel label="Workspace" className="flex-[1.7_1_520px]">
+          <PanelHead title="Workspace" sub="What OpenPing sends and receives through." />
+          <SettingRow
+            icon={ICON.wa}
+            title="WhatsApp account"
+            value={!conn ? (connFailed ? "Couldn’t check" : "Checking…") : conn.connected ? [conn.display_phone_number, conn.verified_name].filter(Boolean).join(" · ") || "Connected" : "Not connected"}
+            badge={problem && conn?.connected ? <Badge tone="warn">{expired ? "Token expired" : "Needs fixing"}</Badge> : undefined}
+            action={conn && !conn.connected ? "Connect" : undefined}
+            onClick={() => (conn?.connected ? setSheet("whatsapp") : navigate({ to: "/onboarding" }))}
+          />
+        </Panel>
+        <section aria-label="Account" className="flex min-w-0 flex-[1_1_300px] flex-col rounded-[22px] bg-[var(--op-chip)] px-[22px] pt-5 pb-2">
+          <h2 className="m-0 pb-1.5 text-[17px] font-semibold tracking-[-0.01em]">Account</h2>
+          <button type="button" onClick={logout} className="flex cursor-pointer items-center gap-3 border-0 border-t border-[var(--op-line-4)] bg-transparent py-2.5 text-left font-[inherit]">
+            <span className="flex flex-1 flex-col gap-0.5">
+              <span className="text-sm font-semibold text-[#D70015]">Log out</span>
+              <span className="text-xs text-[var(--op-muted)]">Of this device only</span>
+            </span>
+          </button>
+          <div className="flex items-center gap-3 border-t border-[var(--op-line-4)] py-2.5">
+            <span className="flex flex-1 flex-col gap-0.5">
+              <span className="text-sm font-semibold text-[var(--op-ink-2)]">Export everything</span>
+              <span className="text-xs text-[var(--op-muted)]">Contacts, chats and campaigns as files</span>
+            </span>
+            <span className="rounded-md bg-[var(--op-card)] px-2 py-0.5 text-[11px] font-semibold text-[var(--op-ink-3)]">Soon</span>
+          </div>
+        </section>
       </div>
 
       {sheet === "profile" && <ProfileSheet user={user} onClose={close} />}
       {sheet === "password" && <PasswordSheet onClose={close} onChanged={loadDevices} />}
       {sheet === "business" && <BusinessSheet user={user} onClose={close} />}
       {sheet === "devices" && devices && <DevicesSheet devices={devices} onChanged={loadDevices} onClose={close} />}
+      {sheet === "tokens" && tokens && <TokensSheet tokens={tokens} onChanged={loadTokens} onClose={close} />}
       {sheet === "whatsapp" && conn && <WhatsAppSheet conn={conn} onClose={close} onChanged={loadConnection} />}
     </div>
   )

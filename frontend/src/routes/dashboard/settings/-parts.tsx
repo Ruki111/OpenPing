@@ -67,6 +67,7 @@ export function Icon({ d, size = 16, width = 1.9 }: { d: string; size?: number; 
 }
 
 // One line of a card: icon tile, title, current value, optional badge or action word, chevron.
+// Without onClick it is a plain detail line, for cards whose one Edit button covers every line.
 export function SettingRow({ icon, neutral, stack, title, value, badge, action, onClick }: {
   icon: string
   neutral?: boolean
@@ -76,13 +77,13 @@ export function SettingRow({ icon, neutral, stack, title, value, badge, action, 
   value: string
   badge?: React.ReactNode
   action?: string
-  onClick: () => void
+  onClick?: () => void
 }) {
+  const Row = onClick ? "button" : "div"
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="flex min-h-[52px] w-full cursor-pointer items-center gap-3 border-0 border-t border-[var(--op-line-2)] bg-transparent py-2 text-left font-[inherit] text-[var(--op-ink)]"
+    <Row
+      {...(onClick && { type: "button" as const, onClick })}
+      className={`flex min-h-[52px] w-full items-center gap-3 border-0 border-t border-[var(--op-line-2)] bg-transparent py-2 text-left font-[inherit] text-[var(--op-ink)] ${onClick ? "cursor-pointer" : ""}`}
     >
       <span className={`flex size-[30px] flex-none items-center justify-center rounded-[10px] ${neutral ? "bg-[var(--op-chip)] text-[var(--op-ink-2)]" : "bg-[var(--op-peach-2)] text-[#C2410C]"}`}>
         <Icon d={icon} />
@@ -94,8 +95,8 @@ export function SettingRow({ icon, neutral, stack, title, value, badge, action, 
       </span>
       {badge}
       {action && <span className="flex-none text-[13px] font-semibold text-[#C2410C]">{action}</span>}
-      <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#AEAEB2" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="flex-none"><path d="m9 6 6 6-6 6" /></svg>
-    </button>
+      {onClick && <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#AEAEB2" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="flex-none"><path d="m9 6 6 6-6 6" /></svg>}
+    </Row>
   )
 }
 
