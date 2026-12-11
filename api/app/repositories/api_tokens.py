@@ -28,6 +28,11 @@ class ApiTokenRepository:
         query = select(ApiToken).where(ApiToken.user_id == user_id).order_by(ApiToken.created_at.desc())
         return list((await self.session.exec(query)).all())
 
+    async def delete_all(self, user_id: str) -> int:
+        result = await self.session.execute(delete(ApiToken).where(ApiToken.user_id == user_id))
+        await self.session.commit()
+        return result.rowcount
+
     async def delete(self, token_id: str, user_id: str) -> int:
         result = await self.session.execute(delete(ApiToken).where(ApiToken.id == token_id, ApiToken.user_id == user_id))
         await self.session.commit()

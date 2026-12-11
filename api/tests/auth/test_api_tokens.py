@@ -102,6 +102,14 @@ async def checks(transport, fail) -> None:
     if (await browser.delete(f"/auth/tokens/{uuid4()}")).status_code != 404 or (await browser.delete("/auth/tokens/x")).status_code != 422:
         fail("an unknown token should be 404, a malformed ID 422")
 
+    # A password change is how an owner throws out whoever got in, so it revokes every token too.
+    kept = (await browser.post("/auth/tokens", json={"name": "kept"})).json()["token"]
+    changed = await browser.post("/auth/change-password", json={"current_password": accounts.PASSWORD, "new_password": accounts.PASSWORD + "!"})
+    if changed.status_code != 200:
+        fail(f"changing the password: {changed.status_code} {changed.text[:200]}")
+    if (await bearer(transport, kept).get("/auth/me")).status_code != 401 or (await browser.get("/auth/tokens")).json()["tokens"]:
+        fail("changing the password should revoke every token")
+
 
 async def run() -> int:
     from app import main

@@ -195,7 +195,7 @@ export function TokensSheet({ tokens, onChanged, onClose }: { tokens: ApiToken[]
         <span className="text-xs font-semibold text-[var(--op-ink-2)]">Use it with any of our SDKs</span>
         <SdkChips />
         <span className="text-xs leading-[1.45] text-[var(--op-muted)]">
-          Or call the API yourself with the header <code className="rounded bg-[var(--op-chip)] px-1 font-mono">Authorization: Bearer op_pat_…</code>. A token can’t change your password, sessions or other tokens.
+          Or call the API yourself with the header <code className="rounded bg-[var(--op-chip)] px-1 font-mono">Authorization: Bearer op_pat_…</code>. A token can’t change your password, sessions or other tokens, and changing your password revokes them all.
         </span>
       </div>
     </Sheet>

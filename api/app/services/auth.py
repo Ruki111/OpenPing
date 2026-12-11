@@ -12,6 +12,7 @@ from app.core.security import create_access_token, hash_password, verify_passwor
 from app.core.db import get_session
 from app.core.settings import settings
 from app.models.users import User
+from app.repositories.api_tokens import ApiTokenRepository
 from app.repositories.sessions import SessionRepository
 from app.repositories.users import UserRepository
 from app.utils.devices import describe_device
@@ -31,9 +32,10 @@ def _attempts_key(email: str) -> str:
 
 
 class AuthService:
-    def __init__(self, users: UserRepository, sessions: SessionRepository):
+    def __init__(self, users: UserRepository, sessions: SessionRepository, tokens: ApiTokenRepository):
         self.users = users
         self.sessions = sessions
+        self.tokens = tokens
 
     async def _sign_in(self, user: User, user_agent: str | None) -> tuple[User, str]:
         """Record this device as signed in; returns the user and the cookie that proves it."""
@@ -146,10 +148,11 @@ class AuthService:
         user.password = await run_in_threadpool(hash_password, new_password)
         user.password_changed_at = datetime.now(UTC)
         user = await self.users.save(user)
-        # A password change usually means another device shouldn't stay in.
+        # A password change usually means another device shouldn't stay in, nor a token one minted.
         await self.sessions.delete_except(user_id, keep_session)
+        await self.tokens.delete_all(user_id)
         return user
 
 
 def get_auth_service(session: AsyncSession = Depends(get_session)) -> AuthService:
-    return AuthService(UserRepository(session), SessionRepository(session))
+    return AuthService(UserRepository(session), SessionRepository(session), ApiTokenRepository(session))
