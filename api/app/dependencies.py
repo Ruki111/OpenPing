@@ -9,7 +9,7 @@ from app.models.users import User
 def _from_state(request: Request, attribute: str):
     value = getattr(request.state, attribute, None)
     if value is None:
-        # Only reachable if a route is added to _PUBLIC_PATHS but still expects
+        # Only reachable if a route is added to PUBLIC_PATHS but still expects
         # a caller, so it is a wiring bug rather than a client error.
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

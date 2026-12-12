@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager, suppress
 
 import uvicorn
 from fastapi import FastAPI
+from fastapi.openapi.utils import get_openapi
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.core import clickhouse
@@ -19,7 +20,7 @@ from app.core.db import engine
 from sqlmodel.ext.asyncio.session import AsyncSession
 from app.core.whatsapp_connection import load_into_settings as load_whatsapp_connection
 from app.core.settings import settings
-from app.middlewares.auth import AuthenticationMiddleware
+from app.middlewares.auth import PUBLIC_PATHS, AuthenticationMiddleware, token_allowed
 from app.middlewares.access_logging import RedactQuerySecrets
 from app.middlewares.upload_guard import UploadGuard
 from app.routers.templates import router as templates_router
@@ -60,7 +61,11 @@ async def lifespan(app: FastAPI):
     await send_queue.close()
 
 
-app = FastAPI(lifespan=lifespan)
+# SDK method names come from route function names, so those must be unique across routers.
+# Bump the version on breaking API changes; SDKs record the version they were generated from.
+app = FastAPI(
+    title="OpenPing API", version="1.0.0", lifespan=lifespan, generate_unique_id_function=lambda route: route.name
+)
 app.add_middleware(UploadGuard, limits={"/inbox/media": INBOX_LIMITS, "/flows/media": FLOW_LIMITS})
 app.add_middleware(AuthenticationMiddleware)
 
@@ -100,6 +105,25 @@ async def analytics_health():
     except Exception as error:
         return {"clickhouse": "unreachable", "error": str(error)[:200]}
     return {"clickhouse": "ok", "error": None}
+
+
+def sdk_openapi() -> dict:
+    """The spec the SDKs are generated from: only routes a personal access token can call."""
+    if app.openapi_schema is None:
+        schema = get_openapi(title=app.title, version=app.version, routes=app.routes)
+        for path, operations in list(schema["paths"].items()):
+            for method in list(operations):
+                if path in PUBLIC_PATHS or not token_allowed(method.upper(), path):
+                    del operations[method]
+            if not operations:
+                del schema["paths"][path]
+        schema["components"]["securitySchemes"] = {"PersonalAccessToken": {"type": "http", "scheme": "bearer"}}
+        schema["security"] = [{"PersonalAccessToken": []}]
+        app.openapi_schema = schema
+    return app.openapi_schema
+
+
+app.openapi = sdk_openapi
 
 
 if __name__ == "__main__":
