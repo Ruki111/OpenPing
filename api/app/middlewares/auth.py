@@ -15,7 +15,7 @@ from app.repositories.sessions import SessionRepository
 from app.repositories.users import UserRepository
 from app.utils.origins import allowed_origin
 
-_PUBLIC_PATHS = {
+PUBLIC_PATHS = {
     "/health",
     # Not routed by the production Caddyfile; reachable only on the server.
     "/health/analytics",
@@ -35,6 +35,11 @@ _SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 _TOKEN_REFUSED = ("/auth/", "/session-switch")
 _TOKEN_ALLOWED = {("GET", "/auth/me")}
 
+
+def token_allowed(method: str, path: str) -> bool:
+    return not path.startswith(_TOKEN_REFUSED) or (method, path) in _TOKEN_ALLOWED
+
+
 # "Last active" in Settings is only as exact as this, which saves a write on every request.
 _TOUCH_AFTER = timedelta(minutes=5)
 
@@ -43,7 +48,7 @@ class AuthenticationMiddleware(BaseHTTPMiddleware):
     async def dispatch(
         self, request: Request, call_next: RequestResponseEndpoint
     ) -> Response:
-        if request.url.path in _PUBLIC_PATHS:
+        if request.url.path in PUBLIC_PATHS:
             return await call_next(request)
 
         authorization = request.headers.get("authorization", "")
@@ -91,7 +96,7 @@ class AuthenticationMiddleware(BaseHTTPMiddleware):
 
     async def _api_token(self, request: Request, call_next: RequestResponseEndpoint, token: str) -> Response:
         """No CSRF check: browsers never attach an Authorization header on their own."""
-        if request.url.path.startswith(_TOKEN_REFUSED) and (request.method, request.url.path) not in _TOKEN_ALLOWED:
+        if not token_allowed(request.method, request.url.path):
             return JSONResponse(status_code=403, content={"detail": "Sign in to the app to do this; API tokens can't"})
         if not token.startswith(API_TOKEN_PREFIX):
             return JSONResponse(status_code=401, content={"detail": "Invalid API token"})

@@ -59,7 +59,7 @@ async def list_media(
 
 # Size is bounded before parsing by UploadGuard.
 @router.post("/media", status_code=status.HTTP_201_CREATED)
-async def upload_media(
+async def upload_flow_media(
     request: Request,
     kind: media.MediaKind = Query(),
     file: UploadFile = File(),

@@ -24,6 +24,7 @@ From the repository root:
 ```bash
 cd api
 uv sync --frozen
+uv run python -m tests.auth.test_openapi
 uv run python -m tests.contacts.test_contacts_parser
 uv run python -m tests.discord.test_discord_bot
 uv run python -m tests.templates.test_meta_payload
