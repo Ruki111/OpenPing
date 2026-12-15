@@ -1,6 +1,9 @@
 # OpenPing
 
-OpenPing is a WhatsApp workspace for managing contacts, building message
+[![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
+[![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
+
+OpenPing is an open-source, self-hostable WhatsApp workspace for managing contacts, building message
 templates, sending broadcasts, and handling conversations in a shared inbox.
 It connects to the WhatsApp Cloud API and tracks message outcomes through
 signed webhooks.
@@ -20,6 +23,24 @@ signed webhooks.
   manual changes in the contact list.
 - **Authentication:** cookie-based sessions for the workspace admin. A
   self-hosted install needs no email or phone verification, so no SMTP server.
+
+## Open-source and Enterprise editions
+
+This repository is the **open-source edition** (Community Edition) of
+OpenPing. It is free to self-host under the Apache License 2.0. A separate
+**Enterprise Edition** adds features for larger teams. The open-source app
+shows these pages locked in the sidebar under "Enterprise Edition only".
+
+| Feature | Open source | Enterprise |
+| --- | :---: | :---: |
+| Shared inbox, templates, broadcasts, opt-out handling | Yes | Yes |
+| Contact list and CSV/Excel imports | Yes | Yes |
+| Full CRM: custom contact fields and filters | No | Yes |
+| Team: more than one user on a workspace | No | Yes |
+| Multiple WhatsApp accounts (numbers) | No | Yes |
+| Billing | No | Yes |
+
+To ask about the Enterprise Edition, open an issue in this repository.
 
 ## Stack
 
@@ -91,8 +112,9 @@ Delivery and inbound messages require a reachable HTTPS callback at
 `/webhooks/whatsapp`, the WABA's app subscription, and these webhook fields:
 `messages`, `user_preferences` (marketing opt-outs made in WhatsApp),
 `message_template_status_update`, `message_template_quality_update`,
-`message_template_components_update` and `template_category_update`. Localhost alone cannot receive Meta callbacks. See the
-[deployment guide](deployment/README.md) for a stable HTTPS callback.
+`message_template_components_update` and `template_category_update`. Localhost alone cannot receive Meta callbacks. Use a public HTTPS host or a
+tunnel. For local development, [`api/scripts/dev_webhook_relay.py`](api/scripts/dev_webhook_relay.py)
+is a webhook relay.
 
 Sync templates from the connected WABA before selecting one for a broadcast.
 A template needs Meta approval before sending. `SENT` means provider
@@ -185,12 +207,21 @@ them at production data.
 | [`frontend/`](frontend/) | App routes, components, stores, and browser utilities |
 | [`docs/broadcast.md`](docs/broadcast.md) | Broadcast behavior and sending flow |
 | [`docs/inbox.md`](docs/inbox.md) | Inbox architecture, storage, and rollout details |
-| [`deployment/`](deployment/) | HTTPS webhook deployment and verification tools |
 | [`docker-compose.yml`](docker-compose.yml) | Local services and persistent volumes |
 
 See the [frontend guide](frontend/README.md) for routing and static-build
 hosting details.
 
+## Contributing
+
+Contributions are welcome: bug reports, fixes, docs, and features. Read
+[CONTRIBUTING.md](CONTRIBUTING.md) before you open a pull request. By taking
+part, you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
+
+To report a security problem, do not open a public issue. Follow
+[SECURITY.md](SECURITY.md).
+
 ## License
 
-OpenPing is licensed under [Apache License 2.0](LICENSE).
+OpenPing is licensed under the [Apache License 2.0](LICENSE). Contributions
+are licensed under the same terms.
