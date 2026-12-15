@@ -3,9 +3,11 @@
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
 
-<video src="docs/assets/openping-launch.mp4" poster="docs/assets/openping-launch-poster.jpg" controls muted width="100%">
-  <a href="docs/assets/openping-launch.mp4">Watch the OpenPing launch video</a>
-</video>
+<p align="center">
+  <img src="docs/assets/openping-launch.gif" alt="OpenPing launch video" width="100%">
+  <br>
+  <a href="https://github.com/Ruki111/OpenPing/blob/main/docs/assets/openping-launch.mp4">Watch the full video with sound</a>
+</p>
 
 OpenPing is an open-source, self-hostable WhatsApp workspace for managing contacts, building message
 templates, sending broadcasts, and handling conversations in a shared inbox.
