@@ -72,7 +72,50 @@ async def run():
                 upload.side_effect = whatsapp.MetaApiError(status, {"error": {"code": code, "message": "Authentication Error"}})
                 response = await client.post("/broadcasts/media", files={"file": ("banner.jpg", content, "image/jpeg")})
                 assert response.status_code == 400 and "Update it in Settings" in response.json()["detail"], response.text
+    await sample_media()
     print("Broadcast media upload: all checks passed (offline)")
+
+
+async def sample_media():
+    """With no uploaded file, the template's sample is re-uploaded: Meta won't fetch its own link (131053)."""
+    from app.services import templates
+    from app.utils.message_payload import MissingValue, build_components
+
+    old = "https://scontent.whatsapp.net/old.jpg?oe=1"
+    fresh = "https://scontent.whatsapp.net/new.jpg?oe=2"
+    template = SimpleNamespace(id="t1", meta_template_id="m1", components={
+        "header": {"format": "IMAGE", "example": old, "sample_url": old}, "body": {"text": "Hi"}, "buttons": []})
+    meta = {"components": [{"type": "HEADER", "format": "IMAGE", "example": {"header_handle": [fresh]}},
+                           {"type": "BODY", "text": "Hi"}]}
+    fetched = []
+
+    def cdn(request):
+        fetched.append(str(request.url))
+        return httpx.Response(200, content=b"jpeg", headers={"content-type": "image/jpeg"})
+
+    real = httpx.AsyncClient
+    with patch.object(templates.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(cdn), **kw)), \
+            patch.object(whatsapp, "get_message_template", new_callable=AsyncMock, return_value=meta), \
+            patch.object(whatsapp, "upload_message_media", new_callable=AsyncMock, return_value="999") as upload:
+        variables = await templates.with_sample_media(template, {"body": {"1": "x"}})
+        assert fetched == [fresh], fetched
+        assert variables == {"body": {"1": "x"}, "header": {"media_id": "999"}}
+        upload.assert_awaited_once_with(file_name="sample.jpeg", file_type="image/jpeg", content=b"jpeg",
+                                        phone_number_id=None)
+        header = build_components(template.components, variables)[0]
+        assert header == {"type": "header", "parameters": [{"type": "image", "image": {"id": "999"}}]}, header
+        # An uploaded file is used as is.
+        mine = {"header": {"media_id": "1"}}
+        assert await templates.with_sample_media(template, mine) is mine and upload.await_count == 1
+
+    with patch.object(templates.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(lambda r: httpx.Response(403)), **kw)), \
+            patch.object(whatsapp, "get_message_template", new_callable=AsyncMock, side_effect=RuntimeError):
+        try:
+            await templates.with_sample_media(template, {})
+        except MissingValue as error:
+            assert "Upload the file instead" in str(error)
+        else:
+            raise AssertionError("A sample that could not be fetched was reported as sent")
 
 
 if __name__ == "__main__":

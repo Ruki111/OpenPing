@@ -25,7 +25,7 @@ from app.repositories.inbox import InboxRepository
 from app.services.inbox import active_scope, changed, project, scoped_conversation, stable, template_snapshot
 from app.models.templates import utcnow
 from app.repositories.templates import TemplateRepository
-from app.services.templates import TemplateService
+from app.services.templates import TemplateService, with_sample_media
 from app.core import whatsapp_client as whatsapp
 from app.core.whatsapp_connection import uses_environment
 
@@ -112,6 +112,13 @@ async def stage(session, cid, actor, body):
     repo = InboxRepository(session)
     conversation = await scoped_conversation(session, cid)
     await validate(session, conversation, body)
+    if body["type"] == "template":
+        template = await TemplateService(TemplateRepository(session)).get(body["template_id"])
+        try:
+            # Resolved once here, so the stored request rebuilds to the same dispatch later.
+            body = {**body, "variables": await with_sample_media(template, body.get("variables"))}
+        except MissingValue as error:
+            raise HTTPException(422, str(error)) from error
     dispatch = await build_dispatch(session, conversation, body)  # reject bad template values before storing
     if body.get("resend_of"):
         # Held to commit, so two tabs can't both resend the same reply.

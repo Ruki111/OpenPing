@@ -32,7 +32,7 @@ from app.utils.message_payload import (
 from app.services.messages import MessageService, SenderBusy, get_message_service
 from app.models.templates import Template, utcnow
 from app.repositories.templates import TemplateRepository
-from app.services.templates import TemplateService
+from app.services.templates import TemplateService, with_sample_media
 from app.core import audience
 from app.models.uploads import Upload
 from app.repositories.uploads import UploadRepository
@@ -510,7 +510,8 @@ class BroadcastService:
             )
 
         try:
-            components = build_components(template.components, body.variables, contact)
+            variables = await with_sample_media(template, body.variables)
+            components = build_components(template.components, variables, contact)
         except MissingValue as error:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error)

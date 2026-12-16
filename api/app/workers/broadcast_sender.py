@@ -26,7 +26,7 @@ from app.utils.message_payload import MissingValue, build_components, media_miss
 from app.services.messages import MessageService
 from app.models.templates import Template, utcnow
 from app.repositories.templates import TemplateRepository
-from app.services.templates import TemplateService
+from app.services.templates import TemplateService, with_sample_media
 from app.core import audience
 from app.core import whatsapp_client as whatsapp
 from app.core import whatsapp_connection
@@ -394,6 +394,17 @@ async def prepare(broadcast_id: str) -> str | None:
             )
         except whatsapp.MetaApiError as error:
             return f"Cannot send from number {phone_number_id}: {error.message}"
+    try:
+        variables = await with_sample_media(template, broadcast.variables, phone_number_id)
+    except MissingValue as error:
+        return str(error)
+    if variables != (broadcast.variables or {}):
+        # Stored, so a resumed broadcast reuses the same upload.
+        async with AsyncSession(engine) as session:
+            row = await BroadcastRepository(session).get(broadcast_id)
+            row.variables = variables
+            session.add(row)
+            await session.commit()
     # Nothing is sent that ClickHouse can't record. Also creates its tables if it was down.
     if not await clickhouse.init_clickhouse():
         raise RuntimeError("ClickHouse is unavailable")
