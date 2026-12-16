@@ -1,12 +1,14 @@
 import logging
 from datetime import timedelta
 
+import httpx
 from fastapi import Depends, HTTPException, UploadFile, status
 from sqlalchemy.exc import IntegrityError
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.core.db import get_session
 from app.core.settings import settings
+from app.utils.message_payload import MEDIA_FORMATS, MissingValue, sample_link
 from app.utils.template_payload import (
     from_meta_components,
     without_sample_url,
@@ -135,6 +137,43 @@ def apply_meta_state(
     if changed:
         template.updated_at = utcnow()
     return changed
+
+
+async def with_sample_media(template: Template, variables: dict | None, phone_number_id: str | None = None) -> dict:
+    """Variables with the template's sample file uploaded as a media ID when none was uploaded.
+    Meta refuses to fetch its own signed sample link at send time (error 131053).
+    TEMPORARY: depends on Meta's sample link and a media ID that expires in 30 days. Permanent fix:
+    keep campaign files in our own storage and re-upload when the ID expires, as flow_media.py does."""
+    variables = variables or {}
+    header = variables.get("header") or {}
+    stored = template.components or {}
+    fmt = (stored.get("header") or {}).get("format")
+    if fmt not in MEDIA_FORMATS or str(header.get("media_id") or "").strip():
+        return variables
+    # The stored link is signed and expires; Meta re-signs it on every read.
+    if template.meta_template_id:
+        try:
+            stored = from_meta_components((await whatsapp.get_message_template(template.meta_template_id)).get("components") or [])
+        except Exception:
+            logger.warning("Could not refresh the sample link of template %s", template.id, exc_info=True)
+    link = sample_link(stored) or sample_link(template.components)
+    if not link:
+        raise MissingValue(f"{MEDIA_FORMATS[fmt]} header needs an uploaded file")
+    try:
+        async with httpx.AsyncClient(timeout=30, follow_redirects=True) as client:
+            response = await client.get(link)
+            response.raise_for_status()
+        mime = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+        if mime not in _SAMPLE_TYPES or len(response.content) > _SAMPLE_TYPES[mime]:
+            raise ValueError(f"unexpected type {mime!r} or size {len(response.content)}")
+        # A media ID works only for the number that uploaded it.
+        media_id = await whatsapp.upload_message_media(
+            file_name=f"sample.{mime.rsplit('/', 1)[-1]}", file_type=mime, content=response.content,
+            phone_number_id=phone_number_id)
+    except Exception as error:
+        logger.warning("Could not re-upload the sample file of template %s: %s", template.id, error)
+        raise MissingValue("The template's sample file could not be sent. Upload the file instead.") from error
+    return {**variables, "header": {**header, "media_id": media_id}}
 
 
 def _map_components(item: dict) -> dict | None:
