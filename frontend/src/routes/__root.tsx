@@ -1,8 +1,10 @@
 import { HeadContent, Outlet, Scripts, createRootRoute } from "@tanstack/react-router";
 
 import { ThemeProvider } from "next-themes";
+import { useEffect } from "react";
 
 import { PhoneSystemTheme } from "@/components/theme-toggle";
+import { startAnalytics } from "@/lib/analytics";
 import { SITE_URL } from "@/lib/seo";
 
 import appCss from "../styles.css?url";
@@ -43,6 +45,8 @@ export const Route = createRootRoute({
 });
 
 function RootDocument({ children }: { children: React.ReactNode }) {
+  useEffect(startAnalytics, []);
+
   return (
     // next-themes sets class="dark" on <html> before React hydrates, so the attribute differs on purpose.
     <html lang="en" className="h-full" suppressHydrationWarning>
