@@ -29,6 +29,27 @@ from any static host, rewriting unknown paths to `/_shell.html` and routing
 `/api/*` to the backend. `pnpm start` previews the build locally with the same
 `/api` proxy.
 
+## Product analytics (optional)
+
+[PostHog](https://posthog.com/docs/libraries/js) is off by default. Without a
+project token the SDK is never downloaded and nothing is sent. To turn it on,
+create `frontend/.env.local`:
+
+```bash
+VITE_POSTHOG_PROJECT_TOKEN=phc_your_project_token
+VITE_POSTHOG_HOST=https://us.i.posthog.com   # EU Cloud: https://eu.i.posthog.com
+```
+
+Vite reads these at build time, so restart the dev server or rebuild after a
+change. The project token is public: it ships in the browser bundle.
+
+`src/lib/analytics.ts` sends page views on every page and clicks on the public,
+sign-in and sign-up pages. Signed-in users are identified by their user ID only. Click
+capture is off in the dashboard and onboarding, and URLs are sent without their
+query or hash, because both can contain contact names and phone numbers. Session
+replay, heatmaps, error capture and feature flags are off in code, so the
+PostHog project settings can't turn them on.
+
 ## Inbox live updates
 
 The inbox opens an authenticated WebSocket at `/api/inbox/live`, using the
