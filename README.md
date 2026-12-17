@@ -30,24 +30,6 @@ signed webhooks.
 - **Authentication:** cookie-based sessions for the workspace admin. A
   self-hosted install needs no email or phone verification, so no SMTP server.
 
-## Open-source and Enterprise editions
-
-This repository is the **open-source edition** (Community Edition) of
-OpenPing. It is free to self-host under the Apache License 2.0. A separate
-**Enterprise Edition** adds features for larger teams. The open-source app
-shows these pages locked in the sidebar under "Enterprise Edition only".
-
-| Feature | Open source | Enterprise |
-| --- | :---: | :---: |
-| Shared inbox, templates, broadcasts, opt-out handling | Yes | Yes |
-| Contact list and CSV/Excel imports | Yes | Yes |
-| Full CRM: custom contact fields and filters | No | Yes |
-| Team: more than one user on a workspace | No | Yes |
-| Multiple WhatsApp accounts (numbers) | No | Yes |
-| Billing | No | Yes |
-
-To ask about the Enterprise Edition, open an issue in this repository.
-
 ## Stack
 
 | Component | Technology and purpose |
