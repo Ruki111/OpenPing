@@ -170,6 +170,34 @@ services:
     depends_on:
       - api
 
+  # The CMS (Payload, cms/) at http://localhost:3100/cms. Its own database, so the app's stays separate.
+  cms-db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: openping_cms
+    volumes:
+      - cms_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d openping_cms"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  cms:
+    build: ./cms
+    environment:
+      DATABASE_URL: postgres://postgres:postgres@cms-db:5432/openping_cms
+      PAYLOAD_SECRET: ${CMS_PAYLOAD_SECRET:-dev-only-secret}
+    ports:
+      - "3100:3000"
+    volumes:
+      - cms_media:/app/media
+    depends_on:
+      cms-db:
+        condition: service_healthy
+
 volumes:
   postgres_data:
   rabbitmq_data:
@@ -177,3 +205,5 @@ volumes:
   redis_data:
   inbox_media:
   flow_media:
+  cms_postgres_data:
+  cms_media:
