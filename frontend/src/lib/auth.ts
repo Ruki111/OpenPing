@@ -1,5 +1,6 @@
 import { redirect } from "@tanstack/react-router"
 
+import { identifyUser } from "@/lib/analytics"
 import { API } from "@/lib/api"
 
 export type MeUser = {
@@ -30,6 +31,7 @@ export async function fetchMe(): Promise<MeUser | null> {
 export async function requireUser({ location }: { location: { href: string } }) {
   const user = await fetchMe()
   if (!user) throw redirect({ to: "/login", search: { from: location.href } })
+  identifyUser(user.id)
   return { user }
 }
 
