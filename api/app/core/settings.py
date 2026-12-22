@@ -4,6 +4,7 @@ from pydantic import PositiveInt, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 _DEFAULT_JWT_SECRET = "change-me"
+_DEFAULT_CREDENTIALS_KEY = "change-me-too"
 # Settings removed with email verification.
 _RETIRED = {"email_verification_required", "smtp_host", "smtp_port", "smtp_username", "smtp_password", "smtp_from", "smtp_starttls"}
 
@@ -19,6 +20,8 @@ class Settings(BaseSettings):
     # with noeviction and appendonly (see docker-compose.yml).
     redis_url: str = "redis://localhost:6379/0"
     jwt_secret_key: str = _DEFAULT_JWT_SECRET
+    # Encrypts stored WhatsApp credentials. Losing or changing it means reconnecting every number.
+    credentials_encryption_key: str = _DEFAULT_CREDENTIALS_KEY
     jwt_algorithm: str = "HS256"
     jwt_expire_minutes: int = 60
     jwt_cookie_name: str = "access_token"
@@ -113,6 +116,11 @@ class Settings(BaseSettings):
             raise ValueError(
                 "JWT_SECRET_KEY is still the default. Anyone who reads this "
                 "repository can mint a session for any user."
+            )
+        if self.app_env == "production" and self.credentials_encryption_key in ("", _DEFAULT_CREDENTIALS_KEY):
+            raise ValueError(
+                "CREDENTIALS_ENCRYPTION_KEY is still the default. Anyone who reads this "
+                "repository could decrypt stored WhatsApp credentials."
             )
         return self
 

@@ -58,9 +58,12 @@ cp api/.env.example api/.env
 pnpm --dir frontend install --frozen-lockfile
 ```
 
-Edit `api/.env` and replace `JWT_SECRET_KEY` with a random secret. You can
-generate one with `openssl rand -hex 32`. Leave Meta credentials empty to
-configure the WhatsApp connection through onboarding.
+Edit `api/.env` and replace `JWT_SECRET_KEY` and `CREDENTIALS_ENCRYPTION_KEY`
+with two different random secrets. You can generate each with
+`openssl rand -hex 32`. Back up `CREDENTIALS_ENCRYPTION_KEY`: it encrypts stored
+WhatsApp credentials, and without it every number has to be connected again.
+Leave Meta credentials empty to configure the WhatsApp connection through
+onboarding.
 
 ```bash
 docker compose up -d --build

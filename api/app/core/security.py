@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import secrets
 from datetime import UTC, datetime, timedelta
@@ -5,6 +6,7 @@ from uuid import UUID
 
 import bcrypt
 import jwt
+from cryptography.fernet import Fernet, InvalidToken
 from jwt import InvalidTokenError
 
 from app.core.settings import settings
@@ -13,6 +15,29 @@ from app.core.settings import settings
 # hashing.
 PASSWORD_MAX_BYTES = 72
 PASSWORD_MIN_LENGTH = 8
+
+
+_ENCRYPTED = "enc1:"
+_fernet = Fernet(base64.urlsafe_b64encode(hashlib.sha256(settings.credentials_encryption_key.encode()).digest()))
+
+
+def is_encrypted(value: str) -> bool:
+    return value.startswith(_ENCRYPTED)
+
+
+def encrypt_secret(value: str) -> str:
+    return _ENCRYPTED + _fernet.encrypt(value.encode()).decode() if value else value
+
+
+def decrypt_secret(stored: str) -> str:
+    """A value without the prefix is a row init_db hasn't encrypted yet, so it's returned as is."""
+    if not is_encrypted(stored):
+        return stored
+    try:
+        return _fernet.decrypt(stored.removeprefix(_ENCRYPTED)).decode()
+    except InvalidToken as error:
+        raise RuntimeError("Can't decrypt stored WhatsApp credentials: CREDENTIALS_ENCRYPTION_KEY "
+                           "isn't the key they were encrypted with.") from error
 
 
 def hash_password(password: str) -> str:

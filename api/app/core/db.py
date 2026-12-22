@@ -8,6 +8,7 @@ from sqlmodel import SQLModel
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.models.contacts import PHONE_DIGITS_SQL
+from app.core.security import decrypt_secret, encrypt_secret, is_encrypted
 from app.core.settings import settings
 
 engine = create_async_engine(settings.database_url, echo=False)
@@ -247,6 +248,19 @@ def load_models() -> None:
     from app.models import inbox as inbox_model  # noqa: F401
 
 
+async def _encrypt_stored_credentials(conn) -> None:
+    """Encrypts rows saved before credentials were encrypted. Reading the others stops a wrong key
+    here, at startup, instead of on the first send."""
+    rows = (await conn.execute(text("SELECT id, access_token, app_secret FROM whatsapp_connections"))).all()
+    for row_id, *secrets in rows:
+        for value in filter(is_encrypted, secrets):
+            decrypt_secret(value)
+        if not all(is_encrypted(value) or not value for value in secrets):
+            token, secret = (value if is_encrypted(value) else encrypt_secret(value) for value in secrets)
+            await conn.execute(text("UPDATE whatsapp_connections SET access_token = :token, app_secret = :secret WHERE id = :id"),
+                               {"token": token, "secret": secret, "id": row_id})
+
+
 async def init_db() -> None:
     load_models()
     async with engine.begin() as conn:
@@ -259,6 +273,7 @@ async def init_db() -> None:
         await conn.run_sync(SQLModel.metadata.create_all)
         for statement in _COLUMN_ADDITIONS:
             await conn.execute(text(statement))
+        await _encrypt_stored_credentials(conn)
 
 
 async def lock(session: AsyncSession, *parts) -> None:
