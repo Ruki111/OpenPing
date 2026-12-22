@@ -5,6 +5,7 @@ from zoneinfo import available_timezones
 from pydantic import field_validator
 from sqlmodel import SQLModel
 
+from app.core import token_scopes
 from app.core.security import PASSWORD_MAX_BYTES, PASSWORD_MIN_LENGTH
 from app.models.users import Address, PhoneNumber
 
@@ -152,6 +153,7 @@ class LoginRequest(SQLModel):
 
 class CreateApiTokenRequest(SQLModel):
     name: str
+    scopes: list[str]
     # None never expires.
     expires_in_days: Optional[int] = None
 
@@ -162,6 +164,15 @@ class CreateApiTokenRequest(SQLModel):
         if not value or len(value) > 100:
             raise ValueError("Name the token in 1 to 100 characters")
         return value
+
+    @field_validator("scopes")
+    @classmethod
+    def _scopes(cls, value: list[str]) -> list[str]:
+        if unknown := sorted(set(value) - set(token_scopes.KEYS)):
+            raise ValueError(f"Unknown scope: {', '.join(unknown)}")
+        if not value:
+            raise ValueError("Pick at least one scope")
+        return [key for key in token_scopes.KEYS if key in value]
 
     @field_validator("expires_in_days")
     @classmethod

@@ -14,6 +14,7 @@ def _listed(row: ApiToken) -> dict:
         "id": row.id,
         "name": row.name,
         "hint": row.hint,
+        "scopes": row.scopes,
         "expires_at": row.expires_at,
         "last_used_at": row.last_used_at,
         "created_at": row.created_at,
@@ -24,12 +25,12 @@ class ApiTokenService:
     def __init__(self, tokens: ApiTokenRepository):
         self.tokens = tokens
 
-    async def create(self, user_id: str, name: str, expires_in_days: int | None) -> dict:
+    async def create(self, user_id: str, name: str, scopes: list[str], expires_in_days: int | None) -> dict:
         """The only time the token itself is returned; afterwards only its hash exists."""
         token = new_api_token()
         expires_at = datetime.now(UTC) + timedelta(days=expires_in_days) if expires_in_days else None
         row = await self.tokens.create(ApiToken(user_id=user_id, name=name, token_hash=hash_api_token(token),
-                                                hint=token[:12], expires_at=expires_at))
+                                                hint=token[:12], scopes=scopes, expires_at=expires_at))
         return {**_listed(row), "token": token}
 
     async def list(self, user_id: str) -> list[dict]:

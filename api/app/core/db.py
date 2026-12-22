@@ -178,6 +178,18 @@ _COLUMN_ADDITIONS = (
         END IF;
     END $$;
     """,
+    # Tokens from before scopes keep what tokens can still do. The list is frozen: later scopes aren't theirs.
+    """
+    DO $$
+    BEGIN
+        IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+                       WHERE table_name = 'api_tokens' AND column_name = 'scopes') THEN
+            ALTER TABLE api_tokens ADD COLUMN scopes JSONB NOT NULL DEFAULT '[]';
+            UPDATE api_tokens SET scopes = '["contacts:read", "contacts:write", "templates:read", "broadcasts:read",
+                                             "broadcasts:write", "inbox:read", "inbox:write"]';
+        END IF;
+    END $$;
+    """,
     # Templates imported from Meta have no local creator, and visibility is
     # scoped by waba_id rather than by owner. Naturally idempotent.
     "ALTER TABLE templates ALTER COLUMN owner_id DROP NOT NULL",

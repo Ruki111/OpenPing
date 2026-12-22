@@ -2,6 +2,7 @@ import { useState } from "react"
 import { toast } from "sonner"
 
 import { confirmAction } from "@/components/op"
+import { Checkbox } from "@/components/ui/checkbox"
 import { API } from "@/lib/api"
 import { formatError } from "@/lib/api-error"
 
@@ -12,10 +13,13 @@ export type ApiToken = {
   id: string
   name: string
   hint: string
+  scopes: string[]
   expires_at: string | null
   last_used_at: string | null
   created_at: string
 }
+
+export type TokenScope = { key: string; label: string; description: string }
 
 export const SDKS = ["Python", "TypeScript", "Rust", "Go", "PHP"]
 
@@ -62,26 +66,28 @@ export function ApiPanel({ tokens, failed, onOpen }: { tokens: ApiToken[] | null
         onClick={onOpen}
       />
       <span className="flex-1" />
-      <p className="m-0 border-t border-[var(--op-line-2)] py-3 text-xs leading-[1.45] text-[var(--op-muted)]">A token acts as you, with your permissions. Keep it as secret as your password.</p>
+      <p className="m-0 border-t border-[var(--op-line-2)] py-3 text-xs leading-[1.45] text-[var(--op-muted)]">A token acts as you, within the access you give it. Keep it as secret as your password.</p>
     </Panel>
   )
 }
 
-export function TokensSheet({ tokens, onChanged, onClose }: { tokens: ApiToken[]; onChanged: () => Promise<void>; onClose: () => void }) {
+export function TokensSheet({ tokens, scopes, onChanged, onClose }: { tokens: ApiToken[]; scopes: TokenScope[]; onChanged: () => Promise<void>; onClose: () => void }) {
   const [name, setName] = useState("")
+  const [picked, setPicked] = useState<string[]>([])
   const [days, setDays] = useState<number | null>(90)
   const [busy, setBusy] = useState<string | null>(null)
   // The new token, shown this once: the server keeps only its hash.
   const [made, setMade] = useState<{ name: string; token: string } | null>(null)
   const [error, setError] = useState("")
-  const nameOk = name.trim().length > 0
+  const ready = name.trim().length > 0 && picked.length > 0
+  const label = (key: string) => scopes.find((s) => s.key === key)?.label ?? key
 
   async function close() {
     if (!made || (await confirmAction("Copied your token?", "You won’t be able to see it again after closing this.", "Close", { cancel: "Go back" }))) onClose()
   }
 
   async function create() {
-    if (!nameOk || busy) return
+    if (!ready || busy) return
     setError("")
     setBusy("create")
     try {
@@ -89,7 +95,7 @@ export function TokensSheet({ tokens, onChanged, onClose }: { tokens: ApiToken[]
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
-        body: JSON.stringify({ name: name.trim(), expires_in_days: days }),
+        body: JSON.stringify({ name: name.trim(), scopes: picked, expires_in_days: days }),
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) {
@@ -98,6 +104,7 @@ export function TokensSheet({ tokens, onChanged, onClose }: { tokens: ApiToken[]
       }
       setMade({ name: data.name, token: data.token })
       setName("")
+      setPicked([])
       await onChanged()
     } catch {
       setError("Could not reach the server")
@@ -130,13 +137,13 @@ export function TokensSheet({ tokens, onChanged, onClose }: { tokens: ApiToken[]
   return (
     <Sheet
       title="Personal access tokens"
-      sub="A token lets your code act as you, with your permissions. Keep it secret, like a password."
+      sub="A token lets your code act as you, within the access you give it. Keep it secret, like a password."
       onRequestClose={close}
       onEnter={create}
       footer={
         <>
           <button type="button" onClick={close} className={sheetCancelBtn}>Done</button>
-          <SheetSave enabled={nameOk} busy={busy === "create"} onClick={create}>{busy === "create" ? "Creating…" : "Create token"}</SheetSave>
+          <SheetSave enabled={ready} busy={busy === "create"} onClick={create}>{busy === "create" ? "Creating…" : "Create token"}</SheetSave>
         </>
       }
     >
@@ -151,6 +158,22 @@ export function TokensSheet({ tokens, onChanged, onClose }: { tokens: ApiToken[]
         <Field label="Name" hint="What it’s for, so you know which to revoke later." span2>
           <input value={name} onChange={(e) => setName(e.target.value.slice(0, 100))} placeholder="e.g. Order updates" autoComplete="off" className={field} />
         </Field>
+        <div role="group" aria-label="Access" className="col-span-2 flex flex-col gap-1.5">
+          <span className="text-xs font-semibold text-[var(--op-ink-2)]">Access</span>
+          {scopes.map((s) => (
+            <label key={s.key} className="flex cursor-pointer items-start gap-2.5 py-1">
+              <Checkbox
+                className="mt-0.5"
+                checked={picked.includes(s.key)}
+                onCheckedChange={(on) => setPicked((now) => (on ? [...now, s.key] : now.filter((k) => k !== s.key)))}
+              />
+              <span className="flex min-w-0 flex-col">
+                <span className="text-[13px] font-semibold">{s.label}</span>
+                <span className="text-xs leading-[1.45] text-[var(--op-muted)]">{s.description}</span>
+              </span>
+            </label>
+          ))}
+        </div>
         <Field label="Expires" span2>
           <div role="radiogroup" aria-label="Expires" className="flex flex-wrap self-start rounded-full bg-[var(--op-field)] p-[3px] shadow-[inset_0_1px_2px_rgba(20,20,20,0.06)]">
             {EXPIRY.map((o) => (
@@ -184,6 +207,7 @@ export function TokensSheet({ tokens, onChanged, onClose }: { tokens: ApiToken[]
                   {" · "}{t.last_used_at ? `used ${day(t.last_used_at)}` : "never used"}
                   {" · "}{!t.expires_at ? "never expires" : expired(t) ? "expired" : `expires ${day(t.expires_at)}`}
                 </span>
+                <span className="text-xs leading-[1.45] text-[var(--op-muted)]">{t.scopes.map(label).join(", ") || "No access"}</span>
               </span>
               <button type="button" disabled={busy !== null} onClick={() => revoke(t)} className={ghostBtn}>Revoke</button>
             </li>
@@ -195,7 +219,7 @@ export function TokensSheet({ tokens, onChanged, onClose }: { tokens: ApiToken[]
         <span className="text-xs font-semibold text-[var(--op-ink-2)]">Use it with any of our SDKs</span>
         <SdkChips />
         <span className="text-xs leading-[1.45] text-[var(--op-muted)]">
-          Or call the API yourself with the header <code className="rounded bg-[var(--op-chip)] px-1 font-mono">Authorization: Bearer op_pat_…</code>. A token can’t change your password, sessions or other tokens, and changing your password revokes them all.
+          Or call the API yourself with the header <code className="rounded bg-[var(--op-chip)] px-1 font-mono">Authorization: Bearer op_pat_…</code>. A token can do only what you pick above. Changing your password doesn’t revoke it; revoke it here.
         </span>
       </div>
     </Sheet>

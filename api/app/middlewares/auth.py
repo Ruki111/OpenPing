@@ -7,6 +7,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.responses import Response
 
+from app.core import token_scopes
 from app.core.security import API_TOKEN_PREFIX, decode_access_token, hash_api_token
 from app.core.db import engine
 from app.core.settings import settings
@@ -29,16 +30,6 @@ PUBLIC_PATHS = {
 
 
 _SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
-
-# A leaked token mustn't be able to lock its owner out or outlive its revocation: passwords,
-# sessions, tokens and session switches need the signed-in browser. Who am I stays open.
-_TOKEN_REFUSED = ("/auth/", "/session-switch")
-_TOKEN_ALLOWED = {("GET", "/auth/me")}
-
-
-def token_allowed(method: str, path: str) -> bool:
-    return not path.startswith(_TOKEN_REFUSED) or (method, path) in _TOKEN_ALLOWED
-
 
 # "Last active" in Settings is only as exact as this, which saves a write on every request.
 _TOUCH_AFTER = timedelta(minutes=5)
@@ -96,7 +87,8 @@ class AuthenticationMiddleware(BaseHTTPMiddleware):
 
     async def _api_token(self, request: Request, call_next: RequestResponseEndpoint, token: str) -> Response:
         """No CSRF check: browsers never attach an Authorization header on their own."""
-        if not token_allowed(request.method, request.url.path):
+        needed = token_scopes.needed(request.method, request.url.path)
+        if needed is None:
             return JSONResponse(status_code=403, content={"detail": "Sign in to the app to do this; API tokens can't"})
         if not token.startswith(API_TOKEN_PREFIX):
             return JSONResponse(status_code=401, content={"detail": "Invalid API token"})
@@ -105,15 +97,17 @@ class AuthenticationMiddleware(BaseHTTPMiddleware):
             tokens = ApiTokenRepository(session)
             row = await tokens.by_hash(hash_api_token(token))
             now = datetime.now(timezone.utc)
-            user = None
+            user, scopes = None, []
             if row is not None and (row.expires_at is None or row.expires_at > now):
-                user_id = row.user_id  # read before the touch's commit expires the row
+                user_id, scopes = row.user_id, row.scopes  # read before the touch's commit expires the row
                 if row.last_used_at is None or now - row.last_used_at > _TOUCH_AFTER:
                     await tokens.touch(row.id, now)
                 user = await UserRepository(session).get(user_id)
 
         if user is None:
             return JSONResponse(status_code=401, content={"detail": "Invalid or expired API token"})
+        if needed != token_scopes.ANY_TOKEN and needed not in scopes:
+            return JSONResponse(status_code=403, content={"detail": f"This token needs the {needed} scope"})
 
         request.state.user = user
         request.state.session_id = None

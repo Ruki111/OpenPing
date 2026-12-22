@@ -9,6 +9,7 @@ from app.schemas.auth import (
     UpdateBusinessRequest,
     UpdateProfileRequest,
 )
+from app.core import token_scopes
 from app.core.security import decode_access_token
 from app.services.api_tokens import ApiTokenService
 from app.services.auth import AuthService
@@ -79,11 +80,11 @@ async def revoke_other_sessions(request: Request, service: SessionService) -> di
 
 
 async def api_tokens(request: Request, service: ApiTokenService) -> dict:
-    return {"tokens": await service.list(current_user_id(request))}
+    return {"tokens": await service.list(current_user_id(request)), "scopes": token_scopes.listed()}
 
 
 async def create_api_token(request: Request, body: CreateApiTokenRequest, service: ApiTokenService) -> dict:
-    return await service.create(current_user_id(request), body.name, body.expires_in_days)
+    return await service.create(current_user_id(request), body.name, body.scopes, body.expires_in_days)
 
 
 async def revoke_api_token(request: Request, token_id: str, service: ApiTokenService) -> dict:

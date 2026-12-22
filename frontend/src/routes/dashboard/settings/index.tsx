@@ -10,7 +10,7 @@ import { DevicesSheet, devicesText, type Device } from "./-devices-sheet"
 import { BusinessSheet, addressText, zoneLabel } from "./-business-sheet"
 import { PasswordSheet } from "./-password-sheet"
 import { ProfileSheet, phoneText } from "./-profile-sheet"
-import { ApiPanel, TokensSheet, type ApiToken } from "./-tokens-sheet"
+import { ApiPanel, TokensSheet, type ApiToken, type TokenScope } from "./-tokens-sheet"
 import { WhatsAppSheet, problemOf, type Connection } from "./-whatsapp-sheet"
 
 export const Route = createFileRoute("/dashboard/settings/")({ component: Settings })
@@ -62,13 +62,16 @@ function Settings() {
       .catch(() => setDevicesFailed(true))
 
   const [tokens, setTokens] = useState<ApiToken[] | null>(null)
+  const [scopes, setScopes] = useState<TokenScope[]>([])
   const [tokensFailed, setTokensFailed] = useState(false)
   const loadTokens = () =>
     fetch(`${API}/auth/tokens`, { credentials: "include" })
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
         setTokensFailed(!d)
-        if (d) setTokens(d.tokens)
+        if (!d) return
+        setTokens(d.tokens)
+        setScopes(d.scopes)
       })
       .catch(() => setTokensFailed(true))
 
@@ -241,7 +244,7 @@ function Settings() {
       {sheet === "password" && <PasswordSheet onClose={close} onChanged={loadDevices} />}
       {sheet === "business" && <BusinessSheet user={user} onClose={close} />}
       {sheet === "devices" && devices && <DevicesSheet devices={devices} onChanged={loadDevices} onClose={close} />}
-      {sheet === "tokens" && tokens && <TokensSheet tokens={tokens} onChanged={loadTokens} onClose={close} />}
+      {sheet === "tokens" && tokens && <TokensSheet tokens={tokens} scopes={scopes} onChanged={loadTokens} onClose={close} />}
       {sheet === "whatsapp" && conn && <WhatsAppSheet conn={conn} onClose={close} onChanged={loadConnection} />}
     </div>
   )
