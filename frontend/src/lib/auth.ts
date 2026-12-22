@@ -28,7 +28,10 @@ export async function fetchMe(): Promise<MeUser | null> {
 }
 
 // Require login, preserving the destination; expose the user as route context.
-export async function requireUser({ location }: { location: { href: string } }) {
+// Hovering a link preloads its page, which only needs the code: the router drops a preload's
+// context and runs this again on the click, so a preload asks the API nothing.
+export async function requireUser({ location, preload }: { location: { href: string }; preload: boolean }) {
+  if (preload) return {} as { user: MeUser }
   const user = await fetchMe()
   if (!user) throw redirect({ to: "/login", search: { from: location.href } })
   identifyUser(user.id)
