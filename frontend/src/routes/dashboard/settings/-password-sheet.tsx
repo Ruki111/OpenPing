@@ -41,7 +41,7 @@ export function PasswordSheet({ onClose, onChanged }: { onClose: () => void; onC
         ? "Pick a password you haven’t used here."
         : next
           ? `${WORD[score]} password.`
-          : "Your other devices will be signed out."
+          : "Your other devices will be signed out. API tokens keep working until you revoke them."
 
   async function close() {
     if (!dirty || (await confirmAction("Discard your changes?", "You made changes but didn’t save them.", "Discard", { cancel: "Keep editing" }))) onClose()

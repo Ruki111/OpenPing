@@ -1,4 +1,4 @@
-"""Personal access tokens: creating, using, expiring and revoking them, and what they can't reach.
+"""Personal access tokens: creating, using, expiring and revoking them, their scopes, and what they can't reach.
 
 Runs the real routes and middleware against a real Postgres.
 
@@ -16,6 +16,7 @@ from uuid import uuid4
 import httpx
 from sqlalchemy import text as sql_text
 
+from app.core import token_scopes
 from tests.auth import accounts
 
 ME = accounts.email("me", "tokens")
@@ -38,12 +39,15 @@ async def checks(transport, fail) -> None:
     from app.core.db import engine
 
     browser = await sign_in(transport, ME)
-    made = await browser.post("/auth/tokens", json={"name": "  CI   deploys "})
+    made = await browser.post("/auth/tokens", json={"name": "  CI   deploys ", "scopes": ["contacts:write", "contacts:read", "contacts:read"]})
     if made.status_code != 201 or not made.json()["token"].startswith("op_pat_") or made.json()["name"] != "CI deploys":
         fail(f"creating a token: {made.status_code} {made.text[:200]}")
     token, token_id = made.json()["token"], made.json()["id"]
 
-    listed = (await browser.get("/auth/tokens")).json()["tokens"]
+    page = (await browser.get("/auth/tokens")).json()
+    listed = page["tokens"]
+    if listed[0]["scopes"] != ["contacts:read", "contacts:write"] or [s["key"] for s in page["scopes"]] != list(token_scopes.KEYS):
+        fail(f"the list should show each token's scopes and the ones to pick from: {page}")
     if len(listed) != 1 or "token" in listed[0] or listed[0]["hint"] != token[:12]:
         fail(f"the list should show a hint, never the token: {listed}")
     async with engine.begin() as conn:
@@ -65,17 +69,40 @@ async def checks(transport, fail) -> None:
         fail("using a token should record when it was last used")
 
     for method, path in (("GET", "/auth/tokens"), ("POST", "/auth/tokens"), ("POST", "/auth/change-password"),
-                         ("GET", "/auth/sessions"), ("DELETE", f"/auth/tokens/{token_id}"), ("PATCH", "/auth/me")):
+                         ("GET", "/auth/sessions"), ("DELETE", f"/auth/tokens/{token_id}"), ("PATCH", "/auth/me"),
+                         ("GET", "/whatsapp/connection"), ("PUT", "/whatsapp/connection"), ("DELETE", "/whatsapp/connection"),
+                         ("POST", "/whatsapp/embedded-signup"), ("GET", "/flows"), ("POST", "/templates"), ("GET", "/no-such-route")):
         if (await sdk.request(method, path, json={})).status_code != 403:
             fail(f"a token must not reach {method} {path}")
 
     for wrong in ("op_pat_" + "x" * 43, "not-a-token", ""):
         if (await bearer(transport, wrong).get("/auth/me")).status_code != 401:
             fail(f"a wrong token {wrong[:10]!r} should be 401")
-    if (await browser.post("/auth/tokens", json={"name": " "})).status_code != 422:
+    if (await browser.post("/auth/tokens", json={"name": " ", "scopes": ["contacts:read"]})).status_code != 422:
         fail("a token needs a name")
-    if (await browser.post("/auth/tokens", json={"name": "x", "expires_in_days": 0})).status_code != 422:
+    if (await browser.post("/auth/tokens", json={"name": "x", "scopes": ["contacts:read"], "expires_in_days": 0})).status_code != 422:
         fail("expiry is 1 to 365 days")
+
+    for scopes in ([], ["contacts:delete"], None):
+        if (await browser.post("/auth/tokens", json={"name": "x", "scopes": scopes})).status_code != 422:
+            fail(f"a token needs scopes that exist, not {scopes}")
+
+    # Each token against one route per scope: only its own answers.
+    probes = {"contacts:read": ("GET", "/contacts"), "contacts:write": ("POST", "/contacts"), "templates:read": ("GET", "/templates"),
+              "broadcasts:read": ("GET", "/broadcasts"), "broadcasts:write": ("POST", "/broadcasts"),
+              "inbox:read": ("GET", "/inbox/conversations"), "inbox:write": ("POST", "/inbox/conversations")}
+    if set(probes) != set(token_scopes.KEYS):
+        fail("probe every scope")
+    for scope in probes:
+        one = (await browser.post("/auth/tokens", json={"name": scope, "scopes": [scope]})).json()
+        client = bearer(transport, one["token"])
+        if (await client.get("/auth/me")).status_code != 200:
+            fail(f"{scope}: any token may ask who it is")
+        for other, (method, path) in probes.items():
+            refused = (await client.request(method, path, json={})).text == f'{{"detail":"This token needs the {other} scope"}}'
+            if refused == (other == scope):
+                fail(f"a {scope} token on {method} {path}: refused={refused}")
+        await browser.delete(f"/auth/tokens/{one['id']}")
 
     stranger = await sign_in(transport, OTHER)
     if (await stranger.get("/auth/tokens")).json()["tokens"]:
@@ -85,7 +112,7 @@ async def checks(transport, fail) -> None:
     if (await sdk.get("/auth/me")).status_code != 200:
         fail("a refused revoke must leave the token working")
 
-    short = (await browser.post("/auth/tokens", json={"name": "short", "expires_in_days": 1})).json()
+    short = (await browser.post("/auth/tokens", json={"name": "short", "scopes": ["contacts:read"], "expires_in_days": 1})).json()
     if short["expires_at"] is None or (await bearer(transport, short["token"]).get("/auth/me")).status_code != 200:
         fail(f"an expiring token should work until it expires: {short}")
     async with engine.begin() as conn:
@@ -102,13 +129,33 @@ async def checks(transport, fail) -> None:
     if (await browser.delete(f"/auth/tokens/{uuid4()}")).status_code != 404 or (await browser.delete("/auth/tokens/x")).status_code != 422:
         fail("an unknown token should be 404, a malformed ID 422")
 
-    # A password change is how an owner throws out whoever got in, so it revokes every token too.
-    kept = (await browser.post("/auth/tokens", json={"name": "kept"})).json()["token"]
+    # People make tokens on purpose and revoke them on purpose: a new password signs devices out, not tokens.
+    kept = (await browser.post("/auth/tokens", json={"name": "kept", "scopes": ["contacts:read"]})).json()["token"]
     changed = await browser.post("/auth/change-password", json={"current_password": accounts.PASSWORD, "new_password": accounts.PASSWORD + "!"})
     if changed.status_code != 200:
         fail(f"changing the password: {changed.status_code} {changed.text[:200]}")
-    if (await bearer(transport, kept).get("/auth/me")).status_code != 401 or (await browser.get("/auth/tokens")).json()["tokens"]:
-        fail("changing the password should revoke every token")
+    if (await bearer(transport, kept).get("/contacts")).status_code != 200:
+        fail("a token should outlive a password change")
+
+
+async def upgrades(transport, fail) -> None:
+    """A token from before scopes keeps working after init_db adds them, and only gets them once."""
+    from app.core.db import engine, init_db
+
+    browser = await sign_in(transport, OTHER)
+    old = (await browser.post("/auth/tokens", json={"name": "old", "scopes": ["contacts:read"]})).json()
+    async with engine.begin() as conn:
+        await conn.execute(sql_text("ALTER TABLE api_tokens DROP COLUMN scopes"))
+    await init_db()
+    if (await browser.get("/auth/tokens")).json()["tokens"][0]["scopes"] != list(token_scopes.KEYS):
+        fail("a token from before scopes should get every scope")
+    if (await bearer(transport, old["token"]).delete("/whatsapp/connection")).status_code != 403:
+        fail("…but not the WhatsApp connection")
+    async with engine.begin() as conn:
+        await conn.execute(sql_text("UPDATE api_tokens SET scopes = '[]' WHERE id = :id"), {"id": old["id"]})
+    await init_db()
+    if (await bearer(transport, old["token"]).get("/contacts")).status_code != 403:
+        fail("a restart must not hand scopes out again")
 
 
 async def run() -> int:
@@ -125,6 +172,7 @@ async def run() -> int:
     await accounts.create(ME, OTHER)
     try:
         await checks(httpx.ASGITransport(app=main.app), failures.append)
+        await upgrades(httpx.ASGITransport(app=main.app), failures.append)
     finally:
         await accounts.remove("tokens")
 

@@ -7,7 +7,7 @@ from fastapi import FastAPI
 from fastapi.openapi.utils import get_openapi
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.core import clickhouse
+from app.core import clickhouse, token_scopes
 from app.routers.auth import router as auth_router
 from app.workers import broadcast_consumer
 from app.core import queue as send_queue
@@ -20,7 +20,7 @@ from app.core.db import engine
 from sqlmodel.ext.asyncio.session import AsyncSession
 from app.core.whatsapp_connection import load_into_settings as load_whatsapp_connection
 from app.core.settings import settings
-from app.middlewares.auth import PUBLIC_PATHS, AuthenticationMiddleware, token_allowed
+from app.middlewares.auth import AuthenticationMiddleware
 from app.middlewares.access_logging import RedactQuerySecrets
 from app.middlewares.upload_guard import UploadGuard
 from app.routers.templates import router as templates_router
@@ -64,7 +64,7 @@ async def lifespan(app: FastAPI):
 # SDK method names come from route function names, so those must be unique across routers.
 # Bump the version on breaking API changes; SDKs record the version they were generated from.
 app = FastAPI(
-    title="OpenPing API", version="1.0.0", lifespan=lifespan, generate_unique_id_function=lambda route: route.name
+    title="OpenPing API", version="2.0.0", lifespan=lifespan, generate_unique_id_function=lambda route: route.name
 )
 app.add_middleware(UploadGuard, limits={"/inbox/media": INBOX_LIMITS, "/flows/media": FLOW_LIMITS})
 app.add_middleware(AuthenticationMiddleware)
@@ -113,7 +113,7 @@ def sdk_openapi() -> dict:
         schema = get_openapi(title=app.title, version=app.version, routes=app.routes)
         for path, operations in list(schema["paths"].items()):
             for method in list(operations):
-                if path in PUBLIC_PATHS or not token_allowed(method.upper(), path):
+                if token_scopes.needed(method.upper(), path) is None:
                     del operations[method]
             if not operations:
                 del schema["paths"][path]
