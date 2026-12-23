@@ -58,9 +58,12 @@ cp api/.env.example api/.env
 pnpm --dir frontend install --frozen-lockfile
 ```
 
-Edit `api/.env` and replace `JWT_SECRET_KEY` with a random secret. You can
-generate one with `openssl rand -hex 32`. Leave Meta credentials empty to
-configure the WhatsApp connection through onboarding.
+Edit `api/.env` and replace `JWT_SECRET_KEY` and `CREDENTIALS_ENCRYPTION_KEY`
+with two different random secrets. You can generate each with
+`openssl rand -hex 32`. Back up `CREDENTIALS_ENCRYPTION_KEY`: it encrypts stored
+WhatsApp credentials. See [Credentials key](#credentials-key).
+Leave Meta credentials empty to configure the WhatsApp connection through
+onboarding.
 
 ```bash
 docker compose up -d --build
@@ -107,6 +110,41 @@ is a webhook relay.
 Sync templates from the connected WABA before selecting one for a broadcast.
 A template needs Meta approval before sending. `SENT` means provider
 acceptance; delivery and read confirmation arrive through webhooks.
+
+## Credentials key
+
+`CREDENTIALS_ENCRYPTION_KEY` encrypts the WhatsApp access token and app secret
+in PostgreSQL. In production it must have at least 32 characters, or the API
+does not start. Development also starts with the public default key, which
+protects nothing, and logs a warning.
+
+**Upgrade from a version without this key.** Set the key before you start the
+new version, then recreate the API and the flow worker together:
+
+```bash
+docker compose up -d --build --force-recreate api flow-worker
+```
+
+The API encrypts the stored credentials when it starts. Earlier versions can't
+read them, so after a rollback you must connect the number again. Database
+backups from before the upgrade still hold the plain token and app secret. If
+other people can read those backups, replace both in Meta.
+
+**Change the key.** Move the current value to `CREDENTIALS_ENCRYPTION_OLD_KEYS`,
+set a new `CREDENTIALS_ENCRYPTION_KEY`, and run the command above. The API saves
+the credentials with the new key when it starts. Then clear
+`CREDENTIALS_ENCRYPTION_OLD_KEYS`. If the current value is the default, you
+don't need to move it.
+
+**Lost key.** The stored credentials can't be recovered, and the API does not
+start until you remove them. Contacts, messages and campaigns stay. Set a new
+key, delete the stored connection, then start the services and connect the
+number again in onboarding:
+
+```bash
+docker compose exec db psql -U postgres -d openping -c "DELETE FROM whatsapp_connections"
+docker compose up -d --force-recreate api flow-worker
+```
 
 ## Connect Discord
 

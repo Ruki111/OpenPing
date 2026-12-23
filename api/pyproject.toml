@@ -8,6 +8,7 @@ dependencies = [
     "aio-pika>=9.5",
     "asyncpg>=0.30.0",
     "bcrypt>=5.0.0",
+    "cryptography>=50.0.2",
     "fastapi>=0.138.0",
     "httpx>=0.28.0",
     "openping-whatsapp>=0.2.1",

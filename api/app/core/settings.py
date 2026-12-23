@@ -4,6 +4,10 @@ from pydantic import PositiveInt, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 _DEFAULT_JWT_SECRET = "change-me"
+_DEFAULT_CREDENTIALS_KEY = "change-me-too"
+_CREDENTIALS_KEY_MIN_LENGTH = 32
+# What development encrypts with when no key is set.
+PUBLIC_CREDENTIALS_KEYS = ("", _DEFAULT_CREDENTIALS_KEY)
 # Settings removed with email verification.
 _RETIRED = {"email_verification_required", "smtp_host", "smtp_port", "smtp_username", "smtp_password", "smtp_from", "smtp_starttls"}
 
@@ -19,6 +23,10 @@ class Settings(BaseSettings):
     # with noeviction and appendonly (see docker-compose.yml).
     redis_url: str = "redis://localhost:6379/0"
     jwt_secret_key: str = _DEFAULT_JWT_SECRET
+    # Encrypts stored WhatsApp credentials. See "Credentials key" in README.md before changing it.
+    credentials_encryption_key: str = _DEFAULT_CREDENTIALS_KEY
+    # Earlier keys, comma-separated. Startup reads what they encrypted and saves it with the key above.
+    credentials_encryption_old_keys: str = ""
     jwt_algorithm: str = "HS256"
     jwt_expire_minutes: int = 60
     jwt_cookie_name: str = "access_token"
@@ -114,6 +122,12 @@ class Settings(BaseSettings):
                 "JWT_SECRET_KEY is still the default. Anyone who reads this "
                 "repository can mint a session for any user."
             )
+        if self.app_env == "production" and len(self.credentials_encryption_key.strip()) < _CREDENTIALS_KEY_MIN_LENGTH:
+            raise ValueError(
+                f"CREDENTIALS_ENCRYPTION_KEY is the default or shorter than {_CREDENTIALS_KEY_MIN_LENGTH} characters, "
+                "so stored WhatsApp credentials could be decrypted by guessing it. "
+                "Generate one with: openssl rand -hex 32"
+            )
         return self
 
     @model_validator(mode="after")
@@ -125,6 +139,14 @@ class Settings(BaseSettings):
             if missing:
                 raise ValueError(f"IS_WHATSAPP_EMBEDDED_SIGNUP_TURNED_ON is true; set {', '.join(missing)}")
         return self
+
+    @property
+    def credentials_key_is_public(self) -> bool:
+        return self.credentials_encryption_key in PUBLIC_CREDENTIALS_KEYS
+
+    @property
+    def old_credentials_keys(self) -> list[str]:
+        return [key.strip() for key in self.credentials_encryption_old_keys.split(",") if key.strip()]
 
     @property
     def resolved_cookie_secure(self) -> bool:

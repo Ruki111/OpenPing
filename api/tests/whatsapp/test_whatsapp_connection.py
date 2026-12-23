@@ -8,13 +8,15 @@ from types import SimpleNamespace
 
 import httpx
 from fastapi import FastAPI, HTTPException
+from pydantic import ValidationError
 
 from app.core.settings import Settings
 from app.core.settings import settings
+from app.core import security
 from app.core import whatsapp_connection as connection
 from app.core.whatsapp_client import MetaApiError
 from app.models.ids import new_id
-from app.models.whatsapp import WhatsAppConnection
+from app.models.whatsapp import EncryptedString, WhatsAppConnection
 from app.routers.whatsapp import router
 from app.core.db import get_session
 from app.routers.broadcasts import router as broadcasts_router
@@ -23,6 +25,7 @@ from app.routers.broadcasts import router as broadcasts_router
 def config(**values) -> Settings:
     defaults = dict(
         app_env="development", jwt_secret_key="test-secret-for-configuration-only",
+        credentials_encryption_key="test-credentials-key-for-configuration-only",
         meta_credentials_source="auto",
         meta_access_token="", meta_waba_id="", meta_phone_number_id="",
         meta_app_secret="", meta_webhook_verify_token="",
@@ -31,6 +34,23 @@ def config(**values) -> Settings:
 
 
 async def run():
+    # Stored credentials are encrypted in the database and plain in Python, including legacy rows.
+    encrypted = security.encrypt_secret("stored-token")
+    assert security.is_encrypted(encrypted) and "stored-token" not in encrypted
+    assert security.decrypt_secret(encrypted) == "stored-token"
+    assert security.decrypt_secret("legacy-plain") == "legacy-plain"
+    column = EncryptedString()
+    bound = column.process_bind_param("stored-secret", None)
+    assert bound.startswith("enc1:") and "stored-secret" not in bound
+    assert column.process_result_value(bound, None) == "stored-secret"
+    for bad_key in ("", "change-me-too", " " * 40, "too-short"):
+        try:
+            config(app_env="production", credentials_encryption_key=bad_key)
+            raise AssertionError("a production deployment accepted a public or weak credentials key")
+        except ValidationError as error:
+            assert "CREDENTIALS_ENCRYPTION_KEY" in str(error)
+    config(app_env="production")
+
     environment = config(
         meta_access_token="environment-token", meta_waba_id="222",
         meta_phone_number_id="333", meta_app_secret="environment-secret",

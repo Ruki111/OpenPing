@@ -1,5 +1,6 @@
 import hashlib
 import json
+import logging
 from collections.abc import AsyncGenerator
 
 from sqlalchemy import text
@@ -8,7 +9,10 @@ from sqlmodel import SQLModel
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.models.contacts import PHONE_DIGITS_SQL
+from app.core.security import decrypt_secret, encrypt_secret, needs_encrypting
 from app.core.settings import settings
+
+logger = logging.getLogger(__name__)
 
 engine = create_async_engine(settings.database_url, echo=False)
 
@@ -247,6 +251,22 @@ def load_models() -> None:
     from app.models import inbox as inbox_model  # noqa: F401
 
 
+async def _encrypt_stored_credentials(conn) -> None:
+    """Encrypts rows saved as plain text or with an earlier key. Reading every row stops a wrong
+    key here, at startup, instead of on the first send."""
+    if settings.credentials_key_is_public:
+        logger.warning("CREDENTIALS_ENCRYPTION_KEY is not set or is the public default, so it does not protect "
+                       "stored WhatsApp credentials. Set your own; stored credentials move to it at the next start.")
+    # Locked, so a token saved meanwhile isn't overwritten with the one read here.
+    rows = (await conn.execute(text("SELECT id, access_token, app_secret FROM whatsapp_connections FOR UPDATE"))).all()
+    for row_id, *stored in rows:
+        plain = [decrypt_secret(value) for value in stored]
+        if any(map(needs_encrypting, stored)):
+            token, secret = map(encrypt_secret, plain)
+            await conn.execute(text("UPDATE whatsapp_connections SET access_token = :token, app_secret = :secret WHERE id = :id"),
+                               {"token": token, "secret": secret, "id": row_id})
+
+
 async def init_db() -> None:
     load_models()
     async with engine.begin() as conn:
@@ -259,6 +279,7 @@ async def init_db() -> None:
         await conn.run_sync(SQLModel.metadata.create_all)
         for statement in _COLUMN_ADDITIONS:
             await conn.execute(text(statement))
+        await _encrypt_stored_credentials(conn)
 
 
 async def lock(session: AsyncSession, *parts) -> None:
