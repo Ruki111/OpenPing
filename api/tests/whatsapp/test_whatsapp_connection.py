@@ -25,7 +25,7 @@ from app.routers.broadcasts import router as broadcasts_router
 def config(**values) -> Settings:
     defaults = dict(
         app_env="development", jwt_secret_key="test-secret-for-configuration-only",
-        credentials_encryption_key="test-key-for-configuration-only",
+        credentials_encryption_key="test-credentials-key-for-configuration-only",
         meta_credentials_source="auto",
         meta_access_token="", meta_waba_id="", meta_phone_number_id="",
         meta_app_secret="", meta_webhook_verify_token="",
@@ -43,10 +43,10 @@ async def run():
     bound = column.process_bind_param("stored-secret", None)
     assert bound.startswith("enc1:") and "stored-secret" not in bound
     assert column.process_result_value(bound, None) == "stored-secret"
-    for bad_key in ("", "change-me-too"):
+    for bad_key in ("", "change-me-too", " " * 40, "too-short"):
         try:
             config(app_env="production", credentials_encryption_key=bad_key)
-            raise AssertionError("a production deployment accepted the default credentials key")
+            raise AssertionError("a production deployment accepted a public or weak credentials key")
         except ValidationError as error:
             assert "CREDENTIALS_ENCRYPTION_KEY" in str(error)
     config(app_env="production")

@@ -6,10 +6,10 @@ from uuid import UUID
 
 import bcrypt
 import jwt
-from cryptography.fernet import Fernet, InvalidToken
+from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 from jwt import InvalidTokenError
 
-from app.core.settings import settings
+from app.core.settings import PUBLIC_CREDENTIALS_KEYS, settings
 
 # bcrypt rejects passwords over 72 bytes, including multibyte characters; enforce this before
 # hashing.
@@ -18,11 +18,31 @@ PASSWORD_MIN_LENGTH = 8
 
 
 _ENCRYPTED = "enc1:"
-_fernet = Fernet(base64.urlsafe_b64encode(hashlib.sha256(settings.credentials_encryption_key.encode()).digest()))
+
+
+def _key(value: str) -> Fernet:
+    return Fernet(base64.urlsafe_b64encode(hashlib.sha256(value.encode()).digest()))
+
+
+_current_key = _key(settings.credentials_encryption_key)
+# Encrypts with the first key and reads with any. The public ones let an install that started
+# without a key of its own set one later.
+_fernet = MultiFernet([_current_key, *map(_key, (*settings.old_credentials_keys, *PUBLIC_CREDENTIALS_KEYS))])
 
 
 def is_encrypted(value: str) -> bool:
     return value.startswith(_ENCRYPTED)
+
+
+def needs_encrypting(value: str) -> bool:
+    """Whether a stored value is plain, or encrypted with an earlier key."""
+    if not is_encrypted(value):
+        return bool(value)
+    try:
+        _current_key.decrypt(value.removeprefix(_ENCRYPTED))
+    except InvalidToken:
+        return True
+    return False
 
 
 def encrypt_secret(value: str) -> str:
@@ -37,7 +57,8 @@ def decrypt_secret(stored: str) -> str:
         return _fernet.decrypt(stored.removeprefix(_ENCRYPTED)).decode()
     except InvalidToken as error:
         raise RuntimeError("Can't decrypt stored WhatsApp credentials: CREDENTIALS_ENCRYPTION_KEY "
-                           "isn't the key they were encrypted with.") from error
+                           "isn't the key they were encrypted with. Add the earlier key to "
+                           "CREDENTIALS_ENCRYPTION_OLD_KEYS. If it is lost, see \"Credentials key\" in README.md.") from error
 
 
 def hash_password(password: str) -> str:

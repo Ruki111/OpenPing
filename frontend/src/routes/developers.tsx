@@ -20,7 +20,7 @@ export const Route = createFileRoute("/developers")({
 
 const STEPS: { icon: IconName; title: string; code: string[]; note: string }[] = [
   { icon: "box", title: "Prepare", code: ["cp api/.env.example api/.env", "pnpm --dir frontend install --frozen-lockfile"], note: "Docker with Compose, Node.js 22 and the pinned pnpm." },
-  { icon: "key", title: "Add a secret", code: ["openssl rand -hex 32"], note: "Paste it into JWT_SECRET_KEY in api/.env." },
+  { icon: "key", title: "Add two secrets", code: ["openssl rand -hex 32", "openssl rand -hex 32"], note: "Paste one into JWT_SECRET_KEY and the other into CREDENTIALS_ENCRYPTION_KEY in api/.env." },
   { icon: "terminal", title: "Start it", code: ["docker compose up -d --build"], note: "Builds and starts every service in the background." },
   { icon: "users", title: "Sign up and connect", code: [], note: "Create the first admin, then add your WhatsApp credentials in onboarding." },
 ]
@@ -72,7 +72,8 @@ function Terminal() {
         <span className="text-[#8A7F78]"># 1. environment and frontend deps</span>{"\n"}
         <span className="text-[#FF9F5A]">$ </span>cp api/.env.example api/.env{"\n"}
         <span className="text-[#FF9F5A]">$ </span>pnpm --dir frontend install --frozen-lockfile{"\n\n"}
-        <span className="text-[#8A7F78]"># 2. a session secret for JWT_SECRET_KEY</span>{"\n"}
+        <span className="text-[#8A7F78]"># 2. JWT_SECRET_KEY, then CREDENTIALS_ENCRYPTION_KEY</span>{"\n"}
+        <span className="text-[#FF9F5A]">$ </span>openssl rand -hex 32{"\n"}
         <span className="text-[#FF9F5A]">$ </span>openssl rand -hex 32{"\n\n"}
         <span className="text-[#8A7F78]"># 3. everything up</span>{"\n"}
         <span className="text-[#FF9F5A]">$ </span>docker compose up -d --build{"\n"}
